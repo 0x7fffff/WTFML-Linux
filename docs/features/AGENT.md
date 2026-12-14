@@ -232,7 +232,7 @@ agent/
 | 失败收尾配对 | 这一轮已经发出去、还没拿到结果的 `tool_calls`，在失败/取消/超限收尾时逐条补一条 `status=error` 的 tool 消息。不补的话历史里会留下没有 response 的 `tool_call_id`，下一次请求被服务端整轮拒绝 |
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
-| 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试。模组工具（`mods.*` / `instance.repairCore`）逐条给码：缺参与参数格式错 `invalid_arguments`、宿主/平台未接入与没锁实例 `missing_required_context`、工作区不属于活动事务 `transaction_conflict`（说清事务 id 与状态）、联网失败 `network_error`、哈希不符 `integrity_failure`、超出自动修复范围 `unsupported_operation` |
+| 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict` / `budget_exceeded` / `insufficient_space`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；`budget_exceeded` 表示事务范围比批到的预算大（不可重试、不终结，调大 `diskBudgetMb` 或等用户确认那张卡后可以再来），`insufficient_space` 表示工作区所在卷空间不够（腾出空间才能再来，与预算和授权都无关）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试。模组工具（`mods.*` / `instance.repairCore`）逐条给码：缺参与参数格式错 `invalid_arguments`、宿主/平台未接入与没锁实例 `missing_required_context`、工作区不属于活动事务 `transaction_conflict`（说清事务 id 与状态）、联网失败 `network_error`、哈希不符 `integrity_failure`、超出自动修复范围 `unsupported_operation` |
 | 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、未按配置下发的工具、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。调用未下发的 `command.diagnose` 或 `web.*` 时分别说明诊断命令未开启或未配置联网搜索。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」；候选取当前可用清单里复合引擎真能处理的工具（含 MCP）。这类失败同时带 `cardReason`，工具卡上不出现给模型的原句与 `rejectedBy` / `hint` 这些记账字段 |
 | 计划续做 | 一步失败后写工具全部被闸住（`play.*` 不受这条闸限制），拒绝理由里写明「失败的是哪一步 + 失败摘要 + 现在能做什么」（`workflow.amendPlan` 改剩下的步骤，或 `repair.finish` 回滚）——只说「不能继续写入」模型只能重交整份计划（#304）。`workflow.amendPlan` 只换未执行的步骤：已执行步数、步骤结果与证据不动，引用沿用原计划步号，改完回待批准，步号从停下的地方继续；`workflow.submitPlan`、`workflow.amendPlan` 与 `repair.finish` 不受「已失败」这条闸影响。`repair.finish(action="rollback")` 成功后工作流回到 `collect`：失败的那份计划作废（步骤、目标、批准状态与失败原因清空，证据留着），`repair.begin` 这类写工具不再被「计划已停在这一步」拦着，可以直接重新规划或单步做 |
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
@@ -469,17 +469,19 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 工具 | 行为 | 审批 |
 | --- | --- | --- |
-| `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId`；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符；空白先归一成 `_`） | `自动审批`/`完全访问` 自动；`逐项确认` 询问 |
+| `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId` 与 `budget`（`scopeBytes` / `budgetBytes` / `grantedBy` / `autoCeilingBytes`）；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符；空白先归一成 `_`）；可选 `diskBudgetMb`（1–32768）。预算按**实测范围大小**批：省略时自动批「范围的 1.25 倍、不低于 512 MB」，显式给的值小于实测就抬到实测；批到的预算超过 8 GB 自动上限时这张卡不归计划批准与 Auto-safe 覆盖，要用户点头；范围超过 32 GB 硬上限直接回 `budget_exceeded`，不弹卡。准备工作区失败（预算、磁盘空间、复制、基线）时事务记 `cancelled`、工作区连登记一起删，不占实例 | `自动审批`/`完全访问` 自动（预算超过自动上限时仍询问）；`逐项确认` 询问 |
 | `repair.diff` | 比较工作区与基线，列新增/修改/删除、哈希和配置预览 | 自动 |
 | `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径。日志尾里 Fabric loader 的 `Immediate reason` / `Reason` / `Fix` 三行另抽成 `modResolution`（`firstConflict` / `add` / `remove` / `replace`），没过时 `summary` 直接写第一条冲突，`evidence[].excerpt` 也用它，不再只说「进程在达到观察窗口前退出」 | 事务内自动 |
 | `repair.finish` | `commit` 先核对源文件哈希、备份、原子重放差异；`rollback` 只丢弃工作区 | `rollback` 自动；`commit` 按计划覆盖或权限档（`完全访问` 自动并生成「已自动执行」卡，其余询问） |
 | `repair.status` | 列活动/中断事务、状态、验证结果；不返回本机路径 | 自动 |
 
 - 范围：`mods`、`config`、`defaultconfigs`、`options`、`settings`；不提交世界/存档。
+- 预算：基线范围的总大小按实测批（见上表），不设写死的 512 MB 上限；实例整体 16 GB、范围文件 20000 个、工作区卷剩余空间 ≥ 实例大小 + 1 GB 这三条红线不跟着预算走。
+- 准备工作区就失败的事务记 `cancelled` 并删掉工作区；旧版本留下的「没记下基线的 `failed`」不再算活动事务，下一次 `repair.begin` 不必先回滚它。
 - 事务内写工具（`fs.write`、`mods.setEnabled`、`settings.set`）带 `workspaceId` 只改工作区；不带 `workspaceId` 的直接写和 `backup.restore` 在事务活动期间拒绝。
 - `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致、记录缺 `old` 或 `new`、写入失败都拒绝提交，并把这次已经应用的设置写回旧值。
 - 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。
-- 提交先把「会被覆盖或删除的原文件」写成一份启动器 Files 备份（`cache/backups/files/<id>`，`trigger=repair.commit`），这次新增的文件和改过的启动设置一起记进清单；备份发布成功之前不碰原实例。没有文件差异也没有设置改动的提交按成功的空操作处理，不写备份，`backupIds` 为空。要备份的原文件超过 512 MB、或备份卷空间不够时整次不提交，原实例一个字节不动。
+- 提交先把「会被覆盖或删除的原文件」写成一份启动器 Files 备份（`cache/backups/files/<id>`，`trigger=repair.commit`），这次新增的文件和改过的启动设置一起记进清单；备份发布成功之前不碰原实例。没有文件差异也没有设置改动的提交按成功的空操作处理，不写备份，`backupIds` 为空。要备份的原文件超过本次事务的预算（不低于 512 MB）、或备份卷空间不够时整次不提交，原实例一个字节不动。
 - 这份备份在实例设置「备份与操作」页的「从快照恢复…」里每次修复一行（「智能体修复前备份：…」）。还原会放回原文件、删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把设置改回旧值（修复后被玩家改过的那几项列进跳过），还原前先给当前文件做安全备份。`repair.finish` 结果里的 `backupIds` 就是这份备份的 id，`backup.restore` 直接可用。
 - 重放中途失败用这份备份回滚：回滚成功就删掉它；回滚失败保留，错误里给出 `backupId` 和还原位置。
 - 实例有活动修复事务时，备份页和 `backup.restore` 都拒绝还原（「智能体正在修复此实例，请等修复结束后再还原。」）。
@@ -783,7 +785,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 模组修复 / 核心修复 | 单文件 100 MB、单事务 500 MB、≤10 个文件；核心修复 10 min |
 | 依赖感知二分 | 默认 8 次、最多 20 次启动；默认 45 min；每次启动 10–600 s；连续 3 次启动失败就停 |
 | 事务工作区自动授权 | 不设时效与启动次数；权限档 ≥ `auto` 时常开；事务结束不清授权只清事务绑定 |
-| 修复事务 | 范围 5 类；基线文件 ≤20000 个、总大小 ≤512 MB；单实例同时 1 个活动事务；提交备份在 `cache/backups/files/<id>`（`trigger=repair.commit`） |
+| 修复事务 | 范围 5 类；基线文件 ≤20000 个；范围总大小按实测批预算（省略 `diskBudgetMb` 时自动批 1.25 倍、不低于 512 MB，自动上限 8 GB、硬上限 32 GB）；实例整体 ≤16 GB、工作区卷剩余 ≥ 实例大小 + 1 GB；单实例同时 1 个活动事务；提交备份在 `cache/backups/files/<id>`（`trigger=repair.commit`），上限取「不低于 512 MB 的本次事务预算」 |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
 | 修复病例库 | ≤200 条、每条 ≤12 个动作标签与 ≤12 条路径明细；症状键 ≤160 字符；默认关闭 |

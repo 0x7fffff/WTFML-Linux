@@ -5,6 +5,7 @@ version: 1
 ## Transactions
 
 - `repair.begin` copies the instance into an isolated workspace and records a baseline of `mods/`, `config/`, `defaultconfigs/`, and `options`. It returns `workspaceId` and `transactionId`.
+- Its disk budget comes from the measured scope size, not from a fixed limit. `diskBudgetMb` is optional and only raises it; a value below the measured scope is raised to it. A budget above the automatic ceiling (8 GB) needs the user's confirmation card, and a scope above 32 GB is refused. A transaction that never got a workspace does not block the next `repair.begin`.
 - Every write in the transaction carries that `workspaceId`: `fs.write`, `mods.setEnabled`, `mods.installFix`, `mods.remove`, and `settings.set`.
 - `repair.diff` lists the changes. `repair.verify` runs an isolated test launch. `repair.status` shows the open transaction.
 - `repair.finish` with `commit` re-checks source hashes and applies the diff in one step. Before it applies, the launcher backs up every overwritten or deleted file, so the player can restore it in one click. Do not call `backup.create` only for a commit.
@@ -43,6 +44,8 @@ If the plan is rejected as invalid, fix the named field and resubmit once.
 React to `errorCode`:
 
 - `invalid_arguments`: fix the named field and retry once.
+- `budget_exceeded`: the scope is larger than the budget granted for this transaction. Call `repair.begin` again with a larger `diskBudgetMb`, or wait for the user's confirmation card when the budget is above the automatic ceiling. Do not report a blocker for this.
+- `insufficient_space`: the workspace volume is out of disk space. No budget fixes it; say so and stop.
 - `missing_required_context` / `integrity_failure`: collect the missing evidence first.
 - `not_found`: do not retry.
 - `no_solution` / `network_error` / `timeout`: retry a bounded number of times with changed input.
