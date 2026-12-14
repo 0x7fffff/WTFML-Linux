@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentDiagnosticProjection.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentTestLaunch.hpp"
 #include "agent/AgentTestLaunchToolEngine.hpp"
@@ -294,4 +295,62 @@ void runAgentTestLaunchTests() {
     check(host.cancelled && deliveredResult.error.kind == Agent::ErrorKind::Cancelled &&
               !deliveredResult.data.contains(QStringLiteral("errorCode")),
           "测试启动：已取消不带错误码");
+
+    // ---------------------------------------------------------------- M1：合并日志与失败字段
+    {
+        const QString captured = QStringLiteral(
+            "java 进程已启动（PID 1）。\n"
+            "[stderr] [19:47:58] [main/ERROR]: boom\n"
+            "java.lang.IllegalStateException: broken state\n");
+        const QString latest = QStringLiteral(
+            "[19:47:52] [main/INFO]: ModLauncher running\n"
+            "[19:47:58] [main/ERROR]: boom\n"
+            "[19:47:59] [main/INFO]: extra line only in latest\n");
+        const QString merged = mergeTestLaunchLog(captured, latest);
+        check(merged.contains(QStringLiteral("[stderr]")) &&
+                  merged.contains(QStringLiteral("IllegalStateException")) &&
+                  merged.contains(QStringLiteral("extra line only in latest")),
+              "测试启动：合并日志保留 stderr 与 latest 独有尾部", merged);
+        int boomCount = 0;
+        for (const QString &line : merged.split(QLatin1Char('\n'))) {
+            if (line.trimmed().endsWith(QStringLiteral("[main/ERROR]: boom")) &&
+                !line.startsWith(QStringLiteral("[stderr]"))) {
+                ++boomCount;
+            }
+        }
+        check(boomCount == 0, "测试启动：latest.log 里与捕获日志重复的行不重复拼接");
+
+        AgentTestLaunchSummary summary;
+        summary.ok = false;
+        summary.launchId = QStringLiteral("launch-fail");
+        summary.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult run;
+        run.processStarted = true;
+        run.detail = QStringLiteral("java 进程异常退出（退出码 1）。");
+        const QString failureLog = QStringLiteral(
+            "[Game Error] java.io.UncheckedIOException: java.io.IOException: Invalid paths argument, "
+            "contained no existing paths: [C:\\game\\libraries\\net\\minecraft\\client\\1.20.1\\client-1.20.1-srg.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(failureLog);
+        run.failureSummary = findings.summary;
+        run.failureSignals = findings.failureSignals;
+        summary.runs.append(run);
+        const QJsonObject json = AgentTestLaunchToolEngine::summaryJson(summary);
+        check(json.value(QStringLiteral("failureSummary")).toString().contains(
+                  QStringLiteral("Invalid paths argument")),
+              "测试启动：顶层 summaryJson 带 failureSummary");
+        check(!json.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "测试启动：顶层 summaryJson 带 failureSignals");
+        const QJsonObject runJson =
+            json.value(QStringLiteral("runs")).toArray().first().toObject();
+        check(runJson.value(QStringLiteral("failureSummary")).toString() ==
+                      run.failureSummary &&
+                  !runJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "测试启动：每个 run 也带 failureSummary/failureSignals");
+        const QJsonArray evidence = json.value(QStringLiteral("evidence")).toArray();
+        check(!evidence.isEmpty() &&
+                  evidence.first().toObject().value(QStringLiteral("excerpt")).toString().contains(
+                      QStringLiteral("Invalid paths argument")),
+              "测试启动：evidence.excerpt 优先使用 failureSummary");
+    }
 }
