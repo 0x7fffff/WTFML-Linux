@@ -100,7 +100,10 @@ public:
 
     // ---------- 修复事务（异步） ----------
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override;
+    bool measureTransaction(const QString &instanceId, const QStringList &scopes,
+                            qint64 *scopeBytes, QString *problem) override;
     bool finishTransaction(const QString &transactionId, bool commit,
                            const FinishCompletion &done, QString *problem) override;
 
