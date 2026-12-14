@@ -652,7 +652,7 @@ void LaunchController::onStartButtonClicked() {
     if (!startupFiles.problem.isEmpty()) {
         failReason = startupFiles.problem;
         // 「询问智能体」：把**全部**缺失文件信息（界面上只列前 8 / 前 10 条）交给智能体。
-        // 默认按钮是「知道了」：误按回车不该直接开工。
+        // 默认按钮是「确定」：误按回车不该直接开工。
         const int choice = InlineMessage::ask(m_owner->m_ui->overlay(), MessageKind::Warning,
                                               tr("无法启动"), startupFiles.problem,
                                               {tr("询问智能体"), tr("确定")}, 1, -1, true);
