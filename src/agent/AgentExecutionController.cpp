@@ -600,11 +600,63 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                     QString(), true, QStringLiteral("unsupported_operation"));
     }
 
-    // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
+    // 2a-2. 工作区/事务上下文自动注入（M7）：属于事务写工具的调用省略 workspaceId / transactionId
+    //       时，按当前锁定实例的活动事务补上；显式值不覆盖，没有活动事务时不补、沿用原校验。
     const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    const bool contextBoundTool =
+        internal == QStringLiteral("mods.installFix") || internal == QStringLiteral("mods.remove") ||
+        internal == QStringLiteral("mods.setEnabled") || internal == QStringLiteral("fs.write") ||
+        internal == QStringLiteral("settings.set") || internal == QStringLiteral("repair.verify") ||
+        internal == QStringLiteral("repair.finish");
+    QJsonObject impliedContext;
+    if (contextBoundTool && !spec.name.isEmpty()) {
+        const QJsonObject properties =
+            spec.schema.value(QStringLiteral("properties")).toObject();
+        const bool wantsWorkspace =
+            internal == QStringLiteral("mods.installFix") || internal == QStringLiteral("mods.remove") ||
+            internal == QStringLiteral("mods.setEnabled") || internal == QStringLiteral("fs.write") ||
+            internal == QStringLiteral("settings.set");
+        const bool wantsTransaction =
+            internal == QStringLiteral("repair.verify") || internal == QStringLiteral("repair.finish") ||
+            internal == QStringLiteral("mods.installFix");
+        const bool acceptsWorkspace = properties.contains(QStringLiteral("workspaceId"));
+        const bool acceptsTransaction = properties.contains(QStringLiteral("transactionId"));
+        if ((wantsWorkspace && acceptsWorkspace) || (wantsTransaction && acceptsTransaction)) {
+            QString instanceId = m_workflow != nullptr ? m_workflow->instanceId() : QString();
+            if (instanceId.isEmpty()) instanceId = m_repairState.instanceId;
+            if (!instanceId.isEmpty()) {
+                AgentRepairTransactionStore store;
+                AgentRepairTransactionRecord active;
+                if (store.activeForInstance(instanceId, &active, nullptr)) {
+                    if (wantsWorkspace && acceptsWorkspace && !active.workspaceId.isEmpty()) {
+                        impliedContext.insert(QStringLiteral("workspaceId"), active.workspaceId);
+                    }
+                    if (wantsTransaction && acceptsTransaction && !active.id.isEmpty()) {
+                        impliedContext.insert(QStringLiteral("transactionId"), active.id);
+                    }
+                }
+            }
+        }
+    }
+    const auto withImpliedContext = [&impliedContext](const QJsonObject &arguments,
+                                                      QStringList *injected) {
+        QJsonObject out = arguments;
+        for (auto it = impliedContext.begin(); it != impliedContext.end(); ++it) {
+            const QJsonValue current = out.value(it.key());
+            const bool missing = !out.contains(it.key()) || current.isNull() ||
+                                 (current.isString() && current.toString().trimmed().isEmpty());
+            if (!missing) continue;
+            out.insert(it.key(), it.value());
+            if (injected != nullptr && !injected->contains(it.key())) injected->append(it.key());
+        }
+        return out;
+    };
+    const QJsonObject validationArguments = withImpliedContext(call.arguments, nullptr);
+
+    // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
     if (!spec.name.isEmpty()) {
         QString problem;
-        if (!AgentToolRegistry::validateArguments(spec.schema, call.arguments, &problem)) {
+        if (!AgentToolRegistry::validateArguments(spec.schema, validationArguments, &problem)) {
             if (internal == QStringLiteral("workflow.submitPlan")) ++m_planRejects;
             return fail(QCoreApplication::translate("AgentExecutionController", "参数无效：%1")
                             .arg(problem),
@@ -626,7 +678,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         // 上，第一发失败后其余几发按同一份参数命中封口（#296）。
         if (!planned.deferredArguments.isEmpty() &&
             AgentToolRegistry::internalName(planned.tool) == internal &&
-            AgentWorkflow::matchesPlannedStep(planned, call.arguments)) {
+            AgentWorkflow::matchesPlannedStep(planned, validationArguments)) {
             // 模型自己给了真值的引用字段就照它给的走：计划里写的是引用，可模型这一发已经把
             // `workspaceId` / `transactionId` 填成了真值（上一轮的工具结果就在它上下文里），
             // 再拿上一步的结果盖一遍只会把它拒在门外 —— 重启后 `m_stepResults` 断档时尤其明显。
@@ -676,7 +728,6 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             }
             routed.arguments = resolved.arguments;
             rewrittenPlanIndex = planIndex;
-            m_rewriteOrigin.insert(signatureOf(routed), signatureOf(call));
             if (!m_repairState.sessionId.isEmpty()) {
                 // 改写后的参数进会话日志：不然事后只能靠磁盘反推这一发到底打到哪个工作区。
                 AgentSessionLog::append(
@@ -689,6 +740,13 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                  .left(400)));
             }
         }
+    }
+
+    // 计划匹配与 `$from` 解析之后统一补上省略的事务上下文；已解析/显式填写的值不被覆盖。
+    QStringList injectedContextKeys;
+    routed.arguments = withImpliedContext(routed.arguments, &injectedContextKeys);
+    if (rewrittenPlanIndex >= 0) {
+        m_rewriteOrigin.insert(signatureOf(routed), signatureOf(call));
     }
 
     // 项目号与版本号的字面格式相同，只根据本会话的解析结果识别错位。

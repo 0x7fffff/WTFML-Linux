@@ -194,7 +194,13 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
          {QStringLiteral("settleSeconds"), integerField(60)},
          {QStringLiteral("milestone"),
           enumField({QStringLiteral("process_started"), QStringLiteral("main_menu")})},
-         {QStringLiteral("repeat"), integerField(3)}});
+         {QStringLiteral("repeat"), integerField(3)},
+         {QStringLiteral("keepWorkspaceOnFailure"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Keep the transaction workspace when verification fails so it "
+                                      "can be diagnosed and rolled back later; default false rolls "
+                                      "back automatically under Auto-safe.")}}}});
     const QJsonObject finishSchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)},
@@ -560,6 +566,14 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
         return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务已经结束，不能重新验证。"),  // i18n-ignore
                            QStringLiteral("transaction_conflict"));
     }
+    const QJsonValue keepWorkspaceValue =
+        call.arguments.value(QStringLiteral("keepWorkspaceOnFailure"));
+    if (!keepWorkspaceValue.isUndefined() && !keepWorkspaceValue.isBool()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QStringLiteral("keepWorkspaceOnFailure 必须是布尔值。"),  // i18n-ignore
+                           QStringLiteral("invalid_arguments"));
+    }
+    const bool keepWorkspaceOnFailure = keepWorkspaceValue.toBool(false);
     AgentTestLaunchOptions options;
     if (!AgentTestLaunchToolEngine::parseOptions(call.arguments, &options, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
@@ -586,7 +600,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     }
     const bool started = m_launchHost->startTestLaunch(
         record.instanceId, record.workspaceId, options,
-        [this, activeCall, transactionId](const AgentTestLaunchSummary &summary) {
+        [this, activeCall, transactionId, keepWorkspaceOnFailure](
+            const AgentTestLaunchSummary &summary) {
             if (!m_active) return;
             const QJsonObject verification = AgentTestLaunchToolEngine::summaryJson(summary);
             m_store.setVerification(transactionId, verification, nullptr);
@@ -645,8 +660,19 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 result.data.insert(QStringLiteral("errorCode"),
                                    timedOut ? QStringLiteral("timeout")
                                             : QStringLiteral("verification_failed"));
-                // Auto-safe（D12）：验证失败自动回滚，把回滚结果并进验证结果再交付。
-                if (m_autoSafe != nullptr && m_autoSafe->enabled() && m_repairHost != nullptr) {
+                // 显式要求保留工作区：不自动回滚，事务落 failed，随后可用 repair.finish(rollback) 收尾。
+                if (keepWorkspaceOnFailure) {
+                    result.data.insert(QStringLiteral("workspaceKept"), true);
+                    result.data.insert(
+                        QStringLiteral("autoRollback"),
+                        QJsonObject{{QStringLiteral("skipped"), true},
+                                    {QStringLiteral("reason"),
+                                     QStringLiteral("keepWorkspaceOnFailure")}});
+                    result.data.insert(QStringLiteral("transactionState"),
+                                       QStringLiteral("failed"));
+                } else if (m_autoSafe != nullptr && m_autoSafe->enabled() &&
+                           m_repairHost != nullptr) {
+                    // Auto-safe（D12）：验证失败自动回滚，把回滚结果并进验证结果再交付。
                     m_active = false;
                     m_autoRollbackBase = result;
                     m_autoRollbackCall = activeCall;

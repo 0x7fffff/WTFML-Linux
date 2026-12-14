@@ -172,24 +172,74 @@ void runAgentWorkflowTests() {
               &problem),
           "工作流：repair.verify 可作为验证步", problem);
 
-    // #290：缺 transactionId 时报错直接把 $from 模板给出来 —— 这个值由第 1 步 repair.begin
-    // 执行后才产生，只说「缺字段」模型会在同一面墙上反复撞。
+    // M7：前置 repair.begin 存在时，计划步骤可以省略 workspaceId / transactionId，
+    // 执行控制器会按活动事务自动注入，不必再写 $from。
     {
-        AgentWorkflow hintWorkflow;
-        hintWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
-        QString hintProblem;
-        check(!hintWorkflow.submitPlan(
+        AgentWorkflow impliedWorkflow;
+        impliedWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        QString impliedProblem;
+        check(impliedWorkflow.submitPlan(
                   QStringLiteral("事务修复"),
                   {stepFor(QStringLiteral("repair.begin"),
                            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+                   stepFor(QStringLiteral("mods.setEnabled"),
+                           QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                       {QStringLiteral("enabled"), false}}),
                    stepFor(QStringLiteral("repair.verify"),
                            QJsonObject{{QStringLiteral("milestone"), QStringLiteral("main_menu")}},
                            QStringLiteral("事务验证"), true)},
-                  &hintProblem),
-              "#290 缺 transactionId 的计划被拒");
-        check(hintProblem.contains(QStringLiteral("step:0.result.data.transactionId")) &&
-                  hintProblem.contains(QStringLiteral("repair_begin")),
-              "#290 报错给出 $from 模板并指明是第 1 步 repair_begin（线上名）", hintProblem);
+                  &impliedProblem),
+              "M7：计划步骤省略 workspaceId / transactionId 且前置 repair.begin 时通过校验",
+              impliedProblem);
+        check(impliedWorkflow.planSteps().size() == 3 &&
+                  impliedWorkflow.planSteps().at(2).arguments.value(QStringLiteral("transactionId"))
+                      .isUndefined(),
+              "M7：校验用占位值不写进计划卡参数");
+
+        AgentWorkflow noBeginWorkflow;
+        noBeginWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        QString noBeginProblem;
+        check(!noBeginWorkflow.submitPlan(
+                  QStringLiteral("事务修复"),
+                  {stepFor(QStringLiteral("mods.setEnabled"),
+                           QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                       {QStringLiteral("enabled"), false}}),
+                   stepFor(QStringLiteral("repair.verify"),
+                           QJsonObject{{QStringLiteral("milestone"), QStringLiteral("main_menu")}},
+                           QStringLiteral("事务验证"), true)},
+                  &noBeginProblem),
+              "M7：没有前置 repair.begin 时省略 transactionId 仍被拒");
+    }
+
+    // M7：amendPlan 越界引用报错带已完成步数与可用索引范围。
+    {
+        AgentWorkflow rangeWorkflow;
+        rangeWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        QString rangeProblem;
+        check(rangeWorkflow.submitPlan(
+                  QStringLiteral("改计划引用范围"),
+                  {stepFor(QStringLiteral("mods.setEnabled"), writeArgs),
+                   stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证"), true)},
+                  &rangeProblem),
+              "M7 amend：夹具计划可提交", rangeProblem);
+        rangeWorkflow.approvePlan(true);
+        rangeWorkflow.recordResult(callFor(QStringLiteral("mods.setEnabled"), writeArgs),
+                                   okResultWithEvidence(QStringLiteral("E1")));
+        AgentPlanStep badStep = stepFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"),
+                         QJsonObject{{QStringLiteral("$from"),
+                                      QStringLiteral("step:2.result.data.transactionId")}}},
+                        {QStringLiteral("milestone"), QStringLiteral("main_menu")}},
+            QStringLiteral("验证"), true);
+        check(!rangeWorkflow.amendPlan({badStep}, &rangeProblem),
+              "M7 amend：越界引用被拒");
+        check(rangeProblem.contains(QStringLiteral("已完成 1 步")) &&
+                  rangeProblem.contains(QStringLiteral("索引 1")) &&
+                  rangeProblem.contains(QStringLiteral("0–0")),
+              "M7 amend：越界报错附已完成步数与可用索引范围", rangeProblem);
     }
 
     check(!workflow.submitPlan(QStringLiteral("修一下"),
@@ -1123,6 +1173,7 @@ void runAgentWorkflowTests() {
                         {QStringLiteral("reason"), QStringLiteral("换成禁用 b")}}));
         check(amended.status == AgentToolResult::Status::ApprovalRequired &&
                   amended.data.value(QStringLiteral("amended")).toBool() &&
+                  amended.data.value(QStringLiteral("startIndex")).toInt() == 1 &&
                   amended.data.value(QStringLiteral("executedSteps")).toInt() == 1 &&
                   amended.data.value(QStringLiteral("remainingSteps")).toInt() == 2,
               "#304 改计划：出一张新计划卡，只含剩下的步骤",
