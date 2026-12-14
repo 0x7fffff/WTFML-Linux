@@ -660,8 +660,7 @@ void GameLogWindow::insertRun(LogLevel level, const QStringList &lines) {
         QTextCursor span(m_view->document());
         span.setPosition(startPos);
         span.setPosition(endPos - 1, QTextCursor::KeepAnchor);
-        span.setBlockFormat(blockFormatFor(level, m_view->palette(), m_logColors));
-        span.setCharFormat(charFormatFor(level, m_view->palette(), m_logColors));
+        formatLogRange(span, level, m_view->palette(), m_logColors);
     }
 
     // 收尾那一格（光标行）**显式清掉格式**：它是上面那个换行分出来的新块，会把这一档的
@@ -695,8 +694,7 @@ void GameLogWindow::insertPendingIntoView() {
     // 猜错的代价很小：换行到了会按真级别重摆一遍（rememberLine + insertRun），颜色当场
     // 改对。且"猜"不是乱猜 —— 就是 classifyLine 在认不出级别时本来会用的那个 fallback。
     const LogLevel guess = pendingLevelGuess();
-    cursor.setBlockFormat(blockFormatFor(guess, m_view->palette(), m_logColors));
-    cursor.setCharFormat(charFormatFor(guess, m_view->palette(), m_logColors));
+    formatLogRange(cursor, guess, m_view->palette(), m_logColors);
     cursor.insertText(m_pending);
     m_viewLastBlockIsPending = true;
 }
@@ -1101,6 +1099,12 @@ QColor GameLogWindow::levelBackground(LogLevel level, const QPalette &palette) {
             return levelTint(kFatalBg, kFatalBgDark, dark);
     }
     return QColor();
+}
+
+void GameLogWindow::formatLogRange(QTextCursor &cursor, LogLevel level, const QPalette &palette,
+                                   bool colors) {
+    cursor.setBlockFormat(blockFormatFor(level, palette, colors));
+    cursor.setCharFormat(charFormatFor(level, palette, colors));
 }
 
 QColor GameLogWindow::levelForeground(LogLevel level) {

@@ -819,6 +819,10 @@
     </context>
     <context>
         <name>AgentController</name>
+    <message>
+        <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
+        <translation>智能体正在处理另一条消息，请在处理完成后再试。</translation>
+    </message>
         <message>
             <source>还原</source>
             <translation type="unfinished"></translation>
@@ -17861,6 +17865,30 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>%1 已停止（退出码 %2）。</source>
+        <translation>%1 已停止（退出码 %2）。</translation>
+    </message>
+    <message>
+        <source>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</translation>
+    </message>
         <message>
             <source>添加世界</source>
             <translation type="unfinished"></translation>
@@ -20949,6 +20977,14 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>目标位置已有文件「%1」，未重复下载。</source>
             <translation>目标位置已有文件「%1」，未重复下载。</translation>
+        </message>
+        <message>
+            <source>启动 JAR</source>
+            <translation>启动 JAR</translation>
+        </message>
+        <message>
+            <source>查看详情</source>
+            <translation>查看详情</translation>
         </message>
     </context>
     <context>
@@ -32753,6 +32789,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <source>以下设置（%1）可在「原始文本」中编辑。保存表单时将保留其原值。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法确定服务端启动 JAR</source>
+            <translation>无法确定服务端启动 JAR</translation>
+        </message>
     </context>
     <context>
         <name>ServerConsoleController</name>
@@ -33764,6 +33804,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>无法保存 server.properties：%1</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</source>
+            <translation>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</translation>
+        </message>
+        <message>
+            <source>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</source>
+            <translation>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</translation>
         </message>
     </context>
     <context>

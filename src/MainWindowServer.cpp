@@ -28,6 +28,7 @@
 #include "MainWindow.hpp"
 
 #include "..\ui\InlineMessage.hpp"
+#include <QElapsedTimer>
 #include "..\ui\ListRowDelegate.hpp"
 #include "..\ui\LoadingState.hpp"
 #include "..\ui\VersionIcons.hpp"
@@ -157,7 +158,11 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     ListRowDelegate::LaunchKind kind = ListRowDelegate::LaunchKind::Start;
     QString text = MainWindowUI::serverStartText();
     QString launchTip = MainWindow::tr("启动服务端");
-    if (!entry.installed) {
+    if (!entry.launchJarProblem.isEmpty()) {
+        kind = ListRowDelegate::LaunchKind::Repair;
+        text = MainWindow::tr("查看详情");
+        launchTip = entry.launchJarProblem;
+    } else if (!entry.installed) {
         kind = ListRowDelegate::LaunchKind::Repair;
         text = MainWindowUI::serverRepairText();
         launchTip = MainWindow::tr("实例尚未安装完成。请点击「修复」下载缺失的文件。");
@@ -180,6 +185,8 @@ void MainWindow::refreshServerList() {
     if (m_ui == nullptr) {
         return;
     }
+    QElapsedTimer timer;
+    timer.start();
     QTreeWidget *tree = m_ui->getServerList();
     if (tree == nullptr) {
         return;
@@ -209,6 +216,10 @@ void MainWindow::refreshServerList() {
     m_ui->setServerFolderText(tr("%1（%2 个服务端）")
                                   .arg(QDir::toNativeSeparators(ServerRegistry::rootDir()))
                                   .arg(entries.size()));
+    if (timer.elapsed() >= 80) {
+        qInfo().noquote() << QStringLiteral("refreshServerList: %1 ms for %2 servers")
+            .arg(timer.elapsed()).arg(entries.size());
+    }
 }
 
 void MainWindow::applyServerListFilters() {
@@ -788,6 +799,10 @@ void MainWindow::activateServerRow(const QString &serverId) {
     }
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     if (!entry.installed) {
+        if (!entry.launchJarProblem.isEmpty()) {
+            InlineMessage::warning(m_ui->overlay(), tr("服务端暂时无法启动"), entry.launchJarProblem);
+            return;
+        }
         repairServer(serverId);  // 未装好 ⇒ 第三格就是「修复」
         return;
     }

@@ -300,8 +300,8 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
                 << "installed versions";
     }
 
-    // 启动和切换游戏目录时一并扫描服务端。在线客户端清单回信只补扫客户端。
-    if (!background) refreshServerList();
+    // 服务端 JAR 清单读取需要启动归档读取进程。当前留在客户端时，由切到服务端模式的入口扫描。
+    if (!background && m_instanceMode == MainWindowUI::InstanceMode::Server) refreshServerList();
     // 「预设」那一页的两个实例下拉框跟着这份清单走（页面还没建出来时它自己什么都不做，
     // 建过之后按 id 保留当前选择）。**不能只在切到「预设」那一档时灌**：用户切到别的
     // 顶栏页之后后台装好了一份实例，再切回来时模式行还停在「预设」上，`open()` 不会被

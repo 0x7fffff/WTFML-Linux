@@ -88,6 +88,72 @@ void runServerRegistryTests() {
         check(entry.note.isEmpty(), "ZX3 装好之后那句「缺 …」就没了", entry.note);
     }
 
+    // ---------- 单个带后缀的入口：认名字，不打开 JAR ----------
+    {
+        const QString id = QStringLiteral("RenamedVanillaServer");
+        QDir().mkpath(AppPaths::serverDir(id));
+        QFile jar(AppPaths::serverDir(id) + QStringLiteral("/26.2-snapshot-1-server.jar"));
+        if (jar.open(QIODevice::WriteOnly)) {
+            jar.write("not a zip, but the only root jar");
+            jar.close();
+        }
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.launchJar == QStringLiteral("26.2-snapshot-1-server.jar"),
+              "单个 *-server.jar 按名字直接认成入口，不启动归档扫描",
+              entry.note);
+    }
+
+    // ---------- 改名的启动 JAR ----------
+    {
+        const QString id = QStringLiteral("ExistingJarServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.filePath(QStringLiteral("plugins")));
+        const auto writeFixture = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(temp.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const QString manifest = QStringLiteral("META-INF/MANIFEST.MF");
+        const QString versions = QStringLiteral("META-INF/versions.list");
+        const QString jarName = QStringLiteral("自定义 Paper 服务器.jar");
+        const QString installer = dir.filePath(QStringLiteral("installer.jar"));
+        const QString paper = dir.filePath(jarName);
+        check(writeFixture(QStringLiteral("paper.mf"), "Manifest-Version: 1.0\r\nMain-Class: io.papermc.paperclip.\r\n Main\r\n\r\n") &&
+                  writeFixture(QStringLiteral("versions.list"), "hash\t1.21.8\t1.21.8/paper-1.21.8.jar\n") &&
+                  writeFixture(QStringLiteral("installer.mf"), "Manifest-Version: 1.0\nMain-Class: net.minecraftforge.installer.SimpleInstaller\n\n") &&
+                  ZipUtil::createZip(paper, {{manifest, temp.filePath(QStringLiteral("paper.mf"))},
+                                             {versions, temp.filePath(QStringLiteral("versions.list"))}}) &&
+                  ZipUtil::createZip(installer, {{manifest, temp.filePath(QStringLiteral("installer.mf"))}}) &&
+                  QFile::copy(paper, dir.filePath(QStringLiteral("plugins/ignored.jar"))),
+              "写入改名的 Paper、安装器及子目录 JAR 夹具");
+
+        auto entry = ServerRegistry::describe(id);
+        auto plan = ServerRegistry::jarLaunchPlan(entry);
+        check(entry.installed && !entry.flavorKnown && entry.flavor == ServerInstall::Flavor::Paper &&
+                  entry.gameVersion == QStringLiteral("1.21.8") && entry.launchJar == jarName && plan.ok &&
+                  plan.launchTokens == QStringList{QStringLiteral("-jar"), jarName, QStringLiteral("nogui")} &&
+                  !QFileInfo::exists(AppPaths::serverMetaPath(id)),
+              "没有安装记录时按改名 JAR 的清单识别 Paper，用实际文件名作为单个启动参数");
+
+        const QString second = dir.filePath(QStringLiteral("other-paper.jar"));
+        check(QFile::copy(paper, second), "写入第二个可启动的 JAR");
+        entry = ServerRegistry::describe(id);
+        check(!entry.installed && !ServerRegistry::jarLaunchPlan(entry).ok &&
+                  entry.launchJarProblem.contains(jarName) && entry.launchJarProblem.contains(QStringLiteral("other-paper.jar")),
+              "多个可启动的 JAR 时列出候选，阻止自动挑选");
+
+        ServerModel::Info info;
+        info.flavor = ServerInstall::Flavor::Paper;
+        info.flavorKnown = true;
+        check(QFile::remove(second) && ServerRegistry::writeMeta(id, info), "写入已有 Paper 安装记录");
+        entry = ServerRegistry::describe(id);
+        check(entry.flavorKnown && entry.installed && entry.launchJar == jarName,
+              "已有安装记录的 Paper 也可识别改名后的 JAR");
+        check(QFile::remove(paper), "只留下根目录的安装器和子目录的 JAR");
+        entry = ServerRegistry::describe(id);
+        check(!entry.installed && entry.launchJar.isEmpty() && !ServerRegistry::jarLaunchPlan(entry).ok,
+              "安装器和子目录中的 JAR 均不能充当启动入口");
+    }
+
     // ---------- ZX4. EULA 真存真读 ----------
     {
         QString problem;

@@ -4,8 +4,7 @@
  * 配置文件。
  *
  * 这里**是**那一层碰盘的代码（见头文件的分工）：扫目录、读文件、写文件、建目录、删目录。
- * 判据（`eula.txt` 到底算不算接受了、`server.properties` 怎么解、这一档装好了没有）全在
- * `ServerModel` / `ServerInstall` 里，这一层一个判据都不重新发明。
+ * 配置格式由 `ServerModel` 处理。这里根据根目录文件和 JAR 清单解析实际启动入口。
  */
 
 #include "server/ServerRegistry.hpp"
@@ -13,13 +12,21 @@
 #include "server/ServerWriteGuard.hpp"
 
 #include <QDir>
+#include <QCache>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <algorithm>
+#include <optional>
+#include <utility>
 
 #include "manage/FolderManager.hpp"
 #include "util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
+#include "util/ZipUtil.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/RestoreJournal.hpp"
 
@@ -43,6 +50,199 @@ QString relPath(const QString &a, const QString &b, const QString &c = QString()
 /// 根目录下的文件名（**不含**子目录）。认 flavor、判"装好了没有"都用它。
 QStringList rootFileNames(const QString &dir) {
     return QDir(dir).entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+}
+
+using Flavor = ServerInstall::Flavor;
+
+QString conventionalJar(Flavor flavor) {
+    switch (flavor) {
+    case Flavor::Fabric: return QStringLiteral("fabric-server-launch.jar");
+    case Flavor::Quilt: return QStringLiteral("quilt-server-launch.jar");
+    case Flavor::Spigot:
+    case Flavor::Forge:
+    case Flavor::NeoForge: return {};
+    default: return QStringLiteral("server.jar");
+    }
+}
+
+bool isOrdinaryJar(const QFileInfo &file) {
+    return file.isFile() && !file.isSymLink() && !file.isJunction() &&
+        file.suffix().compare(QLatin1String("jar"), Qt::CaseInsensitive) == 0 &&
+        InstanceFiles::validateFileName(file.fileName()).isEmpty();
+}
+
+struct JarIdentity {
+    std::optional<Flavor> flavor;
+    QString gameVersion;
+};
+
+JarIdentity jarIdentity(const ZipUtil::ArchiveMetadata &metadata, const QString &name) {
+    QByteArray manifest = metadata.entries.value(QStringLiteral("META-INF/MANIFEST.MF"));
+    manifest.replace("\r\n", "\n").replace('\r', '\n').replace("\n ", "");
+    QByteArray mainClass;
+    for (const auto &line : manifest.split('\n')) {
+        if (line.isEmpty()) break;
+        if (line.left(12).compare("Main-Class: ", Qt::CaseInsensitive) != 0) continue;
+        if (!mainClass.isEmpty()) return {};
+        mainClass = line.mid(12).trimmed();
+    }
+
+    const QByteArray versions = metadata.entries.value(QStringLiteral("META-INF/versions.list"));
+    JarIdentity identity;
+    if (mainClass == "net.minecraft.bundler.Main" || mainClass == "net.minecraft.server.Main" ||
+        mainClass == "net.minecraft.server.MinecraftServer") {
+        identity.flavor = Flavor::Vanilla;
+    } else if (mainClass == "io.papermc.paperclip.Main" || mainClass == "io.papermc.paperclip.Paperclip" ||
+               mainClass == "com.destroystokyo.paperclip.Paperclip") {
+        identity.flavor = versions.toLower().contains("/purpur-") || name.startsWith(QLatin1String("purpur-"), Qt::CaseInsensitive)
+            ? Flavor::Purpur : Flavor::Paper;
+    } else if (mainClass == "org.bukkit.craftbukkit.Main" || mainClass == "org.bukkit.craftbukkit.bootstrap.Main") {
+        identity.flavor = Flavor::Spigot;
+    } else if (mainClass == "org.quiltmc.loader.impl.launch.server.QuiltServerLauncher" ||
+               mainClass == "org.quiltmc.loader.launch.server.QuiltServerLauncher") {
+        identity.flavor = Flavor::Quilt;
+    } else if (mainClass == "net.fabricmc.installer.ServerLauncher" ||
+               mainClass == "net.fabricmc.installer.server.ServerLauncher" ||
+               mainClass == "net.fabricmc.loader.impl.launch.server.FabricServerLauncher" ||
+               mainClass == "net.fabricmc.loader.launch.server.FabricServerLauncher") {
+        identity.flavor = manifest.contains("org/quiltmc/quilt-loader/") ||
+            name.startsWith(QLatin1String("quilt-"), Qt::CaseInsensitive) ? Flavor::Quilt : Flavor::Fabric;
+    }
+
+    const auto version = QString::fromLatin1(versions.split('\n').value(0).split('\t').value(1).trimmed());
+    static const QRegularExpression validVersion(QStringLiteral(R"(\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z)"));
+    if (validVersion.match(version).hasMatch()) identity.gameVersion = version;
+    return identity;
+}
+
+bool sameJarFlavor(Flavor first, Flavor second) {
+    return first == second || (first == Flavor::Paper && second == Flavor::Purpur) ||
+           (first == Flavor::Purpur && second == Flavor::Paper);
+}
+
+void resolveLaunchJar(Entry *entry, const ServerModel::Info &info) {
+    const QDir dir(entry->dirPath);
+    if (QFileInfo(entry->dirPath).isSymLink() || QFileInfo(entry->dirPath).isJunction()) return;
+
+    QList<QFileInfo> jars;
+    for (const auto &file : dir.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name)) {
+        if (isOrdinaryJar(file)) jars.append(file);
+    }
+    const QString conventional = conventionalJar(entry->flavor);
+    const bool conventionalExists =
+        !conventional.isEmpty() && isOrdinaryJar(QFileInfo(dir.filePath(conventional)));
+    // 只读目录名就能确定的入口不再打开 JAR：启动列表一次要扫几十个服务端，而一个
+    // server.jar 可能有几十 MB。`server.jar` 只在没有别的根 JAR 时直接认，避免把
+    // 同时存在的 fabric-server-launch.jar 认错。
+    if (conventionalExists &&
+        (entry->flavorKnown || conventional != QStringLiteral("server.jar") || jars.size() == 1)) {
+        entry->launchJar = conventional;
+        return;
+    }
+    // 只有一个根 JAR 且名字像服务端入口时直接认；`installer.jar` 这类只有一个也不能当入口，
+    // 仍走下面的清单检查（一个文件，代价很小）。
+    const auto looksLikeServerJar = [](const QString &name) {
+        const QString lower = name.toLower();
+        return lower == QStringLiteral("server.jar") || lower.contains(QStringLiteral("server")) ||
+               lower.startsWith(QStringLiteral("spigot-")) || lower.startsWith(QStringLiteral("paper")) ||
+               lower.startsWith(QStringLiteral("purpur"));
+    };
+    if (jars.size() == 1 && looksLikeServerJar(jars.first().fileName())) {
+        entry->launchJar = jars.first().fileName();
+        return;
+    }
+    if (jars.isEmpty()) return;
+
+    struct LaunchChoice {
+        QString jar;
+        QString problem;
+        std::optional<Flavor> flavor;
+        QString gameVersion;
+    };
+    static thread_local QCache<QString, LaunchChoice> launchChoices(128);
+    QString signature = entry->dirPath + QLatin1Char('\n') +
+        (info.flavorKnown ? QString::number(int(info.flavor)) : QStringLiteral("-"));
+    for (const auto &file : jars) {
+        signature += QStringLiteral("\n%1|%2|%3").arg(file.fileName()).arg(file.size())
+                         .arg(file.lastModified().toMSecsSinceEpoch());
+    }
+    if (const auto *known = launchChoices.object(signature)) {
+        entry->launchJar = known->jar;
+        entry->launchJarProblem = known->problem;
+        if (!info.flavorKnown && known->flavor) entry->flavor = *known->flavor;
+        if (entry->gameVersion.isEmpty()) entry->gameVersion = known->gameVersion;
+        return;
+    }
+
+    static thread_local QCache<QString, JarIdentity> cache(256);
+    const auto keyFor = [](const QFileInfo &file) {
+        return QStringLiteral("%1\n%2\n%3\n%4").arg(file.absoluteFilePath())
+            .arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
+            .arg(file.metadataChangeTime().toMSecsSinceEpoch());
+    };
+    QStringList unread;
+    QHash<QString, JarIdentity> identities;
+    for (const auto &file : jars) {
+        const QString key = keyFor(file);
+        if (const auto *known = cache.object(key)) identities.insert(key, *known);
+        else unread.append(file.absoluteFilePath());
+    }
+    const auto cannotInspect = [&] {
+        entry->launchJarProblem = QCoreApplication::translate("ServerRegistry", "未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。");
+    };
+    if (jars.size() > 32) {
+        cannotInspect();
+        return;
+    }
+    const auto manifest = QStringLiteral("META-INF/MANIFEST.MF");
+    QString batchProblem;
+    QElapsedTimer timer;
+    timer.start();
+    const auto metadata = ZipUtil::readMetadataBatch(unread, {manifest, QStringLiteral("META-INF/versions.list")},
+        &batchProblem, [&] { return timer.elapsed() >= 3000; });
+    if (timer.elapsed() >= 80) {
+        qInfo().noquote() << QStringLiteral("server-jar-scan %1: %2 jars in %3 ms")
+            .arg(QDir::toNativeSeparators(entry->dirPath))
+            .arg(unread.size()).arg(timer.elapsed());
+    }
+    if (!batchProblem.isEmpty() || metadata.size() != unread.size()) {
+        cannotInspect();
+        return;
+    }
+    QList<QPair<QString, JarIdentity>> candidates;
+    for (const auto &file : jars) {
+        const QString key = keyFor(file);
+        const QFileInfo current(file.absoluteFilePath());
+        if (!isOrdinaryJar(current) || key != keyFor(current)) {
+            cannotInspect();
+            return;
+        }
+        const auto known = identities.constFind(key);
+        const JarIdentity identity = known == identities.cend()
+            ? jarIdentity(metadata.value(file.absoluteFilePath()), file.fileName()) : known.value();
+        if (known == identities.cend()) cache.insert(key, new JarIdentity(identity));
+        if (identity.flavor && (!info.flavorKnown || sameJarFlavor(info.flavor, *identity.flavor)))
+            candidates.append({file.fileName(), identity});
+    }
+    // 模组加载器会把原版 JAR 作为依赖放在同一目录，识别到唯一加载器时优先使用其入口。
+    if (!info.flavorKnown && std::any_of(candidates.cbegin(), candidates.cend(), [](const auto &candidate) {
+        return candidate.second.flavor == Flavor::Fabric || candidate.second.flavor == Flavor::Quilt;
+    })) {
+        candidates.removeIf([](const auto &candidate) { return candidate.second.flavor == Flavor::Vanilla; });
+    }
+    if (candidates.size() > 1) {
+        QStringList names;
+        for (const auto &candidate : std::as_const(candidates)) names.append(candidate.first);
+        entry->launchJarProblem = QCoreApplication::translate("ServerRegistry", "发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1").arg(names.join(QStringLiteral(", ")));
+        launchChoices.insert(signature, new LaunchChoice{{}, entry->launchJarProblem, std::nullopt, {}});
+    } else if (!candidates.isEmpty()) {
+        const auto &[name, identity] = candidates.first();
+        entry->launchJar = name;
+        if (!info.flavorKnown) entry->flavor = *identity.flavor;
+        if (entry->gameVersion.isEmpty()) entry->gameVersion = identity.gameVersion;
+        launchChoices.insert(signature, new LaunchChoice{entry->launchJar, {}, entry->flavor,
+                                                        entry->gameVersion});
+    }
 }
 
 /**
@@ -72,70 +272,17 @@ QStringList forgeArgsPaths(const QString &dir) {
     return found;
 }
 
-/// 每一档"装好了没有"的判据。**和 `ServerInstall::Plan::installedMarkers` 同一条**
-/// （那一位是按"要装的那一档"给的，这一位是照"盘上现在这个样子"认的 —— 用户从外面拖进来
-/// 的服务端没有 Plan，只有文件）。@p missingOut 里回缺的那一样（没装好时才有）。
-bool installedFor(ServerInstall::Flavor flavor, const QStringList &rootFiles,
-                  const QStringList &forgeArgs, QString *missingOut) {
-    const auto has = [&rootFiles](const QString &name) { return rootFiles.contains(name); };
-    switch (flavor) {
-    case ServerInstall::Flavor::Fabric:
-        if (has(QStringLiteral("fabric-server-launch.jar"))) {
-            return true;
-        }
-        if (missingOut != nullptr) {
-            *missingOut = QStringLiteral("fabric-server-launch.jar");
-        }
-        return false;
-    case ServerInstall::Flavor::Quilt:
-        if (!has(QStringLiteral("quilt-server-launch.jar"))) {
-            if (missingOut != nullptr) {
-                *missingOut = QStringLiteral("quilt-server-launch.jar");
-            }
-            return false;
-        }
-        if (!has(QStringLiteral("server.jar"))) {
-            if (missingOut != nullptr) {
-                *missingOut = QStringLiteral("server.jar");
-            }
-            return false;
-        }
-        return true;
-    case ServerInstall::Flavor::Forge:
-    case ServerInstall::Flavor::NeoForge:
-        if (forgeArgs.isEmpty()) {
-            if (missingOut != nullptr) {
-                *missingOut = QStringLiteral("libraries/…/win_args.txt");
-            }
-            return false;
-        }
-        if (!has(QStringLiteral("user_jvm_args.txt"))) {
-            if (missingOut != nullptr) {
-                *missingOut = QStringLiteral("user_jvm_args.txt");
-            }
-            return false;
-        }
-        return true;
-    case ServerInstall::Flavor::Spigot:
-        // 产物名带它自己的后缀（`spigot-<版本>-R0.1-SNAPSHOT.jar`），从游戏版本号拼不出来
-        // ⇒ 只能扫（见 `ServerInstall::pickSpigotJar()`）。
-        if (!ServerInstall::pickSpigotJar(rootFiles).isEmpty()) {
-            return true;
-        }
-        if (missingOut != nullptr) {
-            *missingOut = QStringLiteral("spigot-*.jar");
-        }
-        return false;
-    default:
-        // 原版 / Paper / Purpur 三档都叫 server.jar（`ServerInstall::planFor()` 里那三条）。
-        if (has(QStringLiteral("server.jar"))) {
-            return true;
-        }
-        if (missingOut != nullptr) {
-            *missingOut = QStringLiteral("server.jar");
-        }
+/// 参数文件服务端的安装标记保留原有检查。
+bool hasForgeLaunchFiles(const QStringList &rootFiles, const QStringList &forgeArgs, QString *missing) {
+    if (forgeArgs.isEmpty()) {
+        *missing = QStringLiteral("libraries/…/win_args.txt");
         return false;
     }
+    if (!rootFiles.contains(QStringLiteral("user_jvm_args.txt"))) {
+        *missing = QStringLiteral("user_jvm_args.txt");
+        return false;
+    }
+    return true;
 }
 
 /// 把一条路径里的 `/` 都当分隔符，回它是不是"严格在根底下"（删目录前那道闸用的）。
@@ -220,25 +367,39 @@ Entry describe(const QString &serverId, QString *problemOut) {
     QStringList relPaths = rootFiles;
     relPaths += forgeArgs;
 
-    if (info.flavorKnown) {
-        entry.flavor = info.flavor;
-        entry.flavorKnown = true;
+    entry.flavor = info.flavorKnown ? info.flavor : ServerModel::inferFlavorFromPaths(relPaths);
+    entry.flavorKnown = info.flavorKnown;
+
+    QString missing;
+    if (entry.flavor == Flavor::Forge || entry.flavor == Flavor::NeoForge) {
+        entry.installed = hasForgeLaunchFiles(rootFiles, forgeArgs, &missing);
     } else {
-        // 自己记的永远优先；没有才从文件反推（用户可能手动换了加载器版本，那个事实只有
-        // `.wtfml-server` 说得清，见 `ServerModel::inferFlavorFromPaths()` 那段）。
-        entry.flavor = ServerModel::inferFlavorFromPaths(relPaths);
-        entry.flavorKnown = false;
-        notes.append(QCoreApplication::translate("ServerRegistry", "此类型由目录中的文件推断得出（%1），"
-                                                                   "点击确认")
-                         .arg(ServerInstall::flavorName(entry.flavor)));
+        resolveLaunchJar(&entry, info);
+        entry.installed = !entry.launchJar.isEmpty();
+        if (entry.installed && entry.flavor == Flavor::Quilt) {
+            const QString defaultBaseJar = QStringLiteral("server.jar");
+            QString baseJar = defaultBaseJar;
+            QFile config(QDir(entry.dirPath).filePath(QStringLiteral("quilt-server-launcher.properties")));
+            if (config.open(QIODevice::ReadOnly) && config.size() <= 64 * 1024) {
+                const auto properties = ServerModel::parseProperties(QString::fromUtf8(config.readAll()));
+                baseJar = properties.value(QStringLiteral("serverJar"), baseJar);
+            }
+            const bool validBaseName = InstanceFiles::validateFileName(baseJar).isEmpty();
+            entry.installed = validBaseName && isOrdinaryJar(QFileInfo(QDir(entry.dirPath).filePath(baseJar))) &&
+                baseJar.compare(entry.launchJar, Qt::CaseInsensitive) != 0;
+            if (!entry.installed) missing = validBaseName ? baseJar : defaultBaseJar;
+        }
+        if (!entry.installed && missing.isEmpty()) missing = conventionalJar(entry.flavor);
+        if (!entry.installed && missing.isEmpty()) missing = QStringLiteral("spigot-*.jar");
     }
 
-    // 3) 装好了没有 —— 先按"我们记的那一档 + 版本"精确判（那一档的 markers 才拼得出来），
-    // 拼不出来就退回按文件认。
-    QString missing;
-    entry.installed =
-        installedFor(entry.flavor, rootFiles, forgeArgs, &missing);
-    if (!entry.installed) {
+    if (!info.flavorKnown) {
+        notes.append(QCoreApplication::translate("ServerRegistry", "此类型由目录中的文件推断得出（%1），点击确认")
+                         .arg(ServerInstall::flavorName(entry.flavor)));
+    }
+    if (!entry.launchJarProblem.isEmpty()) {
+        notes.append(entry.launchJarProblem);
+    } else if (!entry.installed) {
         notes.append(QCoreApplication::translate("ServerRegistry", "安装不完整：缺少 %1").arg(missing));
     }
 
@@ -257,13 +418,37 @@ Entry describe(const QString &serverId, QString *problemOut) {
 QList<Entry> scanAll(QString *problemOut) {
     QList<Entry> entries;
     const QStringList ids = serverIds();
+    QElapsedTimer timer;
+    timer.start();
     for (const QString &id : ids) {
         entries.append(describe(id, nullptr));
+    }
+    if (timer.elapsed() >= 80) {
+        qInfo().noquote() << QStringLiteral("server-list-scan: %1 servers in %2 ms")
+            .arg(entries.size()).arg(timer.elapsed());
     }
     if (problemOut != nullptr) {
         problemOut->clear();
     }
     return entries;
+}
+
+ServerInstall::Plan jarLaunchPlan(const Entry &entry) {
+    ServerInstall::Plan plan;
+    if (!entry.installed || entry.launchJar.isEmpty()) {
+        plan.problem = entry.launchJarProblem.isEmpty() ? entry.note : entry.launchJarProblem;
+        return plan;
+    }
+    plan.ok = true;
+    plan.flavor = entry.flavor;
+    const QString jar = entry.launchJar.startsWith(QLatin1Char('@'))
+        ? QStringLiteral("./") + entry.launchJar : entry.launchJar;
+    plan.launchTokens = QStringList{QStringLiteral("-jar"), jar, QStringLiteral("nogui")};
+    if (entry.flavor == Flavor::Fabric) {
+        plan.firstLaunchNeedsNetwork = true;
+        plan.note = QCoreApplication::translate("ServerInstall", "下载的是启动器而非服务端：首次运行会自动下载依赖库（需要联网），之后为纯本地运行");
+    }
+    return plan;
 }
 
 // ---------------------------------------------------------------------------

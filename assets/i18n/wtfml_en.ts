@@ -833,6 +833,10 @@ The current account's sign-in credentials were kept.</translation>
     </context>
     <context>
         <name>AgentController</name>
+    <message>
+        <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
+        <translation>The agent is handling another message. Try again when it finishes.</translation>
+    </message>
         <message>
             <source>还原</source>
             <translation>Restore</translation>
@@ -18195,6 +18199,30 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>%1 已停止（退出码 %2）。</source>
+        <translation>%1 stopped (exit code %2).</translation>
+    </message>
+    <message>
+        <source>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>Use the server log below to explain why the server exited and suggest troubleshooting steps. Analyze the log only. Leave game instances and server files untouched.
+
+Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+Console log before exit:
+%5</translation>
+    </message>
         <message>
             <source>添加世界</source>
             <translation>Add world</translation>
@@ -21408,6 +21436,14 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>目标位置已有文件「%1」，未重复下载。</source>
             <translation>“%1” already exists at the destination. The duplicate download was skipped.</translation>
+        </message>
+        <message>
+            <source>启动 JAR</source>
+            <translation>Launch JAR</translation>
+        </message>
+        <message>
+            <source>查看详情</source>
+            <translation>View details</translation>
         </message>
     </context>
     <context>
@@ -33331,6 +33367,10 @@ Close the app using the port, or change the port in General.</translation>
             <source>以下设置（%1）可在「原始文本」中编辑。保存表单时将保留其原值。</source>
             <translation>These settings (%1) can be edited in "Raw text". Their values are preserved when saving the form.</translation>
         </message>
+        <message>
+            <source>无法确定服务端启动 JAR</source>
+            <translation>Could not identify the server JAR</translation>
+        </message>
     </context>
     <context>
         <name>ServerConsoleController</name>
@@ -34345,6 +34385,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>无法保存 server.properties：%1</source>
             <translation>Can't save server.properties: %1</translation>
+        </message>
+        <message>
+            <source>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</source>
+            <translation>Could not inspect all JARs. Keep only the server JAR you want to launch in the server root.</translation>
+        </message>
+        <message>
+            <source>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</source>
+            <translation>Found multiple possible server JARs. Keep only the file you want to launch in the server root: %1</translation>
         </message>
     </context>
     <context>

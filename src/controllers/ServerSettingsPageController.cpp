@@ -156,7 +156,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
                                            MainWindow::tr("请先保存或放弃存档修改。"));
                 return;
             }
-            m_owner.m_serverRun->start(m_serverId);
+            m_owner.activateServerRow(m_serverId);
         });
         connect(m_page, &ServerSettingsPage::stopRequested, this, [this] { m_owner.m_serverRun->stop(m_serverId); });
         connect(m_page, &ServerSettingsPage::openDirectoryRequested, this, [this] {
@@ -334,7 +334,19 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
     const auto status = starting && !running ? ServerModel::Status::Starting
         : process ? process->status() : ServerModel::Status::Stopped;
     page->setStatusText(ServerModel::statusName(status));
-    page->setRunButtons(running, status == ServerModel::Status::Stopping);
+    QString idleAction;
+    QString idleToolTip;
+    if (!running) {
+        const auto entry = ServerRegistry::describe(serverId);
+        if (!entry.launchJarProblem.isEmpty()) {
+            idleAction = MainWindow::tr("查看详情");
+            idleToolTip = entry.launchJarProblem;
+        } else if (!entry.installed) {
+            idleAction = MainWindowUI::serverRepairText();
+            idleToolTip = entry.note;
+        }
+    }
+    page->setRunButtons(running, status == ServerModel::Status::Stopping, idleAction, idleToolTip);
     page->setEditable(m_editable, starting || running ? MainWindowUI::serverSettingsRunningNote()
         : !m_editable ? MainWindow::tr("正在处理服务端文件。") : QString());
 }
@@ -375,6 +387,7 @@ void ServerSettingsPageController::refresh() {
         {MainWindow::tr("最大玩家数"), property(QStringLiteral("max-players"))},
         {MainWindow::tr("服务端目录"), QDir::toNativeSeparators(entry.dirPath)}
     };
+    if (!entry.launchJar.isEmpty()) facts.append({MainWindow::tr("启动 JAR"), entry.launchJar});
     page->setOverview(facts);
     refreshForm(properties);
     page->setRawText(raw);
