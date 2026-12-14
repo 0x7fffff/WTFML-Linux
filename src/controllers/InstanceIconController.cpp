@@ -502,6 +502,9 @@ void InstanceIconController::recognizeInstanceHeadless(
                 if (!complete) {
                     m_host.log(tr("资源反查未完成：%1").arg(result.problem));
                 }
+                // 先摘掉在飞标记再回调：回调里可能立刻再发起一次识别（例如前一步失败后
+                // 另一条路径重试），旧线程的 finished 还没排队回来，不能让它误以为还在飞。
+                m_headlessRecognizeThreads.remove(instanceId);
                 const QList<HeadlessRecognizeCompletion> callbacks =
                     m_headlessRecognizeCallbacks.take(instanceId);
                 for (const HeadlessRecognizeCompletion &callback : callbacks) {
