@@ -119,6 +119,13 @@ public:
     bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
                        const QString &crashKey = QString());
 
+    /// 文件缺失提示上的「询问智能体」：另起一条会话、锁住出问题的实例，把**全部**缺失文件
+    /// 信息（`MissingFilesContext::build()` 拼的那一份，一条都不截断）带进去直接开工；
+    /// 首条用户消息附上 mod-maintenance + repair-plan。
+    /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
+    /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
+    bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
+
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -246,9 +253,14 @@ private:
     bool ensureBlankSession(bool resetHud = true);
     /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
     void updateLongConversationHint();
-    /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
-    void lockCrashInstance(const QString &instanceId);
-    QString crashInstanceLabel(const QString &instanceId) const;
+    /// 转发入口（崩溃卡片 / 文件缺失提示）共用的那一步：把 @p instanceId 锁成会话实例
+    /// （不在当前游戏目录就不锁，留给首次实例工具调用）。
+    void lockInstanceForHandoff(const QString &instanceId);
+    /// 转发入口共用的实例标签（清单里找不到名字时退回 id / 「锁定的实例」）。
+    QString instanceLabel(const QString &instanceId) const;
+    /// 转发正文：超过输入预算的四分之一时整份落成模型可读 artifact，用户消息里只留摘要与 id
+    /// （模型用 `artifact.read` 分页读）；存不成照原样发，一条都不丢。
+    QString handoffContext(const QString &context);
     /// 按当前权限档同步 Auto-safe 授权器：auto/full 常开并绑定当前会话与实例，ask 关闭。
     void syncAutoSafeForPermissionMode();
     /// 把当前会话与锁定实例告诉复合引擎。
