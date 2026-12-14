@@ -546,6 +546,89 @@ void runAgentToolTests() {
         engine.cancelPending();
     }
 
+    // M2：fs.read 的 offset / tailBytes 边界与互斥校验。
+    {
+        QFile slice(root + QStringLiteral("/slice.txt"));
+        check(slice.open(QIODevice::WriteOnly), "工具：造一个分片读取夹具", slice.fileName());
+        slice.write("0123456789");
+        slice.close();
+
+        const AgentFileReadResult byOffset = files.read(root, QStringLiteral("slice.txt"), 0, 4, 0);
+        check(byOffset.ok && byOffset.offset == 4 && byOffset.bytesRead == 6 &&
+                  byOffset.nextOffset == -1 && byOffset.raw == QByteArray("456789"),
+              "fs.read：offset 从字节偏移起读到末尾，nextOffset=null",
+              QStringLiteral("offset=%1 bytes=%2 next=%3")
+                  .arg(byOffset.offset).arg(byOffset.bytesRead).arg(byOffset.nextOffset));
+        const AgentFileReadResult byTail = files.read(root, QStringLiteral("slice.txt"), 0, 0, 4);
+        check(byTail.ok && byTail.offset == 6 && byTail.bytesRead == 4 &&
+                  byTail.nextOffset == -1 && byTail.raw == QByteArray("6789"),
+              "fs.read：tailBytes 读文件末尾 N 字节",
+              QStringLiteral("offset=%1 bytes=%2").arg(byTail.offset).arg(byTail.bytesRead));
+        const AgentFileReadResult tailLarger =
+            files.read(root, QStringLiteral("slice.txt"), 0, 0, 100);
+        check(tailLarger.ok && tailLarger.offset == 0 && tailLarger.bytesRead == 10 &&
+                  tailLarger.nextOffset == -1 && tailLarger.raw == QByteArray("0123456789"),
+              "fs.read：tailBytes 大于文件时读整份");
+        const AgentFileReadResult chunk = files.read(root, QStringLiteral("slice.txt"), 4, 2, 0);
+        check(chunk.ok && chunk.offset == 2 && chunk.bytesRead == 4 && chunk.nextOffset == 6 &&
+                  chunk.raw == QByteArray("2345") && chunk.truncated,
+              "fs.read：按 maxBytes 切片并给出 nextOffset 续读",
+              QStringLiteral("offset=%1 bytes=%2 next=%3")
+                  .arg(chunk.offset).arg(chunk.bytesRead).arg(chunk.nextOffset));
+        const AgentFileReadResult beyond =
+            files.read(root, QStringLiteral("slice.txt"), 4, 20, 0);
+        check(beyond.ok && beyond.bytesRead == 0 && beyond.nextOffset == -1 &&
+                  beyond.raw.isEmpty(),
+              "fs.read：offset 越界读到空内容且 nextOffset=null");
+        const AgentFileReadResult both = files.read(root, QStringLiteral("slice.txt"), 0, 4, 4);
+        check(!both.ok && both.errorCode == QStringLiteral("invalid_arguments"),
+              "fs.read：offset 与 tailBytes 互斥报 invalid_arguments");
+
+        AgentToolContext fullContext = context;
+        fullContext.permissionMode = AgentPermissionMode::Full;
+        AgentFileToolEngine fullEngine(&files, &artifacts,
+                                       [fullContext](QString *) { return fullContext; });
+        const AgentToolResult mutual = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), 2},
+                        {QStringLiteral("tailBytes"), 3}}));
+        check(mutual.status == AgentToolResult::Status::Error &&
+                  mutual.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "fs.read 工具：offset/tailBytes 同时给出报 invalid_arguments", mutual.summary);
+        const AgentToolResult toolTail = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("tailBytes"), 3}}));
+        check(toolTail.status == AgentToolResult::Status::Ok &&
+                  toolTail.data.value(QStringLiteral("content")).toString() ==
+                      QStringLiteral("789") &&
+                  toolTail.data.value(QStringLiteral("offset")).toInt() == 7 &&
+                  toolTail.data.value(QStringLiteral("bytesRead")).toInt() == 3 &&
+                  toolTail.data.value(QStringLiteral("nextOffset")).isNull(),
+              "fs.read 工具：tailBytes 返回 offset/bytesRead/nextOffset",
+              toolTail.summary);
+        const AgentToolResult toolOffset = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), 2},
+                        {QStringLiteral("maxBytes"), 4}}));
+        check(toolOffset.status == AgentToolResult::Status::Ok &&
+                  toolOffset.data.value(QStringLiteral("content")).toString() ==
+                      QStringLiteral("2345") &&
+                  toolOffset.data.value(QStringLiteral("nextOffset")).toInt() == 6,
+              "fs.read 工具：offset+maxBytes 返回续读偏移", toolOffset.summary);
+        const AgentToolResult negativeOffset = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), -1}}));
+        check(negativeOffset.status == AgentToolResult::Status::Error &&
+                  negativeOffset.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "fs.read 工具：负 offset 被 schema 拒");
+    }
+
     const AgentToolResult traversal = engine.invoke(callFor(
         QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("../")}}));
     check(!traversal.ok() && traversal.error.kind == Agent::ErrorKind::ToolError,
