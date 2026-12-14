@@ -706,6 +706,7 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 | 触发场景 | 自动附上的 skill | 附着位置 |
 | --- | --- | --- |
 | 崩溃卡片「使用智能体询问」或任务中心「询问智能体」 | `crash-rescue` + `repair-plan` | 首条用户消息 |
+| 文件缺失提示的「询问智能体」（启动前校验、补全失败、完整性报告页） | `mod-maintenance` + `repair-plan` | 首条用户消息 |
 | 会话中首次检测到锁定实例真实崩溃 | `crash-rescue` + `repair-plan` | 该工具结果 |
 | 回合结束发现更新的崩溃并开启 `new_crash` 新处置 | `crash-rescue` + `repair-plan` | 下一条用户消息 |
 | 重开带 `crashKey` 的旧崩溃会话（尚未加载时） | `crash-rescue` + `repair-plan` | 用户消息 |
