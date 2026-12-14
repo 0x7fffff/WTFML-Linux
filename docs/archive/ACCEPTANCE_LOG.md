@@ -477,4 +477,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-14｜模组下载结果默认同排显示中文名和英文名｜增量构建、resource-detail-check、翻译、文档引用与仓库布局通过｜模拟接口验证匹配条目、英文原名回退和完整悬停提示，检查了最小窗口截图。
 2026-12-14｜服务端工作区识别改名的主 JAR 并按实际文件名启动｜启动器与服务端测试目标构建通过，wtfml.core-servers、隔离启动、翻译和文档检查通过｜覆盖带中文和空格的 Paper 入口、多个候选及忽略安装器和子目录 JAR，真实 JVM 开服待验收。
 2026-12-14｜空白「新对话」在发出第一条消息前不进入智能体会话历史｜verify_agent 3918/3918、mw_check_agent 391/391 通过｜空会话不再带着创建时的旧相对时间占一行，改名、固定、加密或关联实例的空会话仍显示。
-2026-12-14｜修复事务预算改为按实测范围自动批，接线 `repair.begin` 的 `diskBudgetMb`，失败事务不再锁实例｜改动文件本地语法编译通过，构建与测试交远程 CI｜`diskBudgetMb` 一直是空转参数（schema 声明了、引擎从不读），且准备工作区失败的事务会被算成活动事务锁住实例；提交时的备份上限也有一条独立的 512 MB 红线。
+2026-12-14｜修复事务预算改为按实测范围自动批，接线 `repair.begin` 的 `diskBudgetMb`，失败事务不再锁实例｜远程 CI（plan、repo-rules、ci-app、ci-core、ci-integration、ci-ui）全绿；本地只对改动文件做语法编译检查，没在本地跑测试｜`diskBudgetMb` 一直是空转参数（schema 声明了、引擎从不读），且准备工作区失败的事务会被算成活动事务锁住实例；提交时的备份上限也有一条独立的 512 MB 红线。
