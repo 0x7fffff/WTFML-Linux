@@ -360,16 +360,44 @@ MainWindow::MainWindow(QWidget *parent)
         // 正在安装 / 导入 / 补全的实例（见 `applyInstalledVersions()`），而智能体自己发起的
         // `instance.repairCore` 正好把锁定实例放进那一份 —— 补全期间每一个实例级工具都会报
         // 「锁定实例不在当前游戏目录或已被删除」，右上角却还显示已绑定。
+        // 服务端只读登记信息，选择器无需扫描 JAR。
         m_agentController->setInstanceListProvider([this] {
             QList<AgentInstanceInfo> list;
             const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+            QHash<QString, qint64> recent;
+            if (m_launchHistory) {
+                for (const auto &record : m_launchHistory->records()) {
+                    if (!record.isValid()) continue;
+                    const auto ms = record.startedAt.toMSecsSinceEpoch();
+                    recent[record.instanceId] = qMax(recent.value(record.instanceId), ms);
+                }
+            }
             const QStringList ids = m_versionManager->installedVersions();
             for (const QString &id : ids) {
                 AgentInstanceInfo info;
                 info.id = id;
-                info.name = launchStatusName(m_versionManager->displayParts(id));
+                const auto part = m_versionManager->displayParts(info.id);
+                info.name = launchStatusName(part);
                 info.gameRootId = root;
-                info.exists = QFileInfo(AppPaths::versionDir(id)).isDir();
+                info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
+                info.searchText = formatVersionName(part);
+                info.lastStartedAt = recent.value(info.id);
+                list.append(info);
+            }
+            return list;
+        });
+        m_agentController->setServerListProvider([] {
+            QList<AgentInstanceInfo> list;
+            const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+            for (const QString &id : ServerRegistry::serverIds()) {
+                const QFileInfo folder(AppPaths::serverDir(id));
+                if (folder.isSymLink() || folder.isJunction()) continue;
+                const auto meta = ServerRegistry::readMeta(id);
+                AgentInstanceInfo info{id, meta.name.isEmpty() ? id : meta.name, root, folder.isDir()};
+                info.server = true;
+                info.searchText = QStringList{meta.gameVersion, meta.loaderVersion,
+                    meta.flavorKnown ? ServerInstall::flavorName(meta.flavor) : QString()}.join(QLatin1Char(' '));
+                info.lastStartedAt = ServerRunController::lastLaunchMs(id);
                 list.append(info);
             }
             return list;

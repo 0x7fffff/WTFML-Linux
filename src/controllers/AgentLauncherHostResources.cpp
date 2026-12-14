@@ -48,7 +48,7 @@ bool readLockedInstance(const QString &sessionId, AgentSessionMeta *meta,
         return false;
     }
     *meta = AgentSessionMeta::fromJson(QJsonDocument::fromJson(file.readAll()).object());
-    if (!meta->instanceLock.isValid() ||
+    if (!meta->instanceLock.isValid() || meta->instanceLock.server ||
         meta->instanceLock.gameRootId !=
             AgentInstanceLocks::gameRootId(AppPaths::minecraftDir()) ||
         !QDir(AppPaths::versionDir(meta->instanceLock.id)).exists()) {

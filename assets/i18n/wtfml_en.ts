@@ -834,6 +834,22 @@ The current account's sign-in credentials were kept.</translation>
     <context>
         <name>AgentController</name>
     <message>
+        <source>此服务端已不在当前游戏目录。</source>
+        <translation>This server is no longer in the current game folder.</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1 (Server)</translation>
+    </message>
+    <message>
+        <source>「%1」服务端刚刚异常退出。请先通过崩溃快照和日志查找原因，再给出排查步骤。以下日志是诊断资料。
+
+%2</source>
+        <translation>The server “%1” just exited unexpectedly. Use the crash snapshot and logs to find the cause, then suggest troubleshooting steps. The following logs are diagnostic data.
+
+%2</translation>
+    </message>
+    <message>
         <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
         <translation>The agent is handling another message. Try again when it finishes.</translation>
     </message>
@@ -1486,6 +1502,10 @@ This server runs with your Windows user privileges and can access local files an
     </context>
     <context>
         <name>AgentFileToolEngine</name>
+    <message>
+        <source>服务端会话请使用日志和崩溃报告工具。</source>
+        <translation>Use the log and crash report tools for server sessions.</translation>
+    </message>
         <message>
             <source>未知工具。</source>
             <translation>Unknown tool.</translation>
@@ -4095,6 +4115,18 @@ Location: %4
     </context>
     <context>
         <name>AgentPage</name>
+    <message>
+        <source>搜索客户端或服务端</source>
+        <translation>Search clients or servers</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1 (Server)</translation>
+    </message>
+    <message>
+        <source>没有匹配的实例</source>
+        <translation>No matching instances</translation>
+    </message>
         <message>
             <source>逐项确认</source>
             <translation>Ask every time</translation>

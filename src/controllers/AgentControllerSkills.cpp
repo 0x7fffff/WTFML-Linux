@@ -157,7 +157,7 @@ void AgentController::syncAutoSafeForPermissionMode() {
     if (m_compositeEngine != nullptr) m_compositeEngine->setPermissionMode(m_permissionMode);
     if (m_playTools != nullptr) m_playTools->setPermissionMode(m_permissionMode);
     const QString sessionId = m_session.meta.id;
-    const QString instanceId = m_session.meta.instanceLock.id;
+    const QString instanceId = m_session.meta.instanceLock.clientId();
     if (m_permissionMode == AgentPermissionMode::Ask) {
         if (m_autoSafe.enabled()) {
             m_autoSafe.disable(QDateTime::currentDateTimeUtc(),
@@ -193,14 +193,14 @@ void AgentController::syncAutoSafeForPermissionMode() {
 
 void AgentController::syncAutoSafeContext() {
     if (m_compositeEngine == nullptr) return;
-    m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.id);
+    m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.clientId());
 }
 
 QPair<QString, QString> AgentController::incidentTransaction() const {
     if (m_execution == nullptr) return {};
     const QString ws =
         AgentRepairState::transactionWorkspace(m_execution->repairState(), m_transactions,
-                                              lockedInstance().id);
+                                              lockedClientId());
     if (ws.isEmpty()) return {};
     return {m_execution->repairState().transactionId, ws};
 }
@@ -243,7 +243,7 @@ void AgentController::startIncident(const char *reason, const QString &crashKey)
     if (m_execution != nullptr) m_execution->beginIncident();
     // 盘上也要有一份新的：没有它，读回来的是上一次处置的证据与事务引用。
     AgentRepairState::State state = AgentRepairState::fresh(
-        m_session.meta.id, lockedInstance().id, m_workflow.skill().id, QString::fromLatin1(reason));
+        m_session.meta.id, lockedClientId(), m_workflow.skill().id, QString::fromLatin1(reason));
     state.crashKey = crashKey;
     // 写入流水与认领记录是「这个会话动过盘上的什么」：换一次事故不撤销那些文件，照旧带着。
     if (m_execution != nullptr) {

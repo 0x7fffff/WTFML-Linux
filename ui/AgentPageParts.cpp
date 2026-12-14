@@ -22,6 +22,8 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSizePolicy>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -206,7 +208,9 @@ QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QSt
     };
     style();
     Theme::follow(b, style);
-    layout()->addWidget(b);
+    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    QLayout *rows = m_scrollRows ? static_cast<QLayout *>(m_scrollRows) : layout();
+    rows->addWidget(b);
     m_rows.append(b);
     b->installEventFilter(this);
     return b;
@@ -306,6 +310,22 @@ void PopMenu::addDivider() {
     layout()->addWidget(wrap);
 }
 
+QScrollArea *PopMenu::addScrollableRows(int maxHeight) {
+    m_scroll = new QScrollArea(this);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setFixedHeight(maxHeight);
+    auto *rows = new QWidget;
+    m_scrollRows = new QVBoxLayout(rows);
+    m_scrollRows->setContentsMargins(0, 0, 0, 0);
+    m_scrollRows->setSpacing(0);
+    m_scrollRows->setAlignment(Qt::AlignTop);
+    m_scroll->setWidget(rows);
+    layout()->addWidget(m_scroll);
+    return m_scroll;
+}
+
 void PopMenu::popBelow(QWidget *anchor) {
     m_anchor = anchor;
     Popups::suppressAnchorReplay(this, anchor);
@@ -314,6 +334,7 @@ void PopMenu::popBelow(QWidget *anchor) {
     const QRect win = anchor->window()->geometry();
     QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - width(), anchor->height() + 6));
     at.setX(qBound(win.left() + 8, at.x(), qMax(win.left() + 8, win.right() - width() - 8)));
+    at.setY(qBound(win.top() + 8, at.y(), qMax(win.top() + 8, win.bottom() - height() - 8)));
     move(at);
     show();
     raise();
@@ -374,6 +395,8 @@ void PopMenu::moveFocus(int delta) {
     const int next = idx < 0 ? (delta > 0 ? 0 : active.size() - 1)
                              : (idx + delta + active.size()) % active.size();
     active.at(next)->setFocus(Qt::TabFocusReason);
+    if (m_scroll && m_scroll->widget()->isAncestorOf(active.at(next)))
+        m_scroll->ensureWidgetVisible(active.at(next), 0, 0);
 }
 
 bool PopMenu::handleKey(QKeyEvent *event) {

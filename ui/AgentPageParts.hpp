@@ -29,6 +29,9 @@ class QKeyEvent;
 class QFocusEvent;
 class QPaintEvent;
 
+class QScrollArea;
+class QVBoxLayout;
+
 namespace AgentPageParts {
 
 constexpr int kInstanceChipValueMax = 200;     // 页头实例胶囊里实例名最宽，超出省略号
@@ -107,6 +110,7 @@ public:
                               bool on = false);
     void addHead(const QString &text);
     void addDivider();
+    QScrollArea *addScrollableRows(int maxHeight);
     /// 贴在锚点下方 6px、右缘对齐锚点，出不了窗口。
     void popBelow(QWidget *anchor);
     /// 贴在锚点上方 6px、左缘对齐锚点（上方放不下时自动翻到下方）；传入 @p boundsWidget 时水平不超出该容器。
@@ -124,6 +128,8 @@ private:
     void moveFocus(int delta);
 
     QList<QPushButton *> m_rows;
+    QScrollArea *m_scroll = nullptr;
+    QVBoxLayout *m_scrollRows = nullptr;
     QPointer<QWidget> m_anchor;
 };
 

@@ -24,13 +24,28 @@
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/SecretRedactor.hpp"
+#include "agent/AgentInstanceLock.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
+#include <QSettings>
 #include <QTabWidget>
 #include <QTimer>
+#include <QUuid>
+
+namespace {
+QString lastLaunchKey(const QString &serverId) {
+    return QStringLiteral("ServerLaunch/%1").arg(
+        AgentInstanceLocks::gameRootId(AppPaths::serverDir(serverId)).section(QLatin1Char(':'), 1));
+}
+}  // namespace
+
+qint64 ServerRunController::lastLaunchMs(const QString &serverId) {
+    return QSettings().value(lastLaunchKey(serverId)).toLongLong();
+}
 
 ServerRunController::ServerRunController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -154,7 +169,9 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         // 照抄，别在这儿另编一句。
         m_owner.appendLog(plan.note);
     }
-    m_startedAt.insert(serverId, QDateTime::currentDateTime());
+    const auto startedAt = QDateTime::currentDateTime();
+    m_startedAt.insert(serverId, startedAt);
+    QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
     process->start(serverId, entry.dirPath, java, arguments, gracefulMs);
 }
@@ -292,25 +309,21 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         tail.prepend(line);
         remaining -= line.size() + 1;
     }
-    const QString serverDir = QDir::toNativeSeparators(entry.dirPath);
+    const QString details = tail.join(QLatin1Char('\n'));
     const QString question = SecretRedactor::redact(MainWindow::tr(
-        "请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。"
-        "\n\n服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4"
-        "\n服务端目录：%5\n日志文件：%6/logs/latest.log（可用 logs.tail / logs.search / "
-        "logs.readRange 读取）\n崩溃报告目录：%6/crash-reports"
-        "\n\n退出前的控制台日志：\n%7")
-        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason,
-             serverDir, serverDir, tail.join(QLatin1Char('\n'))));
-    showExitPrompt(serverId, entry.dirPath, message, question);
+        "服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n退出前的控制台日志：\n%5")
+        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, details));
+    const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+    showExitPrompt(serverId, root, QUuid::createUuid().toString(QUuid::WithoutBraces), message, question);
 }
 
-void ServerRunController::showExitPrompt(const QString &serverId, const QString &serverPath,
-                                         const QString &message, const QString &question) {
+void ServerRunController::showExitPrompt(const QString &serverId, const QString &gameRootId,
+                                         const QString &crashKey, const QString &message, const QString &question) {
     auto *overlay = m_owner.m_ui->overlay();
     if (overlay == nullptr) return;
-    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), serverId, serverPath,
-                                    message, question] {
-            if (self) self->showExitPrompt(serverId, serverPath, message, question);
+    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), serverId, gameRootId,
+                                    crashKey, message, question] {
+            if (self) self->showExitPrompt(serverId, gameRootId, crashKey, message, question);
         })) return;
     if (m_owner.m_agentController == nullptr || m_owner.m_ui->getTabWidget() == nullptr) {
         InlineMessage::warning(overlay, MainWindow::tr("此服务端已退出"), message);
@@ -321,6 +334,6 @@ void ServerRunController::showExitPrompt(const QString &serverId, const QString 
     overlay->execPrompt(&box);
     if (box.clickedIndex() == 1) {
         m_owner.m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-        m_owner.m_agentController->prepareServerQuestion(question, serverId, serverPath);
+        m_owner.m_agentController->askAboutCrash(question, serverId, crashKey, gameRootId);
     }
 }

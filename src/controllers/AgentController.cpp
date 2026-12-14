@@ -128,7 +128,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     });
     m_taskLedger = new AgentTaskLedger(&m_workflow, this);
     m_taskLedger->setContextProvider([this] {
-        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.id,
+        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.clientId(),
                                         m_session.meta.instanceLock.name};
     });
     m_taskLedger->attach(m_loop);
@@ -900,7 +900,7 @@ void AgentController::recordAutoExecuted(const AgentApprovalPolicy::AutoExecuted
     AgentApprovalPolicy::AutoExecutedRecord stored = record;
     if (stored.id.isEmpty()) stored.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (stored.sessionId.isEmpty()) stored.sessionId = m_session.meta.id;
-    if (stored.instanceId.isEmpty()) stored.instanceId = m_session.meta.instanceLock.id;
+    if (stored.instanceId.isEmpty()) stored.instanceId = m_session.meta.instanceLock.clientId();
     if (!stored.executedAt.isValid()) stored.executedAt = QDateTime::currentDateTimeUtc();
 
     QJsonObject entry = stored.toJson();
