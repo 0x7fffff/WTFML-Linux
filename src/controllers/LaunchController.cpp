@@ -15,6 +15,7 @@
 #include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/MissingFilesContext.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
@@ -288,8 +289,8 @@ void LaunchController::finishAbortedStart(Tasks::TaskId launchTask, const QStrin
     m_owner->finishTask(launchTask, false, failReason);
 }
 
-QString LaunchController::verifyStartupFiles(const QString &versionId, const QJsonObject &versionJson,
-                                            Tasks::TaskId launchTask) {
+LaunchController::StartupFilesResult LaunchController::verifyStartupFiles(
+    const QString &versionId, const QJsonObject &versionJson, Tasks::TaskId launchTask) {
     auto *versions = m_owner->m_versionManager;
     auto *downloads = versions->downloads();
     auto *tasks = m_owner->m_activityCenter->tasks();
@@ -319,14 +320,15 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
         return result.summary() + QStringLiteral("\n\n") + files.join(QLatin1Char('\n'));
     };
     if (const QString reason = m_owner->m_importController->downloadBlockReason(); !reason.isEmpty()) {
-        return reason + QStringLiteral("\n\n") + summary(report);
+        return {reason + QStringLiteral("\n\n") + summary(report), report, {}, reason};
     }
     // 暂停着的下载任务先让位（#355）：它占着下载器却不在下，不该挡住启动前补全。
     if (m_owner->m_downloadQueue != nullptr) m_owner->m_downloadQueue->yieldPaused();
     if (m_owner->m_downloadInFlight || versions->isDownloading() ||
         m_owner->m_installOccupancy.modifying(versionId)) {
-        return MainWindow::tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。")
-            + QStringLiteral("\n\n") + summary(report);
+        const QString reason =
+            MainWindow::tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。");
+        return {reason + QStringLiteral("\n\n") + summary(report), report, {}, reason};
     }
 
     const QScopedValueRollback repairOwner(m_startupRepairVersion, versionId);
@@ -352,11 +354,15 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
     versions->repairVersionFiles(versionId, report.problemPaths());
     if (!finished) repair.exec();
     if (m_abortRequested) return {};
-    if (!success) return summary(report) + QStringLiteral("\n\n") + error;
+    if (!success) {
+        return {summary(report) + QStringLiteral("\n\n") + error, report,
+                versions->lastBatchFailures(versionId), {}};
+    }
 
     // 资源索引补回来后才能列出它的对象，重新核对也能发现下载器未能修复的本地文件。
     report = inspect();
-    return m_abortRequested || report.ok() ? QString() : summary(report);
+    return m_abortRequested || report.ok() ? StartupFilesResult{}
+                                           : StartupFilesResult{summary(report), report, {}, {}};
 }
 
 void LaunchController::onStartButtonClicked() {
@@ -638,14 +644,31 @@ void LaunchController::onStartButtonClicked() {
 
     m_owner->beginFolderSwitchHold();
     const auto folderHold = qScopeGuard([this] { m_owner->endFolderSwitchHold(); });
-    const QString integrityProblem = verifyStartupFiles(versionId, versionJson, launchTask);
+    const StartupFilesResult startupFiles = verifyStartupFiles(versionId, versionJson, launchTask);
     if (shouldStop()) {
         logCancelledStart();
         return;
     }
-    if (!integrityProblem.isEmpty()) {
-        failReason = integrityProblem;
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法启动"), integrityProblem);
+    if (!startupFiles.problem.isEmpty()) {
+        failReason = startupFiles.problem;
+        // 「询问智能体」：把**全部**缺失文件信息（界面上只列前 8 / 前 10 条）交给智能体。
+        // 默认按钮是「确定」：误按回车不该直接开工。
+        const int choice = InlineMessage::ask(m_owner->m_ui->overlay(), MessageKind::Warning,
+                                              tr("无法启动"), startupFiles.problem,
+                                              {tr("询问智能体"), tr("确定")}, 1, -1, true);
+        if (choice == 0) {
+            MissingFilesContext::Input input;
+            input.instanceId = versionId;
+            input.instanceName = m_owner->instanceDisplayName(versionId);
+            input.report = startupFiles.report;
+            input.failedJobs = startupFiles.failedJobs;
+            input.blockedReason = startupFiles.blockedReason;
+            const QString context = MissingFilesContext::build(input);
+            // 排在下一轮：这一条还压在启动那条调用栈上（嵌套事件循环），切页签先等它收掉。
+            QTimer::singleShot(0, m_owner, [owner = m_owner, context, versionId] {
+                owner->askAgentAboutMissingFiles(context, versionId);
+            });
+        }
         return;
     }
 

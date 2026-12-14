@@ -155,6 +155,14 @@ void MainWindow::askAgentAboutCrash(const QString &context, const QString &insta
     m_agentController->askAboutCrash(context, instanceId, crashKey);
 }
 
+void MainWindow::askAgentAboutMissingFiles(const QString &context, const QString &instanceId) {
+    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
+        return;
+    }
+    m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    m_agentController->askAboutMissingFiles(context, instanceId);
+}
+
 void MainWindow::exportCrashReport(const QString &key) {
     m_crashReports->exportReport(key);
 }

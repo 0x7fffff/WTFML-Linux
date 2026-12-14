@@ -65,6 +65,7 @@ public:
     /// 用户在这一页上点了什么。**动作的语义全在 MainWindow 那边**。
     enum class Action {
         CopyReport,  ///< 「复制报告」：把这一份结论拼成纯文本放进剪贴板。
+        AskAgent,    ///< 「询问智能体」：把全部缺失文件信息交给智能体（另起一条会话）。
         Repair,      ///< 「补齐缺失或损坏文件」：开一批补文件的下载（复用补全那条路）。
     };
 
@@ -93,5 +94,6 @@ private:
     QLabel *m_summaryLabel = nullptr;
     QLabel *m_errorLabel = nullptr;
     QPushButton *m_copyButton = nullptr;
+    QPushButton *m_askAgentButton = nullptr;
     QPushButton *m_repairButton = nullptr;
 };

@@ -214,6 +214,18 @@ public:
     void repairVersionFiles(const QString &versionId,
                             const QStringList &flaggedPaths = QStringList());
 
+    /// 上一次收尾的那一批里**失败的全部作业**（成功的一批是空表）。
+    ///
+    /// 界面那句提示只列前 10 条（见 `onAllDownloadsFinished()`），「询问智能体」要的是全部；
+    /// 下载器自己那一份会被下一批 `beginBatch()` 清空，所以在这里留一份快照。
+    /// @param versionId 非空时只认这一批就是这个版本的清单。补全被早退拦下（磁盘不可用 /
+    ///        下载器忙 / 版本 json 读不出）时压根没有批次，不能把上一批别的实例的清单报成
+    ///        “这一批”的；漏传 = 不按版本过滤。
+    QList<DownloadManager::FailedJob> lastBatchFailures(const QString &versionId = QString()) const {
+        if (!versionId.isEmpty() && versionId != m_lastBatchVersionId) return {};
+        return m_lastBatchFailures;
+    }
+
     /**
      * @brief 预取 GTNH 首启 MCLib / AssetDirector 要的资源（2.1.6b）。
      *
@@ -1994,6 +2006,11 @@ private:
         void reset() { *this = FailedBatch(); }
     };
     FailedBatch m_failedBatch;
+
+    /// 上一次收尾那一批失败作业的快照（见 `lastBatchFailures()`）。
+    QList<DownloadManager::FailedJob> m_lastBatchFailures;
+    /// `m_lastBatchFailures` 属于哪个版本（`onAllDownloadsFinished()` 收尾时记）。
+    QString m_lastBatchVersionId;
 
     /// 正在跑的那一趟「GTNH 首启资源预取」。同一时刻只可能有一趟（开批次前就问过
     /// `downloadManager->isBusy()`），所以一格就够。

@@ -1705,6 +1705,7 @@ runNativesMarkerTests();
 
 #ifndef WTFML_CORE_BASELINE
 runVersionIntegrityTests();
+runMissingFilesContextTests();
 #endif
 
     // -----------------------------------------------------------------

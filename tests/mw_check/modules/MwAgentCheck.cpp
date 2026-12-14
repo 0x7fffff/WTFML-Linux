@@ -1379,6 +1379,66 @@ int MwAgentChecks(QApplication &app) {
         QDir(root).removeRecursively();
     }
 
+    // 文件缺失提示「询问智能体」：另起一条会话、锁住缺文件的实例、首条消息带全量正文与两份手册。
+    {
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const QString instanceId = QStringLiteral("mw-missing-forward");
+        const QString root = AppPaths::versionDir(instanceId);
+        QDir().mkpath(root);
+        AgentInstanceInfo info;
+        info.id = instanceId;
+        info.name = QStringLiteral("缺失实例");
+        info.gameRootId = AgentInstanceLocks::gameRootId(root);
+        controller->setInstanceContextForTest(root, info);
+
+        // 先备一条聊过两句的普通会话：转发必须另起一条，不往这条里续。
+        fake.toolCallNext = false;
+        fake.toolRounds = 0;
+        controller->sendForTest(QStringLiteral("随便聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "文件缺失转发：先备一条普通会话");
+        const QString chatted = controller->currentSessionId();
+
+        // 末尾这一行是「全量」的记号：界面那句提示只列前 8 / 前 10 条，转发之后它也得在。
+        const QString context =
+            QStringLiteral("实例：缺失实例（%1）\n97 个文件里 96 个要修：缺 96 个、坏 0 个\n"
+                           "全量正文最后一行：lib95.jar — HTTP 403")
+                .arg(instanceId);
+        const int startsBefore = fake.starts;
+        const bool asked = controller->askAboutMissingFiles(context, instanceId);
+        check(asked && waitFor([&] { return fake.starts == startsBefore + 1; }),
+              "文件缺失转发：入口发出这一问");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "文件缺失转发：假模型答完");
+        const QString forwarded = controller->currentSessionId();
+        check(forwarded != chatted, "文件缺失转发：另起一条会话", forwarded);
+        AgentSession missingSession;
+        QString missingProblem;
+        check(controller->sessionStore()->load(forwarded, &missingSession, &missingProblem),
+              "文件缺失转发：会话在盘上", missingProblem);
+        check(missingSession.meta.instanceLock.id == instanceId,
+              "文件缺失转发：锁住出问题的实例", missingSession.meta.instanceLock.id);
+        const QString missingPrompt = missingSession.messages.isEmpty()
+                                          ? QString()
+                                          : missingSession.messages.constFirst().content;
+        check(missingPrompt.contains(QStringLiteral("直接开工")) &&
+                  missingPrompt.contains(QStringLiteral("全量正文最后一行：lib95.jar — HTTP 403")),
+              "文件缺失转发：首条消息要求直接开工并带上全量正文", missingPrompt.right(80));
+        const QString missingContext = missingSession.messages.isEmpty()
+                                           ? QString()
+                                           : missingSession.messages.constFirst().modelContext;
+        check(missingContext.contains(QStringLiteral("Attached skill: mod-maintenance")) &&
+                  missingContext.contains(QStringLiteral("Attached skill: repair-plan")),
+              "文件缺失转发：首条用户消息附上 mod-maintenance + repair-plan",
+              missingContext.left(120));
+        AgentRepairState::Store states;
+        AgentRepairState::State state;
+        check(states.load(forwarded, &state) &&
+                  state.incidentReason == QStringLiteral("user_new_problem"),
+              "文件缺失转发：处置起因记 user_new_problem", state.incidentReason);
+        QDir(root).removeRecursively();
+    }
+
     {
         const QString instanceId = QStringLiteral("mw-test-launch-restart");
         const QDir instance(AppPaths::versionDir(instanceId));

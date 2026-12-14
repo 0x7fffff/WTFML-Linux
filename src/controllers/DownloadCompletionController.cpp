@@ -26,6 +26,8 @@
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/MissingFilesContext.hpp"
+#include "controllers/IntegrityController.hpp"
 
 #include <QPointer>
 #include <QScrollBar>
@@ -438,9 +440,43 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件校验已由用户取消。").arg(displayName)));
         } else {
             m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件未补齐：%2").arg(displayName, errorMessage)));
-            if (!quiet) InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("文件未补齐"),
-                                   MainWindow::tr("未能获取实例「%1」的部分文件。\n\n%2")
-                                       .arg(displayName, errorMessage));
+            if (!quiet) {
+                // 「询问智能体」：把这一批失败的全部作业（提示里只列前 10 条）与这个实例最近
+                // 一趟体检的完整结论交给智能体。提示开着时 `ask()` 不排队，所以照上面那几条
+                // 收尾提示的写法先排一轮。
+                // 失败清单在这一批收尾的当拍就抄一份：这条提示可能排在下一条后面才露，那会儿
+                // `lastBatchFailures()` 已经属于别的批次（成功的一批还会把它清空）。
+                const QList<DownloadManager::FailedJob> batchFailures =
+                    m_owner.m_versionManager->lastBatchFailures(versionId);
+                const auto showPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), versionId,
+                                         errorMessage, batchFailures]() {
+                    if (weakOwner.isNull()) {
+                        return;
+                    }
+                    const QString name = weakOwner->instanceDisplayName(versionId);
+                    const int action = InlineMessage::ask(
+                        weakOwner->m_ui->overlay(), MessageKind::Warning, MainWindow::tr("文件未补齐"),
+                        MainWindow::tr("未能获取实例「%1」的部分文件。\n\n%2").arg(name, errorMessage),
+                        {MainWindow::tr("询问智能体"), MainWindow::tr("确定")}, 1, -1, true);
+                    if (action != 0) return;
+                    MissingFilesContext::Input input;
+                    input.instanceId = versionId;
+                    input.instanceName = name;
+                    input.failedJobs = batchFailures;
+                    // 一条失败作业都没有 = 补全被早退拦下（磁盘不可用、下载器忙、json 读不出）：
+                    // 那句终态原因就是“为什么没跑起来”，不带上的话智能体只看到一份旧体检。
+                    if (batchFailures.isEmpty()) input.blockedReason = errorMessage;
+                    VersionIntegrity::Report report;
+                    if (weakOwner->m_integrityController->reportFor(versionId, &report)) {
+                        input.report = report;
+                    }
+                    weakOwner->askAgentAboutMissingFiles(MissingFilesContext::build(input), versionId);
+                };
+                if (OverlayHost *overlay = m_owner.m_ui->overlay();
+                    overlay == nullptr || !overlay->queueNotification(showPrompt)) {
+                    showPrompt();
+                }
+            }
         }
         return;
     }

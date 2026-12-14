@@ -353,6 +353,9 @@ set(PROJECT_SOURCES
     # 临时游戏文件夹跑。
     ${REPO_ROOT}/src/manage/VersionIntegrity.cpp
     ${REPO_ROOT}/src/manage/VersionIntegrity.hpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数，不读盘）。
+    ${REPO_ROOT}/src/manage/MissingFilesContext.cpp
+    ${REPO_ROOT}/src/manage/MissingFilesContext.hpp
     # 更新中心那两层：判据（忽略 / 固定那一档，纯值 + 一次文件读写）和
     # 回滚点（真拷文件、真还原）。都放进来 —— ZX / ZT 两节直接对着临时目录钉。
     ${REPO_ROOT}/src/manage/UpdatePolicy.cpp

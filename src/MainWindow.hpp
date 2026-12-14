@@ -3191,6 +3191,9 @@ private:
     void askAgentAboutCrash(const QString &context, const QString &instanceId,
                             const QString &crashKey = QString());
 
+    /// 文件缺失提示上的「询问智能体」：切到智能体页，另起一条会话并把**全部**缺失文件信息发过去。
+    void askAgentAboutMissingFiles(const QString &context, const QString &instanceId);
+
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);
 

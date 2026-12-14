@@ -309,6 +309,7 @@ set(HEADER_FILES
     src/manage/VersionManagerInternals.hpp
     src/manage/VersionDisplay.hpp
     src/manage/VersionIntegrity.hpp
+    src/manage/MissingFilesContext.hpp
     src/manage/UpdatePolicy.hpp
     src/manage/UpdateRollback.hpp
     src/manage/BackupFiles.hpp
@@ -720,6 +721,8 @@ set(SOURCE_FILES
     src/manage/VersionManagerExport.cpp
     src/manage/VersionDisplay.cpp
     src/manage/VersionIntegrity.cpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数）。
+    src/manage/MissingFilesContext.cpp
     src/manage/UpdatePolicy.cpp
     src/manage/UpdateRollback.cpp
     src/manage/BackupFiles.cpp

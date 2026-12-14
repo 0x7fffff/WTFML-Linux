@@ -14,6 +14,7 @@
 
 #include "AgentComposer.hpp"
 
+#include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
@@ -87,7 +88,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
         return false;
     }
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
-    lockCrashInstance(instanceId);
+    lockInstanceForHandoff(instanceId);
     // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
     startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
     // 首条用户消息附上崩溃手册（#317 E3）：系统提示不变，正文随这条消息进 modelContext。
@@ -101,14 +102,71 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
         tr("「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，"
            "批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。"
            "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
-            .arg(crashInstanceLabel(instanceId), context.left(6000));
+            .arg(instanceLabel(instanceId), context.left(6000));
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
     onSend(prompt);
     return true;
 }
 
-QString AgentController::crashInstanceLabel(const QString &instanceId) const {
+bool AgentController::askAboutMissingFiles(const QString &context, const QString &instanceId) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    // 每次都另起一条会话：这次缺的文件、这一批补全失败的清单都属于新的一次处置。
+    if (!ensureBlankSession()) return false;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    // 提示是哪个实例弹的，就锁哪个：用户点的是这一条，算他认了这个实例。
+    lockInstanceForHandoff(instanceId);
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
+    // 首条用户消息附上模组维护与修复计划两份手册：系统提示不变，正文随这条消息进 modelContext。
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshChipBar();
+    updateHeader();
+
+    // 三处入口（启动前校验、补全失败、完整性报告页）共用这一句：报告页那一条用户只跑过体检、
+    // 没点过补全，不能写死「补全没能补齐」——这一批跑没跑、为什么失败都在正文里。
+    const QString prompt =
+        tr("「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，"
+           "再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。"
+           "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), handoffContext(context));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt);
+    return true;
+}
+
+QString AgentController::handoffContext(const QString &context) {
+    // 正文超过输入预算的四分之一就整份存成模型可读 artifact，用户消息里只留摘要与 id；
+    // 存不成照原样发 —— 宁可大一点，也不把清单弄丢。
+    const int budget = AgentContextBuilder::budgetFor(m_profile.contextWindow, m_profile.maxOutput);
+    if (AgentContextBuilder::estimateTokens(context) <= budget / 4) return context;
+    QString artifactId;
+    QString artifactProblem;
+    if (m_session.meta.id.isEmpty() ||
+        !m_artifacts.putModelReadable(m_session.meta.id, context, &artifactId, &artifactProblem)) {
+        return context;
+    }
+    return tr("完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），"
+              "用 artifact.read 按 offset / length 分页读完再动手。\n\n开头一段：\n%3")
+        .arg(context.size())
+        .arg(artifactId, context.left(2000));
+}
+
+QString AgentController::instanceLabel(const QString &instanceId) const {
     for (const AgentInstanceInfo &info : instances()) {
         if (info.id == instanceId && !info.name.isEmpty()) return info.name;
     }
@@ -116,7 +174,7 @@ QString AgentController::crashInstanceLabel(const QString &instanceId) const {
                                 : QCoreApplication::translate("AgentController", "锁定的实例");
 }
 
-void AgentController::lockCrashInstance(const QString &instanceId) {
+void AgentController::lockInstanceForHandoff(const QString &instanceId) {
     if (instanceId.isEmpty() || m_session.meta.id.isEmpty()) return;
     if (m_session.meta.instanceLock.id == instanceId) return;
     AgentInstanceInfo target;
@@ -209,9 +267,15 @@ AgentToolContext AgentController::toolContext(QString *problem) {
         refreshSessions();
         updateInstanceChip();
     }
-    if (!AgentInstanceLocks::isUsable(m_session.meta.instanceLock, lockedInstance())) {
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    if (!AgentInstanceLocks::isUsable(lock, lockedInstance())) {
+        // 右上角那颗胶囊先按实情重画，别让它停在「已绑定」而工具这边已经改口（见 updateInstanceChip()）。
+        updateInstanceChip();
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例不在当前游戏目录或已被删除。");
+            // 两种情况分开说：换过游戏目录（同名实例不算同一个）与实例真的不在了。
+            *problem = lock.gameRootId != AgentInstanceLocks::gameRootId(AppPaths::minecraftDir())
+                           ? QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」属于另一个游戏目录，请在实例胶囊里重新选择。").arg(lock.name)
+                           : QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」不在当前游戏目录或已被删除，请在实例胶囊里重新选择。").arg(lock.name);
         }
         return context;
     }
@@ -271,7 +335,9 @@ void AgentController::onInstanceChosen(const QString &instanceId) {
         return;
     }
     const AgentInstanceLock old = m_session.meta.instanceLock;
-    if (instanceId == old.id) return;
+    // 锁不可用（换过游戏目录、实例被删过又回来）时，点**同一个**实例要能重新锁一次；
+    // 锁还好的话点同一个实例什么都不做（不换实例就不重置这一次的处置）。
+    if (instanceId == old.id && AgentInstanceLocks::isUsable(old, lockedInstance())) return;
     AgentInstanceInfo target;
     if (!instanceId.isEmpty()) {
         for (const AgentInstanceInfo &info : instances())
