@@ -294,7 +294,7 @@ public:
              QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("E1")},
                                     {QStringLiteral("kind"), QStringLiteral("tool")},
                                     {QStringLiteral("source"),
-                                     AgentToolRegistry::internalName(call.name)}}}}}};
+                                     AgentToolRegistry::internalName(call.name)}}}}};
         return result;
     }
     AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
