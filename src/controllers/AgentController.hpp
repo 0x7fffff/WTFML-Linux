@@ -98,6 +98,7 @@ public:
     /// 当前游戏目录下的全部实例（「实例」下拉的选项；锁定的实例是否还在也按它判）。
     using InstanceListProvider = std::function<QList<AgentInstanceInfo>()>;
     void setInstanceListProvider(InstanceListProvider provider);
+    void setServerListProvider(InstanceListProvider provider) { m_serverListProvider = std::move(provider); }
     /// 删除新建实例的回调（#317 E5：必须走启动器现有删除实例流程，含确认框）。
     using DeleteInstanceHandler = std::function<bool(const QString &instanceId)>;
     void setDeleteInstanceHandler(DeleteInstanceHandler handler);
@@ -112,12 +113,13 @@ public:
     /// 测试专用：换掉真实网络客户端（不转移所有权；调用方负责活得比控制器久）。
     void setModelClientForTest(AgentModelClient *client);
     /// 崩溃卡片上的「使用智能体询问」：另起一条会话、锁住崩的那个实例，把崩溃摘要带进去
-    /// 直接开工；首条用户消息附上 crash-rescue / repair-plan（#317 E3）。
+    /// 直接开工。客户端附上 crash-rescue 和 repair-plan，服务端走日志和崩溃快照诊断。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 崩的那个实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
-    /// @param crashKey 此次崩溃的去重键（由 `AgentCrashSnapshot::crashKey()` 生成，可为空）。
+    /// @param crashKey 此次崩溃的去重键（可为空）。
+    /// @param serverRootId 服务端事发时的游戏目录标识。客户端传空。
     bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
-                       const QString &crashKey = QString());
+                       const QString &crashKey = QString(), const QString &serverRootId = {});
 
     /// 文件缺失提示上的「询问智能体」：另起一条会话、锁住出问题的实例，把**全部**缺失文件
     /// 信息（`MissingFilesContext::build()` 拼的那一份，一条都不截断）带进去直接开工；
@@ -125,14 +127,6 @@ public:
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
-
-    /// 服务器工作区「异常退出，询问智能体」：新会话里预填这句话，不自动发出。
-    void prepareQuestion(const QString &text);
-    /// 服务端异常退出：新会话里预填问题，并把服务端目录作为日志工具根。
-    /// 服务端不是客户端实例，不能走 `askAboutCrash()` 的实例锁；这一条只带
-    /// `serverId` / `serverPath`，日志工具据此读服务端自己的 logs/crash-reports。
-    bool prepareServerQuestion(const QString &text, const QString &serverId,
-                               const QString &serverPath);
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -260,9 +254,9 @@ private:
     bool ensureBlankSession(bool resetHud = true);
     /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
     void updateLongConversationHint();
-    /// 转发入口（崩溃卡片 / 文件缺失提示）共用的那一步：把 @p instanceId 锁成会话实例
+    /// 转发入口（崩溃卡片 / 文件缺失提示）共用的那一步：把目标锁成会话实例
     /// （不在当前游戏目录就不锁，留给首次实例工具调用）。
-    void lockInstanceForHandoff(const QString &instanceId);
+    bool lockInstanceForHandoff(const AgentInstanceInfo &target);
     /// 转发入口共用的实例标签（清单里找不到名字时退回 id / 「锁定的实例」）。
     QString instanceLabel(const QString &instanceId) const;
     /// 转发正文：超过输入预算的四分之一时整份落成模型可读 artifact，用户消息里只留摘要与 id
@@ -285,6 +279,8 @@ private:
     AgentInstanceInfo homeInstance() const;
     QList<AgentInstanceInfo> instances() const;
     AgentInstanceInfo lockedInstance() const;
+    QString lockedClientId() const;
+    AgentInstanceInfo findInstance(const QString &id, bool server) const;
     void onApproval(bool approved);
     void onSessionApproval();
     /// 审批的最后一个闸门：把卡收掉、记账、把结果交回循环。
@@ -394,9 +390,6 @@ private:
     /// 下一条用户消息要自动附上的 skill id（崩溃卡片转发 / 新崩溃 / HUD / 旧会话续接，
     /// #317 E3）。附完就清空；去重由 `AgentRepairState::loadedSkills` 负责。
     QStringList m_pendingAttachSkills;
-    /// 当前这次会话锁定的服务端（空 = 普通客户端实例上下文）。
-    QString m_serverContextId;
-    QString m_serverContextPath;
     /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
     bool m_pendingHudMessage = false;
     McpTrustStore m_mcpStore;
@@ -411,6 +404,7 @@ private:
     AgentSession m_session;
     InstanceProvider m_instanceProvider;
     InstanceListProvider m_instanceListProvider;
+    InstanceListProvider m_serverListProvider;
     DeleteInstanceHandler m_deleteInstanceHandler;
     AgentInstanceInfo m_testInstance;
     QString m_testRootPath;

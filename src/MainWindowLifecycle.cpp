@@ -18,6 +18,8 @@
  */
 
 #include "MainWindow.hpp"
+#include "controllers/ServerConsoleController.hpp"
+#include "server/ServerProcess.hpp"
 
 #include "..\ui\HudWindow.hpp"
 #include "..\ui\InlineMessage.hpp"
@@ -127,7 +129,16 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
     // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
     // 同一个顺序，不然同一件事两句话看着像两件事）。
-    const QStringList serverIds = m_serverWorkspace->runningServerIds();
+    QStringList serverIds;
+    QStringList nativeServerIds;
+    for (const auto &id : m_serverWorkspace->runningServerIds()) {
+        auto *process = m_serverWorkspace->process(id);
+        (process->usesNativeConsole() ? nativeServerIds : serverIds).append(id);
+    }
+    const auto leaveNativeConsoles = [&] {
+        for (const auto &id : nativeServerIds) m_serverWorkspace->detach(id);
+        m_serverConsole->closeAll();
+    };
 
     if (m_launchController->isStarting()) {
         const int choice = InlineMessage::ask(
@@ -197,6 +208,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
     if (games.isEmpty() && serverIds.isEmpty()) {
         if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
+        leaveNativeConsoles();
         if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
         QMainWindow::closeEvent(event);
         return;
@@ -317,6 +329,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         if (m_tray != nullptr) m_tray->hide();
         if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();
     }
+    leaveNativeConsoles();
     if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

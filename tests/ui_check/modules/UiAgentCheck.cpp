@@ -100,6 +100,35 @@ int UiAgentCheck() {
     tabs->setCurrentIndex(MainWindowUI::agentTabIndex());
     QApplication::processEvents();
     AgentPage *page = ui.getAgentPage();
+    if (page) {
+        QList<AgentView::InstanceOption> entries;
+        for (int i = 0; i < 32; ++i)
+            entries.append({QString::number(i), QStringLiteral("Client %1").arg(i), {}, false});
+        entries.append({QStringLiteral("server:paper"), QStringLiteral("Main server"), QStringLiteral("Paper 1.21.8"), true});
+        QString chosen;
+        const auto selection = QObject::connect(page, &AgentPage::instanceChosen, page,
+                                                [&](const QString &id) { chosen = id; });
+        page->showInstanceMenu(entries, QString());
+        auto *popup = page->findChild<QWidget *>(QStringLiteral("agentInstanceMenu"));
+        auto *search = popup ? popup->findChild<QLineEdit *>(QStringLiteral("agentInstanceSearch")) : nullptr;
+        auto *scroll = popup ? popup->findChild<QScrollArea *>() : nullptr;
+        QApplication::processEvents();
+        check(popup && search && scroll && popup->height() < window.height() &&
+                  scroll->verticalScrollBar()->maximum() > 0,
+              "智能体实例菜单高度有上限，长列表可以滚动");
+        if (search) {
+            search->setText(QStringLiteral("paper 1.21.8"));
+            const auto *server = popup->findChild<QPushButton *>(QStringLiteral("agentInstanceOption32"));
+            const auto *client = popup->findChild<QPushButton *>(QStringLiteral("agentInstanceOption0"));
+            check(server && !server->isHidden() && client && client->isHidden(),
+                  "智能体实例搜索支持服务端类型与版本");
+            QTest::keyClick(search, Qt::Key_Return);
+            check(chosen == QStringLiteral("server:paper"), "搜索后回车选择匹配服务端");
+        }
+        if (popup && chosen.isEmpty()) popup->close();
+        QObject::disconnect(selection);
+        QApplication::processEvents();
+    }
     check(page != nullptr && page->objectName() == MainWindowUI::agentTabName(),
           "智能体 UI：按 objectName 找得到页面");
     QWidget *sidebar = page != nullptr ? page->findChild<QWidget *>(QStringLiteral("agentSidebar"))

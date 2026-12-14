@@ -760,10 +760,12 @@ int UiSurfaceSweepCheck(QApplication &app) {
         page.setLog({QStringLiteral("[12:00:01] [Server thread/INFO]: Starting minecraft server version 1.21.4"),
                      QStringLiteral("[12:00:03] [Server thread/INFO]: Preparing level \"world\""),
                      QStringLiteral("[12:00:09] [Server thread/INFO]: Done (6.412s)! For help, type \"help\"")});
-        overlayDialog(QStringLiteral("server-console"), QStringLiteral("服务端控制台"),
-                      QStringLiteral("实例管理 → 服务器 → 「控制台」"),
-                      QStringLiteral("ui/ServerConsolePage.cpp"), QStringLiteral("input-widths"), &page,
-                      ServerConsolePage::windowTitle());
+        page.show();
+        pump();
+        sweep.record(QStringLiteral("server-console"), QStringLiteral("服务端控制台"),
+                     QStringLiteral("实例管理 → 服务器 → 「控制台」"),
+                     QStringLiteral("ui/ServerConsolePage.cpp"), QStringLiteral("input-widths"), &page);
+        page.close();
     }
     {
         AgentSettingsPage page;

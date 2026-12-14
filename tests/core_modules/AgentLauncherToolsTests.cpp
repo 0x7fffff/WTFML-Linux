@@ -233,6 +233,18 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("server side failure")),
               "启动器工具：服务端日志按 serverPath 读取，不依赖客户端实例锁",
               serverTail.summary);
+        const auto serverSnapshot = serverTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(serverSnapshot.status == AgentToolResult::Status::Ok &&
+                  serverSnapshot.data.value(QStringLiteral("serverId")).toString() == serverContext.serverId,
+              "启动器工具：服务端崩溃快照可从服务端日志取证", serverSnapshot.summary);
+        QDir().mkpath(serverRoot.filePath(QStringLiteral("crash-reports")));
+        QFile report(serverRoot.filePath(QStringLiteral("crash-reports/crash-server.txt")));
+        if (report.open(QIODevice::WriteOnly)) report.write("Description: server crash fixture");
+        report.close();
+        const auto reportList = serverTools.invoke(callFor(QStringLiteral("crash.list")));
+        check(reportList.status == AgentToolResult::Status::Ok &&
+                  reportList.data.value(QStringLiteral("count")).toInt() == 1,
+              "启动器工具：服务端崩溃报告来自自己的目录");
     }
 
     // ---------- 崩溃报告清单 ----------

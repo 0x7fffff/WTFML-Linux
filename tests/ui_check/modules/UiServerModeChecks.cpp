@@ -335,7 +335,7 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             auto *title = page.findChild<QLabel *>(MainWindowUI::serverConsoleTitleName());
             auto *status = page.findChild<QLabel *>(MainWindowUI::serverConsoleStatusName());
             auto *log = page.findChild<QPlainTextEdit *>(MainWindowUI::serverConsoleLogName());
-            auto *edit = page.findChild<QLineEdit *>(MainWindowUI::serverConsoleCommandEditName());
+            auto *edit = page.findChild<QPlainTextEdit *>(MainWindowUI::serverConsoleCommandEditName());
             auto *send = page.findChild<QPushButton *>(MainWindowUI::serverConsoleSendButtonName());
             auto *stop = page.findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName());
             auto *kill =
@@ -355,23 +355,22 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   "停止 / 强制结束）都按 objectName 找得到");
             if (pageThere) {
                 check(page.objectName() == MainWindowUI::serverConsolePageName() &&
-                          ServerConsolePage::windowTitle() == QStringLiteral("服务端控制台"),
+                          ServerConsolePage::consoleTitle() == QStringLiteral("服务端控制台"),
                       "★ U36.1 这一页认得出自己（页眉上那行字是 `windowTitle()` 那一个出处）",
                       page.objectName());
-                // 日志区：只读、不折行、等宽（服务端那些行是对着列的）。
+                // 日志区：只读、自动换行、等宽（服务端那些行是对着列的）。
                 // NOTE: 等宽这一条**比字体族**，不比 `QFont::fixedPitch()` —— 那一面旗是
                 // 字体后端自己报的，offscreen 那个桩字体库一律报 0（会假红）。产品那
                 // 一边问的就是 `QFontDatabase::systemFont(FixedFont)`，这里问同一个出处。
                 const QString fixedFamily =
                     QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
                 check(log->isReadOnly() &&
-                          log->lineWrapMode() == QPlainTextEdit::NoWrap &&
+                          log->lineWrapMode() == QPlainTextEdit::WidgetWidth &&
                           log->font().family() == fixedFamily,
-                      "★★ U36.1 日志区是**只读 + 不折行 + 等宽字体**（折了之后时间戳和正文"
-                      "错开，反而更难读；只读是因为这地方不该能改）",
-                      QStringLiteral("只读=%1 不折行=%2 字体=%3（要的是 %4）")
+                      "★★ U36.1 日志区是**只读 + 自动换行 + 等宽字体**",
+                      QStringLiteral("只读=%1 自动换行=%2 字体=%3（要的是 %4）")
                           .arg(log->isReadOnly() ? 1 : 0)
-                          .arg(log->lineWrapMode() == QPlainTextEdit::NoWrap ? 1 : 0)
+                          .arg(log->lineWrapMode() == QPlainTextEdit::WidgetWidth ? 1 : 0)
                           .arg(log->font().family(), fixedFamily));
 
                 // ---------- 起手：三颗全灰着（"什么都没在跑"那一档）----------
@@ -422,6 +421,12 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 check(log->toPlainText() == QStringLiteral("  at test.StackTrace") && lineColors(0) == errorColor,
                       "server console filtering preserves continuation colors");
                 page.setSearchText(QString());
+                auto *info = page.findChild<QAbstractButton *>(
+                    GameLogWindow::filterButtonName(GameLogWindow::LogLevel::Info));
+                if (info) info->click();
+                check(info && page.visibleLogLines().size() == 3 && page.logLines().size() == 5,
+                      "server console severity filter keeps model history and hides INFO");
+                if (info) info->click();
                 page.setLog(QStringList());
                 check(page.logLines().isEmpty(), "★ U36.3 空表 = 清空（不是留一段老日志）");
 
@@ -472,24 +477,34 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                                      ++submitted;
                                      lastCommand = command;
                                  });
-                edit->setText(QStringLiteral("  say 大家好  "));
+                edit->setPlainText(QStringLiteral("  say 大家好  "));
                 send->click();
                 check(submitted == 1 && lastCommand == QStringLiteral("say 大家好"),
                       "★★ U36.5 按「发送」发出去的是**去掉两头空白**的那一行，一个字不加"
                       "（换行由 `ServerProcess::sendCommand()` 补，这一页不碰它）",
                       lastCommand);
-                check(edit->text().isEmpty(),
+                check(edit->toPlainText().isEmpty(),
                       "★ U36.5 发完把输入框清干净（同一条命令连按两下会重复执行）");
                 // 回车 = 发送（同一件事）。
-                edit->setText(QStringLiteral("op 我"));
+                edit->setPlainText(QStringLiteral("op 我"));
                 QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                 QApplication::sendEvent(edit, &enter);
                 check(submitted == 2 && lastCommand == QStringLiteral("op 我"),
                       "★ U36.5 在那一格按回车 == 按「发送」（同一个槽）", lastCommand);
+                edit->setPlainText(QStringLiteral("say one"));
+                edit->moveCursor(QTextCursor::End);
+                QKeyEvent newline(QEvent::KeyPress, Qt::Key_Return, Qt::ShiftModifier);
+                QApplication::sendEvent(edit, &newline);
+                check(submitted == 2 && edit->toPlainText().endsWith(QLatin1Char('\n')),
+                      "Shift+Enter adds a line without sending");
+                edit->insertPlainText(QStringLiteral("\n say two "));
+                QApplication::sendEvent(edit, &enter);
+                check(submitted == 3 && lastCommand == QStringLiteral("say one\nsay two"),
+                      "Enter sends nonblank command lines in order");
                 // 空行 / 只有空白：什么都不发。
-                edit->setText(QStringLiteral("   "));
+                edit->setPlainText(QStringLiteral("   "));
                 send->click();
-                check(submitted == 2, "★★ U36.5 空行**不发**（服务端收到一个空命令只会回一句"
+                check(submitted == 3, "★★ U36.5 空行**不发**（服务端收到一个空命令只会回一句"
                                       "没用的报错）",
                       QString::number(submitted));
 

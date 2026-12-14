@@ -84,7 +84,8 @@ QList<AgentHostLogSource> serverLogSources(const QString &serverPath) {
     QList<AgentHostLogSource> out;
     if (serverPath.isEmpty()) return out;
     const QDir logs(QDir(serverPath).filePath(QStringLiteral("logs")));
-    if (!logs.exists()) return out;
+    const QFileInfo directory(logs.absolutePath());
+    if (!directory.isDir() || directory.isSymLink() || directory.isJunction()) return out;
     QStringList names = logs.entryList({QStringLiteral("latest.log"), QStringLiteral("*.log"),
                                         QStringLiteral("*.log.gz")},
                                        QDir::Files, QDir::Time);
@@ -93,7 +94,7 @@ QList<AgentHostLogSource> serverLogSources(const QString &serverPath) {
     names.prepend(QStringLiteral("latest.log"));
     for (const QString &name : std::as_const(names)) {
         const QFileInfo info(logs.filePath(name));
-        if (!info.isFile()) continue;
+        if (!info.isFile() || info.isSymLink()) continue;
         AgentHostLogSource source;
         source.key = name == QStringLiteral("latest.log") ? QStringLiteral("latest")
                                                           : QStringLiteral("server/") + name;
@@ -104,6 +105,19 @@ QList<AgentHostLogSource> serverLogSources(const QString &serverPath) {
         out.append(source);
     }
     return out;
+}
+
+QList<AgentHostCrashReport> serverCrashReports(const QString &serverPath) {
+    const QDir reports(QDir(serverPath).filePath(QStringLiteral("crash-reports")));
+    const QFileInfo directory(reports.absolutePath());
+    if (!directory.isDir() || directory.isSymLink() || directory.isJunction()) return {};
+    QList<AgentHostCrashReport> result;
+    for (const auto &file : reports.entryInfoList({QStringLiteral("crash-*.txt")}, QDir::Files | QDir::NoSymLinks, QDir::Time)) {
+        if (result.size() >= 100) break;
+        result.append({file.fileName(), file.absoluteFilePath(), QStringLiteral("crash-reports/") + file.fileName(),
+                       file.lastModified(), file.size(), {}});
+    }
+    return result;
 }
 
 /// 从尾部读到的字节里取最后 N 行；日志按 UTF-8 处理，坏字节按替换字符显示。
@@ -253,6 +267,7 @@ AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall
 
 AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
+    if (!context.serverPath.isEmpty()) return handleCrashSnapshot(call, context);
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
                            QStringLiteral("missing_required_context"));
@@ -345,13 +360,15 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
 
 AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
                            QStringLiteral("missing_required_context"));
     }
     QList<AgentHostCrashReport> reports;
     QString problem;
-    if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
+    if (!context.serverPath.isEmpty()) {
+        reports = serverCrashReports(context.serverPath);
+    } else if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
@@ -574,21 +591,25 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
 
 AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &call,
                                                         const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
                            QStringLiteral("missing_required_context"));
     }
     QString problem;
     AgentDiagnosticProjection::InstanceFacts facts;
-    if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
+    if (context.serverPath.isEmpty()) {
+        m_host->instanceFacts(context.instanceId, &facts, &problem);
         facts.instanceId = context.instanceId;
+    } else {
+        facts.instanceId = context.serverId;
+        facts.instanceName = context.instanceName;
     }
-    facts.instanceId = context.instanceId;
 
     const QString requestedId = call.arguments.value(QStringLiteral("reportId")).toString();
     QList<AgentHostCrashReport> reports;
-    m_host->crashReports(context.instanceId, &reports, &problem);
+    if (!context.serverPath.isEmpty()) reports = serverCrashReports(context.serverPath);
+    else m_host->crashReports(context.instanceId, &reports, &problem);
     AgentHostCrashReport report;
     QString text;
     QString label;
@@ -614,7 +635,9 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     } else {
         // 没有崩溃报告也可能崩过（进程直接死掉）：退回日志尾，并标明来源是日志。
         QList<AgentHostLogSource> sources;
-        if (!m_host->logSources(context.instanceId, &sources, &problem) || sources.isEmpty()) {
+        if (!context.serverPath.isEmpty()) sources = serverLogSources(context.serverPath);
+        else m_host->logSources(context.instanceId, &sources, &problem);
+        if (sources.isEmpty()) {
             return errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentLauncherTools", "没有崩溃报告，也没有可读的游戏日志。"),
                                QStringLiteral("not_found"));
@@ -626,7 +649,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                                QStringLiteral("not_found"));
         }
         label = source.label;
-        sourceKind = QStringLiteral("game-log");
+        sourceKind = context.serverPath.isEmpty() ? QStringLiteral("game-log") : QStringLiteral("server-log");
         sourceModifiedAt = source.modifiedAt;
     }
 
@@ -646,7 +669,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
         input.modVersions.insert(entry.modId.toLower(), entry.version);
     }
     // 只在文本真的点名了 mixin 配置时才扫 JAR：那是这个工具里唯一要起外部进程的一步。
-    if (!input.parsed.mixinConfigs.isEmpty()) {
+    if (!context.instanceId.isEmpty() && !input.parsed.mixinConfigs.isEmpty()) {
         QString modsPath;
         QString mixinProblem;
         if (m_host->modsDirectory(context.instanceId, &modsPath, &mixinProblem)) {
@@ -660,7 +683,8 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     }
     const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
     QJsonObject data = snapshot.json;
-    data.insert(QStringLiteral("instanceId"), context.instanceId);
+    if (context.serverPath.isEmpty()) data.insert(QStringLiteral("instanceId"), context.instanceId);
+    else data.insert(QStringLiteral("serverId"), context.serverId);
     if (sourceKind == QStringLiteral("game-log") &&
         input.parsed.kind == QStringLiteral("game-log")) {
         // 来源为普通游戏日志时，须上一次启动确实异常退出（与 diagnostics.crash 同判据）才算崩溃。
@@ -702,7 +726,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
 
 AgentToolResult AgentLauncherTools::handleCrashReadFull(const Agent::ToolCall &call,
                                                         const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
                            QStringLiteral("missing_required_context"));
@@ -710,7 +734,9 @@ AgentToolResult AgentLauncherTools::handleCrashReadFull(const Agent::ToolCall &c
     const QString reportId = call.arguments.value(QStringLiteral("reportId")).toString();
     QList<AgentHostCrashReport> reports;
     QString problem;
-    if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
+    if (!context.serverPath.isEmpty()) {
+        reports = serverCrashReports(context.serverPath);
+    } else if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }

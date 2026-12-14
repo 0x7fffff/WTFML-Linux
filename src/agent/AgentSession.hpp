@@ -20,22 +20,26 @@ struct AgentInstanceLock {
     QString name;
     QString gameRootId;
     QDateTime lockedAt;
+    bool server = false;
 
     bool isValid() const { return !id.isEmpty(); }
+    QString clientId() const { return server ? QString() : id; }
 
     QJsonObject toJson() const {
-        return QJsonObject{{QStringLiteral("id"), id},
-                           {QStringLiteral("name"), name},
-                           {QStringLiteral("gameRootId"), gameRootId},
-                           {QStringLiteral("lockedAt"),
-                            lockedAt.isValid() ? lockedAt.toUTC().toString(Qt::ISODateWithMs)
-                                               : QString()}};
+        QJsonObject json{{QStringLiteral("id"), id},
+                         {QStringLiteral("name"), name},
+                         {QStringLiteral("gameRootId"), gameRootId},
+                         {QStringLiteral("lockedAt"),
+                          lockedAt.isValid() ? lockedAt.toUTC().toString(Qt::ISODateWithMs) : QString()}};
+        if (server) json.insert(QStringLiteral("server"), true);
+        return json;
     }
     static AgentInstanceLock fromJson(const QJsonObject &object) {
         AgentInstanceLock lock;
         lock.id = object.value(QStringLiteral("id")).toString();
         lock.name = object.value(QStringLiteral("name")).toString();
         lock.gameRootId = object.value(QStringLiteral("gameRootId")).toString();
+        lock.server = object.value(QStringLiteral("server")).toBool();
         lock.lockedAt = QDateTime::fromString(
             object.value(QStringLiteral("lockedAt")).toString(), Qt::ISODateWithMs);
         return lock;

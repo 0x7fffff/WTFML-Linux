@@ -94,6 +94,13 @@ Entry describe(const QString &serverId, QString *problemOut = nullptr);
 /// 使用实际入口生成启动参数，文件名中的空格仍属于同一个参数。
 ServerInstall::Plan jarLaunchPlan(const Entry &entry);
 
+struct RuntimeVersion {
+    QString gameVersion;
+    int javaMajor = 0;
+};
+/// 只在准备启动时读取入口 JAR 或加载器的原版伴随 JAR。
+RuntimeVersion launchRuntimeVersion(const Entry &entry);
+
 /// 根底下全部服务端，一行一个（按名字排序）。
 QList<Entry> scanAll(QString *problemOut = nullptr);
 

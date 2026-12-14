@@ -275,34 +275,36 @@ QJsonObject serverUiEvidence(const QString &root, const ServerInstall::Request &
     const auto secret = QStringLiteral("server-ui-export-test-secret-20261027");
     SecretRedactor::remember(secret);
     const auto destination = root + "/ui-export-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".log";
-    bool consoleShot = false, dialogAccepted = false;
+    console.open("Acceptance");
+    auto *page = window.findChild<ServerConsolePage *>();
+    if (!page || !page->isWindow()) return {{"ok", false}, {"problem", "missing independent console"}};
+    for (const auto &line : (text + "\naccess_token=" + secret).split(QLatin1Char('\n'))) {
+        console.appendLine("Acceptance", line);
+    }
+    QApplication::processEvents();
+    const bool consoleShot = page->grab().save(root + "/console.png");
+    bool dialogAccepted = false;
     QTimer guard;
     guard.setSingleShot(true);
-    QObject::connect(&guard, &QTimer::timeout, &window, [&] {
+    QObject::connect(&guard, &QTimer::timeout, &window, [] {
         if (auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) dialog->reject();
-        ui.overlay()->evict();
-    }); guard.start(15000);
-    QTimer::singleShot(100, &window, [&] {
-        console.appendLine("Acceptance", text + "\naccess_token=" + secret);
-        auto *page = window.findChild<ServerConsolePage *>();
-        if (!page) { ui.overlay()->evict(); return; }
-        consoleShot = page->grab().save(root + "/console.png");
-        QTimer::singleShot(100, &window, [&] {
-            if (auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
-                dialog->setDirectory(root);
-                if (auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
-                    name->setText(QFileInfo(destination).fileName());
-                else dialog->selectFile(QFileInfo(destination).fileName());
-                QTimer::singleShot(100, dialog, [&, dialog] {
-                    dialogAccepted = dialog->selectedFiles().contains(destination) &&
-                        QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
-                });
-            }
-        });
-        page->findChild<QPushButton *>(ServerConsolePage::exportLogButtonName())->click();
-        ui.overlay()->evict();
     });
-    console.open("Acceptance"); guard.stop();
+    guard.start(15000);
+    QTimer::singleShot(100, &window, [&] {
+        if (auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+            dialog->setDirectory(root);
+            if (auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                name->setText(QFileInfo(destination).fileName());
+            else dialog->selectFile(QFileInfo(destination).fileName());
+            QTimer::singleShot(100, dialog, [&, dialog] {
+                dialogAccepted = dialog->selectedFiles().contains(destination) &&
+                    QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+            });
+        }
+    });
+    page->findChild<QPushButton *>(ServerConsolePage::exportLogButtonName())->click();
+    guard.stop();
+    page->close();
     QFile exported(destination);
     const bool readable = exported.open(QIODevice::ReadOnly);
     const auto bytes = readable ? exported.readAll() : QByteArray();

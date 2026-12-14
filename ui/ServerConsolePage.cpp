@@ -4,6 +4,7 @@
  */
 
 #include "ServerConsolePage.hpp"
+#include "AgentComposer.hpp"
 #include "GameLogWindow.hpp"
 #include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
@@ -21,6 +22,8 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QToolButton>
 #include <QTextBlock>
 #include <QTextCursor>  // setLog() 末尾那一下"落到最底下"
 #include <QVBoxLayout>
@@ -52,15 +55,13 @@ void formatLogBlocks(const QTextBlock &first, const QTextBlock &last, RuntimeOut
 
 }  // namespace
 
-ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
+ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, true) {
     m_logColors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
-    setProperty("wtfmlSelfScrollingPage", true);
     setObjectName(MainWindowUI::serverConsolePageName());
-    setWindowTitle(windowTitle());
-    // 只影响"单独拿出来用"（验证工程那几处）：嵌进覆盖层时这一页拿的是内容区的整幅宽。
+    setWindowTitle(consoleTitle());
     resize(880, 620);
 
-    auto *box = new QVBoxLayout(this);
+    auto *box = new QVBoxLayout(body());
     box->setContentsMargins(12, 12, 12, 12);
     box->setSpacing(10);
 
@@ -137,19 +138,40 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
         box->addWidget(row);
     }
 
+    m_exportFeedback = makeMutedLabel(this, QStringLiteral("serverConsoleExportFeedback"));
+    m_exportFeedback->setWordWrap(true);
+    m_exportFeedback->hide();
+    box->addWidget(m_exportFeedback);
+
+    auto *levels = new QHBoxLayout;
+    for (int i = 0; i < RuntimeOutputModel::levelCount(); ++i) {
+        const auto level = RuntimeOutputModel::levelAt(i);
+        const auto logLevel = static_cast<GameLogWindow::LogLevel>(level);
+        auto *filter = new QToolButton(this);
+        filter->setObjectName(GameLogWindow::filterButtonName(logLevel));
+        filter->setText(GameLogWindow::levelName(logLevel));
+        filter->setCheckable(true);
+        filter->setChecked(true);
+        Theme::markChipShape(filter);
+        connect(filter, &QToolButton::toggled, this, [this, level](bool visible) {
+            m_model.setLevelVisible(level, visible);
+            rebuildView();
+        });
+        levels->addWidget(filter);
+    }
+    levels->addStretch();
+    box->addLayout(levels);
+
     // ---------- 中间那一大片：它的输出 ----------
     {
-        m_logView = new QPlainTextEdit(this);
+        m_logView = new RuntimeLogView(this);
         m_logView->setObjectName(MainWindowUI::serverConsoleLogName());
         m_logView->setReadOnly(true);
         // 等宽字体：服务端那些日志是对着列的（时间戳 / 级别 / 正文），比例字体一读就歪。
         // 问 `QFontDatabase` 要系统那一个，不写死字体名 —— 写死的话换台机器就退回去了。
         QFont logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         m_logView->setFont(logFont);
-        // 不许折行：折了之后一行日志占两行、时间戳和正文错开，反而更难读（横向滚就是了）。
-        m_logView->setLineWrapMode(QPlainTextEdit::NoWrap);
-        // NOTE: 这里**不做**选中复制那一套特别设置 —— QPlainTextEdit 默认就能选中复制，
-        // 而这一页正是"用户要拿一行去搜"的地方。
+        m_logView->setLineWrapMode(QPlainTextEdit::WidgetWidth);
         box->addWidget(m_logView, 1);
     }
 
@@ -159,11 +181,11 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(8);
-        m_commandEdit = new QLineEdit(row);
+        auto *commandEdit = new AgentComposer(row);
+        m_commandEdit = commandEdit;
         m_commandEdit->setObjectName(MainWindowUI::serverConsoleCommandEditName());
-        InputSizing::longValue(m_commandEdit, QStringLiteral("命令输入：像聊天框一样整行"));  // i18n-ignore
-        m_commandEdit->setPlaceholderText(
-            QCoreApplication::translate("ServerConsolePage", "向此服务端输入命令（如 say 大家好），按回车发送"));
+        m_commandEdit->setFixedHeight(m_commandEdit->fontMetrics().lineSpacing() * 3 + 14);
+        m_commandEdit->setPlaceholderText(tr("输入命令，Enter 发送，Shift+Enter 换行"));
         layout->addWidget(m_commandEdit, 1);
         m_sendButton = new QPushButton(MainWindowUI::serverConsoleSendText(), row);
         m_sendButton->setObjectName(MainWindowUI::serverConsoleSendButtonName());
@@ -172,10 +194,14 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
         layout->addWidget(m_sendButton, 0);
         box->addWidget(row);
 
-        // 回车 = 发送（和按那颗按钮一回事）。
-        connect(m_commandEdit, &QLineEdit::returnPressed, m_sendButton, &QPushButton::click);
+        connect(commandEdit, &AgentComposer::sendRequested, m_sendButton, &QPushButton::click);
         connect(m_sendButton, &QPushButton::clicked, this, [this] {
-            const QString text = m_commandEdit->text().trimmed();
+            QStringList commands;
+            for (const auto &line : m_commandEdit->toPlainText().split(QLatin1Char('\n'))) {
+                const auto command = line.trimmed();
+                if (!command.isEmpty()) commands.append(command);
+            }
+            const QString text = commands.join(QLatin1Char('\n'));
             if (text.isEmpty()) {
                 return;  // 空行不发（服务端那边收到一个空命令只会回一句没用的报错）
             }
@@ -195,9 +221,9 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
         // 上/下键走历史（在输入框上装一个事件过滤器，见 eventFilter()）。
         m_commandEdit->installEventFilter(this);
         // 用户自己动手改了字 ⇒ 退出"历史浏览"状态（下一次按上键从最新一条开始）。
-        connect(m_commandEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        connect(m_commandEdit, &QPlainTextEdit::textChanged, this, [this] {
             m_historyCursor = m_history.size();
-            m_historyDraft = text;
+            m_historyDraft = m_commandEdit->toPlainText();
         });
     }
 
@@ -237,13 +263,18 @@ void ServerConsolePage::setServerName(const QString &name) {
     if (m_titleLabel != nullptr) {
         m_titleLabel->setText(name);
     }
-    setWindowTitle(name.isEmpty() ? windowTitle() : name);
+    setWindowTitle(name.isEmpty() ? consoleTitle() : tr("%1 · 服务端控制台").arg(name));
 }
 
 void ServerConsolePage::setStatusText(const QString &text) {
     if (m_statusLabel != nullptr) {
         m_statusLabel->setText(text);
     }
+}
+
+void ServerConsolePage::setExportFeedback(const QString &text) {
+    m_exportFeedback->setText(text);
+    m_exportFeedback->setVisible(!text.isEmpty());
 }
 
 void ServerConsolePage::setStopAvailable(bool available) {
@@ -342,12 +373,22 @@ void ServerConsolePage::appendLine(const QString &line) {
     if (m_logView == nullptr) {
         return;
     }
-    const RuntimeOutputModel::Level level = m_model.addLine(line);
-    // 被搜索筛掉的行不进视图（模型里照样留着）；这一行进了视图时，`appendPlainText()`
-    // 会自己补换行并把滚动条钉到底 —— 那正是"一条新消息来了"的意思。
-    if (m_model.matches(level, line)) {
-        auto *scroll = m_logView->verticalScrollBar();
-        const bool follow = scroll->value() == scroll->maximum();
+    const bool evictedVisibleCandidate = m_model.lineCount() == m_model.capacity() &&
+        m_model.matches(m_model.lines().constFirst());
+    const auto level = m_model.addLine(line);
+    const bool matches = m_model.matches(level, line);
+    auto *scroll = m_logView->verticalScrollBar();
+    const bool follow = scroll->value() == scroll->maximum();
+    // 过滤后的行数可能低于文档上限。此时按模型的淘汰结果移走旧行。
+    if (evictedVisibleCandidate &&
+        !(matches && m_logView->blockCount() == viewBlockLimit()) &&
+        m_model.matchingLineCount() < viewBlockLimit()) {
+        QTextCursor oldest(m_logView->document());
+        oldest.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor);
+        if (oldest.hasSelection()) oldest.removeSelectedText();
+        else m_logView->clear();
+    }
+    if (matches) {
         m_logView->appendPlainText(line);
         if (m_logColors) {
             const QTextBlock last = m_logView->document()->lastBlock();
@@ -420,7 +461,7 @@ bool ServerConsolePage::stepHistory(int delta) {
     }
     // 第一次按上键时把手上那半截先收着；从历史里一路翻下去再按下来能回到它。
     if (m_historyCursor == m_history.size()) {
-        m_historyDraft = m_commandEdit->text();
+        m_historyDraft = m_commandEdit->toPlainText();
     }
     const int next = qBound(0, m_historyCursor + delta, m_history.size());
     if (next == m_historyCursor) {
@@ -429,24 +470,27 @@ bool ServerConsolePage::stepHistory(int delta) {
     m_historyCursor = next;
     const QString text =
         next == m_history.size() ? m_historyDraft : m_history.at(next);
-    m_commandEdit->setText(text);
-    m_commandEdit->setCursorPosition(text.size());
+    const QSignalBlocker blocker(m_commandEdit);
+    m_commandEdit->setPlainText(text);
+    m_commandEdit->moveCursor(QTextCursor::End);
     return true;
 }
 
 bool ServerConsolePage::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_commandEdit && event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
-        if (key->key() == Qt::Key_Up && key->modifiers() == Qt::NoModifier) {
-            return stepHistory(-1);
-        }
-        if (key->key() == Qt::Key_Down && key->modifiers() == Qt::NoModifier) {
-            return stepHistory(+1);
+        if (key->modifiers() == Qt::NoModifier) {
+            const auto cursor = m_commandEdit->textCursor();
+            auto adjacent = cursor;
+            if (key->key() == Qt::Key_Up && !cursor.hasSelection() &&
+                !adjacent.movePosition(QTextCursor::Up)) return stepHistory(-1);
+            if (key->key() == Qt::Key_Down && !cursor.hasSelection() &&
+                !adjacent.movePosition(QTextCursor::Down)) return stepHistory(+1);
         }
     }
-    return QDialog::eventFilter(watched, event);
+    return ChromeDialog::eventFilter(watched, event);
 }
 
 QString ServerConsolePage::commandText() const {
-    return m_commandEdit != nullptr ? m_commandEdit->text() : QString();
+    return m_commandEdit != nullptr ? m_commandEdit->toPlainText() : QString();
 }

@@ -64,6 +64,7 @@ public:
     void setFileBusy(const QString &serverId, bool busy);
     bool fileBusy(const QString &serverId) const { return m_fileBusy.contains(serverId); }
     bool isStarting(const QString &serverId) const { return m_startupTasks.contains(serverId); }
+    static qint64 lastLaunchMs(const QString &serverId);
 
     /// 用户把「异常退出后自动重启」关掉了：这一轮的计数清零（再打开时从第 1 次算起）。
     void forgetRestartAttempts(const QString &serverId) { m_restartAttempts.remove(serverId); }
@@ -75,8 +76,8 @@ public:
     }
 
 private:
-    void showExitPrompt(const QString &serverId, const QString &serverPath,
-                        const QString &message, const QString &question);
+    void showExitPrompt(const QString &serverId, const QString &gameRootId,
+                        const QString &crashKey, const QString &message, const QString &question);
     MainWindow &m_owner;
     /// 这一轮连着崩了几次（下标 = 服务端 id）。跑够久再崩算新的一轮，见 `onExited()`。
     QHash<QString, int> m_restartAttempts;

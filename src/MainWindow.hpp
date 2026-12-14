@@ -1848,9 +1848,7 @@ private:
     /// 加这段延迟 —— 用户专门来「Java 管理」那一页看的时候不走这条，那边要的是当场的
     /// 真实结果（见 openJavaManage）。
     void refreshJavaList();
-    /// 把「Java 版本」那一行下面的说明文字刷成**当前设定**：手动/自动两档 × 路径有值/
-    /// 无值，四种说法。它说的是"设定了什么"，不是"这次启动一定会用哪个" —— 自动档下真正
-    /// 挑中的 Java 要到启动那一刻才知道（所以文案写的是"上次使用…"）。
+    /// 刷新当前 Java 设定。手动模式显示指定路径。
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
@@ -2478,6 +2476,7 @@ private:
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
     bool pickServerInstallerJava(const ServerInstall::Request &request, QString *out);
+    int serverJavaMajor(const QString &gameVersion);
 
     // ---------- 服务端的启动 / 停止 / 控制台 ----------
     //
@@ -2486,7 +2485,7 @@ private:
     // / **这一行的那颗按钮被点了**：未装好 = 修复 / 能启动 = 启动 / 在跑 = 停止。
     // / 三档合成一个入口，是因为屏幕上就是**一颗**按钮（行尾一颗按钮 + 右键菜单）。
     void activateServerRow(const QString &serverId);
-    /// 开控制台那一页（覆盖层整页）。★ 转手给 `ServerConsoleController::open()` ——
+    /// 打开服务端的独立控制台窗口。转手给 `ServerConsoleController::open()` ——
     /// 页对象、`ownerTab`、「这一页现在说的是谁」全在那边。
     void openServerConsole(const QString &serverId);
     /// 把控制台那一页现在的状态 / 三颗按钮该不该按摆一遍。**没开着那一页就什么都不做**

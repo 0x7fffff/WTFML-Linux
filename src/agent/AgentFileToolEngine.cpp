@@ -173,6 +173,11 @@ AgentToolResult AgentFileToolEngine::invoke(const Agent::ToolCall &call) {
         return errorResult(Agent::ErrorKind::ToolError, contextProblem,
                            QStringLiteral("missing_required_context"));
     }
+    if (!context.serverId.isEmpty() && internalName.startsWith(QLatin1String("fs."))) {
+        return errorResult(Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine", "服务端会话请使用日志和崩溃报告工具。"),
+            QStringLiteral("unsupported_operation"));
+    }
     if (internalName == QStringLiteral("fs.list")) return handleList(routed, context);
     if (internalName == QStringLiteral("fs.listNames")) return handleListNames(routed, context);
     if (internalName == QStringLiteral("fs.read")) return handleRead(routed, context);

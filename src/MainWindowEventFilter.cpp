@@ -174,8 +174,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
             for (const auto action : {ListRowDelegate::Action::Folder, ListRowDelegate::Action::More,
                                       ListRowDelegate::Action::Launch}) {
                 if (!ListRowDelegate::actionRect(row, action).contains(pos)) continue;
-                if (event->type() == QEvent::MouseButtonPress)
-                    emit rowDelegate->actionTriggered(rowTree->indexAt(pos), action);
+                const auto index = rowTree->indexAt(pos);
+                if (event->type() == QEvent::MouseButtonPress &&
+                    (action != ListRowDelegate::Action::Launch || ListRowDelegate::launchEnabled(index))) {
+                    emit rowDelegate->actionTriggered(index, action);
+                }
                 return true;
             }
         }

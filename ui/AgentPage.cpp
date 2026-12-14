@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 
 #include "AgentComposer.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
 
@@ -20,6 +21,7 @@
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPair>
 #include <QPushButton>
@@ -29,6 +31,7 @@
 #include <QSizePolicy>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <algorithm>
 
 using namespace AgentPageParts;
 
@@ -114,7 +117,8 @@ void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instanc
     m_instanceMenu = menu;
     menu->setAttribute(Qt::WA_DeleteOnClose);
     connect(menu, &QObject::destroyed, this, [this, menu] {
-        if (m_instanceMenu == menu) m_instanceMenu = nullptr;
+        if (m_instanceMenu != menu) return;
+        m_instanceMenu = nullptr;
         markOpen(m_instanceChip, false);
     });
     const auto pick = [this, menu](const QString &id) {
@@ -126,16 +130,56 @@ void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instanc
     QPushButton *follow = menu->addRow(QStringLiteral("agentInstanceFollowHome"), QStringLiteral("home"),
                                        QCoreApplication::translate("AgentPage", "跟随主页"), lockedId.isEmpty());
     connect(follow, &QPushButton::clicked, this, pick(QString()));
-    if (!instances.isEmpty()) menu->addHead(QCoreApplication::translate("AgentPage", "实例"));
+    auto *search = MainWindowPageLayout::makeSearchEdit(menu, QStringLiteral("agentInstanceSearch"),
+        QCoreApplication::translate("AgentPage", "搜索客户端或服务端"));
+    menu->layout()->addWidget(search);
+    const int rowHeight = Theme::actionHeight();
+    const int maxRows = qBound(1, (window()->height() - 168) / rowHeight, 8);
+    auto *scroll = menu->addScrollableRows(rowHeight * maxRows);
+    QList<QPair<QPushButton *, QString>> rows;
     for (int i = 0; i < instances.size(); ++i) {
-        const AgentView::InstanceOption &option = instances.at(i);
-        QPushButton *row = menu->addRow(QStringLiteral("agentInstanceOption%1").arg(i), QString(), option.name,
-                                        option.id == lockedId);
-        row->setToolTip(option.name);
+        const auto &option = instances.at(i);
+        const QString label = option.server
+            ? QCoreApplication::translate("AgentPage", "%1（服务端）").arg(option.name) : option.name;
+        const QString text = QFontMetrics(menu->font()).elidedText(label, Qt::ElideRight, menu->width() - 70);
+        auto *row = menu->addRow(QStringLiteral("agentInstanceOption%1").arg(i), QString(), text, option.id == lockedId);
+        row->setAccessibleName(label);
+        row->setToolTip(label);
+        rows.append({row, label + QLatin1Char(' ') + option.searchText});
         connect(row, &QPushButton::clicked, this, pick(option.id));
     }
+    auto *empty = new QLabel(QCoreApplication::translate("AgentPage", "没有匹配的实例"), menu);
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setFixedHeight(rowHeight);
+    menu->layout()->addWidget(empty);
+    const auto filter = [rows, scroll, empty, maxRows, rowHeight](const QString &text) {
+        const auto terms = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        int matches = 0;
+        for (const auto &[row, searchable] : rows) {
+            const bool show = std::all_of(terms.cbegin(), terms.cend(), [&](const auto &term) {
+                return searchable.contains(term, Qt::CaseInsensitive);
+            });
+            row->setVisible(show);
+            if (show) ++matches;
+        }
+        scroll->setVisible(matches > 0);
+        scroll->setFixedHeight(rowHeight * qMin(maxRows, matches));
+        empty->setVisible(matches == 0);
+        empty->window()->adjustSize();
+    };
+    connect(search, &QLineEdit::textChanged, menu, filter);
+    connect(search, &QLineEdit::returnPressed, menu, [menu, rows] {
+        for (const auto &[row, text] : rows) {
+            if (row->isVisibleTo(menu)) {
+                row->click();
+                return;
+            }
+        }
+    });
+    filter(QString());
     markOpen(m_instanceChip, true);
     menu->popBelow(m_instanceChip);
+    search->setFocus(Qt::PopupFocusReason);
 }
 
 void AgentPage::openMoreMenu() {

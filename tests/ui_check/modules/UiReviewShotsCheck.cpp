@@ -259,7 +259,7 @@ void fillSettingsSamples(MainWindowUI &ui) {
           QCoreApplication::translate("MainWindow", "手动分配")},
          1);
     if (ui.getJavaPathLabel() != nullptr)
-        ui.getJavaPathLabel()->setText(QCoreApplication::translate("JavaSettingsController", "自动选择　按游戏版本"));
+        ui.getJavaPathLabel()->setText(QCoreApplication::translate("JavaSettingsController", "自动选择"));
     if (ui.getMemoryHint() != nullptr)
         ui.getMemoryHint()->setText(
             demoText("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。",
@@ -536,7 +536,7 @@ QList<TaskCenter::Item> activityItems() {
 }
 
 /// 把控件"现在长什么样"抓下来（逻辑像素，DPR=1）。
-bool saveShot(QApplication &app, QMainWindow &window, const QString &outDir, const QString &name,
+bool saveShot(QApplication &app, QWidget &window, const QString &outDir, const QString &name,
               int *saved) {
     app.processEvents();
     app.processEvents();
@@ -3328,16 +3328,11 @@ int runSite(QApplication &app, const ShotOptions &options) {
         console.setCommandAvailable(true);
         console.setMaxLines(2000);
         console.setLog(siteServerLog());
-        if (ui.overlay()->showPage(&console, ServerConsolePage::windowTitle(),
-                                   MainWindowUI::instancesTabIndex())) {
-            pump();
-            std::printf("  服务端控制台：日志 %d 行（可见 %d 行），页 (%d,%d) %dx%d\n", console.logLines().size(),
-                        console.visibleLogLines().size(), inWindow(&console).x(), inWindow(&console).y(),
-                        console.width(), console.height());
-            shot(QStringLiteral("server-console"));
-            ui.overlay()->closeOverlay();
-            pump();
-        }
+        console.show();
+        pump();
+        saveShot(app, console, options.out, QStringLiteral("server-console"), &saved);
+        console.close();
+        pump();
 
         ServerSettingsPage settingsPage;
         // 页眉图标位：产品里 setServerIdentity 总会给一张封面（没自定义图标就是等距方块），夹具照办。
@@ -3967,7 +3962,7 @@ int runLegacy(QApplication &app, const QString &out) {
         fill(ui.getDownloadSourceCombo(), {QStringLiteral("优先官方源"), QStringLiteral("优先国内源")});
         fill(ui.getMemoryModeCombo(), {QStringLiteral("自动分配"), QStringLiteral("手动分配")}, 1);
         fill(ui.getGameWindowModeCombo(), {QStringLiteral("窗口"), QStringLiteral("最大化"), QStringLiteral("全屏")});
-        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择　按游戏版本"));
+        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择"));
         if (ui.getMemoryHint() != nullptr)
             ui.getMemoryHint()->setText(QStringLiteral("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。"));
         if (ui.getMemoryMaxSpin() != nullptr) ui.getMemoryMaxSpin()->setValue(4096);

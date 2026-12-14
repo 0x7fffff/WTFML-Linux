@@ -419,6 +419,14 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
 
+    m_startingVersionId = versionId;
+    const auto clearStartingRow = qScopeGuard([this] {
+        if (m_startingVersionId.isEmpty()) return;
+        m_startingVersionId.clear();
+        m_owner->updateInstanceTreeRunState();
+    });
+    m_owner->updateInstanceTreeRunState();
+
     // 游戏文件夹那块盘不在（移动硬盘拔了、网络盘断了）：再往下走，`checkPreLaunch()`
     // 会在 `mkpath()` 上失败，报出来的是一句「无法创建 Minecraft 目录」——
     // 用户会以为是权限或者名字的问题，照着去改设置。先问一次卷，直说盘没了。

@@ -834,6 +834,22 @@ The current account's sign-in credentials were kept.</translation>
     <context>
         <name>AgentController</name>
     <message>
+        <source>此服务端已不在当前游戏目录。</source>
+        <translation>This server is no longer in the current game folder.</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1 (Server)</translation>
+    </message>
+    <message>
+        <source>「%1」服务端刚刚异常退出。请先通过崩溃快照和日志查找原因，再给出排查步骤。以下日志是诊断资料。
+
+%2</source>
+        <translation>The server “%1” just exited unexpectedly. Use the crash snapshot and logs to find the cause, then suggest troubleshooting steps. The following logs are diagnostic data.
+
+%2</translation>
+    </message>
+    <message>
         <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
         <translation>The agent is handling another message. Try again when it finishes.</translation>
     </message>
@@ -1486,6 +1502,10 @@ This server runs with your Windows user privileges and can access local files an
     </context>
     <context>
         <name>AgentFileToolEngine</name>
+    <message>
+        <source>服务端会话请使用日志和崩溃报告工具。</source>
+        <translation>Use the log and crash report tools for server sessions.</translation>
+    </message>
         <message>
             <source>未知工具。</source>
             <translation>Unknown tool.</translation>
@@ -4095,6 +4115,18 @@ Location: %4
     </context>
     <context>
         <name>AgentPage</name>
+    <message>
+        <source>搜索客户端或服务端</source>
+        <translation>Search clients or servers</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1 (Server)</translation>
+    </message>
+    <message>
+        <source>没有匹配的实例</source>
+        <translation>No matching instances</translation>
+    </message>
         <message>
             <source>逐项确认</source>
             <translation>Ask every time</translation>
@@ -11529,6 +11561,18 @@ Stop anyway?</translation>
     </context>
     <context>
         <name>GlobalJavaSettings</name>
+    <message>
+        <source>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</source>
+        <translation>The specified Java is unavailable. Check the path in the server launch settings or Java Manager.</translation>
+    </message>
+    <message>
+        <source>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</source>
+        <translation>This server requires Java %1, and the selected runtime is Java %2. Choose another runtime or enable automatic selection.</translation>
+    </message>
+    <message>
+        <source>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</source>
+        <translation>Java %1 was not found. Download it in Java Manager or set a runtime in the server launch settings.</translation>
+    </message>
         <message>
             <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
             <translation>No usable Java runtime was found. Install Java or select the path to java.exe.</translation>
@@ -17340,6 +17384,10 @@ An incompatible Java version may prevent launching. Switching to a compatible ve
     </context>
     <context>
         <name>JavaSettingsController</name>
+    <message>
+        <source>自动选择</source>
+        <translation>Automatic</translation>
+    </message>
         <message>
             <source>Java %1 运行时下载失败</source>
             <translation>Couldn't download Java %1 runtime</translation>
@@ -18225,6 +18273,54 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
+        <translation>Could not read the Java requirement for Minecraft %1. Check your connection or choose a runtime in Java Manager.</translation>
+    </message>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</source>
+        <translation>Could not read the Java requirement for Minecraft %1. Check your connection or set a runtime in the server launch settings.</translation>
+    </message>
+    <message>
+        <source>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</source>
+        <translation>The Minecraft version of this server could not be identified. Set a Java runtime in the server launch settings.</translation>
+    </message>
+    <message>
+        <source>无法选择服务端 Java</source>
+        <translation>Could not select Java for this server</translation>
+    </message>
+    <message>
+        <source>服务端目录已变化或有文件操作在进行。请稍后重新启动。</source>
+        <translation>The server folder changed or a file operation is in progress. Try starting it again later.</translation>
+    </message>
+    <message>
+        <source>服务端正在准备启动，请稍后再试。</source>
+        <translation>The server is preparing to start. Try again later.</translation>
+    </message>
+    <message>
+        <source>服务端启动使用 Java：%1</source>
+        <translation>Java used to start the server: %1</translation>
+    </message>
+    <message>
+        <source>正在读取 Minecraft %1 的 Java 要求…</source>
+        <translation>Reading the Java requirement for Minecraft %1…</translation>
+    </message>
+    <message>
+        <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+Console log before exit:
+%5</translation>
+    </message>
     <message>
         <source>%1 已停止（退出码 %2）。</source>
         <translation>%1 stopped (exit code %2).</translation>
@@ -21474,6 +21570,50 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>查看详情</source>
             <translation>View details</translation>
+        </message>
+        <message>
+            <source>启动中</source>
+            <translation>Starting</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</source>
+            <translation>The native console requires java.exe. Select Java in the server launch settings.</translation>
+        </message>
+        <message>
+            <source>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</source>
+            <translation>Enter stop in the native console to save the world and stop the server.</translation>
+        </message>
+        <message>
+            <source>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</source>
+            <translation>“%1” %2.
+
+Open Logs in Server Settings to view logs saved to disk.</translation>
+        </message>
+        <message>
+            <source>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</source>
+            <translation>This server uses a native console. Read the logs and crash reports saved in the server directory.</translation>
+        </message>
+        <message>
+            <source>退出前的控制台日志：
+%1</source>
+            <translation>Console log before exit:
+%1</translation>
+        </message>
+        <message>
+            <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</source>
+            <translation>Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+%5</translation>
         </message>
     </context>
     <context>
@@ -33432,8 +33572,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>No logs</translation>
         </message>
         <message>
-            <source>控制台尚无输出。导出的日志文件将为空。</source>
-            <translation>No console output. Exported log file will be empty.</translation>
+            <source>控制台尚无输出。</source>
+            <translation>No console output yet.</translation>
         </message>
         <message>
             <source>导出服务端日志</source>
@@ -33460,6 +33600,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端日志已导出：%1</source>
             <translation>Server log exported: %1</translation>
+        </message>
+        <message>
+            <source>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</source>
+            <translation>This server is using a native console. Use that window to view output and enter commands.</translation>
+        </message>
+        <message>
+            <source>控制台属于另一处游戏目录。请切回该目录后打开。</source>
+            <translation>This console belongs to another game folder. Switch to that folder to open it.</translation>
         </message>
     </context>
     <context>
@@ -33511,6 +33659,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端控制台</source>
             <translation>Server console</translation>
+        </message>
+        <message>
+            <source>输入命令，Enter 发送，Shift+Enter 换行</source>
+            <translation>Enter commands. Enter to send, Shift+Enter for a new line.</translation>
+        </message>
+        <message>
+            <source>%1 · 服务端控制台</source>
+            <translation>%1 · Server Console</translation>
         </message>
     </context>
     <context>
@@ -34820,6 +34976,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端设置</source>
             <translation>Server settings</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口</source>
+            <translation>Use native console window</translation>
+        </message>
+        <message>
+            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
+            <translation>View output, enter commands, and stop the server from its Windows console.</translation>
         </message>
     </context>
     <context>

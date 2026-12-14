@@ -1814,6 +1814,41 @@ int MwAgentChecks(QApplication &app) {
               "C1-3：崩溃转发写的是 new_crash 起因、crashKey 与唯一会话定义",
               crashState.incidentReason + QLatin1Char('/') + crashState.skill);
 
+        {
+            const auto clientSession = controller->currentSessionId();
+            AgentInstanceInfo server = home;
+            server.server = true;
+            server.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+            server.lastStartedAt = QDateTime::currentMSecsSinceEpoch();
+            controller->setServerListProvider([server] { return QList<AgentInstanceInfo>{server}; });
+            emit page->instanceChipRequested();
+            auto *picker = page->findChild<QWidget *>(QStringLiteral("agentInstanceMenu"));
+            auto *first = picker ? picker->findChild<QPushButton *>(QStringLiteral("agentInstanceOption0")) : nullptr;
+            check(first && first->accessibleName().contains(QStringLiteral("服务端")),
+                  "最近启动的服务端排在客户端前面");
+            if (picker) picker->close();
+            QCoreApplication::processEvents();
+            const int before = fake.starts;
+            const QString key = QStringLiteral("same-name-server-crash");
+            const bool asked = controller->askAboutCrash(QStringLiteral("Server console fixture"), server.id,
+                                                         key, server.gameRootId);
+            check(asked && waitFor([&] { return fake.starts > before; }) &&
+                      fake.lastRequest.messages.constLast().content.contains(QStringLiteral("Server console fixture")),
+                  "服务端崩溃沿用客户端发送路径，并带入控制台摘要");
+            controller->cancelForTest();
+            const auto serverSession = controller->currentSessionId();
+            AgentSession storedServer;
+            check(serverSession != clientSession && controller->sessionStore()->load(serverSession, &storedServer, nullptr) &&
+                      storedServer.meta.instanceLock.server && storedServer.meta.instanceLock.id == home.id,
+                  "同名客户端与服务端分别锁定，服务端目标随会话保存");
+            const int beforeRepeat = fake.starts;
+            controller->askAboutCrash(QStringLiteral("Server console fixture"), server.id, key, server.gameRootId);
+            check(controller->currentSessionId() == serverSession && fake.starts == beforeRepeat,
+                  "重复询问同一次服务端崩溃复用会话");
+            controller->selectSessionForTest(clientSession);
+            controller->setServerListProvider({});
+        }
+
         // (3) 计划已批准时选「在本会话切换」：计划作废、记 user_new_problem（P2 / C1-3）。
         approvePlan(QStringLiteral("换实例前再批一次计划"));
         answerNextPrompt(1);  // 「在本会话切换」（{新建会话, 在本会话切换, 取消}）

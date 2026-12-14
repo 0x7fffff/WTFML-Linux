@@ -65,6 +65,8 @@ struct McpServerDraft {
 struct InstanceOption {
     QString id;
     QString name;
+    QString searchText = {};
+    bool server = false;
 };
 
 /// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的上限（0 = 没给）。

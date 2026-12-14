@@ -721,6 +721,8 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 - **实例体检 / 升级 / 模组维护 / 安装资源 / 启动游戏**：均在同一会话中按对应 skill 开展。体检：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项。升级评估：`upgrade.inspect` 只读检查 + 解释风险，执行一律打开现有升级向导。模组维护：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚；核心文件损坏走 `instance.repairCore`，说不清是哪几个模组时用 `mods.bisect` 在工作区二分。安装与启动游戏直接调用 `resources.*` 或 `play.*`。
 - **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。权限档为「自动审批」或「完全访问」时，隔离副本里的写步骤与测试启动自动放行、验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
+- **选择关联目标**：页眉菜单搜索当前游戏目录的客户端和服务端，最多显示八行，长列表可滚动。最近启动的目标在前。同名客户端与服务端按类型分别锁定，服务端关联随会话保存。
+- **服务端崩溃转发**：点击「询问智能体」后，按本次崩溃开启或复用会话，关联服务端并直接发送摘要。服务端使用日志和崩溃快照诊断工具。
 - **崩溃卡片转发**：游戏异常退出卡片上的「使用智能体询问」与任务中心详情页底条的「询问智能体」走同一入口（`CrashReportController::agentHandoff()`）：另起一条会话（或按 `(instanceId, crashKey)` 切回已有会话）、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定）、在首条用户消息自动附上 `crash-rescue` + `repair-plan` 并直接开工。
 - **文件缺失提示转发**：启动前校验失败的「无法启动」提示、补全失败的「文件未补齐」提示与完整性报告页都有一颗「询问智能体」（`AgentController::askAboutMissingFiles()`）：另起一条会话、锁住出问题的实例、首条用户消息附上 `mod-maintenance` + `repair-plan` 并直接开工。转发的是**全部**缺失文件信息（`MissingFilesContext::build()`：完整性结论与逐条问题、这一批补全失败的全部作业与原因），界面上那句提示只列前 8 条问题、前 10 条失败路径；下载地址不转发。正文超过输入预算的四分之一时整份存成模型可读 artifact，用户消息里留摘要与 id，模型用 `artifact.read` 分页读。
 

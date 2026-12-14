@@ -140,7 +140,7 @@ void AgentController::onSend(const QString &text) {
     // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
     const AgentRepairState::State repairState =
         m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
-    if (!repairState.crashKey.isEmpty() &&
+    if (!m_session.meta.instanceLock.server && !repairState.crashKey.isEmpty() &&
         !repairState.loadedSkills.contains(QStringLiteral("crash-rescue"))) {
         attachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     }

@@ -120,6 +120,7 @@ public:
                       const GameSessionFacts &facts);
 
     /// 现在还有没有"启动进度在走"的会话（底栏左下角那颗方块的三态判据之一）。
+    QSet<QString> startingVersionIds() const;
     bool hasLaunchingSessions() const { return !m_launchingSessions.isEmpty(); }
 
     /// 这一份会话当初的启动事实（退出那一刻用它，之后就没有了）。没有这一号 = 空结构。

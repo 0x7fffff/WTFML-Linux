@@ -95,7 +95,7 @@ QString AgentExecutionController::crashNoticeText(bool isNew) {
 bool AgentExecutionController::observeCrashDetection(const QString &internal,
                                                      const Agent::ToolCall &routed,
                                                      AgentToolResult &result) {
-    if (result.status != AgentToolResult::Status::Ok) return false;
+    if (result.status != AgentToolResult::Status::Ok || result.data.contains(QStringLiteral("serverId"))) return false;
     const bool isCrashDiag = internal == QStringLiteral("diagnostics.crash");
     if (!isCrashDiag && internal != QStringLiteral("diagnostics.crashSnapshot")) return false;
     // 事务工作区里的测试启动/验证崩溃不写 crashKey、不算新的崩溃。

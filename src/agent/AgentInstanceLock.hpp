@@ -17,6 +17,9 @@ struct AgentInstanceInfo {
     QString name;
     QString gameRootId;
     bool exists = true;
+    bool server = false;
+    QString searchText = {};
+    qint64 lastStartedAt = 0;
 
     bool isValid() const { return !id.isEmpty() && !gameRootId.isEmpty(); }
 };

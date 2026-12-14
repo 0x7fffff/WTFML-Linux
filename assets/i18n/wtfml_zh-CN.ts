@@ -820,6 +820,22 @@
     <context>
         <name>AgentController</name>
     <message>
+        <source>此服务端已不在当前游戏目录。</source>
+        <translation>此服务端已不在当前游戏目录。</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1（服务端）</translation>
+    </message>
+    <message>
+        <source>「%1」服务端刚刚异常退出。请先通过崩溃快照和日志查找原因，再给出排查步骤。以下日志是诊断资料。
+
+%2</source>
+        <translation>「%1」服务端刚刚异常退出。请先通过崩溃快照和日志查找原因，再给出排查步骤。以下日志是诊断资料。
+
+%2</translation>
+    </message>
+    <message>
         <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
         <translation>智能体正在处理另一条消息，请在处理完成后再试。</translation>
     </message>
@@ -1456,6 +1472,10 @@
     </context>
     <context>
         <name>AgentFileToolEngine</name>
+    <message>
+        <source>服务端会话请使用日志和崩溃报告工具。</source>
+        <translation>服务端会话请使用日志和崩溃报告工具。</translation>
+    </message>
         <message>
             <source>未知工具。</source>
             <translation type="unfinished"></translation>
@@ -4059,6 +4079,18 @@
     </context>
     <context>
         <name>AgentPage</name>
+    <message>
+        <source>搜索客户端或服务端</source>
+        <translation>搜索客户端或服务端</translation>
+    </message>
+    <message>
+        <source>%1（服务端）</source>
+        <translation>%1（服务端）</translation>
+    </message>
+    <message>
+        <source>没有匹配的实例</source>
+        <translation>没有匹配的实例</translation>
+    </message>
         <message>
             <source>逐项确认</source>
             <translation type="unfinished"></translation>
@@ -11386,6 +11418,18 @@
     </context>
     <context>
         <name>GlobalJavaSettings</name>
+    <message>
+        <source>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</source>
+        <translation>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</translation>
+    </message>
+    <message>
+        <source>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</source>
+        <translation>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</translation>
+    </message>
+    <message>
+        <source>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</source>
+        <translation>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</translation>
+    </message>
         <message>
             <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
             <translation type="unfinished"></translation>
@@ -17027,6 +17071,10 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>JavaSettingsController</name>
+    <message>
+        <source>自动选择</source>
+        <translation>自动选择</translation>
+    </message>
         <message>
             <source>Java %1 运行时下载失败</source>
             <translation type="unfinished"></translation>
@@ -17886,6 +17934,54 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
+        <translation>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</source>
+        <translation>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</source>
+        <translation>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法选择服务端 Java</source>
+        <translation>无法选择服务端 Java</translation>
+    </message>
+    <message>
+        <source>服务端目录已变化或有文件操作在进行。请稍后重新启动。</source>
+        <translation>服务端目录已变化或有文件操作在进行。请稍后重新启动。</translation>
+    </message>
+    <message>
+        <source>服务端正在准备启动，请稍后再试。</source>
+        <translation>服务端正在准备启动，请稍后再试。</translation>
+    </message>
+    <message>
+        <source>服务端启动使用 Java：%1</source>
+        <translation>服务端启动使用 Java：%1</translation>
+    </message>
+    <message>
+        <source>正在读取 Minecraft %1 的 Java 要求…</source>
+        <translation>正在读取 Minecraft %1 的 Java 要求…</translation>
+    </message>
+    <message>
+        <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</translation>
+    </message>
     <message>
         <source>%1 已停止（退出码 %2）。</source>
         <translation>%1 已停止（退出码 %2）。</translation>
@@ -21010,6 +21106,50 @@ Minecraft 版本：%3
         <message>
             <source>查看详情</source>
             <translation>查看详情</translation>
+        </message>
+        <message>
+            <source>启动中</source>
+            <translation>启动中</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</source>
+            <translation>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</translation>
+        </message>
+        <message>
+            <source>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</source>
+            <translation>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</translation>
+        </message>
+        <message>
+            <source>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</source>
+            <translation>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</translation>
+        </message>
+        <message>
+            <source>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</source>
+            <translation>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</translation>
+        </message>
+        <message>
+            <source>退出前的控制台日志：
+%1</source>
+            <translation>退出前的控制台日志：
+%1</translation>
+        </message>
+        <message>
+            <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</source>
+            <translation>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</translation>
         </message>
     </context>
     <context>
@@ -32849,7 +32989,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>控制台尚无输出。导出的日志文件将为空。</source>
+            <source>控制台尚无输出。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32876,6 +33016,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端日志已导出：%1</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</source>
+            <translation>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</translation>
+        </message>
+        <message>
+            <source>控制台属于另一处游戏目录。请切回该目录后打开。</source>
+            <translation>控制台属于另一处游戏目录。请切回该目录后打开。</translation>
         </message>
     </context>
     <context>
@@ -32927,6 +33075,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端控制台</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入命令，Enter 发送，Shift+Enter 换行</source>
+            <translation>输入命令，Enter 发送，Shift+Enter 换行</translation>
+        </message>
+        <message>
+            <source>%1 · 服务端控制台</source>
+            <translation>%1 · 服务端控制台</translation>
         </message>
     </context>
     <context>
@@ -34234,6 +34390,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端设置</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口</source>
+            <translation>使用原生命令行窗口</translation>
+        </message>
+        <message>
+            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
+            <translation>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</translation>
         </message>
     </context>
     <context>
