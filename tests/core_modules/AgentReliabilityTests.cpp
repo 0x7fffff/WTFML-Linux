@@ -237,19 +237,20 @@ void runAgentReliabilityTests() {
                     QJsonObject{{QStringLiteral("transactionId"),
                                  deferredRef(QStringLiteral("step:0.result.data.transactionId"))}},
                     QStringLiteral("验证"), true)};
-        // #294-4：参数为空也要校 schema（repair.verify 缺 transactionId 的 {} 必须被拒）。
+        // #294-4：参数为空也要校 schema（没有前置 repair.begin 时 repair.verify 缺 transactionId
+        // 仍必须被拒；有前置 repair.begin 时按 M7 契约允许省略、执行期自动注入）。
         {
             AgentWorkflow emptyVerify;
             emptyVerify.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
             QString emptyProblem;
+            QJsonObject setEnabledArgs;
+            setEnabledArgs.insert(QStringLiteral("fileName"), QStringLiteral("a.jar"));
+            setEnabledArgs.insert(QStringLiteral("enabled"), false);
             const QList<AgentPlanStep> missingTransaction{
-                stepFor(QStringLiteral("repair.begin"), scopesMods()),
-                stepFor(QStringLiteral("fs.write"),
-                        writeArgs(QStringLiteral("step:0.result.data.workspaceId")),
-                        QStringLiteral("写")),
+                stepFor(QStringLiteral("mods.setEnabled"), setEnabledArgs, QStringLiteral("停用")),
                 stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)};
             check(!emptyVerify.submitPlan(QStringLiteral("事务修复"), missingTransaction, &emptyProblem),
-                  "#294-4 repair.verify 传空参数（缺 transactionId）时提交即被拒", emptyProblem);
+                  "#294-4 没有前置 repair.begin 时 repair.verify 缺 transactionId 仍被拒", emptyProblem);
             check(emptyProblem.contains(QStringLiteral("transactionId")),
                   "#294-4 拒绝原因点名 transactionId", emptyProblem);
         }
