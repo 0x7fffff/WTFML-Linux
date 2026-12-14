@@ -502,6 +502,10 @@ void InstanceIconController::recognizeInstanceHeadless(
                 if (!complete) {
                     m_host.log(tr("资源反查未完成：%1").arg(result.problem));
                 }
+                // 回调里可能马上再起一趟（例如无界面安装先查已装、失败后补依赖检查）。
+                // `QThread::finished` 是排在这条回调之后才处理的事件，这里不先把线程从表里
+                // 挪掉，新起的那一趟会被当成"已有线程在跑"直接吞掉，回调永远等不到。
+                m_headlessRecognizeThreads.remove(instanceId);
                 const QList<HeadlessRecognizeCompletion> callbacks =
                     m_headlessRecognizeCallbacks.take(instanceId);
                 for (const HeadlessRecognizeCompletion &callback : callbacks) {
