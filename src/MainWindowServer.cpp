@@ -60,6 +60,7 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLayout>
@@ -70,6 +71,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
@@ -698,11 +700,12 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     // 跑安装器的那三档（Forge / NeoForge / Quilt）才要 java。**在记账之前**问：
     // 问不到就什么都没排（不往任务中心里塞一项注定会失败的活）。
     QString java;
-    if (!pickServerInstallerJava(request, &java)) {
-        return;  // 已经弹过窗说清楚为什么了
+    if (!pickServerInstallerJava(request, &java) || QDir(initialRoot) != QDir(AppPaths::minecraftDir())) {
+        return;
     }
     // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
     // 也不替用户换版本。
+    const QString initialRoot = AppPaths::minecraftDir();
     if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
         appendLog(tr("实例中已有 Fabric API，未重复安装。"));
         instanceFiles.clear();
@@ -754,27 +757,47 @@ bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, 
     }
     out->clear();
     // 这一档跑不跑安装器 —— 判据是计划里有没有给工具参数（`installerJarName()` 的唯一出处
+int MainWindow::serverJavaMajor(const QString &gameVersion) {
+    if (gameVersion.isEmpty()) return 0;
+    QJsonObject version = m_versionManager->getVersionJson(gameVersion);
+    if (version.isEmpty()) {
+        QEventLoop loop;
+        bool completed = false;
+        enterSyncWait(tr("正在读取 Minecraft %1 的 Java 要求…").arg(gameVersion));
+        QTimer::singleShot(12000, &loop, &QEventLoop::quit);
+        m_versionManager->inspectVersionDetails(gameVersion, &loop, [&](const QJsonObject &json) {
+            version = json;
+            completed = true;
+            loop.quit();
+        });
+        if (!completed) loop.exec();
+        leaveSyncWait();
+    }
+    if (version.isEmpty()) return 0;
+    const int major = version.value(QStringLiteral("javaVersion")).toObject()
+        .value(QStringLiteral("majorVersion")).toInt(8);
+    return major >= 8 && major <= 100 ? major : 0;
+}
+
     // 就在那一层，这里不按"是哪一档"另判一遍）。
     const ServerInstall::Plan plan = ServerInstall::planFor(request);
     if (!plan.ok || ServerInstallRun::installerJarName(plan).isEmpty()) {
         return true;  // 不跑安装器 ⇒ 用不上 java（下下来就是服务端）
     }
-    // 判据和装加载器那条路（`pickInstallerJava()`）**同一套**：版本 json 里的 `javaVersion`
-    // 说了算；盘上没有这个版本的 json（客户端还没装）就不知道要求，此时原样用配的那一份
-    // —— 不在这一步拦人（猜一个主版本比不猜更危险，同那边的理由）。
+    const int requiredJavaMajor = serverJavaMajor(request.gameVersion);
     const QString configuredJava = m_javaSettings->javaPath();
-    QString java = configuredJava;
-    int requiredJavaMajor = 0;
-    const QJsonObject gameJson = m_versionManager->getVersionJson(request.gameVersion);
-    if (!gameJson.isEmpty()) {
-        requiredJavaMajor = gameJson[QStringLiteral("javaVersion")]
-                                .toObject()[QStringLiteral("majorVersion")]
-                                .toInt();
-    }
+    QString java;
     QString reason;
-    if (!m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &java, &reason)) {
+    const bool automatic = m_javaSettings->autoSelectJava();
+    if (automatic && requiredJavaMajor == 0) {
+        reason = tr("无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。")
+            .arg(request.gameVersion);
+    } else {
+        m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, automatic, &java, &reason);
+    }
+    if (java.isEmpty()) {
         appendLog(tr("无法获取安装此服务端所需的 Java：%1").arg(reason));
-        InlineMessage::warning(m_ui->overlay(), tr("Java 版本过低"), reason);
+        InlineMessage::warning(m_ui->overlay(), tr("无法选择服务端 Java"), reason);
         return false;
     }
     if (java != configuredJava) {
@@ -889,6 +912,10 @@ void MainWindow::removeServer(const QString &serverId) {
     }
     // 这是**唯一一处会删用户东西的地方**，而且删的是别人几个月的存档 —— 所以：默认那
     // 一边是「取消」（`defaultYes = false`，回车不会把它删掉）、那颗按钮按危险档染红。
+    if (m_serverRun->isStarting(serverId)) {
+        InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"), tr("服务端正在准备启动，请稍后再试。"));
+        return;
+    }
     const bool go = InlineMessage::question(
         m_ui->overlay(), tr("删除服务端"),
         tr("将删除服务端「%1」（含存档、模组与配置）。文件将移至回收站。\n\n确定删除？")

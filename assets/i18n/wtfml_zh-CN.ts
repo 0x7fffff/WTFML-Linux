@@ -11418,6 +11418,18 @@
     </context>
     <context>
         <name>GlobalJavaSettings</name>
+    <message>
+        <source>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</source>
+        <translation>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</translation>
+    </message>
+    <message>
+        <source>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</source>
+        <translation>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</translation>
+    </message>
+    <message>
+        <source>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</source>
+        <translation>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</translation>
+    </message>
         <message>
             <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
             <translation type="unfinished"></translation>
@@ -17059,6 +17071,10 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>JavaSettingsController</name>
+    <message>
+        <source>自动选择</source>
+        <translation>自动选择</translation>
+    </message>
         <message>
             <source>Java %1 运行时下载失败</source>
             <translation type="unfinished"></translation>
@@ -17918,6 +17934,54 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
+        <translation>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</source>
+        <translation>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</source>
+        <translation>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</translation>
+    </message>
+    <message>
+        <source>无法选择服务端 Java</source>
+        <translation>无法选择服务端 Java</translation>
+    </message>
+    <message>
+        <source>服务端目录已变化或有文件操作在进行。请稍后重新启动。</source>
+        <translation>服务端目录已变化或有文件操作在进行。请稍后重新启动。</translation>
+    </message>
+    <message>
+        <source>服务端正在准备启动，请稍后再试。</source>
+        <translation>服务端正在准备启动，请稍后再试。</translation>
+    </message>
+    <message>
+        <source>服务端启动使用 Java：%1</source>
+        <translation>服务端启动使用 Java：%1</translation>
+    </message>
+    <message>
+        <source>正在读取 Minecraft %1 的 Java 要求…</source>
+        <translation>正在读取 Minecraft %1 的 Java 要求…</translation>
+    </message>
+    <message>
+        <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</translation>
+    </message>
     <message>
         <source>%1 已停止（退出码 %2）。</source>
         <translation>%1 已停止（退出码 %2）。</translation>

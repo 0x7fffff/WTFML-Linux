@@ -28,6 +28,7 @@
 #include "util/AppPaths.hpp"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
@@ -123,33 +124,35 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         InlineMessage::critical(m_owner.m_ui->overlay(), MainWindow::tr("无法启动此服务端"), problem);
         return;
     }
-    // 闸⑤：java。判据和装加载器/装服务端那两条路**同一套**（版本 json 里的 `javaVersion`
-    // 说了算），拿不到就说清楚为什么。
+    const auto runtime = ServerRegistry::launchRuntimeVersion(entry);
+    const int requiredJavaMajor = runtime.javaMajor > 0 ? runtime.javaMajor
+        : m_owner.serverJavaMajor(runtime.gameVersion);
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
-    // 这一个自己指定过 Java 就用它（`Info::javaPath` 的原话），否则跟全局那一套。
-    const QString configuredJava =
-        info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
-    QString java = configuredJava;
-    int requiredJavaMajor = 0;
-    const QJsonObject gameJson = entry.gameVersion.isEmpty() ? QJsonObject()
-        : m_owner.m_versionManager->getVersionJson(entry.gameVersion);
-    if (!gameJson.isEmpty()) {
-        requiredJavaMajor = gameJson[QStringLiteral("javaVersion")]
-                                .toObject()[QStringLiteral("majorVersion")]
-                                .toInt();
-    }
+    const bool autoJava = info.javaPath.isEmpty() && m_owner.m_javaSettings->autoSelectJava();
+    const QString configuredJava = info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
     QString javaReason;
-    if (!m_owner.m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &java, &javaReason)) {
+    QString java;
+    if (QDir(entry.dirPath) != QDir(AppPaths::serverDir(serverId)) || !QFileInfo(entry.dirPath).isDir() ||
+        m_fileBusy.contains(serverId)) {
+        javaReason = MainWindow::tr("服务端目录已变化或有文件操作在进行。请稍后重新启动。");
+    } else if (autoJava && requiredJavaMajor == 0) {
+        javaReason = runtime.gameVersion.isEmpty()
+            ? MainWindow::tr("无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。")
+            : MainWindow::tr("无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。")
+                .arg(runtime.gameVersion);
+    } else {
+        m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
+    }
+    if (java.isEmpty()) {
         m_owner.appendLog(MainWindow::tr("无法获取启动此服务端所需的 Java：%1").arg(javaReason));
         m_owner.finishTask(m_startupTasks.take(serverId), false, javaReason);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
-        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), javaReason);
+        if (!automatic) {
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法选择服务端 Java"), javaReason);
+        }
         return;
     }
-    if (java != configuredJava) {
-        m_owner.appendLog(MainWindow::tr("此服务端需要 Java %1，"
-                                         "启动时将使用 %2").arg(requiredJavaMajor).arg(java));
-    }
+    m_owner.appendLog(MainWindow::tr("服务端启动使用 Java：%1").arg(QDir::toNativeSeparators(java)));
 
     // 那条命令 + 宽限那两个入参（模组数量 / 存档大小，见 ServerRun.hpp 那张表）。
     // 内存：这一个自己配过就用它，没配过（`memoryMb <= 0`，见 `ServerModel::Info` 那句）

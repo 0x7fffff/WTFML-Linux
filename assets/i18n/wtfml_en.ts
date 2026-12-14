@@ -11561,6 +11561,18 @@ Stop anyway?</translation>
     </context>
     <context>
         <name>GlobalJavaSettings</name>
+    <message>
+        <source>指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。</source>
+        <translation>The specified Java is unavailable. Check the path in the server launch settings or Java Manager.</translation>
+    </message>
+    <message>
+        <source>此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。</source>
+        <translation>This server requires Java %1, and the selected runtime is Java %2. Choose another runtime or enable automatic selection.</translation>
+    </message>
+    <message>
+        <source>未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。</source>
+        <translation>Java %1 was not found. Download it in Java Manager or set a runtime in the server launch settings.</translation>
+    </message>
         <message>
             <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
             <translation>No usable Java runtime was found. Install Java or select the path to java.exe.</translation>
@@ -17372,6 +17384,10 @@ An incompatible Java version may prevent launching. Switching to a compatible ve
     </context>
     <context>
         <name>JavaSettingsController</name>
+    <message>
+        <source>自动选择</source>
+        <translation>Automatic</translation>
+    </message>
         <message>
             <source>Java %1 运行时下载失败</source>
             <translation>Couldn't download Java %1 runtime</translation>
@@ -18257,6 +18273,54 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
+        <translation>Could not read the Java requirement for Minecraft %1. Check your connection or choose a runtime in Java Manager.</translation>
+    </message>
+    <message>
+        <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。</source>
+        <translation>Could not read the Java requirement for Minecraft %1. Check your connection or set a runtime in the server launch settings.</translation>
+    </message>
+    <message>
+        <source>无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。</source>
+        <translation>The Minecraft version of this server could not be identified. Set a Java runtime in the server launch settings.</translation>
+    </message>
+    <message>
+        <source>无法选择服务端 Java</source>
+        <translation>Could not select Java for this server</translation>
+    </message>
+    <message>
+        <source>服务端目录已变化或有文件操作在进行。请稍后重新启动。</source>
+        <translation>The server folder changed or a file operation is in progress. Try starting it again later.</translation>
+    </message>
+    <message>
+        <source>服务端正在准备启动，请稍后再试。</source>
+        <translation>The server is preparing to start. Try again later.</translation>
+    </message>
+    <message>
+        <source>服务端启动使用 Java：%1</source>
+        <translation>Java used to start the server: %1</translation>
+    </message>
+    <message>
+        <source>正在读取 Minecraft %1 的 Java 要求…</source>
+        <translation>Reading the Java requirement for Minecraft %1…</translation>
+    </message>
+    <message>
+        <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+Console log before exit:
+%5</translation>
+    </message>
     <message>
         <source>%1 已停止（退出码 %2）。</source>
         <translation>%1 stopped (exit code %2).</translation>

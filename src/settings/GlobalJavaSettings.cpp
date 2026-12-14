@@ -1552,6 +1552,39 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
     return true;
 }
 
+bool GlobalJavaSettings::serverJavaFor(int requiredMajor, const QString &configuredPath, bool automatic,
+                                       QString *javaPathOut, QString *reasonOut) {
+    if (javaPathOut) javaPathOut->clear();
+    if (reasonOut) reasonOut->clear();
+    if (!automatic) {
+        const int major = probeJavaMajorVersion(configuredPath);
+        if (major <= 0) {
+            if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+                "指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。");
+            return false;
+        }
+        if (major < requiredMajor) {
+            if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+                "此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。")
+                .arg(requiredMajor).arg(major);
+            return false;
+        }
+        if (javaPathOut) *javaPathOut = configuredPath;
+        return true;
+    }
+    if (requiredMajor <= 0) return installerJavaFor(0, configuredPath, javaPathOut, reasonOut);
+
+    EffectiveJavaSettings settings;
+    settings.javaPath = configuredPath;
+    if (!ensureJavaForVersion(settings, requiredMajor, QString(), true, nullptr, false, false)) {
+        if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+            "未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。").arg(requiredMajor);
+        return false;
+    }
+    if (javaPathOut) *javaPathOut = settings.javaPath;
+    return true;
+}
+
 bool GlobalJavaSettings::downloadJavaFromMojang(
     int majorVersion, QString *javaPathOut,
     const std::function<void(qint64 done, qint64 total)> &progress,

@@ -54,6 +54,30 @@ void runJavaReleaseParseTests() {
               QStringLiteral("自动选择仍沿用原本的同版本优先顺序"));
     }
 
+    {
+        QTemporaryDir fixture;
+        const QString before = AppPaths::minecraftDir();
+        AppPaths::setMinecraftDir(fixture.path());
+        const QString java17Root = AppPaths::javaVersionDir(17);
+        const QString java25Root = AppPaths::javaVersionDir(25);
+        const QString java17 = java17Root + QStringLiteral("/bin/java.exe");
+        const QString java25 = java25Root + QStringLiteral("/bin/java.exe");
+        writeFileAt(java17, "fixture");
+        writeFileAt(java25, "fixture");
+        writeFileAt(java17Root + QStringLiteral("/release"), "JAVA_VERSION=\"17.0.1\"\n");
+        writeFileAt(java25Root + QStringLiteral("/release"), "JAVA_VERSION=\"25.0.1\"\n");
+        GlobalJavaSettings settings;
+        QString chosen;
+        QString reason;
+        check(settings.serverJavaFor(17, java25, true, &chosen, &reason) && chosen == java17,
+              "服务端自动选择匹配的 Java 17，不沿用上次的 Java 25", reason);
+        check(settings.serverJavaFor(17, java25, false, &chosen, &reason) && chosen == java25,
+              "启动器保留用户手动指定的可用 Java 路径", reason);
+        check(!settings.serverJavaFor(25, java17, false, &chosen, &reason) && chosen.isEmpty() && reason.contains("25"),
+              "服务端指定的 Java 过低时报出版本需求，不静默换掉");
+        AppPaths::setMinecraftDir(before);
+    }
+
     // 真机对账：本机扫出来的每个运行时，两个来源必须说同一个版本。
     GlobalJavaSettings settings;
     const QMap<int, QString> found = settings.scanLocalJavaVersions();

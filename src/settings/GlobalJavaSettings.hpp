@@ -352,6 +352,10 @@ public:
     static bool installerJavaFor(int requiredMajor, const QString &configuredPath,
                                  QString *javaPathOut, QString *reasonOut);
 
+    /// 自动模式使用匹配的主版本。手动模式校验指定路径，结果只用于本次服务端操作。
+    bool serverJavaFor(int requiredMajor, const QString &configuredPath, bool automatic,
+                       QString *javaPathOut, QString *reasonOut);
+
     /**
      * @brief 从候选里挑一份"够新"的 Java：主版本 >= requiredMajor 里**最小**的那个。
      * @param candidates 主版本 -> java.exe 路径。

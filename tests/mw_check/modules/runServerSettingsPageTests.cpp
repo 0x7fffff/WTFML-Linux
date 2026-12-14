@@ -37,6 +37,13 @@ void runServerSettingsPageTests() {
     const QString serverDir = AppPaths::serverDir(serverId);
     {
         QFile jar(serverDir + QStringLiteral("/server.jar"));
+    // 服端单独启动需要版本声明，用本地夹具覆盖，避免测试访问版本清单。
+    const QString versionDir = AppPaths::versionDir(info.gameVersion);
+    QDir().mkpath(versionDir);
+    QFile versionJson(QDir(versionDir).filePath(info.gameVersion + QStringLiteral(".json")));
+    if (versionJson.open(QIODevice::WriteOnly))
+        versionJson.write(R"({"id":"1.20.1","javaVersion":{"majorVersion":17}})");
+    versionJson.close();
         if (jar.open(QIODevice::WriteOnly)) {
             jar.close();
         }

@@ -17,6 +17,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <algorithm>
@@ -76,9 +78,11 @@ struct JarIdentity {
     QString gameVersion;
 };
 
-JarIdentity jarIdentity(const ZipUtil::ArchiveMetadata &metadata, const QString &name) {
-    QByteArray manifest = metadata.entries.value(QStringLiteral("META-INF/MANIFEST.MF"));
-    manifest.replace("\r\n", "\n").replace('\r', '\n').replace("\n ", "");
+QByteArray unfoldedManifest(QByteArray manifest) {
+    return manifest.replace("\r\n", "\n").replace('\r', '\n').replace("\n ", "");
+}
+
+QByteArray manifestMainClass(const QByteArray &manifest) {
     QByteArray mainClass;
     for (const auto &line : manifest.split('\n')) {
         if (line.isEmpty()) break;
@@ -86,7 +90,12 @@ JarIdentity jarIdentity(const ZipUtil::ArchiveMetadata &metadata, const QString 
         if (!mainClass.isEmpty()) return {};
         mainClass = line.mid(12).trimmed();
     }
+    return mainClass;
+}
 
+JarIdentity jarIdentity(const ZipUtil::ArchiveMetadata &metadata, const QString &name) {
+    const auto manifest = unfoldedManifest(metadata.entries.value(QStringLiteral("META-INF/MANIFEST.MF")));
+    const auto mainClass = manifestMainClass(manifest);
     const QByteArray versions = metadata.entries.value(QStringLiteral("META-INF/versions.list"));
     JarIdentity identity;
     if (mainClass == "net.minecraft.bundler.Main" || mainClass == "net.minecraft.server.Main" ||
@@ -459,6 +468,61 @@ QList<Entry> scanAll(QString *problemOut) {
         problemOut->clear();
     }
     return entries;
+}
+
+RuntimeVersion launchRuntimeVersion(const Entry &entry) {
+    RuntimeVersion runtime{entry.gameVersion};
+    if (!entry.installed || !InstanceFiles::validateFileName(entry.launchJar).isEmpty()) return runtime;
+
+    const QDir root(entry.dirPath);
+    if (QFileInfo(entry.dirPath).isSymLink() || QFileInfo(entry.dirPath).isJunction()) return runtime;
+    QStringList names{entry.launchJar};
+    if (entry.flavor == Flavor::Fabric || entry.flavor == Flavor::Quilt) {
+        QString baseJar = QStringLiteral("server.jar");
+        const QString configName = entry.flavor == Flavor::Quilt
+            ? QStringLiteral("quilt-server-launcher.properties") : QStringLiteral("fabric-server-launcher.properties");
+        QFile config(root.filePath(configName));
+        if (config.open(QIODevice::ReadOnly) && config.size() <= 64 * 1024)
+            baseJar = ServerModel::parseProperties(QString::fromUtf8(config.readAll())).value(QStringLiteral("serverJar"), baseJar);
+        if (baseJar.compare(entry.launchJar, Qt::CaseInsensitive) != 0) names.append(baseJar);
+    }
+    QStringList paths;
+    for (const auto &name : std::as_const(names)) {
+        if (InstanceFiles::validateFileName(name).isEmpty() && isOrdinaryJar(QFileInfo(root.filePath(name))))
+            paths.append(root.absoluteFilePath(name));
+    }
+    const QString versionEntry = QStringLiteral("version.json");
+    const QString versionsList = QStringLiteral("META-INF/versions.list");
+    const QString manifest = QStringLiteral("META-INF/MANIFEST.MF");
+    QElapsedTimer timer;
+    timer.start();
+    const auto metadata = ZipUtil::readMetadataBatch(paths, {versionEntry, versionsList, manifest}, nullptr, [&] {
+        return timer.elapsed() >= 3000;
+    });
+    static const QRegularExpression validVersion(QStringLiteral(R"(\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z)"));
+    for (const auto &path : std::as_const(paths)) {
+        const auto contents = metadata.value(path).entries;
+        const auto json = QJsonDocument::fromJson(contents.value(versionEntry)).object();
+        QString version = json.value(QStringLiteral("id")).toString();
+        // CatServer 1.12.2 的打包 id 带自身构建号，上游建议用 Java 8 运行。
+        if (version.startsWith(QLatin1String("1.12.2-CatServer")) &&
+            manifestMainClass(unfoldedManifest(contents.value(manifest))) == "catserver.server.CatServerLaunch" &&
+            (runtime.gameVersion.isEmpty() || runtime.gameVersion == QLatin1String("1.12.2"))) {
+            return {QStringLiteral("1.12.2"), 8};
+        }
+        if (version.isEmpty()) {
+            version = QString::fromUtf8(contents.value(versionsList).split('\n').value(0).split('\t').value(1).trimmed());
+        }
+        if (!validVersion.match(version).hasMatch()) continue;
+        if (!runtime.gameVersion.isEmpty() && runtime.gameVersion != version) continue;
+        runtime.gameVersion = version;
+        const int major = json.value(QStringLiteral("java_version")).toInt();
+        if (major >= 8 && major <= 100) {
+            runtime.javaMajor = major;
+            break;
+        }
+    }
+    return runtime;
 }
 
 ServerInstall::Plan jarLaunchPlan(const Entry &entry) {

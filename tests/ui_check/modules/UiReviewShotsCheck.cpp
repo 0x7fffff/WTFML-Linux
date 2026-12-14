@@ -259,7 +259,7 @@ void fillSettingsSamples(MainWindowUI &ui) {
           QCoreApplication::translate("MainWindow", "手动分配")},
          1);
     if (ui.getJavaPathLabel() != nullptr)
-        ui.getJavaPathLabel()->setText(QCoreApplication::translate("JavaSettingsController", "自动选择　按游戏版本"));
+        ui.getJavaPathLabel()->setText(QCoreApplication::translate("JavaSettingsController", "自动选择"));
     if (ui.getMemoryHint() != nullptr)
         ui.getMemoryHint()->setText(
             demoText("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。",
@@ -3967,7 +3967,7 @@ int runLegacy(QApplication &app, const QString &out) {
         fill(ui.getDownloadSourceCombo(), {QStringLiteral("优先官方源"), QStringLiteral("优先国内源")});
         fill(ui.getMemoryModeCombo(), {QStringLiteral("自动分配"), QStringLiteral("手动分配")}, 1);
         fill(ui.getGameWindowModeCombo(), {QStringLiteral("窗口"), QStringLiteral("最大化"), QStringLiteral("全屏")});
-        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择　按游戏版本"));
+        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择"));
         if (ui.getMemoryHint() != nullptr)
             ui.getMemoryHint()->setText(QStringLiteral("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。"));
         if (ui.getMemoryMaxSpin() != nullptr) ui.getMemoryMaxSpin()->setValue(4096);
