@@ -24,6 +24,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/LaunchHistory.hpp"
 #include "download/DownloadManager.hpp"
+#include "download/ResourceCatalog.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/EffectiveJavaSettings.hpp"
@@ -225,10 +226,21 @@ bool AgentLauncherHostImpl::lookupModPlatform(const QString &instanceId,
 bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QString &projectId,
                                              const QString &versionId,
                                              const QString &expectedSha1,
+                                             const QString &source,
                                              const ResolveCompletion &done, QString *problem) {
     Q_UNUSED(instanceId);
     if (m_owner == nullptr) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        return false;
+    }
+    const QString sourceKey = source.trimmed().isEmpty() ? QStringLiteral("modrinth")
+                                                         : source.trimmed().toLower();
+    ResourceCatalog::Source platformSource = ResourceCatalog::Source::Modrinth;
+    if (!ResourceCatalog::sourceFromKey(sourceKey, &platformSource)) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "认不出来源「%1」。")
+                           .arg(source);
+        }
         return false;
     }
     if (m_modResolveBusy) {
@@ -258,10 +270,16 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
     query.expectedSha1 = expectedSha1;
     query.gameVersion = facts.minecraftVersion;
     query.loader = facts.loaderName.toLower();
-    query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
+    query.source = sourceKey;
+    query.apiBase = platformSource == ResourceCatalog::Source::CurseForge
+                        ? m_owner->m_settings->curseForgeApiBaseOverride()
+                        : m_owner->m_settings->modrinthApiBaseOverride();
+    query.apiKey = platformSource == ResourceCatalog::Source::CurseForge
+                       ? m_owner->m_settings->curseForgeApiKey()
+                       : QString();
     QPointer<MainWindow> owner(m_owner);
     (void)QtConcurrent::run([this, owner, query, done]() {
-        const AgentModPlatform::TargetResult result = AgentModPlatform::resolveModrinth(query);
+        const AgentModPlatform::TargetResult result = AgentModPlatform::resolveTarget(query);
         MainWindow *window = owner.data();
         if (window == nullptr) return;
         QMetaObject::invokeMethod(
@@ -276,11 +294,22 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
 }
 
 bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QString &projectId,
-                                            int limit, const VersionListCompletion &done,
+                                            const QString &source, int limit,
+                                            const VersionListCompletion &done,
                                             QString *problem) {
     if (m_owner == nullptr) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        }
+        return false;
+    }
+    const QString sourceKey = source.trimmed().isEmpty() ? QStringLiteral("modrinth")
+                                                         : source.trimmed().toLower();
+    ResourceCatalog::Source platformSource = ResourceCatalog::Source::Modrinth;
+    if (!ResourceCatalog::sourceFromKey(sourceKey, &platformSource)) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "认不出来源「%1」。")
+                           .arg(source);
         }
         return false;
     }
@@ -307,12 +336,18 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
     query.projectId = projectId;
     query.gameVersion = facts.minecraftVersion;
     query.loader = facts.loaderName.toLower();
-    query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
+    query.source = sourceKey;
+    query.apiBase = platformSource == ResourceCatalog::Source::CurseForge
+                        ? m_owner->m_settings->curseForgeApiBaseOverride()
+                        : m_owner->m_settings->modrinthApiBaseOverride();
+    query.apiKey = platformSource == ResourceCatalog::Source::CurseForge
+                       ? m_owner->m_settings->curseForgeApiKey()
+                       : QString();
     query.limit = qBound(1, limit, 100);
     QPointer<MainWindow> owner(m_owner);
     (void)QtConcurrent::run([this, owner, query, done]() {
         const AgentModPlatform::VersionListResult result =
-            AgentModPlatform::listModrinthVersions(query);
+            AgentModPlatform::listVersions(query);
         MainWindow *window = owner.data();
         if (window == nullptr) return;
         QMetaObject::invokeMethod(
