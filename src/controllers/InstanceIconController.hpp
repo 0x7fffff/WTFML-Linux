@@ -99,6 +99,7 @@ public:
     /// 这一条文件是哪个资源（`Hit::iconCacheId()`）。没认出来 = 返回 false，@p iconKey
     /// 不动。
     bool fileResourceIconKey(const QString &path, QString *iconKey) const;
+    ResourceCatalog::Hit pairedModProject(const QString &iconKey) const;
 
     /// 关窗那一刻正卡在等响应上是最平常的一件事，而这一趟的线程父对象是**这一层** ——
     /// 不等它跑完就析构的话，`QThread` 会带着一个还在跑的线程被删掉。主窗口析构里那张
@@ -198,4 +199,6 @@ private:
     /// NOTE: 键是**路径的钥匙**而不是路径，所以文件删掉之后这一条留着也不会有人读到它
     /// （pushInstanceFileIcons() 只走 `m_instanceIcons.paths` 里那些还在的路径）。
     QHash<QString, ResourceCatalog::Hit> m_fileResources;
+    QHash<QString, ResourceCatalog::Hit> m_pairedModProjects;
+    QSet<QString> m_conflictingModProjects;
 };

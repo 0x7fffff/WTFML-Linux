@@ -177,6 +177,18 @@ int UiInputWidthCheck(QApplication &app) {
                 ui.getSettingsTabs()->setCurrentIndex(i);
                 scanMain(QStringLiteral("设置·%1").arg(keys.at(i)));
             }
+            auto *download = window.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("download")));
+            auto *fileNames = download ? download->findChild<QComboBox *>(QStringLiteral("modFileNameFormatCombo")) : nullptr;
+            auto *displayNames = download ? download->findChild<QComboBox *>(QStringLiteral("modNameModeCombo")) : nullptr;
+            check(fileNames && fileNames->count() == 5 && displayNames && displayNames->count() == 4,
+                  "Download settings contain both mod naming controls", tag);
+            if (fileNames) {
+                reveal(fileNames);
+                pump();
+                const int textWidth = fileNames->fontMetrics().horizontalAdvance(fileNames->itemText(1));
+                check(fileNames->isVisible() && fileNames->width() >= textWidth + InputSizing::kHorizontalChrome,
+                      "Mod filename preview fits in the download settings", tag);
+            }
             ui.getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
             scanMain(QStringLiteral("智能体"));
 

@@ -14385,6 +14385,18 @@ Minecraft %2 / %3 %4</source>
             <source>已选 %1 项</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>自定义显示名…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自定义显示名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>留空恢复默认显示名。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InstanceGroupDelegate</name>
@@ -20934,6 +20946,10 @@ Minecraft %2 / %3 %4</source>
             <source>安装完成，但自定义设置应用失败</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>目标位置已有文件「%1」，未重复下载。</source>
+            <translation>目标位置已有文件「%1」，未重复下载。</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21415,6 +21431,42 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>查看新版本</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>默认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组原名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>中文名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>中文名（原名）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>MC 百科</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组文件名格式</source>
+            <translation>模组文件名格式</translation>
+        </message>
+        <message>
+            <source>下载所选模组时使用。找不到中文名时沿用原文件名。</source>
+            <translation>下载所选模组时使用。找不到中文名时沿用原文件名。</translation>
+        </message>
+        <message>
+            <source>模组显示名</source>
+            <translation>模组显示名</translation>
         </message>
     </context>
     <context>
@@ -32003,6 +32055,18 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>模组设置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择模组平台</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>转到 MC 百科</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

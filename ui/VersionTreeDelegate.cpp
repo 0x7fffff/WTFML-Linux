@@ -395,9 +395,25 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 最后那个字被切掉半个、右边那一小截贴在图标上，看着像"字画坏了"，而不是"这里还有更多"。
     // 版本名和加载器名都能长过这一格（自定义名更长），资源表那几张也一样 ——
     // 四张表都用这一个代理，截断也走同一份 `elidedText`。
+    const QFontMetrics titleMetrics(mainFont);
+    const QString visibleTitle = titleMetrics.elidedText(mainText, Qt::ElideRight, textRect.width());
     painter->drawText(QRect(textRect.left(), y, textRect.width(), mainMetrics.height()),
                       Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-                      mainMetrics.elidedText(mainText, Qt::ElideRight, textRect.width()));
+                      visibleTitle);
+    const QString suffix = index.data(titleSuffixRole()).toString();
+    if (!suffix.isEmpty() && visibleTitle == mainText) {
+        const int used = titleMetrics.horizontalAdvance(mainText) + 6;
+        const int remaining = textRect.width() - used;
+        const QString separator = QStringLiteral("· ");
+        if (remaining > subMetrics.horizontalAdvance(separator + QStringLiteral("…"))) {
+            painter->setFont(subFont);
+            painter->setPen(palette.color(QPalette::PlaceholderText));
+            painter->drawText(QRect(textRect.left() + used, y, remaining, mainMetrics.height()),
+                              Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+                              separator + subMetrics.elidedText(suffix, Qt::ElideRight,
+                                  remaining - subMetrics.horizontalAdvance(separator)));
+        }
+    }
     y += mainMetrics.height() + gap;
     if (motdLines > 0) {
         // 底下那一块按游戏那样画：一段一段接着画，每段自己的颜色和字形；换行就回到左边。
@@ -573,8 +589,10 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
     // 或者选中的版本号），有就按它量。
     QFont subFont = option.font;
     subFont = Theme::textFont(subFont, Theme::TextRole::Caption);
-    width = qMax(width, QFontMetrics(subFont).horizontalAdvance(
-                            index.data(MainWindowUI::rowSubTextRole()).toString()));
+    const QFontMetrics subMetrics(subFont);
+    const QString suffix = index.data(titleSuffixRole()).toString();
+    if (!suffix.isEmpty()) width += 6 + subMetrics.horizontalAdvance(QStringLiteral("· %1").arg(suffix));
+    width = qMax(width, subMetrics.horizontalAdvance(index.data(MainWindowUI::rowSubTextRole()).toString()));
     // MOTD（rowMotdRawRole()）量的是**最长的那一行**：`§` 码不是字，不能拿原串直接量
     // （量出来比画出来的宽上一大截，那一格会白白多留一块）。
     const QString motdRaw = index.data(MainWindowUI::rowMotdRawRole()).toString();

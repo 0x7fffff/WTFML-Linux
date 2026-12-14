@@ -899,6 +899,36 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     addSwitch(files, downloadAutoIntoInstanceCheck, downloadAutoIntoInstanceRowText(),
               QCoreApplication::translate("MainWindowSettingsPage", "下载或拖入资源时选择目标实例；关闭后改用系统文件夹选择。"));
 
+    auto *fileFormat = new QComboBox(form);
+    fileFormat->setObjectName(QStringLiteral("modFileNameFormatCombo"));
+    fileFormat->addItem(QStringLiteral("create-1.21.1-6.0.4.jar"), QStringLiteral("original"));
+    fileFormat->addItem(QStringLiteral("【机械动力】 create-1.21.1-6.0.4.jar"), QStringLiteral("corner-brackets")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("[机械动力] create-1.21.1-6.0.4.jar"), QStringLiteral("square-brackets")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("机械动力-create-1.21.1-6.0.4.jar"), QStringLiteral("prefix")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("create-1.21.1-6.0.4-机械动力.jar"), QStringLiteral("suffix")); // i18n-ignore
+    const QString fileFormatKey = QStringLiteral("Resource/ModFileNameFormat");
+    fileFormat->setCurrentIndex(qMax(0, fileFormat->findData(QSettings().value(fileFormatKey))));
+    WheelGuard::install(fileFormat);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组文件名格式"), fileFormat, Placement::Wide,
+           QCoreApplication::translate("MainWindowSettingsPage", "下载所选模组时使用。找不到中文名时沿用原文件名。"));
+    QObject::connect(fileFormat, &QComboBox::currentIndexChanged, fileFormat, [fileFormat, fileFormatKey] {
+        QSettings().setValue(fileFormatKey, fileFormat->currentData());
+    });
+
+    auto *mode = new QComboBox(form);
+    mode->setObjectName(QStringLiteral("modNameModeCombo"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "默认"), QStringLiteral("default"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "模组原名"), QStringLiteral("original"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名"), QStringLiteral("chinese"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名（原名）"), QStringLiteral("both"));
+    const QString nameModeKey = QStringLiteral("Resource/ModNameMode");
+    mode->setCurrentIndex(qMax(0, mode->findData(QSettings().value(nameModeKey))));
+    WheelGuard::install(mode);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"), mode, Placement::Column);
+    QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [mode, nameModeKey] {
+        QSettings().setValue(nameModeKey, mode->currentData());
+    });
+
     SettingsGroup *onDownload = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
     warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
     warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
@@ -974,6 +1004,12 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "许可证"),
            linkButton(viewLicense, aboutLicenseButtonName(), aboutLicenseUrl()), Placement::Natural,
            QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
+    auto *encyclopedia = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "MC 百科"),
+        QStringLiteral("aboutModNameSource"), QStringLiteral("https://www.mcmod.cn/"));
+    auto *nameLicense = linkButton(QStringLiteral("CC BY-NC-SA 3.0"),
+        QStringLiteral("aboutModNameLicense"), QStringLiteral("https://creativecommons.org/licenses/by-nc-sa/3.0/"));
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "模组名称"),
+           hbox(form, {encyclopedia, nameLicense}), Placement::Natural);
 
     auto *people = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "作者与鸣谢"), form);
     people->setObjectName(QStringLiteral("settingsGroup-about-people"));

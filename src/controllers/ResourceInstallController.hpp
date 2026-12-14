@@ -274,6 +274,7 @@ private:
         bool reviewInstalled = false;
         ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
         QString title;
+        QString projectIconId;
         ResourceCatalog::VersionEntry version;
         InstallTarget destination;
         ModDependencies::Target target;
@@ -308,7 +309,8 @@ private:
                               const InstallTarget &destination,
                               const ModDependencies::Target &target,
                               const QList<ModDependencies::Lookup> &missing, bool installedKnown,
-                              bool dependenciesOnly = false, bool reviewInstalled = false);
+                              bool dependenciesOnly = false, bool reviewInstalled = false,
+                              const QString &projectIconId = {});
     /// 全问完了：算 Plan、弹框、按用户那一按继续装（或者只装主模组）。
     void finishDependencyCheck();
     void presentDependencyPlan(DependencyCheck check, ModDependencies::Plan plan,

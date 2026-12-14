@@ -196,6 +196,23 @@ void runResourceDetailPageTests() {
                   .arg(tree->isVisible() ? 1 : 0));
 
         // 上一句可能顺手带出一发（那一页自己「获取最热门的」），所以先清账再点这一发。
+        const auto originalSearchBody = api.searchBody;
+        api.searchBody = QByteArrayLiteral(R"({"data":[
+          {"id":394468,"name":"Sodium","slug":"sodium"},
+          {"id":1990000000,"name":"No translation, original case","slug":"unmatched-wtfml-fixture"}
+        ],"pagination":{"index":0,"pageSize":20,"resultCount":2,"totalCount":2}})");
+        searchButton->click();
+        const bool namedResults = pumpUntil([tree] {
+            return tree->topLevelItemCount() == 2 && tree->topLevelItem(0)->text(0) == QStringLiteral("钠");
+        }, 5000);
+        check(namedResults && tree->topLevelItem(0)->data(0, VersionTreeDelegate::titleSuffixRole()).toString() ==
+                  QStringLiteral("Sodium") &&
+                  tree->topLevelItem(0)->toolTip(0) == QStringLiteral("钠 · Sodium") &&
+                  tree->topLevelItem(1)->text(0) == QStringLiteral("No translation, original case") &&
+                  tree->topLevelItem(1)->data(0, VersionTreeDelegate::titleSuffixRole()).toString().isEmpty(),
+              "Mod search shows localized and original names together, and preserves names without a translation");
+        if (namedResults) saveDetailShot(QStringLiteral("mod-search-names"));
+        api.searchBody = originalSearchBody;
         api.requests.clear();
         searchButton->click();
         const bool filled = pumpUntil([tree] { return tree->topLevelItemCount() == 2; }, 10000);

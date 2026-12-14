@@ -572,6 +572,7 @@ void InstanceSettingsDialog::ensurePage(const QString &key) {
         // 「文件管理」那几页**全建完了**：留给它们补灌的那几份就用不上了（见 filePagesPending()）。
         m_pendingFileIcons.clear();
         m_pendingFileResources.clear();
+        m_pendingModNames.clear();
         m_hasPendingUpdates = false;
         m_pendingOutdatedPaths.clear();
         m_pendingUpdateInfo.clear();
@@ -1282,6 +1283,7 @@ void InstanceSettingsDialog::setFileDirs(const QHash<QString, QString> &dirs) {
     const QList<QString> keys = m_filesPages.keys();
     for (const QString &key : keys) {
         if (InstanceFilesPage *page = m_filesPages.value(key)) {
+            if (key == QStringLiteral("mod")) page->setModNamingScope(m_instanceDir);
             // setDirectory() 一律回到**根** —— 换了一个实例再回来，不该还停在上一个实例
             // 翻到的那个子目录里（那个路径在新实例上多半根本不存在）。
             page->setDirectory(m_fileDirs.value(filesDirKey(key)));
@@ -1547,7 +1549,7 @@ InstanceFilesPage *InstanceSettingsDialog::filesPage(const QString &key) {
     return m_filesPages.value(key);
 }
 
-void InstanceSettingsDialog::setFileResource(const QString &path, const QString &title) {
+void InstanceSettingsDialog::setFileResource(const QString &path, const QString &title, const QString &modDisplayName) {
     // 走**带键**的遍历（不像 setFileIcon() 那样 `values()` 一把梭）：哪几页接这件事是
     // 有讲究的（见 filesNameOpensResource()）—— 同一份路径当然只会在一个目录里，
     // 所以"过滤掉哪几页"这件事靠的不是路径，而是**规矩**：不在 filesNameOpensResource()
@@ -1562,8 +1564,13 @@ void InstanceSettingsDialog::setFileResource(const QString &path, const QString 
         // 空 tip 也要往下走 —— 那是"把上一趟戴上的链接摘掉"（同一个路径换了内容、
         // 认不出来了；这一趟的负结果得覆盖上一趟的正结果）。
         it.value()->setResourceForPath(path, tip);
+        if (it.key() == QStringLiteral("mod")) it.value()->setModDisplayName(path, modDisplayName);
     }
-    if (filePagesPending()) m_pendingFileResources.insert(path, tip);
+    if (filePagesPending()) {
+        m_pendingFileResources.insert(path, tip);
+        if (modDisplayName.isEmpty()) m_pendingModNames.remove(path);
+        else m_pendingModNames.insert(path, modDisplayName);
+    }
 }
 
 // ---------- 概览栏那三行（见 .hpp 里 setIcon() 上面那一段）----------

@@ -1,4 +1,5 @@
 #include "ResourceSearchController.hpp"
+#include "download/ModNameIndex.hpp"
 #include "TextMarks.hpp"
 #include "MainWindow.hpp"
 #include "MainWindowUI.hpp"
@@ -7,6 +8,7 @@
 #include "LoadingState.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "VersionTreeDelegate.hpp"
 #include <QDateTime>
 #include "controllers/ResourcePageController.hpp"
 #include "controllers/InstanceIconController.hpp"
@@ -109,7 +111,7 @@ void ResourceSearchController::startResourceSearch(ResourceCatalog::Kind kind) {
         }
         const QString sourceLoader = combined ? ResourceCatalog::loaderRequestValue(loaderName, source) : loader;
         m_owner.m_resourceStore->search(ResourceCatalog::searchRequestKey(kind, source), kind, source,
-                                       query, gameVersion, sourceLoader, category);
+                                       query, gameVersion, sourceLoader, category, /*matchPartialNames=*/true);
     }
 }
 
@@ -121,10 +123,11 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
     const int column = MainWindowUI::versionTreeKeyColumn();
     int rank = 0;
     int position = 0;
+    const QString naming = kind == ResourceCatalog::Kind::Mod ? ModNameIndex::displayMode() : QString();
     for (const ResourceCatalog::Hit &hit : result.hits) {
         auto *item = new QTreeWidgetItem;
-        if (combined && !result.searchText.isEmpty()) {
-            const auto order = ResourceCatalog::searchRank(hit, result.searchText);
+        if (combined && !result.searchTerms.isEmpty() && !result.searchTerms.first().isEmpty()) {
+            const auto order = ResourceCatalog::searchRankForTerms(hit, result.searchTerms);
             // 只插入新行，先显示的行保持相对位置和展开状态。
             while (position < tree->topLevelItemCount()) {
                 const QVariant existing = tree->topLevelItem(position)->data(column, kSearchRankRole);
@@ -155,7 +158,23 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
                       ResourceCatalog::sourceKey(hit.source));
         // 图标那一格的**身份**（带来源前缀，见 resourceIconIdRole()）：图标回来时按它认行。
         item->setData(column, MainWindowUI::resourceIconIdRole(), hit.iconCacheId());
-        item->setText(column, hit.title);
+        QString title = hit.title;
+        QString suffix;
+        if (naming == QLatin1String("default") || naming == QLatin1String("chinese") ||
+            naming == QLatin1String("both")) {
+            const auto match = ModNameIndex::local().match(hit.source, hit.projectId,
+                ResourceCatalog::projectPageUrl(hit.source, kind, hit.slug), hit.title);
+            if (match.entry && !match.entry->chinese.isEmpty()) {
+                title = match.entry->chinese;
+                if (naming != QLatin1String("chinese")) {
+                    suffix = hit.title.simplified();
+                    if (suffix.isEmpty() || suffix.compare(title, Qt::CaseInsensitive) == 0)
+                        suffix = match.entry->original;
+                    if (suffix.compare(title, Qt::CaseInsensitive) == 0) suffix.clear();
+                }
+            }
+        }
+        item->setText(column, title);
 
         // 第二行小字：「作者 · 下载量」。下载量那串字只有一处出处（formatDownloads），
         // 界面上别处显示下载量也要读它。作者缺了就少一段。
@@ -169,7 +188,14 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
 
         // 简介一行放不下（代理只画一行、超了截断），鼠标停上去看全文。
         // 空简介不挂 tooltip —— 挂一个空的等于鼠标一停就冒一个空框。
-        if (!hit.description.isEmpty()) {
+        if (!suffix.isEmpty()) {
+            const QString names = QStringLiteral("%1 · %2").arg(title, suffix);
+            item->setData(column, VersionTreeDelegate::titleSuffixRole(), suffix);
+            item->setData(column, Qt::AccessibleTextRole, names);
+            const QString description = hit.description.isEmpty() ? QString()
+                : QLatin1Char('\n') + hit.description;
+            item->setToolTip(column, names + description);
+        } else if (!hit.description.isEmpty()) {
             item->setToolTip(column, hit.description);
         }
 
@@ -228,13 +254,14 @@ void ResourceSearchController::onResourceSearchFinished(const QString &requestKe
         m_searchBatches.erase(batch);
         return;
     }
-    if (!result.ok) {
+    if (!result.ok || !result.problem.isEmpty()) {
         const QString problem = batch->combined
             ? QStringLiteral("%1: %2").arg(ResourceCatalog::sourceLabel(fromSource), result.problem)
             : result.problem;
         batch->problems.append(problem);
         m_owner.appendLog(TextMarks::failed(tr("搜索%1失败：%2").arg(ResourceCatalog::kindLabel(kind), problem)));
-    } else if (!result.hits.isEmpty()) {
+    }
+    if (result.ok && !result.hits.isEmpty()) {
         LoadingState::finish(tree);
         batch->hasHits = true;
         fillResourceHitRows(tree, kind, result, batch->combined);

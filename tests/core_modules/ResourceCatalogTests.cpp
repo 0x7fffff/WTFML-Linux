@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/ModNameIndex.hpp"
 
 #include <QTranslator>
 #include "UiLanguage.hpp"  // isEnglish()：下载量按界面语言换单位
@@ -22,6 +23,51 @@ public:
 
 void runResourceCatalogTests() {
     const QString metaDir = QStringLiteral(REPO_ROOT_PATH) + "/tests/meta";
+    {
+        ModNameIndex index;
+        index.add(QJsonDocument::fromJson(R"({"format":1,"entries":[
+            {"mcmod_id":42,"name_zh":"钠","name_en":"Sodium","modrinth_id":"AANobbMI",
+             "curseforge_id":394468,"curseforge":[{"url":"https://www.curseforge.com/minecraft/mc-mods/sodium"}]},
+            {"mcmod_id":43,"name_en":"Same","modrinth_id":"aaa11111"},
+            {"mcmod_id":44,"name_en":"Same","modrinth_id":"aaa11111"},
+            {"mcmod_id":45,"name_en":"Unlinked"},
+            {"mcmod_id":46,"name_zh":"机械动力","name_en":"Create"},
+            {"mcmod_id":47,"name_zh":"机械动力扩展","name_en":"Create Add-on"},
+            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"}
+        ]})"));
+        index.reindex();
+        using Source = ResourceCatalog::Source;
+        const auto match = index.match(Source::Modrinth, QStringLiteral("AANobbMI"), {}, {});
+        check(match.projectIdentity && match.entry && match.entry->id == 42
+                  && match.entry->curseforge.id == QStringLiteral("394468"),
+              "MC encyclopedia index resolves stable project identities and the paired platform");
+        check(index.searchName(QStringLiteral("钠")) == QStringLiteral("Sodium"),
+              "MC encyclopedia index translates a unique Chinese search term");
+        check(index.partialSearchNames(QStringLiteral("机械动")) ==
+                  QStringList{QStringLiteral("Create"), QStringLiteral("Create Add-on"), QStringLiteral("Advanced Create")} &&
+                  index.partialSearchNames(QStringLiteral("机")).isEmpty(),
+              "Partial Chinese search prefers prefixes before interior matches and skips single characters");
+        const QString jar = QStringLiteral("create-1.21.1.jar");
+        const QString chinese = QStringLiteral("机械动力");
+        const QStringList expected = {jar, QStringLiteral("【机械动力】 create-1.21.1.jar"),
+            QStringLiteral("[机械动力] create-1.21.1.jar"), QStringLiteral("机械动力-create-1.21.1.jar"),
+            QStringLiteral("create-1.21.1-机械动力.jar")};
+        QStringList actual;
+        for (const auto &style : ModNameIndex::fileNameFormats())
+            actual.append(ModNameIndex::formatJarName(jar, chinese, style));
+        check(actual == expected && ModNameIndex::formatJarName(jar, {}, QStringLiteral("prefix")) == jar &&
+                  ModNameIndex::formatJarName(jar, QStringLiteral("a/b:c"), QStringLiteral("prefix")) ==
+                      QStringLiteral("a b c-create-1.21.1.jar"),
+              "Filename formatting preserves the JAR extension and removes characters unsafe for local paths");
+        const auto byName = index.match(Source::Modrinth, {}, {}, QStringLiteral("Unlinked"));
+        check(byName.entry && !byName.projectIdentity
+                  && !index.match(Source::Modrinth, {}, {}, QStringLiteral("Same")).entry
+                  && !index.match(Source::Modrinth, QStringLiteral("aaa11111"), {}, QStringLiteral("Unlinked")).entry,
+              "Name matches help navigation while ambiguous names and project IDs stay unresolved");
+        check(ModNameIndex::projectUrl(Source::Modrinth,
+                  QStringLiteral("https://modrinth.com@unrelated.invalid/mod/sodium")).isEmpty(),
+              "Local mod table accepts only HTTPS project pages from the named platform");
+    }
 
     section("Z1. 几类资源的键 / 目标目录 / 名字");
 

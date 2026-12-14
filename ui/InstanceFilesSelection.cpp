@@ -10,9 +10,12 @@
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "UpdateGlyph.hpp"
+#include "InlineMessage.hpp"
+#include "OverlayHost.hpp"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -25,6 +28,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QSettings>
 #include <QToolButton>
 #include <QPainter>
 #include <QPainterPath>
@@ -314,6 +318,10 @@ void InstanceFilesPage::buildActionPanel() {
         Popups::suppressAnchorReplay(&menu, more);
         const auto menuIcon = [](int action) { return panelActionIcon(action, Theme::tokens().text); };
         if (m_modMenu) {
+            auto *alias = menu.addAction(tr("自定义显示名…"));
+            alias->setObjectName(QStringLiteral("modEditAlias"));
+            alias->setEnabled(paths.size() == 1 && !m_modAliasKey.isEmpty());
+            connect(alias, &QAction::triggered, this, [this, paths] { editModAlias(paths.value(0)); });
             for (bool move : {false, true}) {
                 auto *transfer = menu.addAction(menuIcon(move ? 4 : 3), move ? tr("移动到其它实例") : tr("复制到其它实例"));
                 transfer->setObjectName(move ? QStringLiteral("modMoveSelection") : QStringLiteral("modCopySelection"));
@@ -377,6 +385,40 @@ void InstanceFilesPage::buildActionPanel() {
     m_search->setMinimumWidth(100);
     m_selectionTools->show();
     updateSelectionBar();
+}
+
+void InstanceFilesPage::setModNamingScope(const QString &scope) {
+    const QString key = scope.isEmpty() ? QString() : QStringLiteral("Resource/ModAliases/")
+        + QString::fromLatin1(QCryptographicHash::hash(scope.toUtf8(), QCryptographicHash::Sha256).toHex());
+    if (m_modAliasKey == key) return;
+    m_modAliasKey = key;
+    m_modAliases.clear();
+    m_modDisplayNames.clear();
+    if (!key.isEmpty()) {
+        const QVariantMap stored = QSettings().value(key).toMap();
+        for (auto it = stored.cbegin(); it != stored.cend(); ++it)
+            m_modAliases.insert(it.key(), it.value().toString());
+    }
+    if (!m_entries.isEmpty()) rebuildRows();
+}
+
+void InstanceFilesPage::editModAlias(const QString &path) {
+    if (!m_modMenu || m_modAliasKey.isEmpty() || path.isEmpty()) return;
+    const QString scope = m_modAliasKey;
+    const QString file = QFileInfo(identityPath(path)).fileName();
+    bool accepted = false;
+    const QString name = InlineMessage::getText(OverlayHost::forWidget(this), tr("自定义显示名"),
+        tr("留空恢复默认显示名。"), m_modAliases.value(file), &accepted).simplified().left(160);
+    if (!accepted || scope != m_modAliasKey) return;
+    if (name.isEmpty()) m_modAliases.remove(file);
+    else m_modAliases.insert(file, name);
+    QVariantMap stored;
+    for (auto it = m_modAliases.cbegin(); it != m_modAliases.cend(); ++it)
+        stored.insert(it.key(), it.value());
+    QSettings settings;
+    if (stored.isEmpty()) settings.remove(scope);
+    else settings.setValue(scope, stored);
+    rebuildRows();
 }
 
 QStringList InstanceFilesPage::selectedPathList() const {

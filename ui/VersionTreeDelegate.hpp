@@ -67,6 +67,8 @@ public:
     void setResourceRows(bool on) { m_resourceRows = on; }
     bool resourceRows() const { return m_resourceRows; }
     static int resourceRowHeight();
+    /// 原名放在主标题后，同一行用次要色显示。
+    static constexpr int titleSuffixRole() { return Qt::UserRole + 19; }
 
     /// 这一列是不是"侧栏导航"那一档（见构造函数）。验证工程同样要能钉住**产品那边真的
     /// 开了这一档**（只验"开了就画成主题色"不成立 —— 那条路自己也能通过）。

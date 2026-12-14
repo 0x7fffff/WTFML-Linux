@@ -730,7 +730,7 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
     // 名字尾巴上那颗 ↑（"这一条查出来有新版本"）是这一串的一部分：紧挨着名字、和名字一个
     // 字号，省略从中间截，尾巴上的 ↑ 和「（已禁用）」都留着。
     item->setData(Qt::AccessibleTextRole,
-                  nameTextWithUpdateMark(entry.displayName, m_outdatedPaths.contains(entry.path)));
+                  nameTextWithUpdateMark(shownFileName(entry), m_outdatedPaths.contains(entry.path)));
     // 整条路径挂在悬停提示上（行首图标和名字两格，见 RowDelegate::helpEvent）。
     // 不放 ToolTipRole：全局提示驱动（Popups）见到条目有 ToolTipRole 就整行都弹它，
     // 行尾那几格和更新箭头自己的提示就被盖掉了。
@@ -771,6 +771,37 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
         item->setCheckState(entry.disabled ? Qt::Unchecked : Qt::Checked);
     }
     return item;
+}
+
+QString InstanceFilesPage::shownFileName(const Entry &entry) const {
+    if (!m_modMenu) return entry.displayName;
+    const QString key = identityPath(entry.path);
+    QString name = m_modAliases.value(QFileInfo(key).fileName());
+    if (name.isEmpty()) name = m_modDisplayNames.value(key);
+    return name.isEmpty() ? entry.displayName : name + (entry.disabled ? disabledMark() : QString());
+}
+
+void InstanceFilesPage::setModDisplayName(const QString &path, const QString &name) {
+    if (!m_modMenu || path.isEmpty()) return;
+    const QString key = identityPath(path);
+    if (m_modDisplayNames.value(key) == name) return;
+    if (name.isEmpty()) m_modDisplayNames.remove(key);
+    else m_modDisplayNames.insert(key, name);
+    if (m_searchText.trimmed().isEmpty()) {
+        auto *item = itemForPath(path);
+        if (item == nullptr) return;
+        const auto entry = std::find_if(m_entries.cbegin(), m_entries.cend(),
+            [&path](const Entry &value) { return value.path == path; });
+        if (entry != m_entries.cend())
+            item->setData(Qt::AccessibleTextRole, nameTextWithUpdateMark(shownFileName(*entry), m_outdatedPaths.contains(path)));
+        return;
+    }
+    if (m_modNamesRefreshPending) return;
+    m_modNamesRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_modNamesRefreshPending = false;
+        rebuildRows();
+    });
 }
 
 void InstanceFilesPage::rebuildRows() {

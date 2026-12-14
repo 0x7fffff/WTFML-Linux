@@ -14660,6 +14660,18 @@ Use a different instance name to keep the existing progress. To resume that impo
             <source>已选 %1 项</source>
             <translation>%1 selected</translation>
         </message>
+        <message>
+            <source>自定义显示名…</source>
+            <translation>Set display name…</translation>
+        </message>
+        <message>
+            <source>自定义显示名</source>
+            <translation>Set display name</translation>
+        </message>
+        <message>
+            <source>留空恢复默认显示名。</source>
+            <translation>Leave blank to restore the default name.</translation>
+        </message>
     </context>
     <context>
         <name>InstanceGroupDelegate</name>
@@ -21393,6 +21405,10 @@ You can undo the last update in "Update center".</translation>
             <source>安装完成，但自定义设置应用失败</source>
             <translation>Installation complete, custom settings could not be applied</translation>
         </message>
+        <message>
+            <source>目标位置已有文件「%1」，未重复下载。</source>
+            <translation>“%1” already exists at the destination. The duplicate download was skipped.</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21874,6 +21890,42 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>查看新版本</source>
             <translation>View new release</translation>
+        </message>
+        <message>
+            <source>默认</source>
+            <translation>Default</translation>
+        </message>
+        <message>
+            <source>模组原名</source>
+            <translation>Original name</translation>
+        </message>
+        <message>
+            <source>中文名</source>
+            <translation>Chinese name</translation>
+        </message>
+        <message>
+            <source>中文名（原名）</source>
+            <translation>Chinese name (original name)</translation>
+        </message>
+        <message>
+            <source>模组名称</source>
+            <translation>Mod names</translation>
+        </message>
+        <message>
+            <source>MC 百科</source>
+            <translation>MC Encyclopedia</translation>
+        </message>
+        <message>
+            <source>模组文件名格式</source>
+            <translation>Mod filename format</translation>
+        </message>
+        <message>
+            <source>下载所选模组时使用。找不到中文名时沿用原文件名。</source>
+            <translation>Applies to the mod you select for download. Keeps the original filename if a Chinese name is unavailable.</translation>
+        </message>
+        <message>
+            <source>模组显示名</source>
+            <translation>Mod display name</translation>
         </message>
     </context>
     <context>
@@ -32568,6 +32620,18 @@ Wait a minute or two and retry.</translation>
         <message>
             <source>模组设置</source>
             <translation>Mod settings</translation>
+        </message>
+        <message>
+            <source>选择模组平台</source>
+            <translation>Choose a mod platform</translation>
+        </message>
+        <message>
+            <source>版本来源</source>
+            <translation>Version source</translation>
+        </message>
+        <message>
+            <source>转到 MC 百科</source>
+            <translation>Open MC Encyclopedia</translation>
         </message>
     </context>
     <context>
