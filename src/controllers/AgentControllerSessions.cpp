@@ -57,7 +57,16 @@ AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
 QList<AgentView::SessionMeta> viewMetas(const QList<AgentSessionMeta> &metas) {
     QList<AgentView::SessionMeta> views;
     views.reserve(metas.size());
-    for (const AgentSessionMeta &meta : metas) views.append(viewMeta(meta));
+    for (const AgentSessionMeta &meta : metas) {
+        // 空「新对话」在第一条消息之前只是编辑器里的空白页，不进历史列表：
+        // 否则它会带着创建时的时间戳（甚至几天前）占一行，看起来像一条旧会话。
+        // 改过名 / 固定 / 加密 / 关联实例的空会话仍是用户主动留下的，照常显示。
+        if (meta.messageCount == 0 && !meta.pinned && !meta.encrypted &&
+            !meta.instanceLock.isValid() && AgentSessionTitle::isDefault(meta.title)) {
+            continue;
+        }
+        views.append(viewMeta(meta));
+    }
     return views;
 }
 
@@ -160,6 +169,12 @@ void AgentController::openSession(const QString &sessionId, bool resetHud) {
         return;
     }
     m_session = loaded;
+    // 打开一条空「新对话」就算一次新的新对话：列表时间按打开这一刻算，不沿用旧文件里的时间。
+    if (m_session.messages.isEmpty() && !m_session.meta.pinned && !m_session.meta.encrypted &&
+        !m_session.meta.instanceLock.isValid() && AgentSessionTitle::isDefault(m_session.meta.title)) {
+        m_session.meta.updatedAt = QDateTime::currentDateTimeUtc();
+        m_store.save(m_session, false, nullptr);
+    }
     if (!m_session.pendingApproval.isEmpty()) {
         // 重启/切回后旧审批不能自动执行，只能作废并重新请求。
         m_session.pendingApproval = {};
@@ -358,6 +373,12 @@ bool AgentController::ensureBlankSession(bool resetHud) {
         // 新会话没有状态文件，内存里也必须是干净的（#221 第 4 项）；旧计划与 Auto-safe
         // 一并作废（#209 B2-4 P1）。
         startIncident(AgentRepairState::Reason::kNewSession);
+    }
+    // 空「新对话」可能从盘上复用了很早以前的一条；它现在就是当前新会话，列表里的
+    // 相对时间应从现在算，而不是保留旧 updatedAt（否则会显示「14 分钟前」而内容为空）。
+    if (!m_session.meta.id.isEmpty()) {
+        m_session.meta.updatedAt = QDateTime::currentDateTimeUtc();
+        m_store.save(m_session, false, nullptr);
     }
     return true;
 }

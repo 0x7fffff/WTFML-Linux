@@ -1086,8 +1086,8 @@ int MwAgentChecks(QApplication &app) {
             QCoreApplication::processEvents();
             const QString blankId = controller->currentSessionId();
             check(!blankId.isEmpty() && blankId != withMessages, "空会话：「+」后停在新会话上", blankId);
-            check(!blankId.isEmpty() && hasMeta(blankId) && hasRow(blankId),
-                  "空会话：新会话在盘上和列表里都在");
+            check(!blankId.isEmpty() && hasMeta(blankId) && !hasRow(blankId),
+                  "空会话：空白「新对话」在盘上，但不占历史列表");
 
             // ② 点有消息的那条：空「新对话」应当当场丢掉。
             check(clickSession(withMessages), "空会话：点得到有消息那行");
@@ -1138,11 +1138,13 @@ int MwAgentChecks(QApplication &app) {
             plus->click();
             QCoreApplication::processEvents();
             const QString legacyId = controller->currentSessionId();
-            check(!legacyId.isEmpty() && hasRow(legacyId), "旧会话：新会话进了列表", legacyId);
+            check(!legacyId.isEmpty() && !hasRow(legacyId),
+                  "旧会话：空白「新对话」暂时不占历史列表", legacyId);
             QMetaObject::invokeMethod(page, "sessionRenameRequested", Qt::DirectConnection,
                                       Q_ARG(QString, legacyId),
                                       Q_ARG(QString, QStringLiteral("旧模式会话")));
             QCoreApplication::processEvents();
+            check(hasRow(legacyId), "旧会话：改名后进入历史列表", legacyId);
             check(clickSession(withMessages), "旧会话：先切走，旧会话留在盘上");
             {
                 AgentSession legacy;
