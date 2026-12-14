@@ -71,6 +71,7 @@ void runAgentPathLayoutTests();
 void runAgentReliabilityTests();
 void runAgentTaskStateTests();
 void runAgentIntelligenceTests();
+void runAgentRescueRegressionTests();
 
 
 // ---------------------------------------------------------------------------
@@ -274,6 +275,7 @@ int main(int argc, char **argv) {
     runAgentReliabilityTests();
     runAgentTaskStateTests();
     runAgentIntelligenceTests();
+    runAgentRescueRegressionTests();
     runAgentSkillLibraryTests();
     runAgentSkillAttachTests();
 
