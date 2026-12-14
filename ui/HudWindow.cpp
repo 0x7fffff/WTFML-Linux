@@ -459,7 +459,7 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_brand->setToolTip(tr("打开完整界面"));
     m_brand->setAccessibleName(tr("打开完整界面"));
     m_brand->installEventFilter(this);
-    connect(m_brand, &QAbstractButton::clicked, this, &HudWindow::expandRequested);
+    connect(m_brand, &QAbstractButton::clicked, this, &HudWindow::brandExpandRequested);
     bar->addWidget(m_brand);
     // 当前实例图标在 ▷ 左边（用户 11-30 看 d9cf2cdd 样张后定）；先建先进 Tab 序：W → 图标 → ▷ → 输入框 → 最小化。
     m_chip = new InstanceChip(this);

@@ -29,6 +29,7 @@
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 
+#include <QAbstractButton>
 #include <QCloseEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -525,6 +526,14 @@ int MwHudChecks(QApplication &app) {
               conv->state() == HudAgentState::Idle && !conv->hasContent(),
           "B7-5 完整界面另开新对话：HUD 浮层清空、回到 Idle",
           QStringLiteral("state=%1 content=%2").arg(int(conv->state())).arg(conv->hasContent()));
+    window.ui()->getTabWidget()->setCurrentIndex(0);
+    window.showHud();
+    settle();
+    if (auto *brand = hud->findChild<QAbstractButton *>(QStringLiteral("hudBrand"))) brand->click();
+    settle();
+    check(window.isVisible() && window.ui()->getTabWidget()->currentIndex() == 0,
+          "B7-5 品牌标：回到进入 HUD 前的主页，不跳智能体页",
+          QString::number(window.ui()->getTabWidget()->currentIndex()));
     window.ui()->getTabWidget()->setCurrentIndex(0);
     window.showHud();
     settle();
