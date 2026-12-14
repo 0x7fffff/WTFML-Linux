@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
+#include "AuthlibLoginPrompt.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
@@ -1520,6 +1521,65 @@ int UiUiRefreshCheck(QApplication &app) {
             expect(scrollbar->graphicsEffect() != nullptr,
                    "scrollbars that appear outside a page transition still fade in");
             Anim::setEnabled(false);
+        }
+        // #378: AuthlibLoginPrompt hint/status labels must not get inflated by QLabel::sizeHint()
+        // narrow-width wrapping in either step 1 or confirmation step, at default or minimum window size.
+        {
+            for (const QSize winSize : {QSize(MainWindowPageLayout::kMainWindowDefaultWidth,
+                                              MainWindowPageLayout::kMainWindowDefaultHeight),
+                                        QSize(900, 590)}) {
+                preview.resize(winSize);
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                AuthlibLoginPrompt prompt;
+                expect(prompt.show(ui.overlay()), "authlib prompt opens on overlay");
+                prompt.serverEdit()->setText(QStringLiteral("https://littleskin.cn"));
+                prompt.userEdit()->setText(QStringLiteral("alex@example.com"));
+                prompt.passwordEdit()->setText(QStringLiteral("example-password"));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                QWidget *card = ui.overlay()->promptCardWidget();
+                QWidget *content = prompt.box() ? prompt.box()->content() : nullptr;
+                QLabel *status = prompt.statusLabel();
+                QLabel *hint = nullptr;
+                if (content != nullptr) {
+                    for (QLabel *label : content->findChildren<QLabel *>()) {
+                        if (label != status) {
+                            hint = label;
+                            break;
+                        }
+                    }
+                }
+                const auto checkSpacing = [&](bool confirmed) {
+                    if (card == nullptr || content == nullptr || hint == nullptr || status == nullptr) {
+                        expect(false, "authlib prompt geometry widgets exist");
+                        return;
+                    }
+                    const int spacing = content->layout() ? content->layout()->spacing() : 8;
+                    const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
+                    expect(pwdToHint >= spacing - 1 && pwdToHint <= spacing + 2,
+                           confirmed ? "authlib confirm step keeps hint tight below password field"
+                                     : "authlib step 1 keeps hint tight below password field");
+                    expect(hint->height() <= hint->heightForWidth(hint->width()) + 2,
+                           confirmed ? "authlib confirm step hint height matches heightForWidth"
+                                     : "authlib step 1 hint height matches heightForWidth");
+                    expect(card->height() <= card->heightForWidth(card->width()) + 2,
+                           confirmed ? "authlib confirm step card height matches heightForWidth"
+                                     : "authlib step 1 card height matches heightForWidth");
+                    if (confirmed) {
+                        const int hintToStatus = status->geometry().top() - hint->geometry().bottom() - 1;
+                        expect(hintToStatus >= spacing - 1 && hintToStatus <= spacing + 2,
+                               "authlib confirm step keeps status tight below hint label");
+                        expect(status->height() <= status->heightForWidth(status->width()) + 2,
+                               "authlib confirm step status height matches heightForWidth");
+                    }
+                };
+                checkSpacing(false);
+                prompt.setConfirmation(QStringLiteral("LittleSkin"),
+                                       QUrl(QStringLiteral("https://littleskin.cn/api/yggdrasil")));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                checkSpacing(true);
+                prompt.close();
+                for (int i = 0; i < 4; ++i) app.processEvents();
+            }
         }
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

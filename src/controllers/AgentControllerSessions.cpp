@@ -7,6 +7,7 @@
 
 #include "AgentController.hpp"
 
+#include "AgentComposer.hpp"
 #include "AgentPage.hpp"
 
 #include "AgentControllerInternals.hpp"
@@ -360,14 +361,26 @@ bool AgentController::ensureBlankSession(bool resetHud) {
     return true;
 }
 
-void AgentController::onNewSession() {
-    if (!ensureBlankSession(/*resetHud=*/true)) return;
+bool AgentController::onNewSession() {
+    if (!ensureBlankSession(/*resetHud=*/true)) return false;
     emit hudConversationReset();
     m_lastContextPercent = 0;
     updateLongConversationHint();
     refreshSessions();
     updateHeader();
     refreshApiState();
+    return true;
+}
+
+void AgentController::prepareQuestion(const QString &text) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return;
+    if (m_loop->busy()) {
+        m_page->showNotice(tr("智能体正在处理另一条消息，请在处理完成后再试。"));
+        return;
+    }
+    if (!onNewSession()) return;
+    m_page->composer()->setPlainText(text);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
 }
 
 void AgentController::onRename(const QString &sessionId, const QString &title) {

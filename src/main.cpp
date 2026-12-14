@@ -405,7 +405,10 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    QElapsedTimer startupTimer;
+    startupTimer.start();
     MainWindow window;
+    qInfo() << "[startup] MainWindow ctor" << startupTimer.elapsed() << "ms";
     if (!firstRunRoot.isEmpty()) {
         window.setWindowTitle(QCoreApplication::translate("MainWindow", "WTFML · 首次使用测试"));
     }
@@ -431,6 +434,7 @@ int main(int argc, char *argv[]) {
         WindowMotion::armOpening(&window);
         window.show();
     }
+    qInfo() << "[startup] window shown" << startupTimer.elapsed() << "ms";
 
     // 日志文件到这一刻才开：窗口立起来 = FolderManager 已经把「当前游戏文件夹」从
     // QSettings 里恢复好了，落点才是对的（见 installFileLog 的 NOTE）。

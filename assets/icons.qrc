@@ -13,6 +13,8 @@
 -->
 <RCC version="1.0">
     <qresource prefix="/assets">
+        <file>mcmod/mod-map.json</file>
+        <file>mcmod/verified-projects.json</file>
         <!-- 关于页内置头像，来自 https://github.com/<账号>.png 对应的公开头像。 -->
         <file>about/mydosu.png</file>
         <file>about/0x7fffff.png</file>

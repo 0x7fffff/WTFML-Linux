@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QTextBlock>
 #include "ListRowDelegate.hpp"
 int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs) {
     // ---------- U34 实例页顶部模式切换 + 服务端那半页（M4-1）----------
@@ -399,6 +400,28 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 check(page.logLines().size() == 3 &&
                           page.logLines().last() == QStringLiteral("第三行"),
                       "★ U36.3 `appendLine()` 续在末尾（服务端刚吐出来的那一行）");
+                page.setLog({QStringLiteral("[Server thread/INFO]: Normal"),
+                             QStringLiteral("[Server thread/WARN]: Warning")});
+                page.appendLine(QStringLiteral("[Server thread/ERROR]: Error"));
+                page.appendLine(QStringLiteral("  at test.StackTrace"));
+                page.appendLine(QStringLiteral("[Server thread/INFO]: Normal again"));
+                const auto blockFormat = [log](int row) {
+                    return log->document()->findBlockByNumber(row).blockFormat();
+                };
+                const auto lineColors = [log, &blockFormat](int row) {
+                    const auto block = log->document()->findBlockByNumber(row);
+                    const auto fragment = block.begin().fragment();
+                    return qMakePair(blockFormat(row).background(), fragment.charFormat().foreground());
+                };
+                const auto infoColor = lineColors(0);
+                const auto errorColor = lineColors(2);
+                check(infoColor != lineColors(1) && lineColors(1) != errorColor &&
+                          lineColors(3) == errorColor && lineColors(4) == infoColor,
+                      "server console colors warn/error, carries stack color and resets on info");
+                page.setSearchText(QStringLiteral("StackTrace"));
+                check(log->toPlainText() == QStringLiteral("  at test.StackTrace") && lineColors(0) == errorColor,
+                      "server console filtering preserves continuation colors");
+                page.setSearchText(QString());
                 page.setLog(QStringList());
                 check(page.logLines().isEmpty(), "★ U36.3 空表 = 清空（不是留一段老日志）");
 

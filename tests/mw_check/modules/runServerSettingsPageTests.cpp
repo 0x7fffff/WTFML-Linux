@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include "AgentComposer.hpp"
+#include "AgentPage.hpp"
 #include "ListRowDelegate.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ServerSettingsController.hpp"
@@ -93,6 +95,9 @@ void runServerSettingsPageTests() {
     }
 
     MainWindow w;
+    auto *initialServers = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
+    check(initialServers && initialServers->topLevelItemCount() == 0,
+          "服务端目录延后到切换服务端模式时扫描");
     w.show();
     if (auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName()))
         tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
@@ -104,6 +109,20 @@ void runServerSettingsPageTests() {
     auto *serverList = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
     const auto serverRow = [serverList] { return serverList ? serverList->topLevelItem(0) : nullptr; };
     check(runningFilter && serverRow(), "服务端运行状态筛选和列表行都存在");
+    const QString jarPath = QDir(serverDir).filePath(QStringLiteral("server.jar"));
+    const QString movedJar = jarPath + QStringLiteral(".fixture");
+    const bool jarMoved = QFile::rename(jarPath, movedJar);
+    if (jarMoved) {
+        QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection,
+                                  Q_ARG(QString, serverId));
+        auto *page = w.findChild<ServerSettingsPage *>();
+        auto *action = page ? page->findChild<QPushButton *>(QStringLiteral("serverSettingsStart")) : nullptr;
+        check(action && action->text() == MainWindowUI::serverRepairText() && action->isEnabled(),
+              "服务端缺少主 JAR 时设置页页眉显示修复");
+        w.ui()->overlay()->dismiss();
+        check(QFile::rename(movedJar, jarPath), "restore server launch fixture");
+    }
+    check(jarMoved, "move fixture JAR out of the server launch candidates");
     if (runningFilter) runningFilter->click();
     check(runningFilter && runningFilter->isChecked() && serverRow() && serverRow()->isHidden(),
           "运行中筛选会隐藏已停止的服务端");
@@ -686,13 +705,13 @@ void runServerSettingsPageTests() {
         if (process && !process->isRunning()) {
             toggleServer();
             const auto failedTask = activeLaunch();
+            bool offeredAgent = false;
             QTimer dismiss;
-            QObject::connect(&dismiss, &QTimer::timeout, [] {
+            QObject::connect(&dismiss, &QTimer::timeout, [&] {
                 if (auto *prompt = currentPrompt()) {
-                    if (auto *button =
-                            prompt->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) {
-                        button->click();
-                    }
+                    auto *ask = prompt->buttonAt(1);
+                    offeredAgent = ask && ask->text() == MainWindowUI::taskDetailAskAgentText();
+                    if (auto *button = offeredAgent ? ask : prompt->buttonAt(0)) button->click();
                 }
             });
             dismiss.start(25);
@@ -701,6 +720,13 @@ void runServerSettingsPageTests() {
                       return task.state == Tasks::TaskState::Failed &&
                              task.errorSummary.contains(QStringLiteral("退出码 0"));
                   }, 5000), "T42.12 未就绪便退出，退出码为 0 也记为启动失败");
+            auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName());
+            auto *agent = w.findChild<AgentPage *>();
+            const QString draft = agent && agent->composer() ? agent->composer()->toPlainText() : QString();
+            check(offeredAgent && tabs && tabs->currentIndex() == MainWindowUI::agentTabIndex() &&
+                      draft.contains(serverId) && draft.contains(QStringLiteral("退出码 0")) &&
+                      draft.contains(QStringLiteral("Starting minecraft server")),
+                  "服务端异常退出可打开智能体，并保留待发送的日志草稿");
         }
     }
 

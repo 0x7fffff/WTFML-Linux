@@ -478,7 +478,7 @@ void runInstanceFilesPagesTests() {
 
                 // ---- 同一件事的另外两个出口：自动归类（defaultGroupIdFor）与行首那个标志
                 // （defaultInstanceMark）都走同一个 instanceLoaderName()。归类这一个在
-                // 实例树上看得见，所以在这儿钉一下：认出来了 ⇒ 进「可安装mod」，
+                // 实例树上看得见，所以在这儿钉一下：认出来了 ⇒ 进「可装模组」，
                 // 而不是被扔进「原版」。
                 QTreeWidget *instanceTree =
                     byObjectName<QTreeWidget>(&w, MainWindowUI::instanceListName());
@@ -501,13 +501,13 @@ void runInstanceFilesPagesTests() {
                 };
                 const QString groupP = groupHeaderFor(instanceTree, idP);
                 const QString groupB = groupHeaderFor(instanceTree, idB);
-                check(groupP.startsWith(QStringLiteral("可安装mod")),
+                check(groupP.startsWith(QStringLiteral("可装模组")),
                       "★★ T20.3b 自动归类也跟着修好了：加载器是从 json 上认出来的 PCL 实例进"
-                      "「可安装mod」，不再被扔进「原版」—— 判据是同一个 instanceLoaderName()，"
+                      "「可装模组」，不再被扔进「原版」—— 判据是同一个 instanceLoaderName()，"
                       "用户盘上 67 个实例原本全落在「原版」里（默认组里那一个永远是空的）",
                       groupP);
-                check(!groupB.startsWith(QStringLiteral("可安装mod")),
-                      "★★ T20.3b 而真的没有加载器、mods/ 也是空的那个**不**进「可安装mod」"
+                check(!groupB.startsWith(QStringLiteral("可装模组")),
+                      "★★ T20.3b 而真的没有加载器、mods/ 也是空的那个**不**进「可装模组」"
                       "（归类那条判据要是被放宽成「看 mods/ 里有没有东西」，这一行会红）",
                       groupB.isEmpty() ? QStringLiteral("(没找到那一行)") : groupB);
             }

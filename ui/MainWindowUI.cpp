@@ -2134,7 +2134,9 @@ QWidget *MainWindowUI::setupInstancePage() {
         serverEmptyLabel->setAlignment(Qt::AlignCenter);
         serverEmptyLabel->setWordWrap(true);
         serverEmptyLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        serverEmptyLabel->setVisible(false);
+        // 服务端清单延后到切到服务端模式才扫；还没扫过的这一页按空状态摆着，
+        // 扫描后由 `applyServerListFilters()` 按实际条目收起来。
+        serverEmptyLabel->setVisible(true);
         serverEmptyLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         serverLayout->addWidget(serverEmptyLabel);
 

@@ -61,6 +61,8 @@ struct Entry {
     /// 装好了没有（判据见 `ServerModel::isInstalled()`）。没装好时 `describe()` 里那句
     /// `note` 会说是**缺了哪一样**。
     bool installed = false;
+    QString launchJar;      ///< 启动用的根目录 JAR 文件名。参数文件启动的服务端留空。
+    QString launchJarProblem; ///< 无法安全选择 JAR 时的原因。
 
     QString gameVersion;    ///< 游戏版本（我们记的；反推出来的档没有）
     QString loaderVersion;  ///< 加载器版本（同上）
@@ -88,6 +90,9 @@ bool serverExists(const QString &serverId);
 /// 把 @p serverId 那一个扫一遍，回一行事实。目录不在 = 回一行 `installed = false` 的空壳
 /// （`note` 里会说目录不在）—— 界面照旧能把这一行画出来。
 Entry describe(const QString &serverId, QString *problemOut = nullptr);
+
+/// 使用实际入口生成启动参数，文件名中的空格仍属于同一个参数。
+ServerInstall::Plan jarLaunchPlan(const Entry &entry);
 
 /// 根底下全部服务端，一行一个（按名字排序）。
 QList<Entry> scanAll(QString *problemOut = nullptr);

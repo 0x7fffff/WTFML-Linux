@@ -342,8 +342,36 @@ void pageChecks() {
     {
         ResourceDetailPage page;
         page.resize(760, 560);
+        ResourceDetail::Header header;
+        header.openLabel = QStringLiteral("Modrinth");
+        header.openUrl = QStringLiteral("https://modrinth.com/mod/sodium");
+        header.mcmodUrl = QStringLiteral("https://www.mcmod.cn/class/2785.html");
+        header.mcmodDirect = true;
+        header.platformLinks = {{header.openLabel, header.openUrl},
+                                {QStringLiteral("CurseForge"), QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium")}};
+        page.setHeader(header);
+        page.setVersionSources({{QStringLiteral("modrinth"), QStringLiteral("Modrinth")},
+                                {QStringLiteral("curseforge"), QStringLiteral("CurseForge")}}, QStringLiteral("modrinth"));
+        QString opened;
+        QString picked;
+        QObject::connect(&page, &ResourceDetailPage::openExternalRequested, &page, [&opened](const QString &url) {
+            opened = url;
+        });
+        QObject::connect(&page, &ResourceDetailPage::versionSourceRequested, &page, [&picked](const QString &key) {
+            picked = key;
+        });
         page.show();
         QApplication::processEvents();
+        auto *sources = page.findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+        auto *external = page.findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+        auto *encyclopedia = page.findChild<QPushButton *>(ResourceDetailPage::mcmodButtonName());
+        if (sources != nullptr) sources->activated(1);
+        if (external != nullptr) external->click();
+        check(sources && sources->isVisible() && picked == QStringLiteral("curseforge") && opened == header.openUrl,
+              "Changing the file source leaves the main website action independent");
+        if (encyclopedia != nullptr) encyclopedia->click();
+        check(encyclopedia && encyclopedia->text() == QStringLiteral("转到 MC 百科") && opened == header.mcmodUrl,
+              "A matched encyclopedia entry opens its article");
         page.setLoading(QStringLiteral("正在读取版本列表…"));
         QTreeWidget *list = page.versionList();
         waitShown();

@@ -126,6 +126,8 @@ public:
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
 
+    /// 服务器工作区「异常退出，询问智能体」：新会话里预填这句话，不自动发出。
+    void prepareQuestion(const QString &text);
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -248,7 +250,7 @@ private:
     /// 「拉取模型列表」：拿当前填的地址与 key 走 `GET /models`，结果回填设置页的模型下拉。
     void onSettingsModelsRequested();
     void onSettingsDeleteProfile();
-    void onNewSession();
+    bool onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
     bool ensureBlankSession(bool resetHud = true);
     /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。

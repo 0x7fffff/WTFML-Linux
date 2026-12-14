@@ -334,8 +334,9 @@ bool InstanceFilesPage::entryMatchesFilter(const Entry &entry) const {
     // 子串、不分大小写：`sodium.jar` 敲 `SOD`、`odium`、`.JAR` 都该中。空格分开的几个词
     // 要**都**中（截图、日志那几页原来就这么搜：`alpha 2026`）。
     const QStringList terms = needle.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    return std::all_of(terms.cbegin(), terms.cend(), [&entry](const QString &term) {
-        return entry.displayName.contains(term, Qt::CaseInsensitive) ||
+    const QString shown = shownFileName(entry);
+    return std::all_of(terms.cbegin(), terms.cend(), [&entry, &shown](const QString &term) {
+        return shown.contains(term, Qt::CaseInsensitive) ||
                entry.raw.contains(term, Qt::CaseInsensitive);
     });
 }

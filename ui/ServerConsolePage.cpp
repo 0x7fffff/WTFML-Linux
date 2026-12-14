@@ -4,6 +4,7 @@
  */
 
 #include "ServerConsolePage.hpp"
+#include "GameLogWindow.hpp"
 #include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
@@ -18,6 +19,9 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QSettings>
+#include <QTextBlock>
 #include <QTextCursor>  // setLog() 末尾那一下"落到最底下"
 #include <QVBoxLayout>
 
@@ -39,9 +43,17 @@ QLabel *makeMutedLabel(QWidget *parent, const QString &objectName) {
     return label;
 }
 
+void formatLogBlocks(const QTextBlock &first, const QTextBlock &last, RuntimeOutputModel::Level level,
+                     const QPalette &palette) {
+    QTextCursor cursor(first);
+    cursor.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
+    GameLogWindow::formatLogRange(cursor, static_cast<GameLogWindow::LogLevel>(level), palette, true);
+}
+
 }  // namespace
 
 ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
+    m_logColors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
     setProperty("wtfmlSelfScrollingPage", true);
     setObjectName(MainWindowUI::serverConsolePageName());
     setWindowTitle(windowTitle());
@@ -275,11 +287,28 @@ void ServerConsolePage::rebuildView() {
     if (m_logView == nullptr) {
         return;
     }
+    m_logColors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
+    const auto lines = m_model.visibleLines();
     QStringList shown;
-    for (const RuntimeOutputModel::VisibleLine &line : m_model.visibleLines()) {
-        shown.append(line.text);
-    }
+    shown.reserve(lines.size());
+    for (const auto &line : lines) shown.append(line.text);
     m_logView->setPlainText(shown.join(QLatin1Char('\n')));
+    if (m_logColors && !lines.isEmpty()) {
+        QTextCursor edit(m_logView->document());
+        edit.beginEditBlock();
+        QTextBlock block = m_logView->document()->begin();
+        for (qsizetype i = 0; i < lines.size() && block.isValid();) {
+            const auto level = lines.at(i++).level;
+            const QTextBlock first = block;
+            while (i < lines.size() && lines.at(i).level == level && block.next().isValid()) {
+                block = block.next();
+                ++i;
+            }
+            formatLogBlocks(first, block, level, m_logView->palette());
+            block = block.next();
+        }
+        edit.endEditBlock();
+    }
     // 落到最底下：用户开这一页十有八九是来看"刚才那几行"的。
     m_logView->moveCursor(QTextCursor::End);
     m_logView->ensureCursorVisible();
@@ -317,7 +346,14 @@ void ServerConsolePage::appendLine(const QString &line) {
     // 被搜索筛掉的行不进视图（模型里照样留着）；这一行进了视图时，`appendPlainText()`
     // 会自己补换行并把滚动条钉到底 —— 那正是"一条新消息来了"的意思。
     if (m_model.matches(level, line)) {
+        auto *scroll = m_logView->verticalScrollBar();
+        const bool follow = scroll->value() == scroll->maximum();
         m_logView->appendPlainText(line);
+        if (m_logColors) {
+            const QTextBlock last = m_logView->document()->lastBlock();
+            formatLogBlocks(last, last, level, m_logView->palette());
+        }
+        if (follow) scroll->setValue(scroll->maximum());
     }
 }
 

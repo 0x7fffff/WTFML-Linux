@@ -930,7 +930,7 @@ public:
      * · 实例设置里「模组」那一页灰着勾不上（用户 报的：`海波篮子` 是
      * Fabric 0.19.5、mods/ 里 48 个 jar 连 litematica 都有，却被判成"没有模组加载器"）；
      * · 实例行前面那个标志画成草方块（见 defaultInstanceMark()）；
-     * · 自动归类把 67 个实例全扔进「原版」组，而「可安装mod」永远是空的
+     * · 自动归类把 67 个实例全扔进「原版」组，而「可装模组」永远是空的
      * （见 defaultGroupIdFor()）—— 和 那个 `type` 的 bug 是同一个形状；
      * · 装模组时"加载器对不上"那一道闸恒不放行（见 MainWindow::instanceModsUsable()）。
      *

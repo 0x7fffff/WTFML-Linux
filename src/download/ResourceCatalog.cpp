@@ -4,6 +4,7 @@
  * （这个文件里没有 QNetworkAccessManager，将来也不会加 —— 发请求是 ResourceStore 的事）。
  */
 #include "ResourceCatalog.hpp"
+#include "ModNameIndex.hpp"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <cmath>
@@ -39,6 +40,12 @@ SearchRank searchRank(const Hit &hit, QStringView query) {
     if (title.contains(query, insensitive) || slug.contains(query, insensitive))
         return {SearchMatch::Contains, hit.downloads, hit.source};
     return {SearchMatch::Other, hit.downloads, hit.source};
+}
+
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms) {
+    SearchRank best{SearchMatch::Other, hit.downloads, hit.source};
+    for (const auto &term : terms) best = std::min(best, searchRank(hit, term));
+    return best;
 }
 
 namespace {
@@ -674,6 +681,11 @@ QString Hit::iconCacheId() const {
     return sourceKey(source) + QLatin1Char('-') + projectId;
 }
 
+static bool containsHan(const QString &query) {
+    static const QRegularExpression han(QStringLiteral("\\p{Han}"));
+    return han.match(query).hasMatch();
+}
+
 QString canonicalSearchText(Kind kind, const QString &query) {
     // 只替换「整串相等」的已确认别名（issue #255），其余原样返回。中文名是搜词、
     // 不是界面文案，行尾标 i18n-ignore。
@@ -690,6 +702,7 @@ QString canonicalSearchText(Kind kind, const QString &query) {
             || query.compare(QStringLiteral("yy2"), Qt::CaseInsensitive) == 0) {
             return QStringLiteral("applied energistics 2");
         }
+        return containsHan(query) ? ModNameIndex::local().searchName(query) : query;
     } else if (kind == Kind::Modpack) {
         // 整合包：BMC4（Better MC [FORGE] - BMC4 的社区缩写）→ 精确项目短名
         // better-mc-forge-bmc4。评审在两站实测过：这个短名在 Modrinth 和 CurseForge
@@ -701,6 +714,15 @@ QString canonicalSearchText(Kind kind, const QString &query) {
     }
     // 其余分类没有别名；按 kind 分表，模组/整合包别名绝不互相漏。
     return query;
+}
+
+QStringList interactiveSearchTerms(Kind kind, const QString &query) {
+    const QString canonical = canonicalSearchText(kind, query);
+    if (kind == Kind::Mod && canonical == query && containsHan(query)) {
+        const QStringList partialNames = ModNameIndex::local().partialSearchNames(query);
+        if (!partialNames.isEmpty()) return partialNames;
+    }
+    return {canonical};
 }
 
 QString searchUrl(Kind kind, const QString &query, int offset, int limit,

@@ -833,6 +833,10 @@ The current account's sign-in credentials were kept.</translation>
     </context>
     <context>
         <name>AgentController</name>
+    <message>
+        <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
+        <translation>The agent is handling another message. Try again when it finishes.</translation>
+    </message>
         <message>
             <source>还原</source>
             <translation>Restore</translation>
@@ -13373,28 +13377,22 @@ Target file: %3
             <translation>No other installed instances.</translation>
         </message>
         <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接移动的模组可能无法加载。</source>
+            <translation>The target instance uses a different game version or loader. Mods moved as-is may not load.</translation>
+        </message>
+        <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接复制的模组可能无法加载。</source>
+            <translation>The target instance uses a different game version or loader. Mods copied as-is may not load.</translation>
+        </message>
+        <message>
             <source>复制</source>
             <translation>Copy</translation>
         </message>
         <message>
-            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
-            <translation>Select a target instance (search by name, version, or loader; existing files aren't overwritten)</translation>
-        </message>
-        <message>
-            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
-            <translation>You are about to %1 mods across game versions or mod loaders. Are you sure?</translation>
-        </message>
-        <message>
-            <source>确定</source>
-            <translation>OK</translation>
-        </message>
-        <message>
             <source>确认</source>
             <translation>Confirm</translation>
-        </message>
-        <message>
-            <source>自动下载同模组匹配的版本</source>
-            <translation>Download matching mod versions automatically</translation>
         </message>
         <message>
             <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
@@ -13471,6 +13469,26 @@ Target file: %3
 %1</source>
             <translation>These mods had no matching version or weren't downloaded:
 %1</translation>
+        </message>
+        <message>
+            <source>选择目标实例。同名文件不会被覆盖。</source>
+            <translation>Choose an instance. Same-name files won't be overwritten.</translation>
+        </message>
+        <message>
+            <source>搜索实例名、版本或加载器</source>
+            <translation>Search by instance name, version, or loader…</translation>
+        </message>
+        <message>
+            <source>仍然移动</source>
+            <translation>Move anyway</translation>
+        </message>
+        <message>
+            <source>仍然复制</source>
+            <translation>Copy anyway</translation>
+        </message>
+        <message>
+            <source>下载匹配版本</source>
+            <translation>Download matching versions</translation>
         </message>
         <message>
             <source>服务器名称</source>
@@ -14668,6 +14686,18 @@ Use a different instance name to keep the existing progress. To resume that impo
             <source>已选 %1 项</source>
             <translation>%1 selected</translation>
         </message>
+        <message>
+            <source>自定义显示名…</source>
+            <translation>Set display name…</translation>
+        </message>
+        <message>
+            <source>自定义显示名</source>
+            <translation>Set display name</translation>
+        </message>
+        <message>
+            <source>留空恢复默认显示名。</source>
+            <translation>Leave blank to restore the default name.</translation>
+        </message>
     </context>
     <context>
         <name>InstanceGroupDelegate</name>
@@ -14687,7 +14717,7 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Favorites</translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation>Modded</translation>
         </message>
         <message>
@@ -18195,6 +18225,30 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>%1 已停止（退出码 %2）。</source>
+        <translation>%1 stopped (exit code %2).</translation>
+    </message>
+    <message>
+        <source>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>Use the server log below to explain why the server exited and suggest troubleshooting steps. Analyze the log only. Leave game instances and server files untouched.
+
+Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+Console log before exit:
+%5</translation>
+    </message>
         <message>
             <source>添加世界</source>
             <translation>Add world</translation>
@@ -21409,6 +21463,18 @@ You can undo the last update in "Update center".</translation>
             <source>安装完成，但自定义设置应用失败</source>
             <translation>Installation complete, custom settings could not be applied</translation>
         </message>
+        <message>
+            <source>目标位置已有文件「%1」，未重复下载。</source>
+            <translation>“%1” already exists at the destination. The duplicate download was skipped.</translation>
+        </message>
+        <message>
+            <source>启动 JAR</source>
+            <translation>Launch JAR</translation>
+        </message>
+        <message>
+            <source>查看详情</source>
+            <translation>View details</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21890,6 +21956,42 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>查看新版本</source>
             <translation>View new release</translation>
+        </message>
+        <message>
+            <source>默认</source>
+            <translation>Default</translation>
+        </message>
+        <message>
+            <source>模组原名</source>
+            <translation>Original name</translation>
+        </message>
+        <message>
+            <source>中文名</source>
+            <translation>Chinese name</translation>
+        </message>
+        <message>
+            <source>中文名（原名）</source>
+            <translation>Chinese name (original name)</translation>
+        </message>
+        <message>
+            <source>模组名称</source>
+            <translation>Mod names</translation>
+        </message>
+        <message>
+            <source>MC 百科</source>
+            <translation>MC Encyclopedia</translation>
+        </message>
+        <message>
+            <source>模组文件名格式</source>
+            <translation>Mod filename format</translation>
+        </message>
+        <message>
+            <source>下载所选模组时使用。找不到中文名时沿用原文件名。</source>
+            <translation>Applies to the mod you select for download. Keeps the original filename if a Chinese name is unavailable.</translation>
+        </message>
+        <message>
+            <source>模组显示名</source>
+            <translation>Mod display name</translation>
         </message>
     </context>
     <context>
@@ -32600,6 +32702,18 @@ Wait a minute or two and retry.</translation>
             <source>模组设置</source>
             <translation>Mod settings</translation>
         </message>
+        <message>
+            <source>选择模组平台</source>
+            <translation>Choose a mod platform</translation>
+        </message>
+        <message>
+            <source>版本来源</source>
+            <translation>Version source</translation>
+        </message>
+        <message>
+            <source>转到 MC 百科</source>
+            <translation>Open MC Encyclopedia</translation>
+        </message>
     </context>
     <context>
         <name>ResourcePackOptions</name>
@@ -33297,6 +33411,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>以下设置（%1）可在「原始文本」中编辑。保存表单时将保留其原值。</source>
             <translation>These settings (%1) can be edited in "Raw text". Their values are preserved when saving the form.</translation>
+        </message>
+        <message>
+            <source>无法确定服务端启动 JAR</source>
+            <translation>Could not identify the server JAR</translation>
         </message>
     </context>
     <context>
@@ -34312,6 +34430,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>无法保存 server.properties：%1</source>
             <translation>Can't save server.properties: %1</translation>
+        </message>
+        <message>
+            <source>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</source>
+            <translation>Could not inspect all JARs. Keep only the server JAR you want to launch in the server root.</translation>
+        </message>
+        <message>
+            <source>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</source>
+            <translation>Found multiple possible server JARs. Keep only the file you want to launch in the server root: %1</translation>
         </message>
     </context>
     <context>

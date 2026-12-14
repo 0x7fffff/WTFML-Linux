@@ -104,7 +104,7 @@ public:
     void search(const QString &requestKey, ResourceCatalog::Kind kind,
                 ResourceCatalog::Source source, const QString &query,
                 const QString &gameVersion = QString(), const QString &loader = QString(),
-                const QString &category = QString());
+                const QString &category = QString(), bool matchPartialNames = false);
     void cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::Source source);
 
     /**
@@ -420,6 +420,8 @@ signals:
 private:
     void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
                           RequestBudget::ControlGet::Completion finished);
+    void searchNext(const QString &requestKey, ResourceCatalog::Source source,
+                    QList<QNetworkRequest> requests, ResourceCatalog::SearchResult result);
     /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在
     /// `m_versionsPages` 里，取消时整格摘掉即可，不靠 lambda 自持。
     void requestVersionsPage(const QString &requestKey, const QString &projectId,

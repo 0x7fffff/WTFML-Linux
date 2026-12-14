@@ -643,7 +643,7 @@ public:
     /// 外加一条：**哪几页接这件事也只有这一层知道**（见 filesNameOpensResource()）。
     ///
     /// @param title 那个资源的名字（接口给的那个）。**空串 = 没认出来** —— 名字点不动。
-    void setFileResource(const QString &path, const QString &title);
+    void setFileResource(const QString &path, const QString &title, const QString &modDisplayName = {});
 
     /// 给验证工程用的访问器：某一页那个文件列表控件（键见 filePageKeys()）。
     InstanceFilesPage *filesPage(const QString &key);
@@ -2263,6 +2263,7 @@ private:
     QSet<QString> m_builtPages;
     QHash<QString, QPixmap> m_pendingFileIcons;
     QHash<QString, QString> m_pendingFileResources;
+    QHash<QString, QString> m_pendingModNames;
     QStringList m_pendingOutdatedPaths;
     QHash<QString, UpdateArrowInfo> m_pendingUpdateInfo;
     bool m_hasPendingUpdates = false;

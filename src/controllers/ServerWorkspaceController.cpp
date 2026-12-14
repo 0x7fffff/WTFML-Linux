@@ -71,6 +71,12 @@ ServerInstall::Plan ServerWorkspaceController::launchPlan(const QString &serverI
     if (problem != nullptr) {
         problem->clear();
     }
+    const auto entry = ServerRegistry::describe(serverId);
+    if (!entry.installed || !entry.launchJar.isEmpty()) {
+        const auto plan = ServerRegistry::jarLaunchPlan(entry);
+        if (!plan.ok && problem != nullptr) *problem = plan.problem;
+        return plan;
+    }
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
     if (info.isEmpty()) {
         if (problem != nullptr) {

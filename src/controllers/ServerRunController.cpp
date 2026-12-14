@@ -14,6 +14,7 @@
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerSettingsPageController.hpp"
 #include "download/ServerInstall.hpp"
@@ -22,9 +23,12 @@
 #include "server/ServerRestart.hpp"
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/SecretRedactor.hpp"
 
 #include <QJsonObject>
+#include <QPointer>
 #include <QProcess>
+#include <QTabWidget>
 #include <QTimer>
 
 ServerRunController::ServerRunController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
@@ -62,7 +66,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     if (!entry.installed) {
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("服务端暂时无法启动"),
-                               ServerRun::notInstalledMessage());
+                               entry.launchJarProblem.isEmpty() ? ServerRun::notInstalledMessage() : entry.launchJarProblem);
         return;
     }
     ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->ensureProcess(serverId);
@@ -111,7 +115,8 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
     QString java = configuredJava;
     int requiredJavaMajor = 0;
-    const QJsonObject gameJson = m_owner.m_versionManager->getVersionJson(info.gameVersion);
+    const QJsonObject gameJson = entry.gameVersion.isEmpty() ? QJsonObject()
+        : m_owner.m_versionManager->getVersionJson(entry.gameVersion);
     if (!gameJson.isEmpty()) {
         requiredJavaMajor = gameJson[QStringLiteral("javaVersion")]
                                 .toObject()[QStringLiteral("majorVersion")]
@@ -237,9 +242,10 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         m_owner.appendLog(MainWindow::tr("%1 已退出。").arg(shown));
         return;
     }
-    if (process != nullptr && process->wasForceKilled()) {
-        // "你让我强杀的"和"它自己崩了"是两件事 —— 后者才该弹一个预警框。
-        m_owner.appendLog(MainWindow::tr("%1 已被强制结束。").arg(shown));
+    if (!ServerRestart::isAbnormal(why)) {
+        const QString message = forceKilled ? MainWindow::tr("%1 已被强制结束。").arg(shown)
+            : MainWindow::tr("%1 已停止（退出码 %2）。").arg(shown).arg(exitCode);
+        m_owner.appendLog(message);
         return;
     }
     const QString exitReason = zeroStartupFailure ? MainWindow::tr("未完成启动（进程退出码 0）")
@@ -275,10 +281,38 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         // 次数用完了：这一句必须说出来，不然用户会以为它还会自己起来。
         m_owner.appendLog(MainWindow::tr("%1：%2").arg(shown, decision.note));
     }
-    // 「错误既进入日志，也在用户当前流程中可见」：日志那一半上面已经写了，这一半是
-    // 弹窗 —— 用户点了启动之后常常就去干别的了，不弹一下他看不见。
-    InlineMessage::warning(
-        m_owner.m_ui->overlay(), MainWindow::tr("此服务端已退出"),
-        MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。")
-            .arg(shown, exitReason));
+    const QString message = MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。")
+        .arg(shown, exitReason);
+    QStringList tail;
+    qsizetype remaining = 6000;
+    const QStringList lines = process != nullptr ? process->logLines() : QStringList();
+    for (qsizetype i = lines.size(); i > 0 && remaining > 0 && tail.size() < 80; --i) {
+        const QString line = SecretRedactor::redact(lines.at(i - 1)).right(remaining);
+        tail.prepend(line);
+        remaining -= line.size() + 1;
+    }
+    const QString question = SecretRedactor::redact(MainWindow::tr(
+        "请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。"
+        "\n\n服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n退出前的控制台日志：\n%5")
+        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, tail.join(QLatin1Char('\n'))));
+    showExitPrompt(message, question);
+}
+
+void ServerRunController::showExitPrompt(const QString &message, const QString &question) {
+    auto *overlay = m_owner.m_ui->overlay();
+    if (overlay == nullptr) return;
+    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), message, question] {
+            if (self) self->showExitPrompt(message, question);
+        })) return;
+    if (m_owner.m_agentController == nullptr || m_owner.m_ui->getTabWidget() == nullptr) {
+        InlineMessage::warning(overlay, MainWindow::tr("此服务端已退出"), message);
+        return;
+    }
+    InlineMessageBox box(MessageKind::Warning, MainWindow::tr("此服务端已退出"), message,
+                         {MainWindow::tr("确定"), MainWindowUI::taskDetailAskAgentText()}, 0, -1);
+    overlay->execPrompt(&box);
+    if (box.clickedIndex() == 1) {
+        m_owner.m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        m_owner.m_agentController->prepareQuestion(question);
+    }
 }

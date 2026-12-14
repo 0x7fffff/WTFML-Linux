@@ -658,8 +658,11 @@ int UiHudChecks(QApplication &app) {
             check(card->width() >= OverlayHost::promptWidth(), "登录卡不窄于 480", QString::number(card->width()));
             check(panel->rect().contains(inPanel), "登录卡整张落在浮层里",
                   QStringLiteral("card %1 / panel %2x%3").arg(rectText(inPanel)).arg(panel->width()).arg(panel->height()));
-            check(card->height() >= card->sizeHint().height(), "登录卡高度没被夹",
-                  QStringLiteral("card %1 / hint %2").arg(card->height()).arg(card->sizeHint().height()));
+            const int neededHeight = (card->width() > 0 && card->hasHeightForWidth())
+                                         ? card->heightForWidth(card->width())
+                                         : card->sizeHint().height();
+            check(card->height() >= neededHeight, "登录卡高度没被夹",
+                  QStringLiteral("card %1 / hint %2").arg(card->height()).arg(neededHeight));
             check(!panel->geometry().intersects(hud.geometry()), "下方浮层不压住输入条",
                   rectText(panel->geometry()) + QStringLiteral(" / bar ") + rectText(hud.geometry()));
         } else {

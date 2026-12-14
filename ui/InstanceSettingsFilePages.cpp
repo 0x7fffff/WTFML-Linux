@@ -265,6 +265,9 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             files->setSummaryText(filesCountText(key));
             if (key == QStringLiteral("mod")) {
                 files->setModMenu(true);
+                files->setModNamingScope(m_instanceDir);
+                for (auto it = m_pendingModNames.cbegin(); it != m_pendingModNames.cend(); ++it)
+                    files->setModDisplayName(it.key(), it.value());
                 connect(files, &InstanceFilesPage::checkUpdatesRequested,
                         this, &InstanceSettingsDialog::checkUpdatesRequested);
                 connect(files, &InstanceFilesPage::transferSelectionRequested,

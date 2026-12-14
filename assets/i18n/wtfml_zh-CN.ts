@@ -819,6 +819,10 @@
     </context>
     <context>
         <name>AgentController</name>
+    <message>
+        <source>智能体正在处理另一条消息，请在处理完成后再试。</source>
+        <translation>智能体正在处理另一条消息，请在处理完成后再试。</translation>
+    </message>
         <message>
             <source>还原</source>
             <translation type="unfinished"></translation>
@@ -13160,27 +13164,21 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接移动的模组可能无法加载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接复制的模组可能无法加载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>复制</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>确定</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>确认</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>自动下载同模组匹配的版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13255,6 +13253,26 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>以下模组未找到匹配版本或未下载：
 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择目标实例。同名文件不会被覆盖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索实例名、版本或加载器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍然移动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍然复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载匹配版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -14388,6 +14406,18 @@ Minecraft %2 / %3 %4</source>
             <source>已选 %1 项</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>自定义显示名…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自定义显示名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>留空恢复默认显示名。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InstanceGroupDelegate</name>
@@ -14407,7 +14437,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17856,6 +17886,30 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindow</name>
+    <message>
+        <source>%1 已停止（退出码 %2）。</source>
+        <translation>%1 已停止（退出码 %2）。</translation>
+    </message>
+    <message>
+        <source>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</source>
+        <translation>请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。
+
+服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+退出前的控制台日志：
+%5</translation>
+    </message>
         <message>
             <source>添加世界</source>
             <translation type="unfinished"></translation>
@@ -20945,6 +20999,18 @@ Minecraft %2 / %3 %4</source>
             <source>安装完成，但自定义设置应用失败</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>目标位置已有文件「%1」，未重复下载。</source>
+            <translation>目标位置已有文件「%1」，未重复下载。</translation>
+        </message>
+        <message>
+            <source>启动 JAR</source>
+            <translation>启动 JAR</translation>
+        </message>
+        <message>
+            <source>查看详情</source>
+            <translation>查看详情</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21426,6 +21492,42 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>查看新版本</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>默认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组原名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>中文名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>中文名（原名）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>MC 百科</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组文件名格式</source>
+            <translation>模组文件名格式</translation>
+        </message>
+        <message>
+            <source>下载所选模组时使用。找不到中文名时沿用原文件名。</source>
+            <translation>下载所选模组时使用。找不到中文名时沿用原文件名。</translation>
+        </message>
+        <message>
+            <source>模组显示名</source>
+            <translation>模组显示名</translation>
         </message>
     </context>
     <context>
@@ -32031,6 +32133,18 @@ Minecraft %2 / %3
             <source>模组设置</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>选择模组平台</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>转到 MC 百科</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>ResourcePackOptions</name>
@@ -32714,6 +32828,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>以下设置（%1）可在「原始文本」中编辑。保存表单时将保留其原值。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定服务端启动 JAR</source>
+            <translation>无法确定服务端启动 JAR</translation>
         </message>
     </context>
     <context>
@@ -33726,6 +33844,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>无法保存 server.properties：%1</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</source>
+            <translation>未能检查目录中的所有 JAR，请只在根目录保留要启动的服务端 JAR。</translation>
+        </message>
+        <message>
+            <source>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</source>
+            <translation>发现多个可能的服务端 JAR。请只在根目录保留要启动的文件：%1</translation>
         </message>
     </context>
     <context>

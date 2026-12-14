@@ -476,6 +476,8 @@ public:
     /// NOTE: 这一层**不知道点了会到哪儿**，它只发 detailRequested(path)：去哪一页、
     /// 开不开得成，都由 MainWindow 说了算（"这个文件是哪个资源"那张表在它手上）。
     bool setResourceForPath(const QString &path, const QString &tip);
+    void setModNamingScope(const QString &scope);
+    void setModDisplayName(const QString &path, const QString &name);
 
     // ---------- 给验证工程用的访问器 ----------
     //
@@ -952,6 +954,8 @@ private:
 
     /// 一条条目：名字、小字、图标、开关状态都写进 item 的角色里，交给 RowDelegate 画。
     QListWidgetItem *makeItem(const Entry &entry);
+    QString shownFileName(const Entry &entry) const;
+    void editModAlias(const QString &path);
     /// 那几格怎么排（paint 与命中测试共用这一处）：@p rowRect 是条目矩形。
     RowGeometry layoutRow(const QRect &rowRect, bool isDir) const;
     /// @p pos（视口坐标）落在第几行的哪一格上；不在任何一格上 = RowAction::None。
@@ -1246,6 +1250,10 @@ private:
     bool m_transferMove = false;
     bool m_batchDelete = false;
     bool m_modMenu = false;
+    QString m_modAliasKey;
+    QHash<QString, QString> m_modAliases;
+    QHash<QString, QString> m_modDisplayNames;
+    bool m_modNamesRefreshPending = false;
     bool m_detailAction = false;
     QSize m_iconSlot;
     QString m_summaryFormat;

@@ -365,7 +365,7 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
 void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind,
                            ResourceCatalog::Source source, const QString &query,
                            const QString &gameVersion, const QString &loader,
-                           const QString &category) {
+                           const QString &category, bool matchPartialNames) {
     // 换掉上一发 = 删作业：还排在 Control 队列里的一个字节都不会发，已经发出去的那一发作废、
     // **不回调**。所以下面那些回调里不再需要"这一发还是不是手上这个"的比较。
     delete m_replies.take(requestKey);
@@ -389,48 +389,69 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
         searchVersion = prefix.captured(1);
         searchText = prefix.captured(2);
     }
-    // 常用缩写换平台英文查询词（机械动力 → create、应用能源2 / AE2 → applied energistics 2，
-    // 见 ResourceCatalog::canonicalSearchText）。版本前缀已在上面拆走，这里只对剩下的查询词
-    // 做整串别名替换；筛选参数和排序都照旧走下面的 searchUrl。
-    searchText = ResourceCatalog::canonicalSearchText(kind, searchText);
-    const QString url = ResourceCatalog::searchUrl(
-        kind, searchText, 0, kSearchPageSize, searchVersion, loader, source, category,
-        isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride);
-    startResourceGet(requestKey,
-        resourceRequest(url, isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
-                                          : QList<QPair<QByteArray, QByteArray>>()),
-        [this, requestKey, source, searchText](QNetworkReply *reply, const QString &jobError) {
-            ResourceCatalog::SearchResult result;
+    ResourceCatalog::SearchResult result;
+    result.searchTerms = matchPartialNames
+        ? ResourceCatalog::interactiveSearchTerms(kind, searchText)
+        : QStringList{ResourceCatalog::canonicalSearchText(kind, searchText)};
+    QList<QNetworkRequest> requests;
+    const QString base = isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
+    const auto headers = isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
+                                     : QList<QPair<QByteArray, QByteArray>>();
+    for (const auto &term : result.searchTerms) {
+        const QString url = ResourceCatalog::searchUrl(
+            kind, term, 0, kSearchPageSize, searchVersion, loader, source, category, base);
+        requests.append(resourceRequest(url, headers));
+    }
+    searchNext(requestKey, source, std::move(requests), std::move(result));
+}
+
+void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Source source,
+                               QList<QNetworkRequest> requests, ResourceCatalog::SearchResult result) {
+    // Keep one active request per site under the original key, including cancellation and mirror fallback.
+    const QNetworkRequest request = requests.takeFirst();
+    startResourceGet(requestKey, request,
+        [this, requestKey, source, requests = std::move(requests), result = std::move(result)]
+        (QNetworkReply *reply, const QString &jobError) mutable {
+            const QString action = QCoreApplication::translate("ResourceStore", "搜索");
             if (reply == nullptr) {
-                // 排队到点 / 被掐 / 管理器先没：这一发没成，得让界面收场（不能一直转圈）。
-                result.problem = unansweredText(QCoreApplication::translate("ResourceStore", "搜索"), jobError);
-                emit searchFinished(requestKey, result);
-                return;
+                result.problem = unansweredText(action, jobError);
+            } else {
+                const int status = statusOf(reply);
+                const QByteArray body = reply->readAll();
+                if (status == HttpClient::kStatusTooManyRequests) {
+                    result.problem = HttpClient::throttledText(action);
+                } else if (okStatus(status)) {
+                    auto page = source == ResourceCatalog::Source::CurseForge
+                        ? ResourceCatalog::parseCurseForgeSearch(body) : ResourceCatalog::parseSearch(body);
+                    result.problem = page.problem;
+                    result.ok = result.ok || page.ok;
+                    result.hits.append(std::move(page.hits));
+                    result.totalHits = page.totalHits;
+                    result.offset = page.offset;
+                    result.limit = page.limit;
+                } else {
+                    result.problem = failureText(reply, body, action, source, !m_curseForgeApiKey.isEmpty());
+                }
             }
 
-            const int status = statusOf(reply);
-            const QByteArray body = reply->readAll();
-
-            if (status == HttpClient::kStatusTooManyRequests) {
-                // 429 说的不是"请求哪儿写错了"，是"你问得太勤了"，得跟用户这么说（唯一出处）。
-                result.problem = HttpClient::throttledText(QCoreApplication::translate("ResourceStore", "搜索"));
-            } else if (okStatus(status)) {
-                // 2xx 才交给解析器。它读不懂时会自己报「接口返回的数据读不懂」——
-                // 那是对的：拿到 200 却读不出 hits，问题就在正文上。
-                result = source == ResourceCatalog::Source::CurseForge
-                             ? ResourceCatalog::parseCurseForgeSearch(body)
-                             : ResourceCatalog::parseSearch(body);
-                if (!searchText.isEmpty()) {
-                    result.searchText = searchText;
-                    std::stable_sort(result.hits.begin(), result.hits.end(),
-                        [&searchText](const auto &left, const auto &right) {
-                            return ResourceCatalog::searchRank(left, searchText) <
-                                   ResourceCatalog::searchRank(right, searchText);
-                        });
-                }
-            } else {
-                result.problem = failureText(reply, body, QCoreApplication::translate("ResourceStore", "搜索"), source,
-                                             !m_curseForgeApiKey.isEmpty());
+            if (result.problem.isEmpty() && !requests.isEmpty()) {
+                searchNext(requestKey, source, std::move(requests), std::move(result));
+                return;
+            }
+            if (result.searchTerms.size() > 1) {
+                QSet<QString> projectIds;
+                result.hits.removeIf([&projectIds](const auto &hit) {
+                    if (projectIds.contains(hit.projectId)) return true;
+                    projectIds.insert(hit.projectId);
+                    return false;
+                });
+                result.totalHits = static_cast<int>(result.hits.size());
+            }
+            if (!result.searchTerms.first().isEmpty()) {
+                std::stable_sort(result.hits.begin(), result.hits.end(), [&result](const auto &left, const auto &right) {
+                    return ResourceCatalog::searchRankForTerms(left, result.searchTerms) <
+                           ResourceCatalog::searchRankForTerms(right, result.searchTerms);
+                });
             }
             emit searchFinished(requestKey, result);
         });

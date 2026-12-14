@@ -58,6 +58,7 @@ bool AuthlibLoginPrompt::show(OverlayHost *host) {
     m_password->setEchoMode(QLineEdit::Password);
     auto *hint = new QLabel(hintText(), content);
     hint->setWordWrap(true);
+    hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     hint->setFont(Theme::textFont(hint->font(), Theme::TextRole::Caption));
     QPalette hintPalette = hint->palette();
     hintPalette.setColor(QPalette::WindowText, hintPalette.color(QPalette::PlaceholderText));
@@ -65,6 +66,7 @@ bool AuthlibLoginPrompt::show(OverlayHost *host) {
     auto *status = new QLabel(content);
     status->setObjectName(statusLabelName());
     status->setWordWrap(true);
+    status->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     status->hide();
 
@@ -73,6 +75,7 @@ bool AuthlibLoginPrompt::show(OverlayHost *host) {
     layout->addWidget(m_password);
     layout->addWidget(hint);
     layout->addWidget(status);
+    layout->addStretch(1);
     box->setContent(content);
 
     for (QLineEdit *edit : {m_server, m_user, m_password}) {

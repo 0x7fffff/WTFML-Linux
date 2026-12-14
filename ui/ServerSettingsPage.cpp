@@ -943,9 +943,12 @@ void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts
     }
 }
 
-void ServerSettingsPage::setRunButtons(bool running, bool stopping) {
+void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QString &idleAction,
+                                      const QString &idleToolTip) {
     m_running = running;
     m_stopping = stopping;
+    m_idleRunAction = idleAction;
+    m_idleRunToolTip = idleToolTip;
     refreshSaveBar();
 }
 
@@ -1832,10 +1835,12 @@ void ServerSettingsPage::refreshSaveBar() {
         m_saveButton->setEnabled(m_editable && m_saveAllowed && dirty);
     }
     if (m_startButton != nullptr) {
-        m_startButton->setText(m_running ? tr("停止服务端") : tr("启动服务端"));
+        const QString idleText = m_idleRunAction.isEmpty() ? tr("启动服务端") : m_idleRunAction;
+        m_startButton->setText(m_running ? tr("停止服务端") : idleText);
         const bool pending = dirty || (m_launchJava && launchSettingsChanged());
         m_startButton->setEnabled(m_running ? !m_stopping : m_editable && !pending);
-        m_startButton->setToolTip(!m_running && pending ? tr("请先保存或放弃修改") : QString());
+        m_startButton->setToolTip(m_running ? QString()
+            : pending ? tr("请先保存或放弃修改") : m_idleRunToolTip);
     }
     if (m_revertButton != nullptr) {
         m_revertButton->setEnabled(m_editable && dirty);

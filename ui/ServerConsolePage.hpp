@@ -139,6 +139,7 @@ private:
     /// 记账那一半：和游戏日志窗同一份共用模型。档位筛选在这一页没有入口
     /// （服务端的原始输出不按那五档组织），但搜索、行数上限、导出都走它。
     RuntimeOutputModel m_model;
+    bool m_logColors = true;
     /// 命令历史（从老到新）。`m_historyCursor == m_history.size()` = 不在历史里。
     QStringList m_history;
     int m_historyCursor = 0;

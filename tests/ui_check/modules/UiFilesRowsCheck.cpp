@@ -7,6 +7,7 @@
 #include "OverlayHost.hpp"
 #include "VersionIcons.hpp"
 
+#include <QCryptographicHash>
 #include <QHelpEvent>
 #include <QImage>
 #include <QKeyEvent>
@@ -14,6 +15,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <cmath>
@@ -731,6 +733,35 @@ int UiFilesRowsCheck(QApplication &app) {
         Theme::apply(app);
     }
 
+    {
+        const QString scope = scratch.path() + QStringLiteral("/alias-scope");
+        const QString key = QStringLiteral("Resource/ModAliases/")
+            + QString::fromLatin1(QCryptographicHash::hash(scope.toUtf8(), QCryptographicHash::Sha256).toHex());
+        const QString folder = scratch.path() + QStringLiteral("/named-mods");
+        QDir().mkpath(folder);
+        const QString name = QStringLiteral("real.jar.disabled");
+        uiMkFile(folder + QLatin1Char('/') + name);
+        QSettings().setValue(key, QVariantMap{{QStringLiteral("real.jar"), QStringLiteral("My Label")}});
+        InstanceFilesPage named;
+        named.setModMenu(true);
+        named.setModNamingScope(scope);
+        named.setCanToggle(true);
+        named.setDirectory(folder);
+        named.refresh();
+        named.setModDisplayName(folder + QLatin1Char('/') + name, QStringLiteral("Platform title"));
+        named.setSearchText(QStringLiteral("My Label"));
+        auto *row = named.list()->item(0);
+        expect(row && row->data(Qt::AccessibleTextRole).toString().startsWith(QStringLiteral("My Label"))
+                   && QFileInfo::exists(folder + QLatin1Char('/') + name),
+               "Instance alias is searchable and takes precedence without renaming a disabled JAR");
+        named.setSearchText(QStringLiteral("real.jar"));
+        expect(named.list()->count() == 1, "Instance alias preserves filename search");
+        named.setModNamingScope(scope + QStringLiteral("-other-instance"));
+        expect(named.list()->item(0) &&
+                   named.list()->item(0)->data(Qt::AccessibleTextRole).toString().startsWith(QStringLiteral("real.jar")),
+               "Instance alias does not affect another instance");
+        QSettings().remove(key);
+    }
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

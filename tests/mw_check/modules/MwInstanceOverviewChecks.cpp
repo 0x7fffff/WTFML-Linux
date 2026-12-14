@@ -36,7 +36,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
     // 写侧（挑一张 → 拷进实例目录 → meta 写 local）只有人工过一遍才算验过。
     {
         const QString kId = QStringLiteral("1.20.1");
-        const QString kModdable = QStringLiteral("default-moddable");  // 「可安装mod」
+        const QString kModdable = QStringLiteral("default-moddable");  // 「可装模组」
         const QString kVanilla = QStringLiteral("default-vanilla");    // 「原版」
         const QString kSnapshot = QStringLiteral("default-snapshot");  // 「快照版」
         const QString kPin = QStringLiteral("default-pinned");         // 「置顶」
@@ -215,7 +215,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(g_modalTitle.isEmpty(), "T18 ① 只有这一页，没有别的框跟着冒出来", g_modalTitle);
         check(comboValue == kModdable,
               "★ T18 ① 「分组…」那一格的初值是这个实例**此刻显示**在的那一组 —— 它 meta 里写着 "
-              "loaderName=Forge，显示层把它归进了「可安装mod」，而文件里**一条归属都没有**。"
+              "loaderName=Forge，显示层把它归进了「可装模组」，而文件里**一条归属都没有**。"
               "这一格要是取了 groupIdOf()（存的那一格），用户点进设置页什么都不动（连离开那一格"
               "都没做），就被替他说了一句「我就想待在未分组」，从此再也不会被自动归类",
               comboValue);
@@ -236,7 +236,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             QStringList headers;
             const QImage afterMove = treeInNewWindow(&headers);
             check(headers == QStringList({QStringLiteral("原版 (3)")}),
-                  "★ T18 ② 树上它真的挪到「原版」下面了（原来那个「可安装mod」空了、不占行）",
+                  "★ T18 ② 树上它真的挪到「原版」下面了（原来那个「可装模组」空了、不占行）",
                   headers.join(QLatin1Char('|')));
             check(afterMove == forgeMark, "T18 ② 换组不动图标（行首还是那把铁砧）");
         }
