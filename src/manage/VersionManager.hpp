@@ -214,6 +214,12 @@ public:
     void repairVersionFiles(const QString &versionId,
                             const QStringList &flaggedPaths = QStringList());
 
+    /// 上一次收尾的那一批里**失败的全部作业**（成功的一批是空表）。
+    ///
+    /// 界面那句提示只列前 10 条（见 `onAllDownloadsFinished()`），「询问智能体」要的是全部；
+    /// 下载器自己那一份会被下一批 `beginBatch()` 清空，所以在这里留一份快照。
+    QList<DownloadManager::FailedJob> lastBatchFailures() const { return m_lastBatchFailures; }
+
     /**
      * @brief 预取 GTNH 首启 MCLib / AssetDirector 要的资源（2.1.6b）。
      *
@@ -1994,6 +2000,9 @@ private:
         void reset() { *this = FailedBatch(); }
     };
     FailedBatch m_failedBatch;
+
+    /// 上一次收尾那一批失败作业的快照（见 `lastBatchFailures()`）。
+    QList<DownloadManager::FailedJob> m_lastBatchFailures;
 
     /// 正在跑的那一趟「GTNH 首启资源预取」。同一时刻只可能有一趟（开批次前就问过
     /// `downloadManager->isBusy()`），所以一格就够。

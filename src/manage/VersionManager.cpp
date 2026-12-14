@@ -2471,6 +2471,10 @@ void VersionManager::onAllDownloadsFinished(bool success) {
 
     const DownloadStats stats = downloadManager->stats();
 
+    // 失败清单的**全量**快照（提示只列前 10 条，转发给智能体要全部）：下载器那一份会被
+    // 下一批 `beginBatch()` 清空，所以在这里留一份，后面那些早退分支也都带着它。
+    m_lastBatchFailures = success ? QList<DownloadManager::FailedJob>() : downloadManager->failedJobs();
+
     // 「GTNH 首启资源预取」那一批：**排在最前**。它不是版本文件、也不是加载器安装，
     // 落到下面任何一条分支里都会报出「版本 X 的文件已全部就绪」这种错话，而且没有
     // “重试那颗按钮”的语义（重试 = 界面重新发起一次预取，见 MainWindow）。

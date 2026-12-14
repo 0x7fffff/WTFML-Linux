@@ -71,6 +71,7 @@ core_modules/UpgradeOptionsTests.cpp
  core_modules/ImageDecodeTests.cpp
  core_modules/CopyInstanceAndWorldTests.cpp
  core_modules/VersionIntegrityTests.cpp
+ core_modules/MissingFilesContextTests.cpp
  core_modules/BackupTests.cpp
  core_modules/InstanceFilterTests.cpp
  core_modules/PinyinSearchTests.cpp

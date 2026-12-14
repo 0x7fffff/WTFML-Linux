@@ -560,6 +560,7 @@ int main(int argc, char **argv) {
     runImageDecodeTests();
     runCopyInstanceAndWorldTests();
     runVersionIntegrityTests();
+    runMissingFilesContextTests();
     runBackupTests();
     runInstanceFilterTests();
     runPinyinSearchTests();
