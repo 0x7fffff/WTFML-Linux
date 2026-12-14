@@ -953,7 +953,7 @@ bool AgentLauncherHostImpl::javaVersions(QList<int> *majors, QString *problem) {
 
 bool AgentLauncherHostImpl::javaListDetails(QJsonArray *details, QString *problem) {
     if (details == nullptr) return false;
-    details->clear();
+    *details = QJsonArray{};
     const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
     const int activeMajor =
         m_owner != nullptr && m_owner->m_javaSettings != nullptr
