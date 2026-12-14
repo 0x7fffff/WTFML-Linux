@@ -444,8 +444,12 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
                 // 「询问智能体」：把这一批失败的全部作业（提示里只列前 10 条）与这个实例最近
                 // 一趟体检的完整结论交给智能体。提示开着时 `ask()` 不排队，所以照上面那几条
                 // 收尾提示的写法先排一轮。
+                // 失败清单在这一批收尾的当拍就抄一份：这条提示可能排在下一条后面才露，那会儿
+                // `lastBatchFailures()` 已经属于别的批次（成功的一批还会把它清空）。
+                const QList<DownloadManager::FailedJob> batchFailures =
+                    m_owner.m_versionManager->lastBatchFailures(versionId);
                 const auto showPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), versionId,
-                                         errorMessage]() {
+                                         errorMessage, batchFailures]() {
                     if (weakOwner.isNull()) {
                         return;
                     }
@@ -458,7 +462,10 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
                     MissingFilesContext::Input input;
                     input.instanceId = versionId;
                     input.instanceName = name;
-                    input.failedJobs = weakOwner->m_versionManager->lastBatchFailures();
+                    input.failedJobs = batchFailures;
+                    // 一条失败作业都没有 = 补全被早退拦下（磁盘不可用、下载器忙、json 读不出）：
+                    // 那句终态原因就是“为什么没跑起来”，不带上的话智能体只看到一份旧体检。
+                    if (batchFailures.isEmpty()) input.blockedReason = errorMessage;
                     VersionIntegrity::Report report;
                     if (weakOwner->m_integrityController->reportFor(versionId, &report)) {
                         input.report = report;

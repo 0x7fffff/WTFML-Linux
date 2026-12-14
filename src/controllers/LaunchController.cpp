@@ -356,7 +356,7 @@ LaunchController::StartupFilesResult LaunchController::verifyStartupFiles(
     if (m_abortRequested) return {};
     if (!success) {
         return {summary(report) + QStringLiteral("\n\n") + error, report,
-                versions->lastBatchFailures(), {}};
+                versions->lastBatchFailures(versionId), {}};
     }
 
     // 资源索引补回来后才能列出它的对象，重新核对也能发现下载器未能修复的本地文件。

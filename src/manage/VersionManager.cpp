@@ -1030,6 +1030,10 @@ void VersionManager::registerVersionFiles(const QJsonObject &versionJson,
 
 void VersionManager::repairVersionFiles(const QString &versionId,
                                         const QStringList &flaggedPaths) {
+    // 新的一次补全开始：上一批的失败清单不代表“这一次”。下面的早退都在开批次之前，
+    // 留着上一批的清单会让「询问智能体」把别的实例的作业报成这一趟的原因。
+    m_lastBatchFailures.clear();
+    m_lastBatchVersionId.clear();
     // 盘不在时，下面那句 `getVersionJson()` 只会回一个空对象，报"读不出 version.json"——
     // 用户会以为这个实例的 json 坏了，去别处找修法。先问一次卷，直说盘没了。
     const QString storageProblem =
@@ -2473,6 +2477,8 @@ void VersionManager::onAllDownloadsFinished(bool success) {
 
     // 失败清单的**全量**快照（提示只列前 10 条，转发给智能体要全部）：下载器那一份会被
     // 下一批 `beginBatch()` 清空，所以在这里留一份，后面那些早退分支也都带着它。
+    // 连版本号一起记：早退的终态没有批次，靠它把上一批别的实例的清单挡在外面。
+    m_lastBatchVersionId = m_currentVersionDownloading;
     m_lastBatchFailures = success ? QList<DownloadManager::FailedJob>() : downloadManager->failedJobs();
 
     // 「GTNH 首启资源预取」那一批：**排在最前**。它不是版本文件、也不是加载器安装，
