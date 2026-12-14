@@ -3941,16 +3941,16 @@ Location: %4
             <translation>%1 already exists in workspace; overwrite blocked (reverted files copied in this batch).</translation>
         </message>
         <message>
-            <source>复制 %1 失败（已撤销本次复制的文件）。</source>
-            <translation>Couldn't copy %1 (reverted files copied in this batch).</translation>
+            <source>复制 %1 失败</source>
+            <translation>Could not copy %1</translation>
         </message>
         <message>
-            <source>复制后校验 %1 失败（已撤销本次复制的文件）。</source>
-            <translation>Post-copy check failed for %1 (reverted files copied in this batch).</translation>
+            <source>复制后校验 %1 失败</source>
+            <translation>Could not verify %1 after copying it</translation>
         </message>
         <message>
-            <source>落盘 %1 失败（已撤销本次复制的文件）。</source>
-            <translation>Couldn't write %1 to disk (reverted files copied in this batch).</translation>
+            <source>落盘 %1 失败</source>
+            <translation>Could not save %1</translation>
         </message>
         <message>
             <source>模组修复：%1 个文件已写进工作区（事务 %2）</source>
@@ -4105,12 +4105,16 @@ Location: %4
             <translation>Mod task canceled.</translation>
         </message>
         <message>
-            <source>无法替换旧模组 %1，已撤销本次安装。</source>
-            <translation>Couldn't replace mod %1. The installation was reverted.</translation>
+            <source>无法替换旧模组 %1</source>
+            <translation>Could not replace the old mod %1</translation>
         </message>
         <message>
-            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
-            <translation>Couldn't replace mod %1 or fully restore the workspace. Roll back the repair transaction.</translation>
+            <source>%1。工作区恢复未完成，请回滚修复事务。</source>
+            <translation>%1. The workspace was only partially restored. Roll back the repair transaction.</translation>
+        </message>
+        <message>
+            <source>%1。已撤销本次安装。</source>
+            <translation>%1. The installation was rolled back.</translation>
         </message>
     </context>
     <context>

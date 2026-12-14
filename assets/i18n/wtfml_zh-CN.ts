@@ -3905,16 +3905,16 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>复制 %1 失败（已撤销本次复制的文件）。</source>
-            <translation type="unfinished"></translation>
+            <source>复制 %1 失败</source>
+            <translation>复制 %1 失败</translation>
         </message>
         <message>
-            <source>复制后校验 %1 失败（已撤销本次复制的文件）。</source>
-            <translation type="unfinished"></translation>
+            <source>复制后校验 %1 失败</source>
+            <translation>复制后校验 %1 失败</translation>
         </message>
         <message>
-            <source>落盘 %1 失败（已撤销本次复制的文件）。</source>
-            <translation type="unfinished"></translation>
+            <source>落盘 %1 失败</source>
+            <translation>落盘 %1 失败</translation>
         </message>
         <message>
             <source>模组修复：%1 个文件已写进工作区（事务 %2）</source>
@@ -4069,12 +4069,16 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法替换旧模组 %1，已撤销本次安装。</source>
-            <translation type="unfinished"></translation>
+            <source>无法替换旧模组 %1</source>
+            <translation>无法替换旧模组 %1</translation>
         </message>
         <message>
-            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
-            <translation type="unfinished"></translation>
+            <source>%1。工作区恢复未完成，请回滚修复事务。</source>
+            <translation>%1。工作区恢复未完成，请回滚修复事务。</translation>
+        </message>
+        <message>
+            <source>%1。已撤销本次安装。</source>
+            <translation>%1。已撤销本次安装。</translation>
         </message>
     </context>
     <context>

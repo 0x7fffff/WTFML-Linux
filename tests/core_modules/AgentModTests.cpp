@@ -473,6 +473,7 @@ public:
     QString lastResolveSource;
     QByteArray downloadBody = QByteArrayLiteral("mod-bytes");
     QHash<QString, QByteArray> downloadBodiesByFileName;
+    QString missingStagedFileName;
     bool downloadSucceeds = true;
     QString downloadSha1Override;
     int downloadCalls = 0;
@@ -545,7 +546,7 @@ public:
         ++downloadCalls;
         const QString path = stagingDir + QLatin1Char('/') + target.fileName;
         const QByteArray body = downloadBodiesByFileName.value(target.fileName, downloadBody);
-        writeFile(path, body);
+        if (target.fileName != missingStagedFileName) writeFile(path, body);
         stagingPathSeen = path;
         AgentModHost::DownloadOutcome outcome;
         outcome.ok = downloadSucceeds;
@@ -2989,10 +2990,40 @@ version="1.0.0"
 
         Collector autoCollector;
         autoCollector.attach(&engine);
-        AgentToolResult autoAsk = engine.invoke(callFor(
-            QStringLiteral("mods.installFix"),
-            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-emf")},
-                        {QStringLiteral("workspaceId"), autoWorkspace.id}}));
+        const auto requestEmf = [&] {
+            return engine.invoke(callFor(
+                QStringLiteral("mods.installFix"),
+                QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-emf")},
+                            {QStringLiteral("workspaceId"), autoWorkspace.id}}));
+        };
+        const QString oldEmf = QDir(autoMods).filePath(emfTarget.fileName);
+        check(makeFakeJar(oldEmf,
+                          {{QStringLiteral("fabric.mod.json"),
+                            QByteArrayLiteral(R"({"id":"entity_model_features","version":"3.2.1"})")}}),
+              "回滚夹具：写入与新版同名的旧 EMF JAR");
+        const auto readOldEmf = [&oldEmf] {
+            QFile file(oldEmf);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray oldEmfBytes = readOldEmf();
+        check(!oldEmfBytes.isEmpty() && sha1Of(oldEmfBytes) != emfTarget.sha1,
+              "回滚夹具：旧版与新版的哈希不同");
+
+        // 模拟前置下载已确认，随后它的暂存文件消失。主模组已经落盘，旧版的同名路径被占用。
+        modHost.missingStagedFileName = etfTarget.fileName;
+        const auto interrupted = requestEmf();
+        engine.resolveApproval(approvalIdOf(interrupted), true);
+        check(waitFor(autoCollector) && autoCollector.result.status == AgentToolResult::Status::Error &&
+                  autoCollector.result.summary.contains(etfTarget.fileName),
+              "回滚夹具：第二个 JAR 在写入工作区时失败", autoCollector.result.summary);
+        check(!oldEmfBytes.isEmpty() && readOldEmf() == oldEmfBytes &&
+                  !QFileInfo::exists(QDir(autoMods).filePath(etfTarget.fileName)) &&
+                  QDir(QFileInfo(autoMods).absolutePath())
+                      .entryList({QStringLiteral(".wtfml-mod-replace-*")}, QDir::Dirs | QDir::Hidden).isEmpty(),
+              "回滚：先移除已落盘的新 JAR，再恢复同名旧 JAR，并清理暂存");
+        modHost.missingStagedFileName.clear();
+        autoCollector.done = false;
+        const AgentToolResult autoAsk = requestEmf();
         check(autoAsk.status == AgentToolResult::Status::ApprovalRequired,
               "自动替换：EMF 安装先审批", autoAsk.summary);
         engine.resolveApproval(approvalIdOf(autoAsk), true);
