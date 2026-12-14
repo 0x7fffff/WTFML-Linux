@@ -214,7 +214,8 @@ public:
 
     static void queue(const std::function<void()> &work) {
         if (QCoreApplication::instance() != nullptr) {
-            QMetaObject::invokeMethod(QCoreApplication::instance(), work, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [work] { work(); },
+                                      Qt::QueuedConnection);
         } else {
             work();
         }
@@ -494,7 +495,7 @@ inline void runCase1(const QString &root, Result *out) {
         QStringLiteral("repair.verify"),
         QJsonObject{{QStringLiteral("transactionId"), verifyRecord.id}}));
     out->expect(verifyStart.status == AgentToolResult::Status::Pending &&
-                    !launchHost.launchDone.empty(),
+                    static_cast<bool>(launchHost.launchDone),
                 QStringLiteral("CASE-1：repair.verify 进入等待"));
     launchHost.completeFailure();
     out->expect(delivered && verifyResult.status == AgentToolResult::Status::Error &&
