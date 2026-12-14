@@ -1046,8 +1046,34 @@ After you choose Grant, Windows asks for administrator confirmation once and the
 %2</translation>
         </message>
         <message>
+            <source>「%1」的文件有缺失，启动器的补全没能补齐。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
+
+%2</source>
+            <translation>"%1" is missing files and the launcher's repair could not restore them. Follow the repair workflow right away: check the integrity evidence first, then submit a repair plan; after approval, restore the files and re-check. Do whatever you can yourself instead of giving me manual steps. When everything is done, report the conclusion, how to roll back, and any unresolved items.
+
+%2</translation>
+        </message>
+        <message>
+            <source>完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），用 artifact.read 按 offset / length 分页读完再动手。
+
+开头一段：
+%3</source>
+            <translation>The full list (%1 characters) is stored as a model-readable artifact (id: %2). Read it page by page with artifact.read (offset / length) before you start.
+
+First part:
+%3</translation>
+        </message>
+        <message>
             <source>锁定的实例</source>
             <translation>Locked instance</translation>
+        </message>
+        <message>
+            <source>InstanceUnavailable：锁定实例「%1」属于另一个游戏目录，请在实例胶囊里重新选择。</source>
+            <translation>InstanceUnavailable: The locked instance "%1" belongs to a different game directory. Select it again in the instance chip.</translation>
+        </message>
+        <message>
+            <source>InstanceUnavailable：锁定实例「%1」不在当前游戏目录或已被删除，请在实例胶囊里重新选择。</source>
+            <translation>InstanceUnavailable: The locked instance "%1" isn't in the current game directory or was deleted. Select it again in the instance chip.</translation>
         </message>
         <message>
             <source>智能体提示词不可用，请重启启动器后再试。</source>
@@ -1056,10 +1082,6 @@ After you choose Grant, Windows asks for administrator confirmation once and the
         <message>
             <source>本会话已锁定实例：%1</source>
             <translation>Chat locked to instance: %1</translation>
-        </message>
-        <message>
-            <source>InstanceUnavailable：锁定实例不在当前游戏目录或已被删除。</source>
-            <translation>InstanceUnavailable: The locked instance isn't in the current game directory or was deleted.</translation>
         </message>
         <message>
             <source>InstanceUnavailable：锁定实例目录不存在。</source>
@@ -17619,6 +17641,10 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Can't launch</translation>
         </message>
         <message>
+            <source>询问智能体</source>
+            <translation>Ask the agent</translation>
+        </message>
+        <message>
             <source>准备 natives 失败：</source>
             <translation>Could not prepare natives: </translation>
         </message>
@@ -18668,6 +18694,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Couldn't get some files for instance "%1".
 
 %2</translation>
+        </message>
+        <message>
+            <source>询问智能体</source>
+            <translation>Ask the agent</translation>
         </message>
         <message>
             <source>「%1」的首次启动资源已齐全，本次无需下载。</source>
@@ -23638,6 +23668,21 @@ File ID: %1</translation>
         <message>
             <source>取消</source>
             <translation>Cancel</translation>
+        </message>
+    </context>
+    <context>
+        <name>MissingFilesContext</name>
+        <message>
+            <source>实例：%1（%2）</source>
+            <translation>Instance: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>补全没有执行：%1</source>
+            <translation>Repair wasn't run: %1</translation>
+        </message>
+        <message>
+            <source>下载失败的 %1 个文件（每行：目标路径 — 原因）：</source>
+            <translation>%1 files with download errors (one per line: target path — reason):</translation>
         </message>
     </context>
     <context>

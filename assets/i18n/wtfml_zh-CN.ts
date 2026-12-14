@@ -1028,7 +1028,28 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>「%1」的文件有缺失，启动器的补全没能补齐。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
+
+%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），用 artifact.read 按 offset / length 分页读完再动手。
+
+开头一段：
+%3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>锁定的实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>InstanceUnavailable：锁定实例「%1」属于另一个游戏目录，请在实例胶囊里重新选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>InstanceUnavailable：锁定实例「%1」不在当前游戏目录或已被删除，请在实例胶囊里重新选择。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1037,10 +1058,6 @@
         </message>
         <message>
             <source>本会话已锁定实例：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>InstanceUnavailable：锁定实例不在当前游戏目录或已被删除。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17301,6 +17318,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>询问智能体</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>准备 natives 失败：</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18325,6 +18346,10 @@ Minecraft %2 / %3 %4</source>
             <source>未能获取实例「%1」的部分文件。
 
 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>询问智能体</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23168,6 +23193,21 @@ SHA-256：%2
         </message>
         <message>
             <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>MissingFilesContext</name>
+        <message>
+            <source>实例：%1（%2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>补全没有执行：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载失败的 %1 个文件（每行：目标路径 — 原因）：</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
