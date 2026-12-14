@@ -230,7 +230,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     list.append(AgentToolSpec{
         QStringLiteral("fs.read"), QCoreApplication::translate("AgentToolRegistry", "读取文本文件"),
         QStringLiteral("读锁定实例里的文本（默认 256 KB，最大 1 MB，拒绝二进制）；"  // i18n-ignore
-                       "带 workspaceId 读事务工作区副本。"),  // i18n-ignore
+                       "offset/tailBytes 可读中间或末尾（互斥）；带 workspaceId 读事务工作区副本。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -238,6 +238,13 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maxLength"), 1024}}},
                       {QStringLiteral("maxBytes"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("maximum"), 1048576}}},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("tailBytes"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
                                    {QStringLiteral("maximum"), 1048576}}},
                       {QStringLiteral("workspaceId"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},

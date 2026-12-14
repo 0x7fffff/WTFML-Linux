@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -42,7 +43,15 @@ struct AgentTestLaunchRunResult {
     QString logTail;
     /// 整份日志的 artifact（会话内可读，走 `artifact.read`）；失败时为空。
     QString logArtifactId;
+    /// 失败时一眼能看的原因（优先首条异常 / 缺失路径摘要）；成功为空。
+    QString failureSummary;
+    /// 失败信号列表，每项 `{kind, headline, exceptionType, missingPaths[], excerpt}`。
+    QJsonArray failureSignals;
 };
+
+/// 测试启动日志合并（纯函数，便于单测）：以 `[stdout]/[stderr]` 捕获日志为主，
+/// 拼上工作区 `logs/latest.log` 里未出现过的行；总长按 UTF-8 尾部截到 512 KB。
+QString mergeTestLaunchLog(const QString &capturedLog, const QString &latestLog);
 
 struct AgentTestLaunchSummary {
     bool ok = false;

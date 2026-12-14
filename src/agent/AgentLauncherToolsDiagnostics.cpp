@@ -320,40 +320,70 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     }
     const int lines = call.arguments.value(QStringLiteral("lines")).toInt(kLogTailLinesDefault);
     const int bounded = qBound(1, lines, kLogTailLinesMax);
-    QString text;
-    QString source;
+    QList<AgentHostLogSource> sources;
     QString problem;
     if (!context.serverPath.isEmpty()) {
-        const QList<AgentHostLogSource> sources = serverLogSources(context.serverPath);
-        if (sources.isEmpty()) {
+        sources = serverLogSources(context.serverPath);
+    } else if (!m_host->logSources(context.instanceId, &sources, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
+    }
+    QStringList keys;
+    for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
+
+    QString text;
+    QString sourceLabel;
+    QString resolvedSource;
+    if (sources.isEmpty()) {
+        if (context.serverPath.isEmpty() &&
+            m_host->logTail(context.instanceId, bounded, &text, &sourceLabel, &problem)) {
+            // 旧假宿主没有 logSources 只有 logTail：沿用旧路径，字段补空。
+        } else if (!context.serverPath.isEmpty()) {
             return errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentLauncherTools", "服务端目录下没有可读的 logs/latest.log。"),
                                QStringLiteral("not_found"));
+        } else {
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
-        const AgentHostLogSource &latest = sources.constFirst();
-        if (!readTailCapped(latest.path, kSnapshotLogTailBytes, &text, nullptr, nullptr)) {
+    } else {
+        const AgentHostLogSource *source =
+            pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
+        if (source == nullptr) {
+            AgentToolResult missing = errorResult(
+                Agent::ErrorKind::ToolError,
+                QCoreApplication::translate("AgentLauncherTools",
+                                            "没有这份日志。source 只收日志来源键，可用的有：%1。")
+                    .arg(keys.join(QStringLiteral(", "))),
+                QStringLiteral("not_found"));
+            missing.data.insert(QStringLiteral("availableSources"),
+                                QJsonArray::fromStringList(keys));
+            return missing;
+        }
+        if (!readTailCapped(source->path, kSnapshotLogTailBytes, &text, nullptr, nullptr)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "服务端日志读不动。"),
+                               QCoreApplication::translate("AgentLauncherTools", "日志读不动。"),
                                QStringLiteral("not_found"));
         }
         text = lastLogLines(text, bounded).join(QLatin1Char('\n'));
-        source = latest.label;
-    } else if (!m_host->logTail(context.instanceId, bounded, &text, &source, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem,
-                           QStringLiteral("missing_required_context"));
+        sourceLabel = source->label;
+        resolvedSource = source->key;
     }
-    const AgentRedaction::Result redacted = AgentRedaction::redact(text);
+    const QString scrubbed = AgentDiagnosticProjection::scrubLogText(text);
+    const AgentRedaction::Result redacted = AgentRedaction::redact(scrubbed);
     QList<AgentDiagnosticProjection::Evidence> evidence;
-    addEvidence(&evidence, QStringLiteral("log"), source,
-                QStringLiteral("Last %2 line(s) of %1").arg(source).arg(bounded),
+    addEvidence(&evidence, QStringLiteral("log"), sourceLabel,
+                QStringLiteral("Last %2 line(s) of %1").arg(sourceLabel).arg(bounded),
                 contentDigest(redacted.text));
-    const QJsonObject data{{QStringLiteral("source"), source},
+    const QJsonObject data{{QStringLiteral("source"), sourceLabel},
+                           {QStringLiteral("resolvedSource"), resolvedSource},
+                           {QStringLiteral("availableSources"), QJsonArray::fromStringList(keys)},
                            {QStringLiteral("lines"), bounded},
                            {QStringLiteral("content"), redacted.text},
                            {QStringLiteral("redactionHits"), redacted.hits},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
-    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志结尾：%1（%2 行）").arg(source).arg(bounded);
-    return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source, redacted.text,
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志结尾：%1（%2 行）").arg(sourceLabel).arg(bounded);
+    return deliverRead(context, call, AgentEgressPolicy::Kind::Log, sourceLabel, redacted.text,
                        QCoreApplication::translate("AgentLauncherTools", "日志结尾"), summary,
                        AgentRedaction::preview(redacted.text, 4000), data);
 }
@@ -427,12 +457,19 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
-    const AgentHostLogSource *source =
-        pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
-    if (source == nullptr) {
-        // 说清能用哪些键：只回"没有这份日志"时模型只能继续猜，或者把路径标签当键再试一次。
-        QStringList keys;
-        for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
+    QStringList keys;
+    for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
+    const QString requestedSource = call.arguments.value(QStringLiteral("source")).toString();
+    const bool autoMode = requestedSource.isEmpty() || requestedSource == QStringLiteral("auto");
+
+    QList<const AgentHostLogSource *> candidates;
+    if (autoMode) {
+        for (int i = 0; i < sources.size(); ++i) candidates.append(&sources.at(i));
+    } else {
+        const AgentHostLogSource *source = pickLogSource(sources, requestedSource);
+        if (source != nullptr) candidates.append(source);
+    }
+    if (candidates.isEmpty()) {
         AgentToolResult missing = errorResult(
             Agent::ErrorKind::ToolError,
             keys.isEmpty()
@@ -450,9 +487,38 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     options.before = call.arguments.value(QStringLiteral("before")).toInt(0);
     options.after = call.arguments.value(QStringLiteral("after")).toInt(0);
     options.maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(50);
+
     AgentLogIndex::SearchResult found;
-    if (!AgentLogIndex::search(source->path, options, &found, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem,
+    const AgentHostLogSource *source = nullptr;
+    QJsonArray searchedSources;
+    for (int i = 0; i < candidates.size(); ++i) {
+        const AgentHostLogSource *candidate = candidates.at(i);
+        AgentLogIndex::SearchResult current;
+        if (!AgentLogIndex::search(candidate->path, options, &current, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
+        }
+        searchedSources.append(QJsonObject{
+            {QStringLiteral("key"), candidate->key},
+            {QStringLiteral("label"), candidate->label},
+            {QStringLiteral("totalMatches"), current.totalMatches},
+            {QStringLiteral("returned"), int(current.matches.size())},
+            {QStringLiteral("truncated"), current.truncated}});
+        if (i == 0) {
+            found = current;
+            source = candidate;
+        }
+        if (current.totalMatches > 0) {
+            found = current;
+            source = candidate;
+            break;
+        }
+        if (!autoMode) break;
+    }
+    if (source == nullptr) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "实例还没有可读的日志文件。"),
                            QStringLiteral("not_found"));
     }
     int redactionHits = 0;
@@ -478,6 +544,8 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
         {QStringLiteral("resolvedSource"), source->key},
+        {QStringLiteral("availableSources"), QJsonArray::fromStringList(keys)},
+        {QStringLiteral("searchedSources"), searchedSources},
         {QStringLiteral("query"), options.query},
         {QStringLiteral("totalMatches"), found.totalMatches},
         {QStringLiteral("returned"), int(found.matches.size())},
@@ -512,11 +580,11 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
+    QStringList keys;
+    for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
     const AgentHostLogSource *source =
         pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
     if (source == nullptr) {
-        QStringList keys;
-        for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
         AgentToolResult missing = errorResult(
             Agent::ErrorKind::ToolError,
             keys.isEmpty()
@@ -570,6 +638,7 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
         {QStringLiteral("resolvedSource"), source->key},
+        {QStringLiteral("availableSources"), QJsonArray::fromStringList(keys)},
         {QStringLiteral("firstLine"), range.firstLine},
         {QStringLiteral("lastLine"), range.lastLine},
         {QStringLiteral("nextStartLine"), nextStartLine},

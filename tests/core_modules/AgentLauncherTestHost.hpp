@@ -20,6 +20,7 @@ public:
     QList<AgentHostModEntry> modEntries;
     QList<AgentHostBackupRef> backupEntries;
     QList<AgentHostCrashReport> crashEntries;
+    QList<AgentHostLogSource> extraLogSources;
     QString logPath;
     QString modsPath;
     QString settingsProblem;
@@ -91,14 +92,16 @@ public:
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
         items->clear();
-        if (logPath.isEmpty()) return true;
-        AgentHostLogSource source;
-        source.key = QStringLiteral("instance");
-        source.label = QStringLiteral("versions/1.20.1-Fabric/logs/latest.log");
-        source.path = logPath;
-        source.bytes = QFileInfo(logPath).size();
-        source.modifiedAt = QFileInfo(logPath).lastModified();
-        items->append(source);
+        if (!logPath.isEmpty()) {
+            AgentHostLogSource source;
+            source.key = QStringLiteral("instance");
+            source.label = QStringLiteral("versions/1.20.1-Fabric/logs/latest.log");
+            source.path = logPath;
+            source.bytes = QFileInfo(logPath).size();
+            source.modifiedAt = QFileInfo(logPath).lastModified();
+            items->append(source);
+        }
+        for (const AgentHostLogSource &extra : extraLogSources) items->append(extra);
         return true;
     }
     bool crashReports(const QString &instanceId, QList<AgentHostCrashReport> *items,
