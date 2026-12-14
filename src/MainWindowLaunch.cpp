@@ -133,8 +133,12 @@ void MainWindow::updateHomeRecent() {
                 const VersionDisplayParts parts = m_versionManager->displayParts(instance.id);
                 QString loaderVersion;
                 const QString loader = instanceLoaderName(parts, m_versionManager, &loaderVersion);
+                QString gameVersion = m_versionManager->instanceDisplayGameVersion(instance.id);
+                if (gameVersion.isEmpty()) {
+                    gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+                }
                 instance.version = QStringLiteral("Minecraft %1 / %2")
-                    .arg(parts.realVersion.isEmpty() ? parts.id : parts.realVersion,
+                    .arg(gameVersion,
                          loader.isEmpty() ? tr("原版")
                                           : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
             }
@@ -187,9 +191,12 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
                                  part, loader, loaderVersion,
                                  m_versionManager->instanceDisplayGameVersion(part.id))
                                  .join(QLatin1Char(' '));
+        QString gameVersion = m_versionManager->instanceDisplayGameVersion(part.id);
+        if (gameVersion.isEmpty()) {
+            gameVersion = part.realVersion.isEmpty() ? part.id : part.realVersion;
+        }
         row.subtitle = QStringLiteral("%1 %2")
-                           .arg(loader.isEmpty() ? tr("原版") : loader,
-                                part.realVersion.isEmpty() ? part.id : part.realVersion)
+                           .arg(loader.isEmpty() ? tr("原版") : loader, gameVersion)
                            .trimmed();
         row.icon = QIcon(m_instancePageRows.value(part.id).mark);
         row.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(part.id));

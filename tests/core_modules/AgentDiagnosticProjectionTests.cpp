@@ -281,4 +281,66 @@ void runAgentDiagnosticProjectionTests() {
                       QStringLiteral("nothing to see here")).isEmpty(),
               "解析结论：空文本与无关文本都回空结构");
     }
+
+    // ---------------------------------------------------------------- 启动失败信号（M1）
+    {
+        const QString log = QStringLiteral(
+            "[19:47:52] [main/INFO]: ModLauncher running\n"
+            "[19:47:58] [main/INFO]: Exception in thread main (normal info, ignored)\n"
+            "[Game Error] 落幕曲 Exception in thread \"main\"\n"
+            "[Game Error] 落幕曲 java.io.UncheckedIOException: java.io.IOException: "
+            "Invalid paths argument, contained no existing paths: "
+            "[D:\\WTFtest\\.minecraft\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-srg.jar, "
+            "D:\\WTFtest\\.minecraft\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-extra.jar, "
+            "D:\\WTFtest\\.minecraft\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\forge-1.20.1-47.3.22-client.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(log);
+        check(findings.summary.contains(QStringLiteral("核心库缺失")) &&
+                  findings.summary.contains(QStringLiteral("Invalid paths argument")) &&
+                  findings.summary.contains(QStringLiteral("client-1.20.1-20230612.114412-srg.jar")),
+              "失败信号：识别 Invalid paths argument 并给出核心库摘要", findings.summary);
+        check(!findings.failureSignals.isEmpty(), "失败信号：至少输出一条 signal");
+        const QJsonObject first = findings.failureSignals.first().toObject();
+        check(first.value(QStringLiteral("kind")).toString() ==
+                  QStringLiteral("missing_loader_libraries"),
+              "失败信号：kind=missing_loader_libraries",
+              first.value(QStringLiteral("kind")).toString());
+        const QJsonArray missingPaths = first.value(QStringLiteral("missingPaths")).toArray();
+        check(missingPaths.size() == 3, "失败信号：提取出 3 个缺失路径",
+              QString::number(missingPaths.size()));
+        const QString signalText = QString::fromUtf8(
+            QJsonDocument(findings.failureSignals).toJson(QJsonDocument::Compact));
+        check(!signalText.contains(QStringLiteral("D:\\\\")) &&
+                  !signalText.contains(QStringLiteral("WTFtest")) &&
+                  !signalText.contains(QStringLiteral("Users")),
+              "失败信号：信号里不含盘符/本机目录", signalText.left(300));
+        check(missingPaths.first().toString().startsWith(QStringLiteral("libraries/net/minecraft/client/")),
+              "失败信号：缺失路径归一成 libraries/ 相对路径",
+              missingPaths.first().toString());
+
+        const AgentDiagnosticProjection::LaunchFailureFindings clean =
+            AgentDiagnosticProjection::launchFailureFindings(QStringLiteral(
+                "[12:00:00] [main/INFO]: Loaded 10 advancements\n"
+                "[12:00:01] [main/INFO]: Sound engine started\n"));
+        check(clean.summary.isEmpty() && clean.failureSignals.isEmpty(),
+              "失败信号：正常无异常日志返回空 summary/signals", clean.summary);
+
+        const QString resolutionLog = QStringLiteral(
+            "[23:52:58] [main/INFO]: Mod resolution failed\n"
+            "[23:52:58] [main/INFO]: Reason: [NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}]\n"
+            "[23:52:58] [main/INFO]: Fix: add [], remove [moreculling 1.8.4], replace []\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings resolution =
+            AgentDiagnosticProjection::launchFailureFindings(resolutionLog);
+        check(resolution.summary.contains(QStringLiteral("mod_resolution")) == false &&
+                  resolution.summary.contains(QStringLiteral("模组解析失败")),
+              "失败信号：模组解析冲突生成 mod_resolution 摘要", resolution.summary);
+        bool sawModResolution = false;
+        for (const QJsonValue &value : resolution.failureSignals) {
+            if (value.toObject().value(QStringLiteral("kind")).toString() ==
+                QStringLiteral("mod_resolution")) {
+                sawModResolution = true;
+            }
+        }
+        check(sawModResolution, "失败信号：模组解析冲突 kind=mod_resolution");
+    }
 }

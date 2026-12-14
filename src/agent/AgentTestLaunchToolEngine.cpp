@@ -196,14 +196,30 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
     QJsonArray runs;
     QJsonArray evidence;
     int evidenceIndex = 1;
+    struct ResolvedRun {
+        QString failureSummary;
+        QJsonArray failureSignals;
+        AgentDiagnosticProjection::ModResolutionFindings findings;
+    };
+    auto resolveRun = [](const AgentTestLaunchRunResult &run) {
+        ResolvedRun resolved;
+        const AgentDiagnosticProjection::LaunchFailureFindings computed =
+            AgentDiagnosticProjection::launchFailureFindings(run.logTail);
+        resolved.failureSummary =
+            run.failureSummary.isEmpty() ? computed.summary : run.failureSummary;
+        resolved.failureSignals =
+            run.failureSignals.isEmpty() ? computed.failureSignals : run.failureSignals;
+        resolved.findings = AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+        return resolved;
+    };
     for (const AgentTestLaunchRunResult &run : summary.runs) {
         QJsonArray refs;
-        // loader 自己给的机器可读结论：证据片段优先用它，别让 excerpt 只说「进程退出了」。
-        const AgentDiagnosticProjection::ModResolutionFindings findings =
-            AgentDiagnosticProjection::modResolutionFindings(run.logTail);
-        const QString excerpt = findings.firstConflict().isEmpty()
-                                    ? run.detail.left(400)
-                                    : findings.firstConflict().left(400);
+        const ResolvedRun resolved = resolveRun(run);
+        // 证据片段优先用一眼结论；没有结论时回退 detail（再没有才用 loader 的冲突摘要）。
+        QString excerpt = !resolved.failureSummary.isEmpty() ? resolved.failureSummary
+                                                              : run.detail;
+        if (excerpt.isEmpty()) excerpt = resolved.findings.firstConflict();
+        excerpt = excerpt.left(400);
         for (const QString &ref : run.logRefs) {
             refs.append(ref);
             evidence.append(QJsonObject{
@@ -226,19 +242,20 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             {QStringLiteral("stoppedAfterSettle"), run.stoppedAfterSettle},
             {QStringLiteral("durationMs"), run.durationMs},
             {QStringLiteral("detail"), run.detail},
+            {QStringLiteral("failureSummary"), resolved.failureSummary},
+            {QStringLiteral("failureSignals"), resolved.failureSignals},
             {QStringLiteral("logRefs"), refs},
             // 日志尾与 artifact 直接给：模型不用猜工作区路径。
             {QStringLiteral("logTail"), run.logTail},
             {QStringLiteral("logArtifactId"), run.logArtifactId},
-            {QStringLiteral("modResolution"), findings.toJson()},
+            {QStringLiteral("modResolution"), resolved.findings.toJson()},
         });
     }
     // 顶层给一份"一眼能读"的结论：最后一次运行的结果 + 它那一轮日志的 artifact。
     const AgentTestLaunchRunResult last = summary.runs.isEmpty()
                                               ? AgentTestLaunchRunResult{}
                                               : summary.runs.constLast();
-    const AgentDiagnosticProjection::ModResolutionFindings lastFindings =
-        AgentDiagnosticProjection::modResolutionFindings(last.logTail);
+    const ResolvedRun lastResolved = resolveRun(last);
     return QJsonObject{
         {QStringLiteral("ok"), summary.ok},
         {QStringLiteral("success"), summary.ok},
@@ -250,9 +267,11 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         {QStringLiteral("milestoneReached"), last.milestoneReached},
         {QStringLiteral("exitCode"), last.exitCode},
         {QStringLiteral("crashDetected"), last.crashed || last.newCrashReport},
+        {QStringLiteral("failureSummary"), lastResolved.failureSummary},
+        {QStringLiteral("failureSignals"), lastResolved.failureSignals},
         {QStringLiteral("logArtifactId"), last.logArtifactId},
         {QStringLiteral("logTail"), last.logTail},
-        {QStringLiteral("modResolution"), lastFindings.toJson()},
+        {QStringLiteral("modResolution"), lastResolved.findings.toJson()},
         {QStringLiteral("runs"), runs},
         {QStringLiteral("evidence"), evidence},
     };

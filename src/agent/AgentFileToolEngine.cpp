@@ -334,6 +334,22 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                            QStringLiteral("permission_denied"));
     }
     const int maxBytes = call.arguments.value(QStringLiteral("maxBytes")).toInt(0);
+    const QJsonValue offsetValue = call.arguments.value(QStringLiteral("offset"));
+    const QJsonValue tailValue = call.arguments.value(QStringLiteral("tailBytes"));
+    const bool hasOffset = !offsetValue.isUndefined() && !offsetValue.isNull();
+    const bool hasTail = !tailValue.isUndefined() && !tailValue.isNull();
+    if (hasOffset && hasTail) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "offset 与 tailBytes 不能同时使用。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    const qint64 offset = hasOffset ? offsetValue.toVariant().toLongLong() : 0;
+    const int tailBytes = hasTail ? tailValue.toInt() : 0;
+    if (offset < 0 || (hasTail && (tailBytes < 1 || tailBytes > 1048576))) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "offset/tailBytes 超出允许范围。"),
+                           QStringLiteral("invalid_arguments"));
+    }
     // 带 `workspaceId` 时读事务工作区里的副本：它有自己的 NTFS FileId，
     // `fs.write` 要的 `fileIdentityToken` 只能从这份副本上拿。
     const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
@@ -344,7 +360,8 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
             return workspaceError;
         }
     }
-    const AgentFileReadResult read = m_files->read(readRoot, relative, maxBytes);
+    const AgentFileReadResult read =
+        m_files->read(readRoot, relative, maxBytes, offset, tailBytes);
     if (!read.ok) {
         return errorResult(read.error.kind,
                            pathProblem(read.error.message, relative, context.instanceName,
@@ -409,6 +426,11 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                               {QStringLiteral("sha256"), read.sha256},
                               {QStringLiteral("fileIdentityToken"), read.identityToken},
                               {QStringLiteral("size"), read.size},
+                              {QStringLiteral("offset"), read.offset},
+                              {QStringLiteral("bytesRead"), read.bytesRead},
+                              {QStringLiteral("nextOffset"), read.nextOffset < 0
+                                                                 ? QJsonValue(QJsonValue::Null)
+                                                                 : QJsonValue(read.nextOffset)},
                               {QStringLiteral("truncated"), read.truncated},
                               {QStringLiteral("egress"), pending.egress},
                               {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
@@ -648,6 +670,11 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
                                   {QStringLiteral("sha256"), pending.read.sha256},
                                   {QStringLiteral("fileIdentityToken"), pending.read.identityToken},
                                   {QStringLiteral("size"), pending.read.size},
+                                  {QStringLiteral("offset"), pending.read.offset},
+                                  {QStringLiteral("bytesRead"), pending.read.bytesRead},
+                                  {QStringLiteral("nextOffset"), pending.read.nextOffset < 0
+                                                                     ? QJsonValue(QJsonValue::Null)
+                                                                     : QJsonValue(pending.read.nextOffset)},
                                   {QStringLiteral("truncated"), pending.read.truncated},
                                   {QStringLiteral("egress"), pending.egress}};
         // 审批放行的读也要带 `workspaceId`：下一步 `fs.write` 靠它写回同一份副本。

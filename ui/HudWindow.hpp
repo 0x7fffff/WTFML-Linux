@@ -171,8 +171,10 @@ public slots:
     void resetConversation();
 
 signals:
-    /// 品牌标单击、失败行「展开」：回到完整界面。
+    /// 失败行 / 会话收尾行的「打开完整界面」：回到完整界面并切到智能体页。
     void expandRequested();
+    /// 品牌标单击：回到进入 HUD 前的那个完整界面页签。
+    void brandExpandRequested();
     /// 「登录后自动启动」那一行的「登录」：MainWindow 据此打开账号登录。
     void loginRequested();
     /// Alt+F4：窗口没关，B3 接到 `MainWindow::close()`。
