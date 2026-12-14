@@ -86,6 +86,7 @@ void runLaunchHistoryTests() {
               && read.durationSeconds == full.durationSeconds && read.result == full.result &&
               read.exitCode == full.exitCode,
           "★★ ZR3 逐格往返：哪一份 / 当时叫什么 / 谁玩的 / 进的是哪儿 / 什么时候 / 多久 / 最后怎么了 / 退出码");
+    LaunchHistory::Record plain = makeRecord(QStringLiteral("1.21-vanilla"), now);
     check(plain.exitCode == -1, "ZR3 没结束的记录退出码默认 -1（未知）");
     {
         const QByteArray legacy = QByteArrayLiteral(
@@ -98,8 +99,6 @@ void runLaunchHistoryTests() {
               "ZR3 旧文件缺 exitCode 读成 -1",
               oldRecords.isEmpty() ? QString() : QString::number(oldRecords.constFirst().exitCode));
     }
-
-    LaunchHistory::Record plain = makeRecord(QStringLiteral("1.21-vanilla"), now);
     // 这一档是"身份没记下来"（`accountKey` 空）—— 空着的三格**一个都不该写下去**。
     plain.accountKey.clear();
     const QJsonObject plainRoot =
