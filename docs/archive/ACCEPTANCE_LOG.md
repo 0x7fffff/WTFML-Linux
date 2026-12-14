@@ -485,3 +485,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-14｜修复事务预算改为按实测范围自动批，接线 `repair.begin` 的 `diskBudgetMb`，失败事务不再锁实例｜远程 CI（plan、repo-rules、ci-app、ci-core、ci-integration、ci-ui）全绿；本地只对改动文件做语法编译检查，没在本地跑测试｜`diskBudgetMb` 一直是空转参数（schema 声明了、引擎从不读），且准备工作区失败的事务会被算成活动事务锁住实例；提交时的备份上限也有一条独立的 512 MB 红线。
 2026-12-14｜补齐智能体工作流上下文自动注入（含 amendPlan startIndex）与 repair.verify 保留工作区，合入 M1–M8 并新增两条救援回归夹具｜远程 CI 全绿（plan、repo-rules、ci-app、ci-core、ci-integration、ci-ui）；本地只做改动文件语法检查，没在本地跑测试｜合并 origin/dev 后其新增的「海波篮子」夹具未清理，导致主窗口后续章节多出一个实例；已在夹具末尾删除。
 2026-12-15｜修复模组批量替换失败时的同名文件回滚｜core-agent 4073/4073，翻译和文档检查通过｜第二个 JAR 写入失败的夹具在修复前重现旧文件未能恢复，修复后验证旧文件逐字节恢复且替换暂存清理。
+2026-12-15｜解决 #383 合入 #386 与最新 dev 的冲突，修正 Java 覆盖测试的设置比较范围｜core-agent、main-window-agent、main-window、无界面安装均通过｜核心 4097 项断言和无界面安装 305 项断言通过，Java U4 验证全局 Java 与内存设置保持原值。
