@@ -486,6 +486,16 @@ inline ServerInstall::Flavor inferFlavor(const QStringList &fileNames) {
     const auto has = [&fileNames](const QString &name) {
         return fileNames.contains(name);
     };
+    // Fabric 安装器生成的服务端入口不一定叫 `fabric-server-launch.jar`：
+    // `fabric-server-mc.1.20.2-loader.0.16.10-launcher.1.0.1.jar` 这类带版本号的
+    // 文件名同样只能靠前缀认。Quilt 同理。
+    for (const QString &name : fileNames) {
+        const QString lower = name.toLower();
+        if (lower.startsWith(QStringLiteral("fabric-server-")))
+            return ServerInstall::Flavor::Fabric;
+        if (lower.startsWith(QStringLiteral("quilt-server-")))
+            return ServerInstall::Flavor::Quilt;
+    }
     if (has(QStringLiteral("fabric-server-launch.jar"))) {
         return ServerInstall::Flavor::Fabric;
     }

@@ -103,6 +103,25 @@ void runServerRegistryTests() {
               entry.note);
     }
 
+    // ---------- Fabric 安装器命名的服务端 JAR：类型和版本从文件名认 ----------
+    {
+        const QString id = QStringLiteral("FabricNamedServer");
+        QDir().mkpath(AppPaths::serverDir(id));
+        QFile jar(AppPaths::serverDir(id)
+                  + QStringLiteral("/fabric-server-mc.1.20.2-loader.0.16.10-launcher.1.0.1.jar"));
+        if (jar.open(QIODevice::WriteOnly)) {
+            jar.write("not a zip, but the only root jar");
+            jar.close();
+        }
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.flavor == ServerInstall::Flavor::Fabric &&
+                  entry.gameVersion == QStringLiteral("1.20.2") &&
+                  entry.loaderVersion == QStringLiteral("0.16.10"),
+              "Fabric 服务端按文件名识别类型、游戏版本和加载器版本",
+              QStringLiteral("%1 / %2 / %3").arg(int(entry.flavor)).arg(entry.gameVersion,
+                                                                         entry.loaderVersion));
+    }
+
     // ---------- 改名的启动 JAR ----------
     {
         const QString id = QStringLiteral("ExistingJarServer");

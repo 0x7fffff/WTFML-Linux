@@ -120,6 +120,31 @@ bool sameJarFlavor(Flavor first, Flavor second) {
            (first == Flavor::Purpur && second == Flavor::Paper);
 }
 
+/// Fabric / Quilt 的安装器服务端 JAR 把版本写在文件名里。没有 `.wtfml-server`
+/// 的目录只能从名字补游戏版本和加载器版本；Java 选择要用游戏版本来查版本清单。
+void inferLaunchJarVersions(Entry *entry, const QString &fileName) {
+    QString stem = QFileInfo(fileName).completeBaseName();
+    const QString lower = stem.toLower();
+    QString prefix;
+    if (lower.startsWith(QStringLiteral("fabric-server-mc.")))
+        prefix = QStringLiteral("fabric-server-mc.");
+    else if (lower.startsWith(QStringLiteral("quilt-server-mc.")))
+        prefix = QStringLiteral("quilt-server-mc.");
+    else
+        return;
+    const int loaderAt = lower.indexOf(QStringLiteral("-loader."), prefix.size());
+    if (loaderAt < 0) return;
+    if (entry->gameVersion.isEmpty())
+        entry->gameVersion = stem.mid(prefix.size(), loaderAt - prefix.size());
+    const int versionStart = loaderAt + int(QStringLiteral("-loader.").size());
+    const int launcherAt = lower.indexOf(QStringLiteral("-launcher."), versionStart);
+    if (entry->loaderVersion.isEmpty()) {
+        entry->loaderVersion = launcherAt >= 0
+            ? stem.mid(versionStart, launcherAt - versionStart)
+            : stem.mid(versionStart);
+    }
+}
+
 void resolveLaunchJar(Entry *entry, const ServerModel::Info &info) {
     const QDir dir(entry->dirPath);
     if (QFileInfo(entry->dirPath).isSymLink() || QFileInfo(entry->dirPath).isJunction()) return;
@@ -137,6 +162,7 @@ void resolveLaunchJar(Entry *entry, const ServerModel::Info &info) {
     if (conventionalExists &&
         (entry->flavorKnown || conventional != QStringLiteral("server.jar") || jars.size() == 1)) {
         entry->launchJar = conventional;
+        inferLaunchJarVersions(entry, conventional);
         return;
     }
     // 只有一个根 JAR 且名字像服务端入口时直接认；`installer.jar` 这类只有一个也不能当入口，
@@ -149,6 +175,7 @@ void resolveLaunchJar(Entry *entry, const ServerModel::Info &info) {
     };
     if (jars.size() == 1 && looksLikeServerJar(jars.first().fileName())) {
         entry->launchJar = jars.first().fileName();
+        inferLaunchJarVersions(entry, entry->launchJar);
         return;
     }
     if (jars.isEmpty()) return;
@@ -240,6 +267,7 @@ void resolveLaunchJar(Entry *entry, const ServerModel::Info &info) {
         entry->launchJar = name;
         if (!info.flavorKnown) entry->flavor = *identity.flavor;
         if (entry->gameVersion.isEmpty()) entry->gameVersion = identity.gameVersion;
+        inferLaunchJarVersions(entry, entry->launchJar);
         launchChoices.insert(signature, new LaunchChoice{entry->launchJar, {}, entry->flavor,
                                                         entry->gameVersion});
     }
