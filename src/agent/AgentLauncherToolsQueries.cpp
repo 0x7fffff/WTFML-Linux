@@ -165,16 +165,75 @@ AgentToolResult AgentLauncherTools::handleJavaList(const Agent::ToolCall &call,
     }
     QJsonArray array;
     for (int major : majors) array.append(major);
+    QJsonArray details;
+    QString detailProblem;
+    if (!m_host->javaListDetails(&details, &detailProblem)) {
+        details = QJsonArray{};
+        for (int major : majors) {
+            details.append(QJsonObject{{QStringLiteral("major"), major},
+                                       {QStringLiteral("available"), true},
+                                       {QStringLiteral("autoSelected"), false}});
+        }
+    }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("java.list"),
                 QStringLiteral("%1 local Java major version(s)").arg(majors.size()));
     const QJsonObject data{{QStringLiteral("majors"), array},
+                           {QStringLiteral("details"), details},
                            {QStringLiteral("count"), int(majors.size())},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(), QString(),
                        QCoreApplication::translate("AgentLauncherTools", "本机 Java"),
                        QCoreApplication::translate("AgentLauncherTools", "本机 Java 主版本：%1 个").arg(majors.size()),
                        QString(), data);
+}
+
+AgentToolResult AgentLauncherTools::handleJavaSelect(const Agent::ToolCall &call,
+                                                     const AgentToolContext &context) {
+    const int major = call.arguments.value(QStringLiteral("major")).toInt();
+    if (major <= 0) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "major 必须是正整数。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    QList<int> majors;
+    QString problem;
+    if (!m_host->javaVersions(&majors, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
+    }
+    if (!majors.contains(major)) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "本机没有发现 Java %1；先用 java.list 看可用主版本。")
+                               .arg(major),
+                           QStringLiteral("invalid_arguments"));
+    }
+    Pending pending;
+    pending.kind = Pending::Kind::JavaSelect;
+    pending.call = call;
+    pending.context = context;
+    pending.javaMajor = major;
+    pending.egress = writeEgress();
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "选择本机 Java %1 写入启动器设置").arg(major);
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.permissionMode = context.permissionMode;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
+    }
+    return approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "选择 Java"), summary,
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "只写入启动器设置中的 Java 路径；不向模型返回本机路径。"),
+        QString(), QCoreApplication::translate("AgentLauncherTools", "不填写或读取本机路径。"),
+        pending.egress);
 }
 
 AgentToolResult AgentLauncherTools::handleMemorySuggest(const Agent::ToolCall &call,

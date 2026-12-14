@@ -71,6 +71,7 @@ void runLaunchHistoryTests() {
     full.targetDisplayName = QStringLiteral("朋友的服");
     full.durationSeconds = 4320;
     full.result = LaunchHistory::Result::Crash;
+    full.exitCode = -1073741819;
 
     bool ok = false;
     const QList<LaunchHistory::Record> back =
@@ -82,8 +83,21 @@ void runLaunchHistoryTests() {
               && read.accountKey == full.accountKey && read.target == full.target
               && read.targetId == full.targetId && read.targetDisplayName == full.targetDisplayName
               && read.startedAt.toMSecsSinceEpoch() == full.startedAt.toMSecsSinceEpoch()
-              && read.durationSeconds == full.durationSeconds && read.result == full.result,
-          "★★ ZR3 逐格往返：哪一份 / 当时叫什么 / 谁玩的 / 进的是哪儿 / 什么时候 / 多久 / 最后怎么了");
+              && read.durationSeconds == full.durationSeconds && read.result == full.result &&
+              read.exitCode == full.exitCode,
+          "★★ ZR3 逐格往返：哪一份 / 当时叫什么 / 谁玩的 / 进的是哪儿 / 什么时候 / 多久 / 最后怎么了 / 退出码");
+    check(plain.exitCode == -1, "ZR3 没结束的记录退出码默认 -1（未知）");
+    {
+        const QByteArray legacy = QByteArrayLiteral(
+            "{\"format\":\"wtfml-launch-history/1\",\"records\":["
+            "{\"instanceId\":\"old\",\"startedAt\":\"2026-10-13T10:00:00\","
+            "\"result\":\"crash\"}]}");
+        bool legacyOk = false;
+        const QList<LaunchHistory::Record> oldRecords = LaunchHistory::fromJson(legacy, &legacyOk);
+        check(legacyOk && oldRecords.size() == 1 && oldRecords.constFirst().exitCode == -1,
+              "ZR3 旧文件缺 exitCode 读成 -1",
+              oldRecords.isEmpty() ? QString() : QString::number(oldRecords.constFirst().exitCode));
+    }
 
     LaunchHistory::Record plain = makeRecord(QStringLiteral("1.21-vanilla"), now);
     // 这一档是"身份没记下来"（`accountKey` 空）—— 空着的三格**一个都不该写下去**。

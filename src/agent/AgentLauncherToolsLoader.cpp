@@ -149,9 +149,11 @@ AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCa
     QStringList versions;
     QList<bool> stable;
     QString problem;
+    QString errorCode;
     if (!m_host->loaderVersions(context.instanceId, loader, minecraftVersion, &versions, &stable,
-                                &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
+                                &problem, &errorCode)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           errorCode.isEmpty() ? QStringLiteral("not_found") : errorCode);
     }
     QJsonArray array;
     for (int i = 0; i < versions.size(); ++i) {
@@ -232,9 +234,11 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
 
     QStringList versions;
     QList<bool> stable;
+    QString errorCode;
     if (!m_host->loaderVersions(context.instanceId, QString(), explicitGame, &versions, &stable,
-                                &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
+                                &problem, &errorCode)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           errorCode.isEmpty() ? QStringLiteral("not_found") : errorCode);
     }
     const QString wanted = call.arguments.value(QStringLiteral("targetVersion")).toString().trimmed();
     const QString target = wanted.isEmpty() ? (versions.isEmpty() ? QString() : versions.constFirst())
@@ -273,6 +277,19 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
                               "再调 loader.attach(loaderId=…) 切到当前实例，最后用 loader.verify 核对；"  // i18n-ignore
                               "切换前会先存快照，可用 loader.rollback 还原。")  // i18n-ignore
                    .arg(target);
+    }
+    {
+        QJsonObject status;
+        QString statusProblem;
+        if (m_host->loaderStatus(context.instanceId, &status, &statusProblem) &&
+            status.value(QStringLiteral("layout")).toString() == QStringLiteral("flat") &&
+            status.value(QStringLiteral("loaderType"))
+                .toString()
+                .contains(QStringLiteral("forge"), Qt::CaseInsensitive)) {
+            note += QCoreApplication::translate(
+                "AgentLauncherTools",
+                " 扁平 Forge 实例：loader.install 可安装加载器并补齐自包含 profile。");
+        }
     }
     data.insert(QStringLiteral("note"), note);
     QList<AgentDiagnosticProjection::Evidence> evidence;
@@ -327,9 +344,11 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
     // 先确认这个版本真的在可用列表里：装一个不存在的版本只会得到一句安装器报错。
     QStringList versions;
     QList<bool> stable;
+    QString errorCode;
     if (!m_host->loaderVersions(context.instanceId, loaderKind, minecraftVersion, &versions,
-                                &stable, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
+                                &stable, &problem, &errorCode)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           errorCode.isEmpty() ? QStringLiteral("not_found") : errorCode);
     }
     if (!versions.contains(version)) {
         return errorResult(Agent::ErrorKind::ToolError,
@@ -506,6 +525,14 @@ AgentToolResult AgentLauncherTools::handleLoaderVerify(const Agent::ToolCall &ca
                                                     "读不到加载器版本（版本 json 的 libraries 里"
                                                     "没有可认的加载器坐标），只能按目录名核对。"));
         }
+    }
+    if (flat && loaderType.contains(QStringLiteral("forge"), Qt::CaseInsensitive)) {
+        QString note = data.value(QStringLiteral("note")).toString();
+        if (!note.isEmpty()) note += QLatin1Char(' ');
+        note += QCoreApplication::translate(
+            "AgentLauncherTools",
+            "扁平 Forge 实例：loader.install 可安装加载器并补齐自包含 profile。");
+        data.insert(QStringLiteral("note"), note);
     }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.verify"),

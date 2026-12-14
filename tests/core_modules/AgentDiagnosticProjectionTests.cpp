@@ -101,8 +101,9 @@ void runAgentDiagnosticProjectionTests() {
     const QJsonObject crashJson =
         AgentDiagnosticProjection::crash(crash, hints, sampleFacts(), &crashEvidence);
     check(crashJson.value(QStringLiteral("crashed")).toBool(), "投影：崩溃标记保留");
-    check(crashJson.value(QStringLiteral("exitCode")).toInt() == -1073741819,
-          "投影：退出码保留");
+    check(crashJson.value(QStringLiteral("exitCode")).toInt() == -1073741819 &&
+              crashJson.value(QStringLiteral("exitCodeKnown")).toBool(),
+          "投影：退出码保留且标为已知");
     check(crashJson.value(QStringLiteral("sawOutOfMemory")).toBool(),
           "投影：OOM 事实保留");
     check(crashJson.value(QStringLiteral("requiredJavaMajor")).toInt() == 17,
@@ -115,6 +116,18 @@ void runAgentDiagnosticProjectionTests() {
           "投影：Java 路径不出现");
     check(!jsonContains(crashJson, QStringLiteral("张三")), "投影：用户名不出现");
     check(crashEvidence.size() == 1, "投影：崩溃诊断带证据");
+    {
+        GameExitDiagnosis::Facts unknownExit = crash;
+        unknownExit.exitCodeKnown = false;
+        unknownExit.exitCode = 0;
+        const QJsonObject unknownJson =
+            AgentDiagnosticProjection::crash(unknownExit, {}, sampleFacts(), nullptr);
+        check(!unknownJson.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  unknownJson.value(QStringLiteral("exitText")).toString() != QStringLiteral("0") &&
+                  GameExitDiagnosis::summary(unknownExit).contains(QStringLiteral("退出码未知")),
+              "投影：退出码未知时不写成退出码 0",
+              GameExitDiagnosis::summary(unknownExit));
+    }
 
     // ---------- 完整性 ----------
     VersionIntegrity::Report integrity;
@@ -134,6 +147,22 @@ void runAgentDiagnosticProjectionTests() {
     check(!jsonContains(integrityJson, QStringLiteral("D:/mc")), "投影：体检结果不含绝对路径");
     check(integrityJson.value(QStringLiteral("groups")).toArray().size() == 4,
           "投影：四组都列出来");
+    {
+        VersionIntegrity::Report withProfile = integrity;
+        withProfile.profile.ok = false;
+        withProfile.profile.issues.append(
+            {QStringLiteral("declaration_missing"),
+             QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+             QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                            "client-1.20.1-20230612.114412-srg.jar")});
+        const QJsonObject projected =
+            AgentDiagnosticProjection::integrity(withProfile, sampleFacts(), nullptr);
+        const QJsonObject profile = projected.value(QStringLiteral("profile")).toObject();
+        check(!profile.value(QStringLiteral("ok")).toBool() &&
+                  profile.value(QStringLiteral("issues")).toArray().size() == 1 &&
+                  !jsonContains(projected, QStringLiteral("D:/mc")),
+              "投影：integrity 带 profile 且不含绝对路径");
+    }
 
     // ---------- 空结果 ----------
     StartupDiagnosis::Report empty;
