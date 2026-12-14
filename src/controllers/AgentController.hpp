@@ -119,6 +119,11 @@ public:
     bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
                        const QString &crashKey = QString());
     void prepareQuestion(const QString &text);
+    /// 服务端异常退出：新会话里预填问题，并把服务端目录作为日志工具根。
+    /// 服务端不是客户端实例，不能走 `askAboutCrash()` 的实例锁；这一条只带
+    /// `serverId` / `serverPath`，日志工具据此读服务端自己的 logs/crash-reports。
+    bool prepareServerQuestion(const QString &text, const QString &serverId,
+                               const QString &serverPath);
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -375,6 +380,9 @@ private:
     /// 下一条用户消息要自动附上的 skill id（崩溃卡片转发 / 新崩溃 / HUD / 旧会话续接，
     /// #317 E3）。附完就清空；去重由 `AgentRepairState::loadedSkills` 负责。
     QStringList m_pendingAttachSkills;
+    /// 当前这次会话锁定的服务端（空 = 普通客户端实例上下文）。
+    QString m_serverContextId;
+    QString m_serverContextPath;
     /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
     bool m_pendingHudMessage = false;
     McpTrustStore m_mcpStore;

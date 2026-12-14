@@ -21,7 +21,9 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -75,6 +77,41 @@ bool readTailCapped(const QString &path, int maxBytes, QString *text, qint64 *by
     if (size > maxBytes) file.seek(size - maxBytes);
     if (text != nullptr) *text = QString::fromUtf8(file.readAll());
     return true;
+}
+
+/// 服务端没有客户端实例目录；询问退出原因时直接读它自己的 logs/。
+QList<AgentHostLogSource> serverLogSources(const QString &serverPath) {
+    QList<AgentHostLogSource> out;
+    if (serverPath.isEmpty()) return out;
+    const QDir logs(QDir(serverPath).filePath(QStringLiteral("logs")));
+    if (!logs.exists()) return out;
+    QStringList names = logs.entryList({QStringLiteral("latest.log"), QStringLiteral("*.log"),
+                                        QStringLiteral("*.log.gz")},
+                                       QDir::Files, QDir::Time);
+    // latest.log 永远优先，其余按修改时间补在后面。
+    names.removeAll(QStringLiteral("latest.log"));
+    names.prepend(QStringLiteral("latest.log"));
+    for (const QString &name : std::as_const(names)) {
+        const QFileInfo info(logs.filePath(name));
+        if (!info.isFile()) continue;
+        AgentHostLogSource source;
+        source.key = name == QStringLiteral("latest.log") ? QStringLiteral("latest")
+                                                          : QStringLiteral("server/") + name;
+        source.label = QStringLiteral("servers/logs/") + name;
+        source.path = info.absoluteFilePath();
+        source.bytes = info.size();
+        source.modifiedAt = info.lastModified();
+        out.append(source);
+    }
+    return out;
+}
+
+/// 从尾部读到的字节里取最后 N 行；日志按 UTF-8 处理，坏字节按替换字符显示。
+QStringList lastLogLines(const QString &text, int count) {
+    QStringList lines = text.split(QLatin1Char('\n'));
+    while (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    if (lines.size() <= count) return lines;
+    return lines.mid(lines.size() - count);
 }
 
 const AgentHostLogSource *pickLogSource(const QList<AgentHostLogSource> &sources,
@@ -262,7 +299,7 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
 
 AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
                            QStringLiteral("missing_required_context"));
     }
@@ -271,7 +308,22 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     QString text;
     QString source;
     QString problem;
-    if (!m_host->logTail(context.instanceId, bounded, &text, &source, &problem)) {
+    if (!context.serverPath.isEmpty()) {
+        const QList<AgentHostLogSource> sources = serverLogSources(context.serverPath);
+        if (sources.isEmpty()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "服务端目录下没有可读的 logs/latest.log。"),
+                               QStringLiteral("not_found"));
+        }
+        const AgentHostLogSource &latest = sources.constFirst();
+        if (!readTailCapped(latest.path, kSnapshotLogTailBytes, &text, nullptr, nullptr)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "服务端日志读不动。"),
+                               QStringLiteral("not_found"));
+        }
+        text = lastLogLines(text, bounded).join(QLatin1Char('\n'));
+        source = latest.label;
+    } else if (!m_host->logTail(context.instanceId, bounded, &text, &source, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("missing_required_context"));
     }
@@ -345,14 +397,16 @@ AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
 
 AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call,
                                                      const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
                            QStringLiteral("missing_required_context"));
     }
     QList<AgentHostLogSource> sources;
     QString problem;
-    if (!m_host->logSources(context.instanceId, &sources, &problem)) {
+    if (!context.serverPath.isEmpty()) {
+        sources = serverLogSources(context.serverPath);
+    } else if (!m_host->logSources(context.instanceId, &sources, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
@@ -428,14 +482,16 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
 
 AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &call,
                                                         const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) {
+    if (context.instanceId.isEmpty() && context.serverPath.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
                            QStringLiteral("missing_required_context"));
     }
     QList<AgentHostLogSource> sources;
     QString problem;
-    if (!m_host->logSources(context.instanceId, &sources, &problem)) {
+    if (!context.serverPath.isEmpty()) {
+        sources = serverLogSources(context.serverPath);
+    } else if (!m_host->logSources(context.instanceId, &sources, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }

@@ -75,7 +75,8 @@ public:
     }
 
 private:
-    void showExitPrompt(const QString &message, const QString &question);
+    void showExitPrompt(const QString &serverId, const QString &serverPath,
+                        const QString &message, const QString &question);
     MainWindow &m_owner;
     /// 这一轮连着崩了几次（下标 = 服务端 id）。跑够久再崩算新的一轮，见 `onExited()`。
     QHash<QString, int> m_restartAttempts;

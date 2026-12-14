@@ -211,6 +211,30 @@ void runAgentLauncherToolsTests() {
     check(result.data.value(QStringLiteral("autoReadNotice")).toBool(),
           "启动器工具：自动读取带“可能发送给模型服务”的告知");
 
+    // 服务端异常退出没有客户端实例锁：日志工具按 serverPath 读自己的 logs/latest.log。
+    {
+        QTemporaryDir serverRoot;
+        QDir().mkpath(serverRoot.filePath(QStringLiteral("logs")));
+        QFile serverLog(serverRoot.filePath(QStringLiteral("logs/latest.log")));
+        check(serverLog.open(QIODevice::WriteOnly), "启动器工具：写服务端日志夹具");
+        serverLog.write("[12:00:00] [Server thread/INFO]: Starting minecraft server\n"
+                        "[12:00:01] [Server thread/ERROR]: server side failure\n");
+        serverLog.close();
+        AgentToolContext serverContext = contextFor();
+        serverContext.instanceId.clear();
+        serverContext.instanceName.clear();
+        serverContext.serverId = QStringLiteral("Server1");
+        serverContext.serverPath = serverRoot.path();
+        AgentLauncherTools serverTools(&host, [serverContext](QString *) { return serverContext; });
+        const AgentToolResult serverTail = serverTools.invoke(
+            callFor(QStringLiteral("logs.tail"), QJsonObject{{QStringLiteral("lines"), 5}}));
+        check(serverTail.status == AgentToolResult::Status::Ok &&
+                  serverTail.data.value(QStringLiteral("content")).toString().contains(
+                      QStringLiteral("server side failure")),
+              "启动器工具：服务端日志按 serverPath 读取，不依赖客户端实例锁",
+              serverTail.summary);
+    }
+
     // ---------- 崩溃报告清单 ----------
     result = tools.invoke(callFor(QStringLiteral("crash.list")));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：崩溃报告概况自动执行");

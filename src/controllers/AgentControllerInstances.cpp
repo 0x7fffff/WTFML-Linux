@@ -176,6 +176,13 @@ AgentToolContext AgentController::toolContext(QString *problem) {
         }
         return context;
     }
+    // 服务端异常退出没有客户端实例可锁：日志/崩溃工具改用服务端自己的目录。
+    if (!m_serverContextId.isEmpty() && !m_serverContextPath.isEmpty()) {
+        context.serverId = m_serverContextId;
+        context.serverPath = m_serverContextPath;
+        context.rootPath = m_serverContextPath;
+        return context;
+    }
     const AgentInstanceInfo current = homeInstance();
     if (!m_session.meta.instanceLock.isValid()) {
         if (!current.isValid() || !current.exists) {

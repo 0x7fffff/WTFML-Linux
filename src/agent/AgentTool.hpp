@@ -36,6 +36,10 @@ struct AgentToolContext {
     /// 读类工具据此如实回答"装不了"，不再让模型去撞那面墙。
     bool readOnly = false;
     QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
+    /// 服务端工作区上下文（放在末尾以不改变既有聚合初始化）：询问服务端退出原因时
+    /// 没有客户端实例可锁，但日志工具仍要能读到 `<serverPath>/logs/latest.log`。
+    QString serverId;
+    QString serverPath;
 };
 
 struct AgentToolSpec {

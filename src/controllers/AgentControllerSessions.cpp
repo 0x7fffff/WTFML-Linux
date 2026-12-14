@@ -16,6 +16,7 @@
 #include "agent/AgentToolDetailText.hpp"
 
 #include "AgentViewTypes.hpp"
+#include <QDir>
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 
@@ -363,6 +364,8 @@ bool AgentController::ensureBlankSession(bool resetHud) {
 
 bool AgentController::onNewSession() {
     if (!ensureBlankSession(/*resetHud=*/true)) return false;
+    m_serverContextId.clear();
+    m_serverContextPath.clear();
     emit hudConversationReset();
     m_lastContextPercent = 0;
     updateLongConversationHint();
@@ -381,6 +384,21 @@ void AgentController::prepareQuestion(const QString &text) {
     if (!onNewSession()) return;
     m_page->composer()->setPlainText(text);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
+}
+
+bool AgentController::prepareServerQuestion(const QString &text, const QString &serverId,
+                                            const QString &serverPath) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    if (m_loop->busy()) {
+        m_page->showNotice(tr("智能体正在处理另一条消息，请在处理完成后再试。"));
+        return false;
+    }
+    if (!onNewSession()) return false;
+    m_serverContextId = serverId;
+    m_serverContextPath = QDir::cleanPath(serverPath);
+    m_page->composer()->setPlainText(text);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    return true;
 }
 
 void AgentController::onRename(const QString &sessionId, const QString &title) {

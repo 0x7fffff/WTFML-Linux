@@ -25,6 +25,7 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/SecretRedactor.hpp"
 
+#include <QDir>
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
@@ -291,18 +292,25 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         tail.prepend(line);
         remaining -= line.size() + 1;
     }
+    const QString serverDir = QDir::toNativeSeparators(entry.dirPath);
     const QString question = SecretRedactor::redact(MainWindow::tr(
         "请根据以下服务端日志分析退出原因并给出排查步骤。请仅分析日志，不操作游戏实例或服务端文件。"
-        "\n\n服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n退出前的控制台日志：\n%5")
-        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, tail.join(QLatin1Char('\n'))));
-    showExitPrompt(message, question);
+        "\n\n服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4"
+        "\n服务端目录：%5\n日志文件：%6/logs/latest.log（可用 logs.tail / logs.search / "
+        "logs.readRange 读取）\n崩溃报告目录：%6/crash-reports"
+        "\n\n退出前的控制台日志：\n%7")
+        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason,
+             serverDir, serverDir, tail.join(QLatin1Char('\n'))));
+    showExitPrompt(serverId, entry.dirPath, message, question);
 }
 
-void ServerRunController::showExitPrompt(const QString &message, const QString &question) {
+void ServerRunController::showExitPrompt(const QString &serverId, const QString &serverPath,
+                                         const QString &message, const QString &question) {
     auto *overlay = m_owner.m_ui->overlay();
     if (overlay == nullptr) return;
-    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), message, question] {
-            if (self) self->showExitPrompt(message, question);
+    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), serverId, serverPath,
+                                    message, question] {
+            if (self) self->showExitPrompt(serverId, serverPath, message, question);
         })) return;
     if (m_owner.m_agentController == nullptr || m_owner.m_ui->getTabWidget() == nullptr) {
         InlineMessage::warning(overlay, MainWindow::tr("此服务端已退出"), message);
@@ -313,6 +321,6 @@ void ServerRunController::showExitPrompt(const QString &message, const QString &
     overlay->execPrompt(&box);
     if (box.clickedIndex() == 1) {
         m_owner.m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-        m_owner.m_agentController->prepareQuestion(question);
+        m_owner.m_agentController->prepareServerQuestion(question, serverId, serverPath);
     }
 }
