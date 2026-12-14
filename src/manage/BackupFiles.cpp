@@ -1394,7 +1394,8 @@ WriteResult writeFilesBackup(const Manifest &manifest, const QList<FilePayload> 
 
 WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &sourceRoot,
                                      const QStringList &relativePaths, const QString &targetDir,
-                                     const std::function<bool()> &cancelled, bool skipUnreadable) {
+                                     const std::function<bool()> &cancelled, bool skipUnreadable,
+                                     qint64 maxBytes) {
     WriteResult result;
     result.manifest = manifest;
     result.manifest.kind = Kind::Files;
@@ -1421,9 +1422,9 @@ WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &so
             return result;
         }
         total += QFileInfo(absolute).size();
-        if (total > kMaxFilesBackupBytes) {
+        if (total > maxBytes) {
             result.tooLarge = true;
-            result.problem = QObject::tr("要备份的文件超过 512 MB。");
+            result.problem = QObject::tr("要备份的文件超过 %1 MB。").arg(maxBytes / (1024 * 1024));
             return result;
         }
         sources.append({relative, absolute});

@@ -45,6 +45,10 @@ constexpr Row kRows[] = {
     {AgentToolError::Code::Timeout, "timeout", true, 1, false, false, false},
     // 事务冲突：要先收尾当前事务，不能硬顶。
     {AgentToolError::Code::TransactionConflict, "transaction_conflict", false, 0, false, false, true},
+    // 预算不够：按提示调大 `diskBudgetMb` 或等用户确认后可以再来，同一份参数重放没有意义。
+    {AgentToolError::Code::BudgetExceeded, "budget_exceeded", false, 0, false, false, false},
+    // 磁盘空间不够：腾出空间才能再来，与预算和授权都无关。
+    {AgentToolError::Code::InsufficientSpace, "insufficient_space", false, 0, false, false, false},
     {AgentToolError::Code::Unknown, "unknown", false, 0, false, false, true},
 };
 

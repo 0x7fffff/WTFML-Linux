@@ -36,7 +36,11 @@ public:
     ~AgentRepairRunner() override;
 
     bool begin(const QString &instanceId, const QStringList &scopes,
+               const AgentRepairBudgetRequest &budget,
                const AgentRepairHost::BeginCompletion &done, QString *problem);
+    /// 只 stat 不哈希：量一下范围内文件总大小（审批卡与预算判定用）。
+    bool measureScopeBytes(const QString &instanceId, const QStringList &scopes,
+                           qint64 *scopeBytes, QString *problem);
     bool finish(const QString &transactionId, bool commit,
                 const AgentRepairHost::FinishCompletion &done, QString *problem);
 
@@ -44,8 +48,12 @@ private:
     struct BeginPrepared {
         bool ok = false;
         QString problem;
+        QString errorCode;   ///< budget_exceeded / insufficient_space / unsupported_operation
         QJsonObject baseline;
         qint64 bytes = 0;
+        qint64 scopeBytes = 0;
+        qint64 budgetBytes = 0;
+        QString grantedBy;
     };
     struct FinishPrepared {
         bool ok = false;

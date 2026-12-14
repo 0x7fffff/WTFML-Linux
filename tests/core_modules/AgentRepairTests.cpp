@@ -6,12 +6,15 @@
 #include "Support.hpp"
 
 #include "agent/AgentAutoSafe.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentSkill.hpp"
 #include "agent/AgentTestLaunch.hpp"
+#include "agent/AgentWorkflow.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 
 #include <QDateTime>
@@ -43,10 +46,12 @@ void writeFile(const QString &path, const QByteArray &bytes) {
 class FakeRepairHost final : public AgentRepairHost {
 public:
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override {
         Q_UNUSED(problem);
         beginInstance = instanceId;
         beginScopes = scopes;
+        beginBudget = budget;
         beginDone = done;
         return true;
     }
@@ -58,10 +63,25 @@ public:
         finishDone = done;
         return true;
     }
+    /// 预检：默认不接（与产品外的宿主一致），打开后按 `measuredScopeBytes` 回范围大小。
+    bool measureTransaction(const QString &instanceId, const QStringList &scopes,
+                            qint64 *scopeBytes, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(scopes);
+        if (!measureSupported) {
+            if (problem != nullptr) *problem = QStringLiteral("宿主不支持预算预检。");
+            return false;
+        }
+        if (scopeBytes != nullptr) *scopeBytes = measuredScopeBytes;
+        return true;
+    }
 
     QString beginInstance;
     QStringList beginScopes;
+    AgentRepairBudgetRequest beginBudget;
     BeginCompletion beginDone;
+    bool measureSupported = false;
+    qint64 measuredScopeBytes = 0;
     QString finishTransactionId;
     bool finishCommit = false;
     FinishCompletion finishDone;
@@ -688,6 +708,183 @@ void runAgentRepairTests() {
                   QFileInfo::exists(store.recordPath(oldCommitted)) &&
                   QFileInfo::exists(store.recordPath(oldFailed)),
               "★ 清理：audit.json 和事务记录都保留");
+    }
+
+    // ---------- 预算判定：按实测范围自动批，超自动上限要用户确认，超硬上限不批 ----------
+    {
+        const AgentRepairBudget::Decision autoGrant =
+            AgentRepairBudget::decide(100LL * 1024 * 1024, 0);
+        check(autoGrant.ok && autoGrant.grantedBy == QStringLiteral("auto") &&
+                  !autoGrant.needsUserConfirm &&
+                  autoGrant.grantBytes == AgentRepairBudget::kDefaultBytes,
+              "预算：省略 diskBudgetMb 时按实测自动批（不低于 512 MB）");
+
+        const AgentRepairBudget::Decision raised =
+            AgentRepairBudget::decide(1024LL * 1024 * 1024, 100);
+        check(raised.ok && raised.grantedBy == QStringLiteral("model") &&
+                  raised.grantBytes == 1024LL * 1024 * 1024 + 256LL * 1024 * 1024,
+              "★ 预算：显式预算小于实测时抬到实测（1 GB 范围要 1280 MB）");
+
+        const AgentRepairBudget::Decision overAuto =
+            AgentRepairBudget::decide(100LL * 1024 * 1024, 16384);
+        check(overAuto.ok && overAuto.needsUserConfirm &&
+                  overAuto.grantedBy == QStringLiteral("user") &&
+                  overAuto.grantBytes == 16384LL * 1024 * 1024,
+              "预算：批到的预算超过自动上限时要用户确认");
+
+        const AgentRepairBudget::Decision tooBig =
+            AgentRepairBudget::decide(40LL * 1024 * 1024 * 1024, 0);
+        check(!tooBig.ok && tooBig.errorCode == QStringLiteral("budget_exceeded"),
+              "预算：范围超过硬上限不批");
+    }
+
+    // ---------- 基线预算：按批到的预算判超限，实测范围大小回给调用方 ----------
+    {
+        const QString budgetSource = temp.filePath(QStringLiteral("budget-source"));
+        writeFile(budgetSource + QStringLiteral("/mods/a.jar"), QByteArray(100, 'a'));
+        writeFile(budgetSource + QStringLiteral("/mods/b.jar"), QByteArray(200, 'b'));
+        const QStringList budgetScopes{QStringLiteral("mods")};
+        QString budgetProblem;
+        qint64 measured = 0;
+        check(AgentRepairTransactionStore::measureScope(budgetSource, budgetScopes, &measured,
+                                                        &budgetProblem) &&
+                  measured == 300,
+              "基线预算：measureScope 只 stat 不哈希", budgetProblem);
+        qint64 captured = 0;
+        const QJsonObject overBudget = AgentRepairTransactionStore::captureBaseline(
+            budgetSource, budgetScopes, &budgetProblem, 100, &captured);
+        check(overBudget.isEmpty() && !budgetProblem.isEmpty() && captured == 300,
+              "★ 基线预算：范围超过预算时拒绝并回实测大小", budgetProblem);
+        budgetProblem.clear();
+        const QJsonObject withinBudget = AgentRepairTransactionStore::captureBaseline(
+            budgetSource, budgetScopes, &budgetProblem, 1024, &captured);
+        check(!withinBudget.isEmpty() && budgetProblem.isEmpty() && withinBudget.size() == 2 &&
+                  captured == 300,
+              "基线预算：预算够时照常记基线", budgetProblem);
+    }
+
+    // ---------- 失败事务不占实例：没记下基线的 failed 不挡下一个 repair.begin ----------
+    {
+        AgentRepairTransactionStore blockStore(temp.filePath(QStringLiteral("block-transactions")));
+        AgentRepairTransactionRecord legacy;
+        legacy.id = AgentRepairTransactionStore::newId();
+        legacy.instanceId = QStringLiteral("legacy-instance");
+        legacy.workspaceId = QStringLiteral("ws-legacy");
+        legacy.state = QStringLiteral("failed");
+        QString blockProblem;
+        check(blockStore.create(legacy, &blockProblem), "事务：旧版失败记录创建", blockProblem);
+        check(!blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "★ 事务：没记下基线的 failed 不占实例（不必先回滚）");
+        legacy.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        check(blockStore.save(legacy, &blockProblem), "事务：失败记录补上基线", blockProblem);
+        check(blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "事务：记下基线的 failed 仍占实例");
+        check(blockStore.updateState(legacy.id, QStringLiteral("cancelled"), QString(),
+                                     &blockProblem),
+              "事务：失败记录收尾", blockProblem);
+        check(!blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "事务：cancelled 不占实例");
+    }
+
+    // ---------- 工具：diskBudgetMb 接线、预算失败归码、超自动上限的卡不自动放行 ----------
+    {
+        FakeRepairHost budgetHost;
+        FakeLaunchHost budgetLaunchHost;
+        AgentRepairToolEngine budgetEngine(
+            &budgetHost, &budgetLaunchHost, [](QString *contextProblem) {
+                if (contextProblem != nullptr) contextProblem->clear();
+                AgentToolContext ctx = testContext();
+                ctx.instanceId = QStringLiteral("budget-instance");
+                return ctx;
+            });
+        bool budgetDelivered = false;
+        AgentToolResult budgetResult;
+        budgetEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            budgetDelivered = true;
+            budgetResult = value;
+        });
+
+        const AgentToolResult zero = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}},
+                        {QStringLiteral("diskBudgetMb"), 0}}));
+        check(zero.status == AgentToolResult::Status::Error &&
+                  zero.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "预算：diskBudgetMb 低于下限被拒", zero.summary);
+
+        AgentToolResult wired = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}},
+                        {QStringLiteral("diskBudgetMb"), 2048}}));
+        check(wired.status == AgentToolResult::Status::ApprovalRequired, "预算：begin 先审批");
+        wired = budgetEngine.resolveApproval(
+            wired.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(budgetHost.beginBudget.requestedMb == 2048 && !budgetHost.beginBudget.userConfirmed,
+              "★★ 预算：diskBudgetMb 真的传到了宿主（以前这个参数是空转的）");
+        AgentRepairBeginResult granted;
+        granted.ok = true;
+        granted.transactionId = QStringLiteral("tx-budget");
+        granted.workspaceId = QStringLiteral("ws-budget");
+        granted.scopeBytes = 962572667;
+        granted.budgetBytes = 2048LL * 1024 * 1024;
+        granted.grantedBy = QStringLiteral("model");
+        budgetHost.beginDone(granted);
+        check(budgetDelivered && budgetResult.status == AgentToolResult::Status::Ok &&
+                  budgetResult.data.value(QStringLiteral("budgetBytes")).toDouble() ==
+                      double(2048LL * 1024 * 1024) &&
+                  budgetResult.data.value(QStringLiteral("grantedBy")).toString() ==
+                      QStringLiteral("model"),
+              "预算：begin 结果带上批到的预算与来源");
+
+        budgetDelivered = false;
+        AgentToolResult refused = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        budgetEngine.resolveApproval(
+            refused.approval.value(QStringLiteral("approvalId")).toString(), true);
+        AgentRepairBeginResult overBudget;
+        overBudget.ok = false;
+        overBudget.problem = QStringLiteral("事务范围 918 MB 超过本次预算 512 MB。");
+        overBudget.errorCode = QStringLiteral("budget_exceeded");
+        overBudget.scopeBytes = 962572667;
+        budgetHost.beginDone(overBudget);
+        check(budgetDelivered && budgetResult.status == AgentToolResult::Status::Error &&
+                  budgetResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("budget_exceeded"),
+              "★★ 预算：begin 失败按 budget_exceeded 归类（不再一律报完整性失败）",
+              budgetResult.data.value(QStringLiteral("errorCode")).toString());
+
+        budgetHost.measureSupported = true;
+        budgetHost.measuredScopeBytes = 40LL * 1024 * 1024 * 1024;
+        const AgentToolResult tooBig = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        check(tooBig.status == AgentToolResult::Status::Error &&
+                  tooBig.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("budget_exceeded") &&
+                  !tooBig.approval.contains(QStringLiteral("approvalId")),
+              "★ 预算：范围超过硬上限直接拒，不弹审批卡", tooBig.summary);
+
+        budgetHost.measuredScopeBytes = 12LL * 1024 * 1024 * 1024;
+        AgentWorkflow budgetWorkflow;
+        budgetWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine budgetComposite;
+        budgetComposite.addEngine(&budgetEngine);
+        budgetComposite.setWorkflow(&budgetWorkflow);
+        budgetComposite.setPermissionMode(AgentPermissionMode::Full);
+        const AgentToolResult confirmCard = budgetComposite.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QString confirmId =
+            confirmCard.approval.value(QStringLiteral("approvalId")).toString();
+        check(confirmCard.status == AgentToolResult::Status::ApprovalRequired &&
+                  confirmCard.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool() &&
+                  !confirmId.isEmpty(),
+              "★★ 预算：超过自动上限的卡不自动放行（完全访问档也留着）", confirmCard.summary);
+        check(!budgetComposite.pendingApprovalAllowsNow(confirmId),
+              "预算：切档重算也不替用户点预算确认卡");
+        budgetComposite.cancelPending();
     }
 
 }

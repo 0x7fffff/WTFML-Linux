@@ -42,6 +42,11 @@ enum class Code {
     VerificationFailed,
     Timeout,
     TransactionConflict,
+    /// 事务预算不够：范围比批到的预算大。按提示调大 `diskBudgetMb`（或等用户确认那张卡）
+    /// 可以再来，同一份参数重放没有意义。
+    BudgetExceeded,
+    /// 磁盘空间不够：腾出空间才能再来，与预算、授权都无关。
+    InsufficientSpace,
     /// 兜底：有错误但归不进上面任何一类（仍然按"不可重试"处理）。
     Unknown,
 };

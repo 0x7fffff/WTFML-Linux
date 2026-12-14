@@ -57,6 +57,12 @@ private:
         QString backupHint;
         QJsonObject egress;
         QJsonObject data;
+        /// 预算请求与预检结果（仅 Begin）：放行时原样交给宿主。
+        AgentRepairBudgetRequest budget;
+        qint64 scopeBytes = 0;
+        qint64 budgetBytes = 0;
+        QString grantedBy;
+        bool requiresBudgetConfirm = false; ///< 超过自动上限：这张卡不归自动放行管
     };
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,

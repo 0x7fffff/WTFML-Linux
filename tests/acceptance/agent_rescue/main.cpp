@@ -681,7 +681,9 @@ public:
     }
 
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override {
+        Q_UNUSED(budget);
         AgentWorkspaceRecord workspace;
         workspace.id = AgentWorkspaceStore::newId();
         workspace.sourceInstanceId = instanceId;
@@ -712,7 +714,11 @@ public:
         }
         if (!m_workspaces.create(workspace, problem) || !m_transactions.create(tx, problem)) return false;
         workspaceRoot = target.path();
-        const AgentRepairBeginResult result{true, tx.id, workspace.id, bytes, {}};
+        AgentRepairBeginResult result;
+        result.ok = true;
+        result.transactionId = tx.id;
+        result.workspaceId = workspace.id;
+        result.baselineBytes = bytes;
         QTimer::singleShot(0, this, [done, result] { done(result); });
         return true;
     }

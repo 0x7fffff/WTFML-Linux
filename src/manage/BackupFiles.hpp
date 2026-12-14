@@ -316,13 +316,15 @@ WriteResult writeFilesBackup(const Manifest &manifest, const QList<FilePayload> 
                              const QString &targetDir);
 
 /// 从盘上把 @p sourceRoot 底下的 @p relativePaths 逐个**流式**拷成一份 Files 备份：
-/// 边拷边算 sha1，写完清单再改名发布；单次 512 MB 上限加空间预检，超出时一份都不发布。
+/// 边拷边算 sha1，写完清单再改名发布；单次 @p maxBytes 上限加空间预检，超出时一份都不发布。
 /// @param skipUnreadable 读不到的源文件记进 `skipped` 继续（`backup.create` 用）；
 ///        为假时整次失败（提交路径用：少一份原文件就回不到修复前）。
+/// @param maxBytes 单次上限；缺省 512 MB，修复提交按事务批到的预算放宽。
 WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &sourceRoot,
                                      const QStringList &relativePaths, const QString &targetDir,
                                      const std::function<bool()> &cancelled = {},
-                                     bool skipUnreadable = false);
+                                     bool skipUnreadable = false,
+                                     qint64 maxBytes = kMaxFilesBackupBytes);
 
 /// 读回一份 Files 备份的内容，逐个核对大小与 sha1；任何一份对不上整份不认。
 bool readFilesPayload(const QString &backupDir, QList<FilePayload> *files, QString *problemOut);

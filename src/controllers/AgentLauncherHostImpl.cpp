@@ -1394,12 +1394,23 @@ void AgentLauncherHostImpl::cancelTestLaunch() {
 
 bool AgentLauncherHostImpl::beginTransaction(const QString &instanceId,
                                               const QStringList &scopes,
+                                              const AgentRepairBudgetRequest &budget,
                                               const BeginCompletion &done, QString *problem) {
     if (m_repairRunner == nullptr) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "修复事务未接入。");
         return false;
     }
-    return m_repairRunner->begin(instanceId, scopes, done, problem);
+    return m_repairRunner->begin(instanceId, scopes, budget, done, problem);
+}
+
+bool AgentLauncherHostImpl::measureTransaction(const QString &instanceId,
+                                               const QStringList &scopes, qint64 *scopeBytes,
+                                               QString *problem) {
+    if (m_repairRunner == nullptr) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "修复事务未接入。");
+        return false;
+    }
+    return m_repairRunner->measureScopeBytes(instanceId, scopes, scopeBytes, problem);
 }
 
 bool AgentLauncherHostImpl::finishTransaction(const QString &transactionId, bool commit,

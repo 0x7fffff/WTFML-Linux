@@ -170,7 +170,15 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
           QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                       {QStringLiteral("maxItems"), 20},
                       {QStringLiteral("items"), stringField(QStringLiteral("string"), 128)}}},
-         {QStringLiteral("diskBudgetMb"), integerField(32768)},
+         {QStringLiteral("diskBudgetMb"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                      {QStringLiteral("minimum"), 1},
+                      {QStringLiteral("maximum"), 32768},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Optional. Disk budget for this transaction's scope in MB "
+                                      "(max 32768). Omit it and the launcher grants a budget from "
+                                      "the measured scope size; a value smaller than the measured "
+                                      "scope is raised to it.")}}},
          {QStringLiteral("symptomKey"),
           stringField(QStringLiteral("string"), AgentRepairCase::maxSignatureChars(),
                       QStringLiteral("Crash signature copied from diagnostics.crashSnapshot.signature. "
@@ -264,6 +272,11 @@ AgentToolResult AgentRepairToolEngine::approvalRequired(const Pending &pending) 
         pending.call.name, pending.displayName, pending.context.instanceName, pending.summary,
         pending.preview, QString(), backupHint, egress);
     request.insert(QStringLiteral("approvalId"), approvalId);
+    // 预算超过自动上限的那张卡不归计划批准与 Auto-safe 覆盖：复合层看到这一位就不替用户点
+    // 「允许」，花的是真盘空间，得用户自己点头。
+    if (pending.requiresBudgetConfirm) {
+        request.insert(QStringLiteral("budgetRequiresConfirm"), true);
+    }
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
     result.summary = pending.summary;
@@ -328,6 +341,28 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
                                .arg(AgentRepairCase::maxSignatureChars()),
                            QStringLiteral("invalid_arguments"));
     }
+    // 预算：模型给的 `diskBudgetMb` 只作参考，实测范围才是依据。宿主能预检就先判一次：
+    // 硬上限之外直接拒（不必先弹一张批不了的卡），超过自动上限的那一档要用户点头。
+    AgentRepairBudgetRequest budget;
+    const QJsonValue budgetValue = call.arguments.value(QStringLiteral("diskBudgetMb"));
+    if (budgetValue.isDouble()) budget.requestedMb = static_cast<qint64>(budgetValue.toDouble());
+    QString measureProblem;
+    qint64 scopeBytes = 0;
+    const bool measured =
+        m_repairHost->measureTransaction(context.instanceId, scopes, &scopeBytes, &measureProblem);
+    AgentRepairBudget::Decision decision;
+    if (measured) {
+        decision = AgentRepairBudget::decide(scopeBytes, budget.requestedMb);
+        if (!decision.ok) {
+            AgentToolResult refused = errorResult(Agent::ErrorKind::ToolError, decision.problem,
+                                                  decision.errorCode);
+            refused.data.insert(QStringLiteral("scopeBytes"), scopeBytes);
+            refused.data.insert(QStringLiteral("requiredBytes"), decision.requiredBytes);
+            refused.data.insert(QStringLiteral("hardCeilingBytes"),
+                                AgentRepairBudget::kHardCeilingBytes);
+            return refused;
+        }
+    }
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
@@ -350,6 +385,20 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
                           .arg(context.instanceName.isEmpty() ? context.instanceId : context.instanceName,
                                scopes.join(QStringLiteral("、")));  // i18n-ignore
     pending.preview = QStringLiteral("提交前需要用 repair.verify 验证；commit 会先备份原文件并核对基线。");  // i18n-ignore
+    pending.budget = budget;
+    if (measured) {
+        pending.scopeBytes = scopeBytes;
+        pending.budgetBytes = decision.grantBytes;
+        pending.grantedBy = decision.grantedBy;
+        pending.requiresBudgetConfirm = decision.needsUserConfirm;
+        pending.summary += QStringLiteral("范围实测 %1 MB，本次预算 %2 MB。")  // i18n-ignore
+                               .arg(scopeBytes / (1024 * 1024))
+                               .arg(decision.grantBytes / (1024 * 1024));
+        if (decision.needsUserConfirm) {
+            pending.preview += QStringLiteral("本次预算超过自动上限 %1 MB，需要你确认后才会开始复制。")  // i18n-ignore
+                                   .arg(AgentRepairBudget::kAutoCeilingBytes / (1024 * 1024));
+        }
+    }
     return approvalRequired(pending);
 }
 
@@ -787,7 +836,9 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
     int active = 0;
     for (int i = 0; i < records.size() && i < 200; ++i) {
         const auto &record = records.at(i);
-        if (record.active()) ++active;
+        // 「活动」说的是占着实例的那几条：准备工作区就失败、没记下基线的不算，
+        // 模型不必先去回滚它们才能重开一个事务。
+        if (record.blocksInstance()) ++active;
         array.append(QJsonObject{
             {QStringLiteral("transactionId"), record.id},
             {QStringLiteral("instanceId"), record.instanceId},
@@ -795,6 +846,9 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
             {QStringLiteral("state"), record.state},
             {QStringLiteral("scopes"), QJsonArray::fromStringList(record.scopes)},
             {QStringLiteral("verificationOk"), record.verification.value(QStringLiteral("ok")).toBool()},
+            {QStringLiteral("scopeBytes"), record.scopeBytes},
+            {QStringLiteral("budgetBytes"), record.budgetBytes},
+            {QStringLiteral("grantedBy"), record.grantedBy},
             {QStringLiteral("problem"), record.problem},
             {QStringLiteral("updatedAt"), record.updatedAt.toString(Qt::ISODate)},
         });
@@ -837,8 +891,11 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
         const Agent::ToolCall activeCall = pending.call;
         QString problem;
         const QString symptomKey = pending.symptomKey;
+        // 这张卡是预算确认卡时，放行就等于用户已经对超上限的预算点过头。
+        AgentRepairBudgetRequest budget = pending.budget;
+        budget.userConfirmed = pending.requiresBudgetConfirm;
         const bool started = m_repairHost->beginTransaction(
-            pending.context.instanceId, pending.scopes,
+            pending.context.instanceId, pending.scopes, budget,
             [this, activeCall, symptomKey, sessionId = pending.context.sessionId,
              sessionTitle = pending.context.sessionTitle](const AgentRepairBeginResult &begin) {
                 if (!m_active) return;
@@ -862,14 +919,21 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
                                                                 : begin.problem);
                 result.data = QJsonObject{{QStringLiteral("transactionId"), begin.transactionId},
                                           {QStringLiteral("workspaceId"), begin.workspaceId},
-                                          {QStringLiteral("baselineBytes"), begin.baselineBytes}};
+                                          {QStringLiteral("baselineBytes"), begin.baselineBytes},
+                                          {QStringLiteral("scopeBytes"), begin.scopeBytes},
+                                          {QStringLiteral("budgetBytes"), begin.budgetBytes},
+                                          {QStringLiteral("grantedBy"), begin.grantedBy},
+                                          {QStringLiteral("autoCeilingBytes"),
+                                           AgentRepairBudget::kAutoCeilingBytes}};
                 if (!begin.ok) {
                     result.error.kind = Agent::ErrorKind::ToolError;
                     result.error.message = result.summary;
-                    // 工作区没复制成（磁盘空间、复制失败、基线读不动）：现场不可信，
-                    // 先看实例状态再重开一次。
+                    // 预算不够、磁盘空间不够与「现场不可信」不是一回事：前两种改参数或腾空间
+                    // 就能再来，只有复制失败/基线读不动才归完整性失败。
                     result.data.insert(QStringLiteral("errorCode"),
-                                       QStringLiteral("integrity_failure"));
+                                       begin.errorCode.isEmpty()
+                                           ? QStringLiteral("integrity_failure")
+                                           : begin.errorCode);
                 }
                 deliver(activeCall, result);
             },

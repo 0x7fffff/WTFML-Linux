@@ -91,7 +91,9 @@ public:
         : m_sourceDir(std::move(sourceDir)), m_modPath(std::move(modPath)) {}
 
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override {
+        Q_UNUSED(budget);
         AgentWorkspaceRecord workspace;
         workspace.id = AgentWorkspaceStore::newId();
         workspace.sourceInstanceId = instanceId;
@@ -115,8 +117,11 @@ public:
             !m_transactions.create(transaction, problem)) {
             return false;
         }
-        const AgentRepairBeginResult result{true, transaction.id, workspace.id,
-                                            QFileInfo(source).size(), {}};
+        AgentRepairBeginResult result;
+        result.ok = true;
+        result.transactionId = transaction.id;
+        result.workspaceId = workspace.id;
+        result.baselineBytes = QFileInfo(source).size();
         QTimer::singleShot(0, this, [done, result] { done(result); });
         return true;
     }
