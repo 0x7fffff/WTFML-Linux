@@ -327,6 +327,7 @@ void runAgentTestLaunchTests() {
         AgentTestLaunchRunResult run;
         run.processStarted = true;
         run.detail = QStringLiteral("java 进程异常退出（退出码 1）。");
+        run.logRefs = {QStringLiteral("launch-fail/latest.log")};
         const QString failureLog = QStringLiteral(
             "[Game Error] java.io.UncheckedIOException: java.io.IOException: Invalid paths argument, "
             "contained no existing paths: [C:\\game\\libraries\\net\\minecraft\\client\\1.20.1\\client-1.20.1-srg.jar]\n");

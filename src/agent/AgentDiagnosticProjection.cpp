@@ -309,6 +309,16 @@ bool isInfoLogLine(const QString &line) {
     return infoTag.match(line).hasMatch();
 }
 
+/// 失败信号里不能留盘符、用户名或任何目录结构：整段路径先换成 <path>，再走通用脱敏。
+QString scrubLaunchText(const QString &text) {
+    static const QRegularExpression fullPath(
+        QStringLiteral(R"((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+[\\/]|/(?:Users|home)/|file://)[^\[\],;"'\r\n]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString result = text;
+    result.replace(fullPath, QStringLiteral("<path>"));
+    return scrubLogText(result);
+}
+
 QString stripQuotes(QString value) {
     value = value.trimmed();
     while (value.size() >= 2 &&
@@ -397,10 +407,10 @@ QJsonObject launchSignal(const QString &kind, const QString &headline,
     for (const QString &path : missingPaths) paths.append(path);
     return QJsonObject{
         {QStringLiteral("kind"), kind},
-        {QStringLiteral("headline"), scrubLogText(headline).left(240)},
-        {QStringLiteral("exceptionType"), scrubLogText(exceptionType).left(160)},
+        {QStringLiteral("headline"), scrubLaunchText(headline).left(240)},
+        {QStringLiteral("exceptionType"), scrubLaunchText(exceptionType).left(160)},
         {QStringLiteral("missingPaths"), paths},
-        {QStringLiteral("excerpt"), scrubLogText(excerpt).left(400)},
+        {QStringLiteral("excerpt"), scrubLaunchText(excerpt).left(400)},
     };
 }
 
@@ -504,7 +514,7 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         result.failureSignals.append(launchSignal(QStringLiteral("exception"), firstExceptionLine.left(240),
                                            firstExceptionType, {}, firstExceptionLine));
         if (result.summary.isEmpty()) {
-            result.summary = scrubLogText(firstExceptionLine).left(300);
+            result.summary = scrubLaunchText(firstExceptionLine).left(300);
         }
     } else if (sawOom && result.summary.isEmpty()) {
         result.summary = QStringLiteral("内存不足：OutOfMemoryError");  // i18n-ignore
