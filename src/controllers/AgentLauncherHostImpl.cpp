@@ -669,7 +669,7 @@ bool AgentLauncherHostImpl::crashFacts(const QString &instanceId,
     built.instanceName = latest.instanceName;
     built.crashed = latest.result == LaunchHistory::Result::Crash;
     // 新记录带真实退出码；旧记录 exitCode = -1（未知），不能编成「退出码 0」。
-    built.exitCodeKnown = latest.exitCode >= 0;
+    built.exitCodeKnown = latest.exitCode != -1;
     built.exitCode = built.exitCodeKnown ? latest.exitCode : 0;
     const AgentDiagnosticProjection::InstanceFacts info = factsFor(instanceId);
     built.loaderName = info.loaderName;

@@ -872,7 +872,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 {QStringLiteral("startedAt"),
                  latestRecord.startedAt.toUTC().toString(Qt::ISODate)},
                 {QStringLiteral("exitCode"), latestRecord.exitCode},
-                {QStringLiteral("exitCodeKnown"), latestRecord.exitCode >= 0},
+                {QStringLiteral("exitCodeKnown"), latestRecord.exitCode != -1},
                 {QStringLiteral("logSource"), QString()},
                 {QStringLiteral("summary"), QString()},
                 {QStringLiteral("failureSignals"), QJsonArray{}}};

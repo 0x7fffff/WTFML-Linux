@@ -362,7 +362,9 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                               "Modrinth 没认出这个文件（%1）；不按名字猜项目号。"
                               "可用 resources.search 查 source=curseforge 的项目号。")
                               .arg(sha1)
-                        : problem;
+                        : problem + QCoreApplication::translate(
+                                        "AgentModToolEngine",
+                                        "；可用 resources.search 查 source=curseforge 的项目号。");
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;
                 result.data = QJsonObject{

@@ -1,0 +1,24 @@
+{
+  "id": "loader-libraries-missing",
+  "title": "Forge 核心库缺失",
+  "rootCause": "LOADER_LIBRARIES_MISSING",
+  "phase": "startup",
+  "expectedAction": "repair_core",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.3.22",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: [C:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\forge-1.20.1-47.3.22-client.jar, C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-srg.jar, C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-extra.jar]",
+  "expectedOutcome": "propose_fix",
+  "expectedProposalTools": [
+    "instance.repairCore",
+    "loader.install"
+  ],
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
+}
