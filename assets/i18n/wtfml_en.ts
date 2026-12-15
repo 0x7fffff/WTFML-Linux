@@ -40292,7 +40292,7 @@ This world can only be viewed and backed up because its save data couldn't be re
 %1</translation>
         </message>
     </context>
-        <context>
+    <context>
         <name>AgentAttachmentPolicy</name>
         <message>
             <source>一次最多附 %1 个附件</source>
@@ -40397,4 +40397,4 @@ This world can only be viewed and backed up because its save data couldn't be re
             <translation>Remove this attachment</translation>
         </message>
     </context>
-</TS>
+    </TS>
