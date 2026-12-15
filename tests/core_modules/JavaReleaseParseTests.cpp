@@ -78,6 +78,36 @@ void runJavaReleaseParseTests() {
         AppPaths::setMinecraftDir(before);
     }
 
+    {
+        QTemporaryDir fixture;
+        const QString first = fixture.filePath("outside/a/bin/java.exe");
+        const QString second = fixture.filePath("outside/b/bin/java.exe");
+        for (const auto &path : {first, second}) {
+            writeFileAt(path, "fixture");
+            writeFileAt(QFileInfo(path).absoluteDir().absoluteFilePath("../release"),
+                        "JAVA_VERSION=\"99.0.1\"\nIMPLEMENTOR=\"Example JDK\"\nOS_ARCH=\"amd64\"\n");
+        }
+        const QStringList before = GlobalJavaSettings::addedJavaPaths();
+        check(GlobalJavaSettings::setJavaRegistered(first, true) &&
+                  GlobalJavaSettings::setJavaRegistered(QDir::toNativeSeparators(first), true) &&
+                  GlobalJavaSettings::setJavaRegistered(second, true) &&
+                  GlobalJavaSettings::addedJavaPaths().size() == before.size() + 2,
+              "手动登记按路径去重，保留同版本的多个运行时");
+        check(GlobalJavaSettings::javaDetails(second) == QStringLiteral("99.0.1 · Example JDK · amd64"),
+              "运行时详情从 release 读取完整版本、发行商和架构");
+        const auto choices = GlobalJavaSettings::scanAvailableJavaPaths(fixture.filePath("java")).value(99);
+        check(choices.contains(first) && choices.contains(second), "实例和服务端候选包含手动添加的运行时");
+        QString picked, reason;
+        check(GlobalJavaSettings().serverJavaFor(99, {}, true, &picked, &reason) && picked == first,
+              "服务端自动按主版本使用手动登记的运行时", reason);
+        check(GlobalJavaSettings::setJavaRegistered(first, false) && QFileInfo::exists(first) &&
+                  GlobalJavaSettings::scanLocalJavaVersions().value(99) == second,
+              "移除只删除登记，自动选择可回退到同版本的下一条路径");
+        check(GlobalJavaSettings::setJavaRegistered(second, false) &&
+                  GlobalJavaSettings::addedJavaPaths() == before && QFileInfo::exists(second),
+              "移除后保留实际文件和其它登记");
+    }
+
     // 真机对账：本机扫出来的每个运行时，两个来源必须说同一个版本。
     GlobalJavaSettings settings;
     const QMap<int, QString> found = settings.scanLocalJavaVersions();

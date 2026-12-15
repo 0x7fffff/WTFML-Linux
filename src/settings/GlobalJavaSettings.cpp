@@ -36,6 +36,7 @@
 #include "../util/WriteDirectoryGuard.hpp"
 
 namespace {
+static constexpr const char kAddedPaths[] = "Java/AddedPaths";
 static constexpr const char kJavaPath[] = "Java/Path";
 static constexpr const char kXmx[] = "Java/Xmx";
 static constexpr const char kXms[] = "Java/Xms";
@@ -930,7 +931,8 @@ bool GlobalJavaSettings::looksLikeWindowsExecutableImage(const QString &path) {
 int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput,
                                               int verifyTimeoutMs,
                                               const JavaVersionVerify &verify) {
-    if (!QFileInfo::exists(javaExe)) {
+    const QFileInfo exeInfo(javaExe);
+    if (!exeInfo.isFile()) {
         return -1;
     }
     // 没有 release 的运行时只能起一次 java.exe 去问（冷启动几百毫秒）。按
@@ -942,16 +944,20 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
         qint64 stamp = 0;
         int major = -1;
         QString version;
+        qint64 releaseStamp;
     };
     static QMutex cacheMutex;
     static QHash<QString, CachedProbe> cache;
-    const QFileInfo exeInfo(javaExe);
+    QDir runtimeRoot = exeInfo.absoluteDir();
+    runtimeRoot.cdUp();
+    const QFileInfo releaseInfo(runtimeRoot.absoluteFilePath(QStringLiteral("release")));
+    const qint64 releaseStamp = releaseInfo.lastModified().toMSecsSinceEpoch();
     const QString cacheKey = exeInfo.absoluteFilePath();
     const qint64 stamp = exeInfo.lastModified().toMSecsSinceEpoch();
     {
         const QMutexLocker locker(&cacheMutex);
         const auto it = cache.constFind(cacheKey);
-        if (it != cache.constEnd() && it->stamp == stamp) {
+        if (it != cache.constEnd() && it->stamp == stamp && it->releaseStamp == releaseStamp) {
             if (versionOutput != nullptr) *versionOutput = it->version;
             return it->major;
         }
@@ -960,9 +966,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     int major = -1;
     QString version;
     // release 文件在 java.exe 的上一层：<运行时根>/bin/java.exe → <运行时根>/release
-    QDir runtimeRoot = exeInfo.absoluteDir();
-    runtimeRoot.cdUp();
-    QFile releaseFile(runtimeRoot.absoluteFilePath(QStringLiteral("release")));
+    QFile releaseFile(releaseInfo.absoluteFilePath());
     if (releaseFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         version = QString::fromUtf8(releaseFile.readAll());
         major = GlobalJavaSettings::majorVersionFromReleaseFile(version);
@@ -972,7 +976,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
         QString probed;
         if (!verifyJavaExecutable(javaExe, &probed, verifyTimeoutMs, verify)) {
             const QMutexLocker locker(&cacheMutex);
-            cache.insert(cacheKey, CachedProbe{stamp, -1, QString()});
+            cache.insert(cacheKey, CachedProbe{stamp, -1, QString(), releaseStamp});
             return -1;
         }
         version = probed;
@@ -980,7 +984,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     }
     {
         const QMutexLocker locker(&cacheMutex);
-        cache.insert(cacheKey, CachedProbe{stamp, major, version});
+        cache.insert(cacheKey, CachedProbe{stamp, major, version, releaseStamp});
     }
     if (versionOutput != nullptr) *versionOutput = version;
     return major;
@@ -1089,7 +1093,10 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
         if (major <= 0) {
             return false;
         }
-        return requiredMajor < 0 || major == requiredMajor;
+        if (requiredMajor >= 0 && major != requiredMajor) return false;
+        if (!options.collect) return true;
+        options.collect(candidate);
+        return false;
     };
     // 预算用完：收手并说清慢在哪一半。返回空 = 这条兜底路径这次不参与。
     const auto giveUpOverBudget = [&] {
@@ -1145,6 +1152,7 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
     }
 
     snapshot(clock.elapsed());
+    if (options.collect) return {};
     if (found.isEmpty()) {
         qDebug() << "扫描 Program Files 找 Java 结束：没找到（" << statsText() << "）";  // i18n-ignore
     } else {
@@ -1441,6 +1449,11 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
         if (majorVersion > 0) versions[majorVersion] = javaExe;
     }
 
+    for (const QString &path : addedJavaPaths()) {
+        const int major = probeJavaMajorVersion(path);
+        if (major > 0 && !versions.contains(major)) versions.insert(major, path);
+    }
+
     // 原版启动器已经下载好的运行时（jre-legacy / java-runtime-*）同样可以复用，
     // 省掉一次完整下载。这里用 first-wins，优先保留启动器自己下载的那一份。
     const QMap<QString, VanillaRuntime> vanillaComponents = scanVanillaRuntimeComponents();
@@ -1456,7 +1469,58 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
     return versions;
 }
 
-QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir) {
+QStringList GlobalJavaSettings::addedJavaPaths() {
+    return QSettings().value(QLatin1String(kAddedPaths)).toStringList();
+}
+
+bool GlobalJavaSettings::setJavaRegistered(const QString &absolutePath, bool registered) {
+    const QString path = QDir::cleanPath(QDir::fromNativeSeparators(absolutePath));
+    if (!QDir::isAbsolutePath(path) || QFileInfo(path).fileName().compare(
+            QStringLiteral("java.exe"), Qt::CaseInsensitive) != 0) return false;
+    return SettingsSyncRetry::write([&](QSettings &settings) {
+        const QString key = QLatin1String(kAddedPaths);
+        QStringList paths = settings.value(key).toStringList();
+        if (paths.contains(path, Qt::CaseInsensitive) == registered) return;
+        if (registered) paths.append(path);
+        else paths.removeIf([&](const QString &p) { return !p.compare(path, Qt::CaseInsensitive); });
+        if (paths.isEmpty()) settings.remove(key);
+        else settings.setValue(key, paths);
+    });
+}
+
+QString GlobalJavaSettings::javaDetails(const QString &path) {
+    QString version;
+    if (probeJavaMajorVersion(path, &version) <= 0) return {};
+    QStringList parts;
+    for (const QString &key : {QStringLiteral("JAVA_VERSION"), QStringLiteral("IMPLEMENTOR"),
+                               QStringLiteral("OS_ARCH")}) {
+        const auto match = QRegularExpression(QStringLiteral("(?:^|\\n)%1=\"([^\"\\r\\n]+)\"").arg(key)).match(version);
+        if (match.hasMatch()) parts.append(match.captured(1));
+    }
+    if (parts.isEmpty()) return version.section(QLatin1Char('\n'), 0, 0).simplified();
+    return parts.join(QStringLiteral(" · "));
+}
+
+namespace {
+// 仅缓存常见安装目录中的路径。每次打开仍检查文件是否存在，显式检测时重新遍历。
+QStringList commonJavaPaths(bool refresh) {
+    static QMutex mutex;
+    static QElapsedTimer age;
+    static QStringList roots, paths;
+    QMutexLocker lock(&mutex);
+    const auto current = commonJavaRoots();
+    if (!refresh && roots == current && age.isValid() && age.elapsed() < 120000) return paths;
+    roots = current;
+    paths.clear();
+    GlobalJavaSettings::ScanOptions options;
+    options.collect = [](const QString &path) { paths.append(path); };
+    GlobalJavaSettings::findJavaInRoots(roots, -1, nullptr, &options);
+    age.start();
+    return paths;
+}
+}
+
+QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir, bool refresh) {
     QMap<int, QStringList> versions;
     QSet<QString> seen;
     const auto add = [&](const QString &path, int knownMajor = -1) {
@@ -1472,6 +1536,8 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
         const int major = knownMajor > 0 ? knownMajor : probeJavaMajorVersion(path);
         if (major > 0) versions[major].append(file.absoluteFilePath());
     };
+    // 先收录用户登记的路径，避免它被同一文件的别名盖掉而无法移除。
+    for (const QString &path : addedJavaPaths()) add(path);
     for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
     const auto vanilla = scanVanillaRuntimeComponents();
     for (const VanillaRuntime &runtime : vanilla) add(runtime.exe, runtime.majorVersion);
@@ -1480,6 +1546,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
         if (!home.isEmpty()) add(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
     }
     add(QStandardPaths::findExecutable(QStringLiteral("java")));
+    for (const QString &path : commonJavaPaths(refresh)) add(path);
     return versions;
 }
 

@@ -36,6 +36,7 @@
 #include "manage/InstanceIconLookup.hpp"
 #include "presets/PresetModInstaller.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "manage/WorldFiles.hpp"
 #include "server/ServerModel.hpp"
 #include "server/ServerPropertiesForm.hpp"
@@ -93,6 +94,19 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 [this](int section) {
                     mergeEdits(static_cast<int>(m_page->section()), section);
                     using Section = ServerSettingsPage::Section;
+                    if (section == static_cast<int>(Section::Launch)) {
+                        const QString root = AppPaths::javaDir();
+                        using Scan = QFutureWatcher<QMap<int, QStringList>>;
+                        auto *scan = new Scan(this);
+                        connect(scan, &Scan::finished, this, [this, scan, root, id = m_serverId] {
+                            scan->deleteLater();
+                            if (m_page && id == m_serverId && root == AppPaths::javaDir())
+                                m_page->setJavaRuntimeChoices(scan->result());
+                        });
+                        scan->setFuture(QtConcurrent::run([root] {
+                            return GlobalJavaSettings::scanAvailableJavaPaths(root);
+                        }));
+                    }
                     if (section == static_cast<int>(Section::Backups)) {
                         refreshWorlds();
                         refreshWorldEditor();
@@ -262,6 +276,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setSection(ServerSettingsPage::Section::Overview);
     refresh();
     const auto info = ServerRegistry::readMeta(serverId);
+    m_page->setJavaRuntimeChoices({});
     m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole});
     m_page->setWorlds({}, {}, {});
     refreshWorlds();

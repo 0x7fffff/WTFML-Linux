@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "JavaRuntimeCombo.hpp"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -714,13 +715,16 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
         auto *java = new QHBoxLayout;
-        m_launchJava = new QLineEdit;
+        m_launchJavaCombo = JavaRuntimeCombo::create(this);
+        m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
+        m_launchJavaCombo->setAccessibleName(tr("Java 路径"));
+        m_launchJava = m_launchJavaCombo->lineEdit();
         m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
         m_launchJava->setAccessibleName(tr("Java 路径"));
         m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
         m_launchBrowse = new QPushButton(tr("浏览…"));
         java->addWidget(new QLabel(tr("Java 路径")));
-        java->addWidget(m_launchJava, 1);
+        java->addWidget(m_launchJavaCombo, 1);
         java->addWidget(m_launchBrowse);
         connect(m_launchBrowse, &QPushButton::clicked, this, [this] {
             const QString path = QFileDialog::getOpenFileName(this, tr("选择 Java 可执行文件"), m_launchJava->text());
@@ -955,6 +959,10 @@ void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QStrin
     m_idleRunAction = idleAction;
     m_idleRunToolTip = idleToolTip;
     refreshSaveBar();
+}
+
+void ServerSettingsPage::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
+    JavaRuntimeCombo::fill(m_launchJavaCombo, choices, tr("跟随全局 Java 设置"));
 }
 
 void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
@@ -1855,6 +1863,7 @@ void ServerSettingsPage::refreshSaveBar() {
 }
 
 void ServerSettingsPage::refreshSectionActions() {
+    m_launchJavaCombo->setEnabled(m_editable);
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);
