@@ -374,7 +374,7 @@ int UiAccountSkinChecks() {
                 dialog.setCapes(capes);
                 QApplication::processEvents();
                 {
-                    // #174：刷新外观时冒出来 / 收起的状态字不挪披风格子。
+                    // #174：刷新档案时冒出来 / 收起的状态字不挪披风格子。
                     // 加载提示在「披风」标题行里：出现、收起前后格子矩形一模一样。
                     const auto capeRect = [&] {
                         QApplication::processEvents();
@@ -565,7 +565,7 @@ int UiAccountSkinChecks() {
                       "忙的时候状态行说的是在等什么", statusLabel->text());
                 check(!loginBtn->isEnabled() && !refreshBtn->isEnabled() &&
                           !uploadBtn->isEnabled(),
-                      "登录 / 刷新外观 / 上传皮肤一起灰掉");
+                      "登录 / 刷新档案 / 上传皮肤一起灰掉");
                 check(!switchBtn->isEnabled() && !removeBtn->isEnabled() &&
                           !applyCapeBtn->isEnabled(),
                       "「切换到所选 / 删除所选 / 显示所选披风」也灰掉（不能一边登录一边切账号）");
@@ -887,7 +887,7 @@ int UiAccountSkinChecks() {
                 dialog.findChild<QAction *>(AccountSkinDialog::addMicrosoftActionName())->trigger();
                 refreshBtn->click();
                 check(loginCount == 1, "选「添加账号」里的「微软账号」发 loginRequested");
-                check(refreshCount == 1, "点「刷新外观」发 refreshRequested");
+                check(refreshCount == 1, "点「刷新档案」发 refreshRequested");
                 // NOTE: 「上传皮肤…」**故意不点** —— 它会开一个模态的 QFileDialog，
                 // 在 offscreen 上会一直等下去（看着像死循环）。它那条路的两个半边
                 // 各有落点：选项怎么读是 X1/X7，尺寸那条规矩在 verify 的 X4。
