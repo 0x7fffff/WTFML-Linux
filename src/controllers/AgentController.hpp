@@ -330,7 +330,9 @@ private:
     /// 待发附件 → 编码结果（图片重编码、文本脱敏）。
     QList<EncodedAttachment> encodePending(const QList<AgentView::PendingAttachment> &attachments) const;
     /// 附件预检拦住时的那张弹窗（#389）：列原因，不发请求、不清输入框与待发附件。
-    void showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result) const;
+    /// @param itemCount 这一轮编码出来的附件数：预检里有一条全局原因（数量 / 合计 / 配额 /
+    ///        模型能力）时整批都发不出去，弹窗里的个数按它算，不按原因条数算。
+    void showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result, int itemCount) const;
     /// 图片外发确认（云端首次 / 严格模式）；确认后由控制器把「不再提示」写进 profile。
     bool confirmImageEgress(const AgentAttachmentPolicy::Result &result,
                             const QList<EncodedAttachment> &items);

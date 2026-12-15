@@ -106,16 +106,25 @@ std::optional<bool> AgentController::catalogSupportsImages() const {
     return entry.supportsImages;
 }
 
-void AgentController::showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result) const {
+void AgentController::showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result,
+                                            int itemCount) const {
     QStringList lines;
+    int blocked = 0;      // 逐条拦下的附件数（预检里每个附件最多出一条 Block）
+    bool allBlocked = false;  // 有一条全局原因（数量 / 合计 / 配额 / 模型能力）时整批都发不出去
     for (const AgentAttachmentPolicy::Issue &issue : result.issues) {
         if (issue.severity != AgentAttachmentPolicy::Severity::Block) continue;
         lines.append(issue.attachmentName.isEmpty()
                          ? QStringLiteral("· %1").arg(issue.message)
                          : QStringLiteral("· %1：%2").arg(issue.attachmentName, issue.message));  // i18n-ignore
+        if (issue.attachmentName.isEmpty()) {
+            allBlocked = true;
+        } else {
+            ++blocked;
+        }
     }
+    const int count = qMax(1, allBlocked ? itemCount : blocked);
     const QString text =
-        QCoreApplication::translate("AgentController", "有 %1 个附件发不出去：").arg(lines.size()) +
+        QCoreApplication::translate("AgentController", "有 %1 个附件发不出去：").arg(count) +
         QLatin1Char('\n') + lines.join(QLatin1Char('\n')) + QLatin1Char('\n') +
         QCoreApplication::translate("AgentController",
                                     "已保留在输入框。换成支持图片的模型，或删掉这些附件后再发送。");

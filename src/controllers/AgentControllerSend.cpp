@@ -139,7 +139,7 @@ void AgentController::onSend(const QString &text,
         request.sessionQuota = m_attachments.sessionQuotaBytes();
         const AgentAttachmentPolicy::Result result = AgentAttachmentPolicy::evaluate(request);
         if (result.hasBlock()) {
-            showAttachmentsBlocked(result);
+            showAttachmentsBlocked(result, int(encoded.size()));
             return;
         }
         if (result.needsConfirm() && !confirmImageEgress(result, encoded)) return;
