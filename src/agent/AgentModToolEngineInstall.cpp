@@ -49,10 +49,10 @@ void AgentModToolEngine::startInstall(const Pending &pending) {
     Run run;
     run.pending = pending;
     run.generation = ++m_generation;
-    m_run = run;
     m_active = true;
     run.stagingDir = AgentPaths::modStagingDir() + QLatin1Char('/') + run.pending.transactionId +
                      QLatin1Char('-') + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_run = run;  // 取消时也要能找到本次安装的暂存目录。
     if (!QDir().mkpath(run.stagingDir)) {
         finishWithError(run, Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentModToolEngine", "建不出暂存目录，未下载任何文件。"));
         return;
@@ -163,6 +163,13 @@ void AgentModToolEngine::downloadNext(Run run) {
                     outcome.sha1.compare(target.sha1, Qt::CaseInsensitive) != 0) {
                     finishWithError(run, Agent::ErrorKind::ToolError,
                                     QCoreApplication::translate("AgentModToolEngine", "下载回来的哈希与平台记录不一致（%1），整批停止。")
+                                        .arg(target.fileName),
+                                    QStringLiteral("integrity_failure"));
+                    return;
+                }
+                if (target.size > 0 && outcome.bytes != target.size) {
+                    finishWithError(run, Agent::ErrorKind::ToolError,
+                                    QCoreApplication::translate("AgentModToolEngine", "下载文件的大小与平台记录不一致（%1），整批停止。")
                                         .arg(target.fileName),
                                     QStringLiteral("integrity_failure"));
                     return;

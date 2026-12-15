@@ -1404,7 +1404,7 @@ void DownloadManager::startDownload(const PendingJob &job) {
                                        officialFallbackForRedirect);
                 reply->abort();
             });
-    const auto stream = QSharedPointer<StreamedFile>::create(destinationPath, m_allowOverwrite);
+    const auto stream = QSharedPointer<StreamedFile>::create(destinationPath, m_allowOverwrite, expectedSize);
     stream->commitGuard = checkpointGuard(destinationPath);
     m_streamedFiles.insert(reply, stream);
     // 文件作业才量首字节（元数据那几条走的是别的槽，没有 readyRead 这一截）。
@@ -2314,7 +2314,7 @@ void DownloadManager::onDownloadReplyFinished() {
         return;
     }
     // 限速那条路上，"结束"意味着以后不会再有人泵它了 —— 当场摘表。下面那一大段里
-    // 收尾用的是 stream->drain(reply)（不限量），缓冲区里剩的字节一个都不会漏。
+    // 收尾用 stream->drain(reply) 读完剩余正文，超出预期长度时提前停止。
     m_throttledReplies.remove(reply);
 
     // 这一条属于**已经被放弃的那一批**吗（用户点了取消、之后又开了一批）。它回来的文件照样
@@ -2356,11 +2356,9 @@ void DownloadManager::onDownloadReplyFinished() {
         // 都绕过令牌桶（实测 1000 × 32 KiB、限 4 MiB/s：1.25 s 下完，≈6.25 倍于上限）。
         // 为不丢数据仍然当场写完，把这笔字节记成**负余额**，由后面几拍的补充还上；
         // 欠账没还清之前 pumpDownloadQueue() 不新开作业（见那里的说明），平均速率才回得去。
-        if (m_speedBucket->limit > 0) {
-            m_speedBucket->tokens -= double(reply->bytesAvailable());
-        }
-        stream->drain(reply);
-        errorMessage = stream->finish(expectedSha1s.value(reply), expectedSizes.value(reply, -1),
+        const qint64 taken = stream->drain(reply);
+        if (m_speedBucket->limit > 0) m_speedBucket->tokens -= double(taken);
+        errorMessage = stream->finish(expectedSha1s.value(reply),
                                       !range.active() && shouldBeZipArchive(destPath));
         success = errorMessage.isEmpty();
     }
@@ -2383,6 +2381,7 @@ void DownloadManager::onDownloadReplyFinished() {
         if (success) updateBatchFileBytes(destPath, stream->bytes, stream->bytes);
         else updateBatchFileBytes(destPath, 0);
     }
+    const bool oversized = stream && stream->sizeExceeded;
     if (success) {
         const qint64 elapsedMs = diagElapsedMs(reply, m_clock.elapsed());
         if (!stale && elapsedMs >= 60000) {
@@ -2411,12 +2410,14 @@ void DownloadManager::onDownloadReplyFinished() {
             emit downloadFinished(QFileInfo(destPath).fileName(), true, QString());
         }
     } else if (!stale && m_resourceRoutes.contains(reply)) {
-        retryQueued = (!stream || stream->error.isEmpty()) &&
-                      (reply->error() != QNetworkReply::OperationCanceledError || resourceTimeout.isValid() ||
-                       reply->property("wtfmlResourceSourceSwitch").toBool()) &&
-                      requeueResourceFailure(reply, destPath);
+        // 长度超标会主动 abort，仍按内容校验失败尝试下一来源。写盘错误和用户取消不重试。
+        const bool localError = stream && !stream->error.isEmpty() && !oversized;
+        const bool cancelled = reply->error() == QNetworkReply::OperationCanceledError &&
+                               !oversized && !resourceTimeout.isValid() &&
+                               !reply->property("wtfmlResourceSourceSwitch").toBool();
+        retryQueued = !localError && !cancelled && requeueResourceFailure(reply, destPath);
         if (!retryQueued) handleDownloadError(reply, errorMessage);
-    } else if (!stale && retryStalledFromMirror(reply, destPath)) {
+    } else if (!stale && !oversized && retryStalledFromMirror(reply, destPath)) {
         // 看门狗 abort 掉的镜像作业（302 转手之后卡住的那一类）：先回**镜像入口**再试
         // 一次 —— 它会重新挑一台落点。直接退官方的话，在官方整条都不通的网络上，
         // 等于把还能用的镜像换成了死路。镜像只重试一次，之后仍按原来的顺序退官方。

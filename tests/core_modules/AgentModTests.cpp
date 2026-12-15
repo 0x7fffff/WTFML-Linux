@@ -459,6 +459,7 @@ public:
     QString downloadSha1Override;
     int downloadCalls = 0;
     QString stagingPathSeen;
+    QString cancelledStagingDir;
     bool repairOk = true;
     int repairCalls = 0;
 
@@ -529,6 +530,10 @@ public:
         if (!downloadSucceeds) outcome.problem = QStringLiteral("模拟下载失败");
         queue([done, outcome] { done(outcome); });
         return true;
+    }
+    void cancelModDownload(const QString &stagingDir) override {
+        // 保留已经排队的回调，模拟取消到达时后台刚好算完摘要。
+        cancelledStagingDir = stagingDir;
     }
     bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,
                          const RepairCompletion &done, QString *problem) override {
@@ -2145,6 +2150,36 @@ displayName="Forge Example"
                              workspace.versionId +
                              QStringLiteral("/mods/fixedmod-1.2.1.jar")),
           "模组工具：失败时工作区没有这个文件");
+
+    // 下载已写暂存、校验结果尚未交付时取消。紧接着开始下一次，上一代不得交付。
+    modHost.downloadBody = body;
+    modHost.downloadSha1Override.clear();
+    modHost.stagingPathSeen.clear();
+    const auto retryInstall = [&] {
+        collector.done = false;
+        const auto pending = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-fixed")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        engine.resolveApproval(approvalIdOf(pending), true);
+    };
+    retryInstall();
+    for (int i = 0; i < 8 && modHost.stagingPathSeen.isEmpty(); ++i) pumpOneTurn();
+    check(!collector.done && QFileInfo::exists(modHost.stagingPathSeen),
+          "模组工具：校验结果返回前只写暂存目录");
+    engine.cancelPending();
+    check(collector.done && collector.result.error.kind == Agent::ErrorKind::Cancelled &&
+              modHost.cancelledStagingDir == QFileInfo(modHost.stagingPathSeen).absolutePath() &&
+              !QFileInfo::exists(modHost.cancelledStagingDir),
+          "模组工具：取消传给同一暂存目录的下载作业，随后清理暂存");
+    modHost.resolvedTarget.size = body.size() + 1;
+    retryInstall();
+    check(waitFor(collector) && collector.result.status == AgentToolResult::Status::Error &&
+              collector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("integrity_failure") &&
+              !QFileInfo::exists(installedPath),
+          "模组工具：忽略取消后的旧回调，新作业即使哈希相同也要核对大小", collector.result.summary);
+    modHost.resolvedTarget.size = body.size();
 
     // 缺前置在平台找不到时整批停止。
     modHost.downloadBody = body;

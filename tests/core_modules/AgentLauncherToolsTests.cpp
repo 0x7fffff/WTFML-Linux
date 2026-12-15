@@ -930,7 +930,7 @@ void runAgentLauncherToolsTests() {
         const AgentToolResult approved = tools.resolveApproval(approvalIdOf(restore), true);
         check(approved.status == AgentToolResult::Status::Ok &&
                   approved.summary.contains(
-                      QStringLiteral("以下文件在安装或修复后被改动过，已保留：mods/jei.jar")) &&
+                      QStringLiteral("以下文件在安装或修复后被改动过或无法确认，已保留：mods/jei.jar")) &&
                   approved.data.value(QStringLiteral("keptModified")).toArray() ==
                       QJsonArray{QStringLiteral("mods/jei.jar")},
               "★★ D2-1 backup.restore 结果里列出保留的文件", approved.summary);

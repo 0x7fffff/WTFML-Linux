@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include <QUrlQuery>
 #include "download/ResourceStore.hpp"
+#include "download/StreamedFile.hpp"
 
 #include <QEventLoop>
 #include <QTimer>
@@ -19,6 +20,12 @@ public:
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
         QTimer::singleShot(delay, this, [this, response = std::move(response), stalled] {
             if (isFinished()) return;
+            // 不主动发 finished，验证超长正文在接收阶段就会被中止。
+            if (response == QByteArrayLiteral("OVERSIZE_ACTIVE")) {
+                m_body = QByteArrayLiteral("ABCDEFGH");
+                emit readyRead();
+                return;
+            }
             const bool slow = response == QByteArray("FORGE_REDIRECT_SLOW") || response == QByteArray("SLOW");
             const bool redirects = response.startsWith("FORGE_REDIRECT_");
             if (redirects || response == QByteArray("NO_DATA") || slow) {
@@ -220,7 +227,68 @@ void runDownloadConcurrencyTests() {
                   !DownloadManager::mayIssueAnotherDownload(
                       DownloadManager::kMaxConcurrentDownloads, 1),
               "★ ZO3 两参数那个版本就是拿出厂那一档问的（老断言不跟着改动漂）");
-    }    for (int scenario = 0; scenario < 4; ++scenario) runManifestRaceScenario(scenario);
+    }
+    for (int scenario = 0; scenario < 4; ++scenario) runManifestRaceScenario(scenario);
+    {
+        QTemporaryDir directory;
+        check(directory.isValid(), "流式下载测试目录可用");
+        if (!directory.isValid()) return;
+        const QString path = directory.filePath(QStringLiteral("part"));
+        const QByteArray body("ABCDEFGH");
+        for (qint64 expected : {4, 8, 9, -1}) {
+            writeFileAt(path, "old");
+            ManifestRaceReply reply(QNetworkRequest{}, body, 0, nullptr);
+            QEventLoop loop;
+            QObject::connect(&reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+            QTimer::singleShot(1000, &loop, &QEventLoop::quit);
+            loop.exec();
+            StreamedFile stream(path, true, expected);
+            const qint64 first = stream.drainUpTo(&reply, 4);
+            const qint64 tail = stream.drain(&reply);
+            const QString error = stream.finish({}, false);
+            check(first == 4 && tail == 4, "限速分配与收尾分别计算实际读取量");
+            if (expected == 4) {
+                check(stream.sizeExceeded && stream.bytes == 4 && stream.file.size() <= 4 &&
+                          !error.isEmpty() && readBytesAt(path) == "old",
+                      "超出分段长度的尾块在写盘前拒绝，目标保持原内容");
+            } else if (expected == 9) {
+                check(!stream.sizeExceeded && !error.isEmpty() && readBytesAt(path) == "old",
+                      "正文偏短仍在收尾时失败，旧文件不变");
+            } else {
+                check(error.isEmpty() && readBytesAt(path) == body,
+                      "恰好达限或长度未知的完整文件可提交");
+            }
+        }
+    }
+    for (bool throttled : {false, true}) {
+        QTemporaryDir directory;
+        check(directory.isValid(), "超长响应换源测试目录可用");
+        if (!directory.isValid()) return;
+        const QUrl origin(QStringLiteral("https://cdn.modrinth.com/data/test/versions/v/large-reply.jar"));
+        const QUrl mirror(QStringLiteral("https://mod.mcimirror.top/data/test/versions/v/large-reply.jar"));
+        ManifestRaceNetwork *network = nullptr;
+        DownloadManager manager(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+                return qMakePair(QByteArray(url == origin ? "OVERSIZE_ACTIVE" : "ok"), 5);
+            });
+            return network;
+        });
+        if (throttled) manager.setSpeedLimitBytesPerSecond(DownloadSpeedLimit::kMin);
+        const QString path = directory.filePath(QStringLiteral("large-reply.jar"));
+        const QString sha1 = QString::fromLatin1(QCryptographicHash::hash("ok", QCryptographicHash::Sha1).toHex());
+        QEventLoop loop;
+        bool success = false;
+        QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop, [&](bool ok) {
+            success = ok;
+            loop.quit();
+        });
+        manager.downloadFile(origin.toString(), path, sha1, 2, VerifyMode::SizeAndSha1);
+        QTimer::singleShot(2500, &loop, &QEventLoop::quit);
+        loop.exec();
+        check(success && network->urls == QList<QUrl>{origin, mirror} && readBytesAt(path) == "ok",
+              throttled ? "限速泵提前中止超长回复并从备用源完成下载"
+                        : "未限速时提前中止超长回复并从备用源完成下载");
+    }
     {
         QTemporaryDir directory;
         ManifestRaceNetwork *network = nullptr;

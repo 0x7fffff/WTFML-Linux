@@ -3577,6 +3577,10 @@ Location: %4
     <context>
         <name>AgentModToolEngine</name>
         <message>
+            <source>下载文件的大小与平台记录不一致（%1），整批停止。</source>
+            <translation>The downloaded file size does not match the platform record (%1). The entire batch has been stopped.</translation>
+        </message>
+        <message>
             <source>。如需从最严重的问题开始查看，请省略 offset 或设为 0。</source>
             <translation>. To start with the most severe issues, omit offset or set it to 0.</translation>
         </message>
@@ -7783,6 +7787,42 @@ Verify the address, then click "%3" again.</translation>
     </context>
     <context>
         <name>BackupController</name>
+        <message>
+            <source>启动设置已还原 %1 项，跳过 %2 项。</source>
+            <translation>Launch settings restored: %1. Skipped: %2.</translation>
+        </message>
+        <message>
+            <source>预估安全快照超过 32 GiB，将按实际需备份的文件复核，超出上限时停止。</source>
+            <translation>The estimated safety snapshot exceeds 32 GiB. Only files that need a backup will be counted. The restore will stop if they exceed the limit.</translation>
+        </message>
+        <message>
+            <source>安全快照预计最多需要 %1，超过原上限 %2。是否仅为本次还原提高上限？</source>
+            <translation>The safety snapshot may need up to %1. The current limit is %2. Raise the limit for this restore only?</translation>
+        </message>
+        <message>
+            <source>提高上限并还原</source>
+            <translation>Raise limit and restore</translation>
+        </message>
+        <message>
+            <source>安全快照预计最多需要 %1。</source>
+            <translation>The safety snapshot may need up to %1.</translation>
+        </message>
+        <message>
+            <source>文件阶段已完成，部分启动设置未能还原。</source>
+            <translation>File operations completed, but some launch settings could not be restored.</translation>
+        </message>
+        <message>
+            <source>备份所在磁盘可用 %1，安全快照至少需要 %2。</source>
+            <translation>The backup disk has %1 available. The safety snapshot needs at least %2.</translation>
+        </message>
+        <message>
+            <source>实例所在磁盘可用 %1，待还原文件约 %2。</source>
+            <translation>The instance disk has %1 available. Files to restore are about %2.</translation>
+        </message>
+        <message>
+            <source>请先确认磁盘空间：</source>
+            <translation>Check the available disk space first:</translation>
+        </message>
         <message>
             <source>%1（%2，%3）</source>
             <translation>%1 (%2, %3)</translation>
@@ -30058,6 +30098,14 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
     <context>
         <name>QObject</name>
         <message>
+            <source>服务器响应超过 %1 字节上限，已停止读取。</source>
+            <translation>The server response exceeded the %1-byte limit. Reading stopped.</translation>
+        </message>
+        <message>
+            <source>要备份的文件超过 %1 MB。</source>
+            <translation>Files to back up exceed %1 MB.</translation>
+        </message>
+        <message>
             <source>服务端模组兼容性</source>
             <translation>Server mod compatibility</translation>
         </message>
@@ -31448,8 +31496,8 @@ Restore canceled; existing files were kept.</translation>
             <translation>%1 (%2 files total)</translation>
         </message>
         <message>
-            <source>以下文件在安装或修复后被改动过，已保留：%1</source>
-            <translation>These files were modified after installation or repair and kept: %1</translation>
+            <source>以下文件在安装或修复后被改动过或无法确认，已保留：%1</source>
+            <translation>These files were modified after installation or repair or could not be verified, and were kept: %1</translation>
         </message>
         <message>
             <source>读取不到要备份的文件：%1</source>

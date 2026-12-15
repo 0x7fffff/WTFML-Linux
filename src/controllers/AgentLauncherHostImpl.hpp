@@ -19,6 +19,7 @@
 #include "ResourceInstallController.hpp"
 
 #include <QHash>
+#include <atomic>
 #include <memory>
 
 class MainWindow;
@@ -119,6 +120,7 @@ public:
                          const VersionListCompletion &done, QString *problem) override;
     bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                          const DownloadCompletion &done, QString *problem) override;
+    void cancelModDownload(const QString &stagingDir) override;
     bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,
                          const RepairCompletion &done, QString *problem) override;
 
@@ -128,8 +130,9 @@ private:
     QString instanceDir(const QString &instanceId) const;
 
     struct ModDownloadJob {
-        QString fileName;
+        QString stagedPath;
         DownloadCompletion done;
+        std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
     };
 
     /// 预览出来、还没批准的那一份安装计划（含下载地址）。token 换回它。
@@ -144,7 +147,7 @@ private:
     std::unique_ptr<AgentRepairRunner> m_repairRunner;
     bool m_modPlatformBusy = false;
     bool m_modResolveBusy = false;
-    DownloadManager *m_modDownloader = nullptr;
+    std::unique_ptr<DownloadManager> m_modDownloader;
     std::unique_ptr<ModDownloadJob> m_modDownloadJob;
     QHash<QString, ResourcePreview> m_resourcePreviews;
 };
