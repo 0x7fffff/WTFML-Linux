@@ -636,7 +636,9 @@ set(SOURCE_FILES
     src/agent/AgentRepairState.cpp
     src/agent/AgentSessionStateBlock.cpp
     src/agent/AgentArtifactStore.cpp
-    # #389：智能体使用条款（运行时资源）。
+    # #389：用户显式附加的图片与文本（存储、预检）与使用条款。
+    src/agent/AgentAttachmentStore.cpp
+    src/agent/AgentAttachmentPolicy.cpp
     src/agent/AgentTerms.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp

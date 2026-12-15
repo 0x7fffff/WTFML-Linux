@@ -137,6 +137,8 @@
   "AgentApprovalTests.cpp": "agent",
   "AgentApprovalMatrixTests.cpp": "agent",
   "AgentArtifactTests.cpp": "agent",
+  "AgentAttachmentStoreTests.cpp": "agent",
+  "AgentAttachmentPolicyTests.cpp": "agent",
   "AgentTermsTests.cpp": "agent",
   "AgentInstanceLockTests.cpp": "agent",
   "AgentBackupLifecycleTests.cpp": "agent",
