@@ -54,7 +54,7 @@ public:
     static QJsonObject readJson(const QString &key);
 
     /// @brief readJson() 的内层
-    /// @param readableOut 盘上数据确实不存在而不是无法解析 → true，否则false 
+    /// @param readableOut 盘上数据确实不存在而不是无法解析 → true，否则false
     /// @note 为什么非要分：AccountStore 写方拿空对象当底子写回去，
     ///     覆盖掉整格，只要没登录/没数据的 reader 继续用 readJson() 就行。
     static QJsonObject readJsonChecked(const QString &key, bool *readableOut);

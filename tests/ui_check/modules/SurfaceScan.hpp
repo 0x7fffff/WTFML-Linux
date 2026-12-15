@@ -556,4 +556,3 @@ inline QList<SurfaceFinding> scanControlHeights(QWidget *root, const QString &su
 }
 
 }  // namespace SurfaceScan
-

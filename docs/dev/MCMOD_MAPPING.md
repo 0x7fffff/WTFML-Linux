@@ -112,4 +112,3 @@ python tools/build-mcmod-map.py --audit-platform-ids build/tmp-WTFML-mcmod/mod-m
 MC 百科页脚将开放公共编辑的内容标为 CC BY-NC-SA 3.0，另有声明的内容适用其自身声明。百科名称索引沿用该许可，随表提供许可链接，并注明非商业性使用和相同方式共享。3.0 第 4(b) 条允许符合定义的改编作品采用同许可要素的后续版本，原始内容仍按原许可授权。仓库根目录的 GPL-3.0 适用于启动器代码，独立数据文件应附上自己的来源和许可说明。[CC BY-NC-SA 3.0 法律文本](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode) · [Creative Commons 兼容许可说明](https://creativecommons.org/compatible-licenses/#BY-NC-SA)
 
 完整归档中的 CurseForge 项目编号来自 MCIM 查询，Modrinth 项目编号来自 Modrinth 官方 API。公开发布平台字段前核对其来源许可和再发布条款。MC 百科的 CC 许可只覆盖它授权的内容，平台的名称、项目编号与服务条款按各自来源标注。采集缓存包含原始网页和接口响应，存放在本地构建目录。[MCIM 声明](https://github.com/mcmod-info-mirror/mcim-api#声明) · [CurseForge API 条款](https://support.curseforge.com/support/solutions/articles/9000207405-curseforge-3rd-party-api-terms-and-conditions) · [Modrinth 使用条款](https://modrinth.com/legal/terms)
-
