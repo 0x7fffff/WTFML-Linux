@@ -119,7 +119,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
             .arg(instanceLabel(instanceId), context.left(6000));
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
-    onSend(prompt);
+    onSend(prompt, {});
     return true;
 }
 
@@ -159,7 +159,7 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
             .arg(instanceLabel(instanceId), handoffContext(context));
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
-    onSend(prompt);
+    onSend(prompt, {});
     return true;
 }
 

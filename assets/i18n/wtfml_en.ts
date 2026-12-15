@@ -787,6 +787,10 @@ The current account's sign-in credentials were kept.</translation>
             <source>描述遇到的问题…</source>
             <translation>Describe your issue…</translation>
         </message>
+        <message>
+            <source>粘贴的图片</source>
+            <translation>Pasted image</translation>
+        </message>
     </context>
     <context>
         <name>AgentCompositeToolEngine</name>
@@ -1332,6 +1336,118 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>已按崩溃急救流程处理。</source>
             <translation>Handled with the Crash rescue workflow.</translation>
+        </message>
+        <message>
+            <source>请先在智能体页阅读并同意使用条款。</source>
+            <translation>Read and accept the terms of use on the Agent page first.</translation>
+        </message>
+        <message>
+            <source>无法显示使用条款，未发送。</source>
+            <translation>The terms of use couldn't be shown; nothing was sent.</translation>
+        </message>
+        <message>
+            <source>使用条款</source>
+            <translation>Terms of use</translation>
+        </message>
+        <message>
+            <source>我已阅读并同意</source>
+            <translation>I have read and agree</translation>
+        </message>
+        <message>
+            <source>不同意</source>
+            <translation>Decline</translation>
+        </message>
+        <message>
+            <source>同意后可在设置 → 智能体里重读。</source>
+            <translation>You can re-read it under Settings → Agent after accepting.</translation>
+        </message>
+        <message>
+            <source>无法显示使用条款，未发送。请先关闭当前提示再试。</source>
+            <translation>The terms of use couldn't be shown; nothing was sent. Close the open prompt and try again.</translation>
+        </message>
+        <message>
+            <source>未同意使用条款，未发送。</source>
+            <translation>Terms not accepted; nothing was sent.</translation>
+        </message>
+        <message>
+            <source>添加图片</source>
+            <translation>Add image</translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp *.bmp)</source>
+            <translation>Images (*.png *.jpg *.jpeg *.webp *.bmp)</translation>
+        </message>
+        <message>
+            <source>不支持这种格式：%1</source>
+            <translation>Unsupported format: %1</translation>
+        </message>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation>This image can't be read</translation>
+        </message>
+        <message>
+            <source>有 %1 个附件发不出去：</source>
+            <translation>Attachments that can't be sent: %1</translation>
+        </message>
+        <message>
+            <source>已保留在输入框。换成支持图片的模型，或删掉这些附件后再发送。</source>
+            <translation>Kept in the composer. Use a model that accepts images, or remove them and send again.</translation>
+        </message>
+        <message>
+            <source>附件不能发送</source>
+            <translation>Attachments can't be sent</translation>
+        </message>
+        <message>
+            <source>%1 张图片将发送到 %2。</source>
+            <translation>Images to send: %1. Destination: %2.</translation>
+        </message>
+        <message>
+            <source>图片将以重新编码后的画面发送（长边不超过 %1 像素），单张约 %2 KB。</source>
+            <translation>Images are sent re-encoded (long edge at most %1 px), about %2 KB each.</translation>
+        </message>
+        <message>
+            <source>之后每一轮对话都会重发。</source>
+            <translation>They are resent on every turn.</translation>
+        </message>
+        <message>
+            <source>图片不经过文本脱敏：画面里的账号、密钥、聊天内容都不会被遮挡。</source>
+            <translation>Images aren't covered by text redaction: accounts, keys, or chat content in the picture stay visible.</translation>
+        </message>
+        <message>
+            <source>发送后可在此配置里不再提示。</source>
+            <translation>You can stop this prompt for this configuration after sending.</translation>
+        </message>
+        <message>
+            <source>无法显示外发确认，未发送。</source>
+            <translation>The send confirmation couldn't be shown; nothing was sent.</translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation>These attachments will be sent to the model provider</translation>
+        </message>
+        <message>
+            <source>发送</source>
+            <translation>Send</translation>
+        </message>
+        <message>
+            <source>有附件读不到，本轮没有发给模型。</source>
+            <translation>Some attachments couldn't be read and weren't sent this turn.</translation>
+        </message>
+        <message>
+            <source>按你的设置处理</source>
+            <translation>Handled as you configured</translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为支持图片输入</source>
+            <translation>Marked in the catalog as accepting images</translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为不支持图片输入</source>
+            <translation>Marked in the catalog as not accepting images</translation>
+        </message>
+        <message>
+            <source>无法确认该模型是否支持图片输入，发送图片前会拦下</source>
+            <translation>Can't confirm whether this model accepts images; images will be blocked before sending</translation>
         </message>
     </context>
     <context>
@@ -4373,6 +4489,10 @@ Start a new chat for each separate problem.</translation>
             <source>删除</source>
             <translation>Delete</translation>
         </message>
+        <message>
+            <source>添加图片</source>
+            <translation>Add image</translation>
+        </message>
     </context>
     <context>
         <name>AgentPaths</name>
@@ -5011,6 +5131,14 @@ Start a new chat for each separate problem.</translation>
             <source>助手</source>
             <translation>Assistant</translation>
         </message>
+        <message>
+            <source>文本</source>
+            <translation>Text</translation>
+        </message>
+        <message>
+            <source>图片</source>
+            <translation>Image</translation>
+        </message>
     </context>
     <context>
         <name>AgentSessionStore</name>
@@ -5559,6 +5687,38 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>上下文上限 %1 token（来自接口）。</source>
             <translation>Context limit %1 tokens (from the endpoint).</translation>
+        </message>
+        <message>
+            <source>图片输入</source>
+            <translation>Image input</translation>
+        </message>
+        <message>
+            <source>自动</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>支持</source>
+            <translation>Supported</translation>
+        </message>
+        <message>
+            <source>不支持</source>
+            <translation>Not supported</translation>
+        </message>
+        <message>
+            <source>「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。</source>
+            <translation>Automatic follows the built-in provider catalog; models missing from it are blocked before sending images.</translation>
+        </message>
+        <message>
+            <source>使用条款</source>
+            <translation>Terms of use</translation>
+        </message>
+        <message>
+            <source>已同意 v%1</source>
+            <translation>Accepted v%1</translation>
+        </message>
+        <message>
+            <source>未同意</source>
+            <translation>Not accepted</translation>
         </message>
     </context>
     <context>
@@ -40104,4 +40264,109 @@ This world can only be viewed and backed up because its save data couldn't be re
 %1</translation>
         </message>
     </context>
-    </TS>
+        <context>
+        <name>AgentAttachmentPolicy</name>
+        <message>
+            <source>一次最多附 %1 个附件</source>
+            <translation>At most %1 attachments per message</translation>
+        </message>
+        <message>
+            <source>文件名像凭据文件，不允许作为附件</source>
+            <translation>The file name looks like a credential file</translation>
+        </message>
+        <message>
+            <source>这个文件在启动器数据目录里，不允许作为附件</source>
+            <translation>The file is inside the launcher data directory</translation>
+        </message>
+        <message>
+            <source>单个文本附件超过 %1 KB</source>
+            <translation>Text attachment is larger than %1 KB</translation>
+        </message>
+        <message>
+            <source>单张图片超过 %1 MB</source>
+            <translation>Image is larger than %1 MB</translation>
+        </message>
+        <message>
+            <source>本次附件合计超过 %1 MB</source>
+            <translation>Attachments total more than %1 MB</translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation>This conversation already holds %1 MB of attachments</translation>
+        </message>
+        <message>
+            <source>当前模型不支持图片输入</source>
+            <translation>This model doesn't accept images</translation>
+        </message>
+        <message>
+            <source>无法确认当前模型是否支持图片输入</source>
+            <translation>Can't confirm whether this model accepts images</translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation>These attachments will be sent to the model provider</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStore</name>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation>This image can't be read</translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 像素长边上限</source>
+            <translation>Image is %1×%2, over the %3 px long-edge limit</translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 百万像素上限</source>
+            <translation>Image is %1×%2, over the %3 megapixel limit</translation>
+        </message>
+        <message>
+            <source>附件内容只包含凭据，未添加。</source>
+            <translation>The attachment only contains credentials and wasn't added.</translation>
+        </message>
+        <message>
+            <source>附件缺少会话 ID。</source>
+            <translation>The attachment has no conversation ID.</translation>
+        </message>
+        <message>
+            <source>附件内容为空，未写入磁盘。</source>
+            <translation>The attachment is empty and wasn't written to disk.</translation>
+        </message>
+        <message>
+            <source>附件加密失败，未写入磁盘。</source>
+            <translation>The attachment couldn't be encrypted and wasn't written to disk.</translation>
+        </message>
+        <message>
+            <source>无法创建附件目录。</source>
+            <translation>The attachment folder couldn't be created.</translation>
+        </message>
+        <message>
+            <source>附件写入失败。</source>
+            <translation>The attachment couldn't be written.</translation>
+        </message>
+        <message>
+            <source>附件读不到：%1</source>
+            <translation>The attachment can't be read: %1</translation>
+        </message>
+        <message>
+            <source>附件解密失败：%1</source>
+            <translation>The attachment couldn't be decrypted: %1</translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation>This conversation already holds %1 MB of attachments</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStrip</name>
+        <message>
+            <source>%1 个字符</source>
+            <translation>%1 characters</translation>
+        </message>
+        <message>
+            <source>移除这个附件</source>
+            <translation>Remove this attachment</translation>
+        </message>
+    </context>
+</TS>

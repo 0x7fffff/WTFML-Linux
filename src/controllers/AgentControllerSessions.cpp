@@ -32,16 +32,6 @@ using namespace AgentControllerInternals;
 
 namespace {
 
-QList<AgentView::Message> viewMessages(const QList<Agent::Message> &messages) {
-    QList<AgentView::Message> views;
-    views.reserve(messages.size());
-    for (const Agent::Message &message : messages) {
-        if (message.role == Agent::Role::Tool) continue;  // 工具结果用 tool card 呈现
-        views.append(viewMessage(message));
-    }
-    return views;
-}
-
 AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
     AgentView::SessionMeta view;
     view.id = meta.id;
@@ -155,6 +145,8 @@ void AgentController::openSession(const QString &sessionId, bool resetHud) {
     if (sessionId.isEmpty()) return;
     // 上一会话还没排上去的那段正文先刷进它自己，再切换。
     flushAssistantUpdate();
+    // #389：缩略图与 data URL 按会话缓存，换会话就清。
+    m_attachments.clearCaches();
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
@@ -212,7 +204,7 @@ void AgentController::updateHeader() {
     if (m_page == nullptr) return;
     m_page->setCurrentSession(m_session.meta.id);
     m_page->setTitle(m_session.meta.title);
-    m_page->setMessages(viewMessages(m_session.messages));
+    m_page->setMessages(viewMessagesOf(m_session.messages));
     m_page->setToolCards(toolCardsFromHistory());
     m_page->setAutoExecutedCards(autoExecutedCardsFromSession());
     if (!m_session.pendingApproval.isEmpty()) {
@@ -258,7 +250,7 @@ void AgentController::upsertAssistant(const Agent::Message &message) {
     if (!replaced) {
         m_session.messages.append(message);
     }
-    upsertPageMessage(viewMessage(message));
+    upsertPageMessage(viewMessageOf(message));
     scheduleSave();
 }
 

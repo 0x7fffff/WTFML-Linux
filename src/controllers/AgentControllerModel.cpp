@@ -19,8 +19,10 @@
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 
+#include "agent/AgentAttachmentPolicy.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentTerms.hpp"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -30,6 +32,26 @@
 using namespace AgentControllerInternals;
 
 namespace {
+
+/// 「图片输入」旁边那句判定说明（#389）：用户声明优先，否则按目录，查不到就直说。
+QString imageSupportNoteFor(const AgentProviderProfile &profile) {
+    if (profile.imageInput != QLatin1String("auto")) {
+        return QCoreApplication::translate("AgentController", "按你的设置处理");
+    }
+    AgentCatalogModel entry = AgentProviderCatalog::findModel(profile.providerId, profile.model);
+    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(profile.model);
+    const std::optional<bool> catalog =
+        entry.id.isEmpty() ? std::optional<bool>() : std::optional<bool>(entry.supportsImages);
+    switch (AgentAttachmentPolicy::imageSupport(profile.imageInput, catalog)) {
+    case AgentAttachmentPolicy::ImageSupport::Supported:
+        return QCoreApplication::translate("AgentController", "该模型在目录中标记为支持图片输入");
+    case AgentAttachmentPolicy::ImageSupport::Unsupported:
+        return QCoreApplication::translate("AgentController", "该模型在目录中标记为不支持图片输入");
+    case AgentAttachmentPolicy::ImageSupport::Unknown:
+        break;
+    }
+    return QCoreApplication::translate("AgentController", "无法确认该模型是否支持图片输入，发送图片前会拦下");
+}
 
 AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     AgentView::ProviderDraft draft;
@@ -52,6 +74,7 @@ AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     draft.reasoningEcho = profile.reasoningEcho;
     draft.sendTemperature = profile.sendTemperature;
     draft.sendToolChoice = profile.sendToolChoice;
+    draft.imageInput = profile.imageInput;
     return draft;
 }
 
@@ -76,6 +99,7 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.reasoningEcho = draft.reasoningEcho;
     profile.sendTemperature = draft.sendTemperature;
     profile.sendToolChoice = draft.sendToolChoice;
+    profile.imageInput = draft.imageInput.isEmpty() ? QStringLiteral("auto") : draft.imageInput;
     // 本机与局域网 / 云端不再由用户设：按接口地址的主机推断后写进配置，旧配置不用迁移。
     bool localOrLan = false;
     AgentProviderAdapters::validateBaseUrl(profile.baseUrl, &localOrLan);
@@ -157,6 +181,9 @@ void AgentController::openSettings() {
                                        ? QStringLiteral("dpapi-fallback")
                                        : QStringLiteral("credential-manager"));
         m_settingsPage->setStrictEgress(AgentSettings::strictEgress());
+        m_settingsPage->setImageSupportNote(imageSupportNoteFor(m_profile));
+        m_settingsPage->setTerms(AgentTerms::text(), AgentSettings::userTermsAcceptedVersion(),
+                                 AgentTerms::currentVersion());
         m_overlay->showPage(m_settingsPage, QCoreApplication::translate("AgentController", "API 与模型设置"));
         return;
     }
@@ -168,6 +195,9 @@ void AgentController::openSettings() {
                          ? QStringLiteral("dpapi-fallback")
                          : QStringLiteral("credential-manager"));
     page->setStrictEgress(AgentSettings::strictEgress());
+    page->setImageSupportNote(imageSupportNoteFor(m_profile));
+    page->setTerms(AgentTerms::text(), AgentSettings::userTermsAcceptedVersion(),
+                   AgentTerms::currentVersion());
     page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
     page->setRepairCases(AgentSettings::repairCasesEnabled());
@@ -193,6 +223,8 @@ void AgentController::onSettingsSave() {
     if (page == nullptr) return;
     AgentProviderProfile profile = coreProfile(page->profile());
     profile.id = m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id;
+    // #389：外发确认记录不属于设置页里的字段；地址没变就沿用原来那一份。
+    profile.imageEgressAcknowledged = m_profile.imageEgressAcknowledged;
     QString problem;
     if (!AgentProviderAdapters::validateProfile(profile, &problem) ||
         !profile.validateEnumFields(&problem)) {

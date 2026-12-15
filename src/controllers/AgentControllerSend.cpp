@@ -14,9 +14,15 @@
 #include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSettings.hpp"
 #include "agent/AgentSkill.hpp"
+#include "agent/AgentTerms.hpp"
 
 #include "AgentComposer.hpp"
+#include "AgentProviderCatalog.hpp"
+#include "AgentViewTypes.hpp"
+#include "InlineMessage.hpp"
+#include "OverlayHost.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -31,6 +37,11 @@ using namespace AgentControllerInternals;
 void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
+    // #389：HUD 不弹条款（主窗口收着时提示会开在看不见的覆盖层上）。
+    if (AgentSettings::userTermsAcceptedVersion() < AgentTerms::currentVersion()) {
+        emit hudFailed(QCoreApplication::translate("AgentController", "请先在智能体页阅读并同意使用条款。"));
+        return;
+    }
     // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
     // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
     if (m_session.meta.id.isEmpty()) {
@@ -57,18 +68,46 @@ void AgentController::sendFromHud(const QString &text) {
     m_pendingHudMessage = true;
     m_pendingAttachSkills.append(QStringLiteral("play"));
     refreshChipBar();
-    onSend(trimmed);
+    onSend(trimmed, {});
 }
 
-void AgentController::onSend(const QString &text) {
+bool AgentController::ensureTermsAccepted() {
+    if (AgentSettings::userTermsAcceptedVersion() >= AgentTerms::currentVersion()) return true;
+    const QString body = AgentTerms::text();
+    if (m_overlay == nullptr || body.isEmpty()) {
+        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "无法显示使用条款，未发送。"));
+        return false;
+    }
+    InlineMessageBox box(MessageKind::Question, QCoreApplication::translate("AgentController", "使用条款"), body,
+                         {QCoreApplication::translate("AgentController", "我已阅读并同意"), QCoreApplication::translate("AgentController", "不同意")}, /*defaultIndex=*/1, -1);
+    box.setNote(QCoreApplication::translate("AgentController", "同意后可在设置 → 智能体里重读。"));
+    m_overlay->execPrompt(&box);
+    if (!box.wasShown()) {
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "无法显示使用条款，未发送。请先关闭当前提示再试。"));
+        }
+        return false;
+    }
+    if (box.clickedIndex() != 0) {
+        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "未同意使用条款，未发送。"));
+        return false;
+    }
+    AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
+    return true;
+}
+
+void AgentController::onSend(const QString &text,
+                             const QList<AgentView::PendingAttachment> &attachments) {
     if (m_loop->busy()) return;
     const QString trimmed = text.trimmed();
-    if (trimmed.isEmpty()) return;
+    if (trimmed.isEmpty() && attachments.isEmpty()) return;
     // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
     const bool fromHud = std::exchange(m_pendingHudMessage, false);
     QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
 
     refreshApiState();
+    // #389：条款闸门在配置检查之前 —— 没同意就不发请求，输入框与待发附件一个都不清。
+    if (!ensureTermsAccepted()) return;
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
@@ -84,6 +123,28 @@ void AgentController::onSend(const QString &text) {
         emit hudFailed(notice);
         return;
     }
+
+    // #389：先编码再预检 —— 弹窗里列的数字就是真要发出去的数字。预检在建会话之前。
+    const QList<EncodedAttachment> encoded = encodePending(attachments);
+    if (!encoded.isEmpty()) {
+        AgentAttachmentPolicy::Request request;
+        request.imageInput = m_profile.imageInput;
+        request.catalogSupportsImages = catalogSupportsImages();
+        request.cloudDeployment = m_profile.deployment != QLatin1String("local") &&
+                                  !AgentProviderCatalog::isLocalBaseUrl(m_profile.baseUrl);
+        request.imageEgressAcknowledged = m_profile.imageEgressAcknowledged;
+        request.strictEgress = AgentSettings::strictEgress();
+        request.items = encoded;
+        request.sessionBytes = m_attachments.sessionBytes(m_session.meta.id);
+        request.sessionQuota = m_attachments.sessionQuotaBytes();
+        const AgentAttachmentPolicy::Result result = AgentAttachmentPolicy::evaluate(request);
+        if (result.hasBlock()) {
+            showAttachmentsBlocked(result);
+            return;
+        }
+        if (result.needsConfirm() && !confirmImageEgress(result, encoded)) return;
+    }
+
     if (m_session.meta.id.isEmpty()) {
         AgentSession created;
         QString createProblem;
@@ -98,6 +159,7 @@ void AgentController::onSend(const QString &text) {
     }
 
     QString textForSend = trimmed;
+    QList<Agent::Attachment> storedAttachments;
     removeTrailingFailedAssistant();
     const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
     if (redacted.containsCredentials()) {
@@ -107,15 +169,36 @@ void AgentController::onSend(const QString &text) {
         }
     }
     const QString content = redacted.text;
-    if (content.trimmed().isEmpty()) {
+    // #389：只带附件发送是合法的 —— 正文与附件都空才取消。
+    if (content.trimmed().isEmpty() && encoded.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "消息只包含凭据，已取消发送。"));
         return;
+    }
+
+    // #389：附件落盘（配额复核、加密）。落不成就不发请求、输入框与待发附件一个都不清。
+    int imageCount = 0;
+    int fileCount = 0;
+    for (const EncodedAttachment &item : encoded) {
+        Agent::Attachment attachment;
+        QString putProblem;
+        if (!m_attachments.put(m_session.meta.id, m_session.meta.encrypted, item, &attachment,
+                               &putProblem)) {
+            if (m_page != nullptr) m_page->showNotice(putProblem);
+            return;
+        }
+        if (attachment.isText()) {
+            ++fileCount;
+        } else {
+            ++imageCount;
+        }
+        storedAttachments.append(attachment);
     }
 
     Agent::Message user;
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    user.attachments = storedAttachments;
     user.modelContext = AgentContextBuilder::runtimeContextLine();
     if (m_workflow.active()) {
         user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
@@ -151,27 +234,36 @@ void AgentController::onSend(const QString &text) {
     user.createdAt = QDateTime::currentDateTimeUtc();
     m_session.messages.append(user);
     if (m_session.meta.title.isEmpty() || m_session.meta.title == QCoreApplication::translate("AgentController", "新对话")) {
-        m_session.meta.title = AgentSessionTitle::fromMessage(content);
+        // 只带附件发送时标题取第一个附件名，否则永远停在「新对话」。
+        m_session.meta.title = AgentSessionTitle::fromMessage(
+            content.trimmed().isEmpty() && !storedAttachments.isEmpty()
+                ? storedAttachments.constFirst().fileName
+                : content);
     }
     m_session.meta.provider = QJsonObject{{QStringLiteral("profileId"), m_profile.id},
                                           {QStringLiteral("model"), m_profile.model},
                                           {QStringLiteral("deployment"), m_profile.deployment}};
     if (m_page != nullptr) {
-        upsertPageMessage(viewMessage(user));
+        upsertPageMessage(viewMessageOf(user));
         m_page->setTitle(m_session.meta.title);
         m_page->composer()->clear();
+        m_page->clearPendingAttachments();
         m_page->showNotice(QString());
     }
     // 加密会话的日志留不了原文：用户消息只写指纹（和工具参数同一个写法）。
+    // #389：附件只记计数，不记文件名。
     {
         const bool encrypted = m_session.meta.encrypted;
         AgentSessionLog::append(
             m_session.meta.id, QStringLiteral("send"),
-            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 %4=%5")
+            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 images=%4 files=%5 terms=v%6 %7=%8")
                 .arg(content.size())
                 .arg(m_workflow.skill().id,
-                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"),
-                     encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
+                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"))
+                .arg(imageCount)
+                .arg(fileCount)
+                .arg(AgentTerms::currentVersion())
+                .arg(encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
                      AgentSessionLog::protectSensitiveText(content.simplified().left(120),
                                                            encrypted)));
     }

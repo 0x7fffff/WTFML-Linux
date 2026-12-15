@@ -15,6 +15,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -232,6 +233,19 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
                                     "适用于支持推理的模型（如 o3、o4-mini、deepseek-reasoner），"
                                     "其他模型请选择「不发送」。"));
 
+    // #389：图片输入。自动 = 按内置目录判定，判不出来发送前拦下；用户声明优先。
+    m_imageInput = new QComboBox(content);
+    m_imageInput->setObjectName(QStringLiteral("agentImageInputCombo"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "自动"), QStringLiteral("auto"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "支持"), QStringLiteral("yes"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "不支持"), QStringLiteral("no"));
+    m_imageSupportNote = captionLabel(content, QStringLiteral("agentImageSupportNote"));
+    m_imageSupportNote->hide();
+    row(generation, QCoreApplication::translate("AgentSettingsPage", "图片输入"),
+        fieldWithNote(content, m_imageInput, m_imageSupportNote), Placement::Column, QString(),
+        QCoreApplication::translate("AgentSettingsPage",
+                                    "「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。"));
+
     // ---------- 隐私 ----------
     SettingsGroup *privacy = addGroup(QCoreApplication::translate("AgentSettingsPage", "隐私"));
     m_strict = toggle("agentEgressStrictCheck", false);
@@ -239,6 +253,41 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         QCoreApplication::translate("AgentSettingsPage", "关闭自动读取，发送前显示将发送的内容。"));
     m_privacy = captionLabel(content, QStringLiteral("agentPrivacyText"));
     row(privacy, QCoreApplication::translate("AgentSettingsPage", "发送内容"), m_privacy, Placement::Wide);
+
+    // #389：使用条款。提示不能叠在 showPage() 的页面上，所以正文由控制器经 setTerms() 传进来。
+    m_termsButton = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "使用条款"), content);
+    m_termsButton->setObjectName(QStringLiteral("agentTermsButton"));
+    Theme::markButton(m_termsButton, Theme::ButtonKind::Ghost);
+    m_termsStatus = captionLabel(content, QStringLiteral("agentTermsStatus"));
+    m_termsText = new QLabel(content);
+    m_termsText->setObjectName(QStringLiteral("agentTermsText"));
+    m_termsText->setWordWrap(true);
+    m_termsText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_termsBlock = new Theme::GutterScrollArea(content);
+    m_termsBlock->setObjectName(QStringLiteral("agentTermsBlock"));
+    m_termsBlock->setWidgetResizable(true);
+    m_termsBlock->setFrameShape(QFrame::NoFrame);
+    m_termsBlock->setFixedHeight(180);
+    m_termsBlock->setWidget(m_termsText);
+    m_termsBlock->hide();
+    {
+        auto *termsRow = new QWidget(content);
+        auto *termsLayout = new QVBoxLayout(termsRow);
+        termsLayout->setContentsMargins(0, 0, 0, 0);
+        termsLayout->setSpacing(6);
+        auto *headLine = new QHBoxLayout;
+        headLine->setContentsMargins(0, 0, 0, 0);
+        headLine->setSpacing(8);
+        headLine->addWidget(m_termsButton, 0, Qt::AlignLeft);
+        headLine->addWidget(m_termsStatus, 1);
+        termsLayout->addLayout(headLine);
+        termsLayout->addWidget(m_termsBlock);
+        row(privacy, QCoreApplication::translate("AgentSettingsPage", "使用条款"), termsRow,
+            Placement::Wide);
+    }
+    connect(m_termsButton, &QPushButton::clicked, this, [this] {
+        m_termsBlock->setVisible(!m_termsBlock->isVisible());
+    });
 
     // ---------- 高级：协议适配（默认收起） ----------
     m_advanced = new ExpandSection(QCoreApplication::translate("AgentSettingsPage", "高级"), content);
@@ -532,6 +581,7 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
         refreshModelCombo();
     }
     m_reasoningEffort->setCurrentIndex(qMax(0, m_reasoningEffort->findData(profile.reasoningEffort)));
+    m_imageInput->setCurrentIndex(qMax(0, m_imageInput->findData(profile.imageInput)));
     m_authMode->setCurrentIndex(qMax(0, m_authMode->findData(profile.authMode)));
     m_stream->setChecked(profile.stream);
     m_maxTokensField->setCurrentIndex(qMax(0, m_maxTokensField->findData(profile.maxTokensField)));
@@ -577,6 +627,8 @@ AgentView::ProviderDraft AgentSettingsPage::profile() const {
     profile.timeoutSec = m_timeout->value();
     profile.providerId = m_provider->currentData().toString();
     profile.reasoningEffort = m_reasoningEffort->currentData().toString();
+    profile.imageInput = m_imageInput != nullptr ? m_imageInput->currentData().toString()
+                                                 : QStringLiteral("auto");
     profile.authMode = m_authMode->currentData().toString();
     profile.stream = m_stream->isChecked();
     profile.maxTokensField = m_maxTokensField->currentData().toString();
@@ -846,3 +898,28 @@ bool AgentSettingsPage::repairCases() const {
 
 void AgentSettingsPage::setStrictEgress(bool strict) { m_strict->setChecked(strict); }
 bool AgentSettingsPage::strictEgress() const { return m_strict->isChecked(); }
+
+QString AgentSettingsPage::imageInput() const {
+    return m_imageInput != nullptr ? m_imageInput->currentData().toString() : QStringLiteral("auto");
+}
+
+void AgentSettingsPage::setImageInput(const QString &value) {
+    if (m_imageInput == nullptr) return;
+    m_imageInput->setCurrentIndex(qMax(0, m_imageInput->findData(value)));
+}
+
+void AgentSettingsPage::setImageSupportNote(const QString &text) {
+    if (m_imageSupportNote == nullptr) return;
+    m_imageSupportNote->setText(text);
+    m_imageSupportNote->setVisible(!text.isEmpty());
+}
+
+void AgentSettingsPage::setTerms(const QString &text, int acceptedVersion, int currentVersion) {
+    m_termsAccepted = acceptedVersion;
+    m_termsCurrent = currentVersion;
+    if (m_termsText != nullptr) m_termsText->setText(text);
+    if (m_termsStatus == nullptr) return;
+    m_termsStatus->setText(acceptedVersion >= currentVersion && currentVersion > 0
+                               ? QCoreApplication::translate("AgentSettingsPage", "已同意 v%1").arg(acceptedVersion)
+                               : QCoreApplication::translate("AgentSettingsPage", "未同意"));
+}

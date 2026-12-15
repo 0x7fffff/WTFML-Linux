@@ -19,6 +19,8 @@
 #include "TitleBar.hpp"
 #include "agent/AgentLoop.hpp"
 #include "agent/AgentModelClient.hpp"
+#include "agent/AgentSettings.hpp"
+#include "agent/AgentTerms.hpp"
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
@@ -454,6 +456,8 @@ int MwHudChecks(QApplication &app) {
     profile.baseUrl = QStringLiteral("https://api.example.com/v1");
     profile.model = QStringLiteral("fake-model");
     agent->applyProfileForTest(profile, QStringLiteral("sk-hud-b7-0000000000"));
+    // #389：HUD 不弹条款，未同意时只报失败；这一节先当已同意。
+    AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
     window.showHud();
     settle();
     check(hud->agentConfigured(), "B7-0 配好 API 后 HUD 输入框可写");
