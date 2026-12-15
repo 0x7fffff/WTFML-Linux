@@ -23,19 +23,45 @@ QString tr(const char *text) {
 }
 
 const QStringList kLoaderIds{QStringLiteral("minecraft"), QStringLiteral("fabricloader"),
-                             QStringLiteral("fabric-loader"), QStringLiteral("quilt_loader"),
-                             QStringLiteral("quilt-loader"), QStringLiteral("forge"),
+                             QStringLiteral("fabric-loader"), QStringLiteral("fabric"),
+                             QStringLiteral("quilt_loader"), QStringLiteral("quilt-loader"),
+                             QStringLiteral("quilt"), QStringLiteral("forge"),
                              QStringLiteral("neoforge"), QStringLiteral("java")};
 
 bool isLoaderId(const QString &id) {
     return kLoaderIds.contains(id.toLower());
 }
 
+QString dependencyRangeText(const QJsonValue &value) {
+    if (value.isString()) return value.toString().trimmed();
+    if (value.isArray()) {
+        QStringList parts;
+        for (const QJsonValue &item : value.toArray()) {
+            if (item.isString() && !item.toString().trimmed().isEmpty()) {
+                parts.append(item.toString().trimmed());
+            }
+        }
+        return parts.join(QStringLiteral(" || "));
+    }
+    return QString();
+}
+
+void appendRequiredDependency(QList<ModDeclarations::RequiredDependency> *dependencies,
+                              const QString &id, const QString &range) {
+    if (dependencies == nullptr || id.isEmpty()) return;
+    for (const ModDeclarations::RequiredDependency &existing : *dependencies) {
+        if (existing.id.compare(id, Qt::CaseInsensitive) == 0) return;
+    }
+    dependencies->append({id, range});
+}
+
 /// `depends` 对象里的键：加载器/游戏/java 归到各自的槽，其余是 required 模组前置。
-void collectObjectDependencies(const QJsonObject &depends, QStringList *modIds) {
+void collectObjectDependencies(const QJsonObject &depends, QStringList *modIds,
+                               QList<ModDeclarations::RequiredDependency> *dependencies) {
     for (auto it = depends.constBegin(); it != depends.constEnd(); ++it) {
         if (isLoaderId(it.key())) continue;
-        if (!modIds->contains(it.key())) modIds->append(it.key());
+        if (modIds != nullptr && !modIds->contains(it.key())) modIds->append(it.key());
+        appendRequiredDependency(dependencies, it.key(), dependencyRangeText(it.value()));
     }
 }
 
@@ -65,11 +91,15 @@ QJsonValue quiltRange(const QJsonArray &list, const QString &id, QString *proble
     return ranges.isEmpty() ? QJsonValue() : QJsonValue(ranges.constFirst());
 }
 
-void collectQuiltDependencies(const QJsonArray &list, QStringList *modIds) {
+void collectQuiltDependencies(const QJsonArray &list, QStringList *modIds,
+                              QList<ModDeclarations::RequiredDependency> *dependencies) {
     for (const QJsonValue &value : list) {
-        const QString id = value.toObject().value(QStringLiteral("id")).toString();
-        if (id.isEmpty() || isLoaderId(id) || modIds->contains(id)) continue;
-        modIds->append(id);
+        const QJsonObject entry = value.toObject();
+        const QString id = entry.value(QStringLiteral("id")).toString();
+        if (id.isEmpty() || isLoaderId(id)) continue;
+        if (modIds != nullptr && !modIds->contains(id)) modIds->append(id);
+        appendRequiredDependency(dependencies, id,
+                                 dependencyRangeText(entry.value(QStringLiteral("versions"))));
     }
 }
 
@@ -80,6 +110,7 @@ struct TomlRequirements {
     QJsonValue loader;
     QJsonValue java;
     QStringList requiredModIds;
+    QList<ModDeclarations::RequiredDependency> requiredDependencies;
     QString problem;
 };
 
@@ -99,6 +130,9 @@ TomlRequirements tomlRequirements(const QByteArray &bytes, const QString &loader
         const auto type = QRegularExpression(QStringLiteral("(?m)^\\s*type\\s*=\\s*[\"']([^\"']+)[\"']"))
                               .match(block);
         if (type.hasMatch() && type.captured(1) != QStringLiteral("required")) continue;
+        const auto mandatory = QRegularExpression(
+            QStringLiteral("(?m)^\\s*mandatory\\s*=\\s*(true|false)")).match(block);
+        if (mandatory.hasMatch() && mandatory.captured(1) == QStringLiteral("false")) continue;
         const QString key = id.captured(1).trimmed();
         const auto range = QRegularExpression(
             QStringLiteral("(?m)^\\s*versionRange\\s*=\\s*[\"']([^\"']+)[\"']")).match(block);
@@ -125,6 +159,7 @@ TomlRequirements tomlRequirements(const QByteArray &bytes, const QString &loader
             continue;
         }
         if (!result.requiredModIds.contains(key)) result.requiredModIds.append(key);
+        appendRequiredDependency(&result.requiredDependencies, key, value);
     }
     if (ranges.contains(QStringLiteral("minecraft"))) {
         result.game = QJsonValue(ranges.value(QStringLiteral("minecraft")));
@@ -212,7 +247,7 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
         declaration->javaBasis = declaration->basis + QStringLiteral(" / java");
         declaration->breaks =
             object.value(QStringLiteral("breaks")).toObject().value(QStringLiteral("minecraft"));
-        if (requiredModIds != nullptr) collectObjectDependencies(depends, requiredModIds);
+        collectObjectDependencies(depends, requiredModIds, &declaration->requiredDependencies);
         if (requiredLoaderIds != nullptr) requiredLoaderIds->append(QStringLiteral("fabricloader"));
         // `provides`：别名 id，不是依赖。依赖判定要认它，否则"提供了但没装"会被误报成缺前置。
         for (const QJsonValue &value : object.value(QStringLiteral("provides")).toArray()) {
@@ -252,7 +287,7 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             quiltRange(object.value(QStringLiteral("breaks")).toArray(),
                        QStringLiteral("minecraft"), &problem);
         declaration->problem = problem;
-        if (requiredModIds != nullptr) collectQuiltDependencies(depends, requiredModIds);
+        collectQuiltDependencies(depends, requiredModIds, &declaration->requiredDependencies);
         if (requiredLoaderIds != nullptr) requiredLoaderIds->append(QStringLiteral("quilt_loader"));
         return true;
     }
@@ -271,6 +306,7 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             declaration->javaBasis = declaration->basis + QStringLiteral(" / java");
             declaration->problem = requirements.problem;
             if (requiredModIds != nullptr) requiredModIds->append(requirements.requiredModIds);
+            declaration->requiredDependencies = requirements.requiredDependencies;
             return true;
         }
         // mcmod.info：数组 / {modList:[...]} / 单个对象都认。
@@ -312,6 +348,12 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
                     if (!id.isEmpty() && !isLoaderId(id) && !requiredModIds->contains(id)) {
                         requiredModIds->append(id);
                     }
+                    if (!id.isEmpty() && !isLoaderId(id)) {
+                        const QString raw = required.toString().trimmed();
+                        const int at = raw.indexOf(QLatin1Char('@'));
+                        appendRequiredDependency(&declaration->requiredDependencies, id,
+                                                 at > 0 ? raw.mid(at + 1).trimmed() : QString());
+                    }
                 }
             }
         }
@@ -352,6 +394,9 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
             return;
         }
         mod->declarations.append(declaration);
+        for (const RequiredDependency &dependency : declaration.requiredDependencies) {
+            appendRequiredDependency(&mod->requiredDependencies, dependency.id, dependency.range);
+        }
     };
     if (entryProblems.contains(QStringLiteral("fabric.mod.json"))) {
         readProblem(QStringLiteral("fabric.mod.json"), Loader::Fabric);

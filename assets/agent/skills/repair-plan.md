@@ -6,7 +6,7 @@ version: 1
 
 - `repair.begin` copies the instance into an isolated workspace and records a baseline of `mods/`, `config/`, `defaultconfigs/`, and `options`. It returns `workspaceId` and `transactionId`.
 - Its disk budget comes from the measured scope size, not from a fixed limit. `diskBudgetMb` is optional and only raises it; a value below the measured scope is raised to it. A budget above the automatic ceiling (8 GB) needs the user's confirmation card, and a scope above 32 GB is refused. A transaction that never got a workspace does not block the next `repair.begin`.
-- Every write in the transaction carries that `workspaceId`: `fs.write`, `mods.setEnabled`, `mods.installFix`, `mods.remove`, and `settings.set`.
+- Every write in the transaction carries that `workspaceId`: `fs.write`, `mods.setEnabled`, `mods.installFix`, `mods.remove`, and `settings.set`. If you omit `workspaceId` (or `transactionId` on `repair.verify` / `repair.finish`) while the active transaction exists, the launcher fills it from that transaction; an explicit value is never overwritten and a wrong one is still rejected.
 - `repair.diff` lists the changes. `repair.verify` runs an isolated test launch. `repair.status` shows the open transaction.
 - `repair.finish` with `commit` re-checks source hashes and applies the diff in one step. Before it applies, the launcher backs up every overwritten or deleted file, so the player can restore it in one click. Do not call `backup.create` only for a commit.
 - `repair.finish` with `rollback` discards the workspace.
@@ -21,7 +21,7 @@ For a repair with more than one write, or one that needs a test launch, submit o
 - `steps`: a JSON array of step objects, not a string. Each step has `tool`, `arguments`, and `reason`. Add `verify: true` on the verification step. Add `rollback` to say how the step is undone.
 - Use internal tool names (`mods.setEnabled`, not `mods_set_enabled`) and the key `arguments`, not `args`.
 - Order: `repair.begin` first, the writes, one verification step (`repair.verify`), `repair.finish` with `commit` last. Put the `commit` step in the plan.
-- Refer to an earlier step's output (0-based) with `{"$from": "step:<N>.result.data.<field>"}`:
+- After a `repair.begin` step, later steps may omit `workspaceId` and `transactionId`; they are filled from the active transaction at run time. You can still refer to an earlier step's output (0-based) with `{"$from": "step:<N>.result.data.<field>"}`:
   - writes: `{"$from": "step:0.result.data.workspaceId"}`
   - `repair.verify` and `repair.finish`: `{"$from": "step:0.result.data.transactionId"}`
 - `symptomKey` uses only ASCII letters, digits, and `_.:+|-` (no spaces). Or leave it out.
@@ -33,11 +33,11 @@ If the plan is rejected as invalid, fix the named field and resubmit once.
 
 1. Call each planned step with exactly the planned tool name and arguments. Do not add or drop fields. Fields with `$from` are filled in by the launcher.
 2. After the writes, check `repair.diff`.
-3. Verify with `repair.verify`.
-4. Commit (`repair.finish` `commit`) only after verification passes.
-5. If verification fails or the result is uncertain, roll back once (`repair.finish` `rollback`). Do not retry `repair.verify` and do not commit. If no viable fix remains, call `workflow.reportBlocked`.
+3. Verify with `repair.verify`. On failure read `failureSummary`, `failureSignals` and `logArtifactId` first instead of re-searching logs.
+4. Commit (`repair.finish` `commit`) only after verification passes. An `instance.repairCore` result with empty `changedFiles` and profile issues is not a completed core repair; use `loader.inspect` / `loader.install` / `loader.attach` next.
+5. If verification fails or the result is uncertain, roll back once (`repair.finish` `rollback`). Do not retry `repair.verify` and do not commit. If no viable fix remains, call `workflow.reportBlocked`. Pass `keepWorkspaceOnFailure: true` to `repair.verify` only when you need to inspect the failed workspace before rolling back; it skips automatic rollback, leaves the transaction `failed`, and still requires a later `repair.finish` `rollback`.
 
-**A failed step stops all writes. Do not resubmit the whole plan.** Call `workflow.amendPlan` with `planSteps` set to only the steps that have not run yet. Executed steps, their results, and the open transaction are kept.
+**A failed step stops all writes. Do not resubmit the whole plan.** Call `workflow.amendPlan` with `planSteps` set to only the steps that have not run yet. Executed steps, their results, and the open transaction are kept. The result reports `startIndex` (0-based); an out-of-range `$from` error lists the completed step count and the valid index range.
 
 ## Error codes
 

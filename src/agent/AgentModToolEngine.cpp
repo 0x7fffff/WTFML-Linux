@@ -49,6 +49,19 @@ QJsonObject enumField(const QStringList &values) {
                        {QStringLiteral("enum"), QJsonArray::fromStringList(values)}};
 }
 
+QJsonObject sourceField() {
+    return enumField({QStringLiteral("modrinth"), QStringLiteral("curseforge")});
+}
+
+QString normalizedSource(const QJsonValue &value) {
+    const QString source = value.toString().trimmed().toLower();
+    return source.isEmpty() ? QStringLiteral("modrinth") : source;
+}
+
+bool validSource(const QString &source) {
+    return source == QStringLiteral("modrinth") || source == QStringLiteral("curseforge");
+}
+
 QString platformApprovalKey(const AgentToolContext &context) {
     return context.sessionId + QLatin1Char('\n') + context.instanceId;
 }
@@ -81,7 +94,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "模组依赖图"),
         QStringLiteral("取依赖图：节点是文件提供的 id（含 provides 与嵌套 JAR），"  // i18n-ignore
                        "边是 depends/breaks/provides/nested，带版本区间与本地判定 yes/no/unknown。"  // i18n-ignore
-                       "传 modIds + depth 只取子图；模组变了 graphRef 作废。"),  // i18n-ignore
+                       "传 modIds + depth 只取子图；模组变了 graphRef 作废。"  // i18n-ignore
+                       "detail=summary 默认回计数与未满足约束，detail=full 回完整边表。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({}, {{QStringLiteral("modIds"),
                            QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
@@ -90,7 +104,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                            QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                        {QStringLiteral("minimum"), 1},
                                        {QStringLiteral("maximum"), 6}}},
-                          {QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)}})));
+                          {QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)},
+                          {QStringLiteral("detail"),
+                           enumField({QStringLiteral("summary"), QStringLiteral("full")})}})));
     list.append(spec(
         QStringLiteral("mods.listIssues"),
         QCoreApplication::translate("AgentModToolEngine", "模组兼容性问题"),
@@ -112,10 +128,11 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
         QStringLiteral("列出项目在当前游戏版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
                        "versionId、版本号、支持版本、主文件 sha1 与大小、依赖类型。"  // i18n-ignore
-                       "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
+                       "source 选 modrinth 或 curseforge；不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
+                      {QStringLiteral("source"), sourceField()},
                       {QStringLiteral("limit"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 1},
@@ -129,21 +146,23 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
         QStringLiteral("按 modId 或 fileName 找到 mods/ 下的 jar，用 SHA-1 让 Modrinth 认领平台项目，"  // i18n-ignore
                        "不按名字猜。返回 modId、fileName、sha1、projectId、versionId；"  // i18n-ignore
-                       "认不出回 not_found。"),  // i18n-ignore
+                       "认不出回 not_found 并提示可改用 resources.search 查 CurseForge。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({},
                      {{QStringLiteral("modId"), stringField(QStringLiteral("string"), 80)},
-                      {QStringLiteral("fileName"), stringField(QStringLiteral("string"), 260)}})));
+                      {QStringLiteral("fileName"), stringField(QStringLiteral("string"), 260)},
+                      {QStringLiteral("source"), sourceField()}})));
     list.append(spec(
         QStringLiteral("mods.resolveCompatibleSet"),
         QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
         QStringLiteral("给定要装的模组（projectId，可带 modId），拉候选版本后在本地按 "  // i18n-ignore
                        "depends/breaks/provides/游戏版本/加载器求解，尽量少禁用、少改动。"  // i18n-ignore
                        "无解回 errorCode=no_solution 并列出未满足的约束；对不上 mod id 的项目"  // i18n-ignore
-                       "记进 unknownMapping，不算缺前置。"),  // i18n-ignore
+                       "记进 unknownMapping，不算缺前置。source 可选 modrinth/curseforge，默认 modrinth。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("targets")},
-                     {{QStringLiteral("targets"),
+                     {{QStringLiteral("source"), sourceField()},
+                      {QStringLiteral("targets"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                                    {QStringLiteral("minItems"), 1},
                                    {QStringLiteral("maxItems"), 4},
@@ -157,7 +176,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                                              {QStringLiteral("projectId"),
                                               stringField(QStringLiteral("string"), 64)},
                                              {QStringLiteral("modId"),
-                                              stringField(QStringLiteral("string"), 80)}}},
+                                              stringField(QStringLiteral("string"), 80)},
+                                             {QStringLiteral("source"), sourceField()}}},
                                         {QStringLiteral("additionalProperties"), false}}}}},
                       {QStringLiteral("keep"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
@@ -170,12 +190,14 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QStringLiteral("mods.installFix"), QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
         QStringLiteral("按 projectId（可加 versionId、expectedSha1）下载平台文件，校验大小与 SHA-1 "  // i18n-ignore
                        "后写进事务工作区，可补齐必需前置；不收下载地址，必须有活动事务。"  // i18n-ignore
+                       "source 选 modrinth 或 curseforge；同 mod id 旧文件自动替换，同哈希跳过。"  // i18n-ignore
                        "replace 填装完要删的旧文件名，换版本一步完成。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("projectId"), QStringLiteral("workspaceId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
                       {QStringLiteral("versionId"), stringField(QStringLiteral("string"), 64)},
                       {QStringLiteral("expectedSha1"), stringField(QStringLiteral("string"), 40)},
+                      {QStringLiteral("source"), sourceField()},
                       {QStringLiteral("workspaceId"), stringField(QStringLiteral("string"), 80)},
                       {QStringLiteral("replace"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
@@ -402,16 +424,28 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                QStringLiteral("missing_required_context"));
         }
         const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(20), 100);
+        const QString source = normalizedSource(call.arguments.value(QStringLiteral("source")));
+        if (!validSource(source)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "source 只收 modrinth 或 curseforge。"),
+                               QStringLiteral("invalid_arguments"));
+        }
+        const QString platformName = source == QStringLiteral("curseforge")
+                                         ? QStringLiteral("CurseForge")
+                                         : QStringLiteral("Modrinth");
         const QJsonObject egress =
             QJsonObject{{QStringLiteral("decision"), QStringLiteral("confirm")},
                         {QStringLiteral("kind"), QStringLiteral("platform-query")},
                         {QStringLiteral("reason"),
                          QCoreApplication::translate(
                              "AgentModToolEngine",
-                             "向 Modrinth 查这个项目的版本列表（只发项目号与版本筛选条件，不发文件名与哈希）")},
+                             "向 %1 查这个项目的版本列表（只发项目号与版本筛选条件，不发文件名与哈希）")
+                             .arg(platformName)},
                         {QStringLiteral("redactionHits"), 0}};
         pending.job = Job::VersionList;
         pending.projectId = projectId;
+        pending.source = source;
         pending.limit = limit;
         pending.versionType =
             call.arguments.value(QStringLiteral("versionType")).toString().trimmed();
@@ -434,8 +468,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (m_launcherHost->instanceFacts(context.instanceId, &facts, &factsProblem) &&
             !facts.minecraftVersion.isEmpty() && !facts.versionConflicted()) {
             pending.versionCacheKey = QString::fromUtf8(QJsonDocument(QJsonArray{
-                context.instanceId, projectId, facts.minecraftVersion, facts.loaderName}).toJson(
-                    QJsonDocument::Compact));
+                context.instanceId, projectId, source, facts.minecraftVersion,
+                facts.loaderName}).toJson(QJsonDocument::Compact));
             if (const auto *versions = m_versions.object(pending.versionCacheKey)) {
                 return versionPage(pending, *versions);
             }
@@ -463,6 +497,27 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                            "给 modId 或 fileName 之一。"),
                                QStringLiteral("invalid_arguments"));
         }
+        const QString resolveSource =
+            normalizedSource(call.arguments.value(QStringLiteral("source")));
+        if (!validSource(resolveSource)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "source 只收 modrinth 或 curseforge。"),
+                               QStringLiteral("invalid_arguments"));
+        }
+        if (resolveSource == QStringLiteral("curseforge")) {
+            AgentToolResult hint = errorResult(
+                Agent::ErrorKind::ToolError,
+                QCoreApplication::translate(
+                    "AgentModToolEngine",
+                    "resolveProject 只按 SHA-1 在 Modrinth 认领；CurseForge 项目先用 "
+                    "resources.search 找到 projectId，再交给 mods.installFix(source=curseforge)。"),
+                QStringLiteral("not_found"));
+            hint.data.insert(QStringLiteral("source"), resolveSource);
+            hint.data.insert(QStringLiteral("platformHint"), QStringLiteral("use_resources_search"));
+            return hint;
+        }
+        pending.source = resolveSource;
         if (!fillInstanceMods(context.instanceId, &pending, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("missing_required_context"));
@@ -533,6 +588,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             missing.error.kind = Agent::ErrorKind::ToolError;
             missing.error.message = missing.summary;
             missing.data = QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("not_found")},
+                                       {QStringLiteral("source"), resolveSource},
                                        {QStringLiteral("modId"), wantModId},
                                        {QStringLiteral("fileName"), wantFileName}};
             if (disabledOnly) {
@@ -556,6 +612,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             noHash.error.message = noHash.summary;
             noHash.data = QJsonObject{{QStringLiteral("errorCode"),
                                        QStringLiteral("integrity_failure")},
+                                      {QStringLiteral("source"), resolveSource},
                                       {QStringLiteral("fileName"), match->fileName}};
             return noHash;
         }
@@ -623,12 +680,31 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("missing_required_context"));
         }
+        const QString defaultSource =
+            normalizedSource(call.arguments.value(QStringLiteral("source")));
+        if (!validSource(defaultSource)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "source 只收 modrinth 或 curseforge。"),
+                               QStringLiteral("invalid_arguments"));
+        }
+        pending.source = defaultSource;
         for (const QJsonValue &value : call.arguments.value(QStringLiteral("targets")).toArray()) {
             const QJsonObject object = value.toObject();
             const QString projectId = object.value(QStringLiteral("projectId")).toString().trimmed();
             if (projectId.isEmpty()) continue;
+            const QString targetSource = object.contains(QStringLiteral("source"))
+                                             ? normalizedSource(object.value(QStringLiteral("source")))
+                                             : defaultSource;
+            if (!validSource(targetSource)) {
+                return errorResult(Agent::ErrorKind::ToolError,
+                                   QCoreApplication::translate("AgentModToolEngine",
+                                                               "source 只收 modrinth 或 curseforge。"),
+                                   QStringLiteral("invalid_arguments"));
+            }
             pending.targets.append(
-                {projectId, object.value(QStringLiteral("modId")).toString().trimmed()});
+                {projectId, object.value(QStringLiteral("modId")).toString().trimmed(),
+                 targetSource});
         }
         if (pending.targets.isEmpty()) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -643,7 +719,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.allowDisable = call.arguments.value(QStringLiteral("allowDisable")).toBool(true);
         pending.job = Job::ResolveSet;
         const QString reason = QCoreApplication::translate(
-            "AgentModToolEngine", "向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。")
+            "AgentModToolEngine", "向 Modrinth 或 CurseForge 查询 %1 个项目的可用版本，不发送文件名。")
                                    .arg(pending.targets.size());
         const AgentApprovalPolicy::Verdict verdict =
             AgentApprovalPolicy::decide(call, policyContext);
@@ -883,6 +959,13 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.versionId = call.arguments.value(QStringLiteral("versionId")).toString().trimmed();
         pending.expectedSha1 =
             call.arguments.value(QStringLiteral("expectedSha1")).toString().trimmed().toLower();
+        pending.source = normalizedSource(call.arguments.value(QStringLiteral("source")));
+        if (!validSource(pending.source)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "source 只收 modrinth 或 curseforge。"),
+                               QStringLiteral("invalid_arguments"));
+        }
         pending.installDependencies =
             call.arguments.value(QStringLiteral("installDependencies")).toBool(true);
         // `replace` 现在就校：名字要安全、后缀要对、不能与本次要装的文件名撞上。

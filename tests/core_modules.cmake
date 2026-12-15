@@ -296,6 +296,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentReliabilityTests.cpp
  core_modules/AgentTaskStateTests.cpp
  core_modules/AgentIntelligenceTests.cpp
+ core_modules/AgentRescueRegressionTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)

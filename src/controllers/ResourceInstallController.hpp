@@ -178,6 +178,8 @@ public:
         /// 开始下载前就存在、因此没有下载的同名文件（绝对路径）。
         QStringList skippedFiles;
         QStringList unresolved;  ///< 解不开的必装前置，一条一句。
+        QStringList unverified;  ///< 无法确认是否已装的前置（dependency_unverified）。
+        QString suggestion;      ///< 失败时的降级建议（dependency_unverified）。
         QString errorCode;       ///< 失败代码（成功时为空）。
         QString error;           ///< 给调用方看的原因。
         QString recordProblem;   ///< 记录没写成时的那一句（文件已经落盘）。
@@ -352,6 +354,8 @@ private:
         QString titleRequestKey;
         QSet<QString> pendingDependencyKeys;
         QHash<QString, QList<ResourceCatalog::VersionEntry>> answers;
+        /// 无界面依赖检查前的按需 mods 反查是否已经起过（每单只补一次）。
+        bool dependencyRecognitionAttempted = false;
         ResourceCatalog::VersionEntry version;
         QList<VersionManager::ResourceFile> files;
         QString targetDir;

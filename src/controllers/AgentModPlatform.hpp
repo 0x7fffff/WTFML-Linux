@@ -1,6 +1,6 @@
 /**
  * @file AgentModPlatform.hpp
- * @brief 模组平台查询与下载地址解析（只接 Modrinth，阻塞执行）。
+ * @brief 模组平台查询与下载地址解析（Modrinth / CurseForge，阻塞执行）。
  *
  * 给 `AgentLauncherHostImpl` 的 `AgentModHost` 用：把 SHA-1 批量问 Modrinth 拿身份与版本
  * 元数据；按项目号/版本号解析下载地址。**只在线程里调用** —— 这里自己建 QNAM、用
@@ -8,6 +8,7 @@
  *
  * 复用现成的请求/解析纯函数（`ModpackExport::` / `ResourceCatalog::`），不另写一套响应解析；
  * 地址根与 `InstanceIconLookup` 同一条规矩：验证工程的口子优先，否则官方地址。
+ * CurseForge 那一支同样只走 `ModpackImport::curseForgeApiBase()` 与 `x-api-key`。
  */
 
 #pragma once
@@ -45,7 +46,9 @@ struct TargetQuery {
     QString expectedSha1; ///< 非空时只接受哈希对得上的那个文件
     QString gameVersion;
     QString loader;
-    QString apiBase;
+    QString source = QStringLiteral("modrinth"); ///< modrinth / curseforge
+    QString apiBase;      ///< Modrinth / CurseForge 的接口根覆盖（空 = 默认）
+    QString apiKey;       ///< CurseForge 可选 key（空 = 社区镜像）
 };
 
 struct TargetResult {
@@ -53,28 +56,33 @@ struct TargetResult {
     QString problem;
 };
 
-/// 阻塞：`GET {root}/project/{id}/version` → 按版本/哈希挑文件。
+/// 阻塞：`GET {root}/project/{id}/version` 或 CurseForge `/mods/{id}/files` → 按版本/哈希挑文件。
+TargetResult resolveTarget(const TargetQuery &query);
+/// 兼容旧调用名的 Modrinth 专用入口。
 TargetResult resolveModrinth(const TargetQuery &query);
 
 /// 列出一个项目的可用版本（按平台筛选后的元数据，**不含下载地址**）。
-///
-/// 和 `resolveModrinth()` 同一条请求，但用途相反：那边只要"最终那一个文件"，这边要
-/// "有哪些版本可选" —— 给模型挑版本用，因此返回结构里刻意**没有 URL**（地址只在工具侧
-/// 本地解析，不进模型上下文）。
+/// 给模型挑版本用，因此返回结构里刻意**没有 URL**（地址只在工具侧本地解析，不进模型上下文）。
 struct VersionQuery {
     QString projectId;
     QString gameVersion;
     QString loader;
+    QString source = QStringLiteral("modrinth"); ///< modrinth / curseforge
     QString apiBase;
+    QString apiKey;
     int limit = 20;   ///< 只回前 N 条（新到旧）；平台按时间倒序给
 };
 
 struct VersionListResult {
     QList<ResourceCatalog::VersionEntry> versions;
     int httpStatus = 0;
+    QString source;
     QString problem;
 };
 
+/// 阻塞：按来源查版本列表；错误信息区分 Modrinth / CurseForge。
+VersionListResult listVersions(const VersionQuery &query);
+/// 兼容旧调用名的 Modrinth 专用入口。
 VersionListResult listModrinthVersions(const VersionQuery &query);
 
 }  // namespace AgentModPlatform

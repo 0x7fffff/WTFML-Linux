@@ -433,6 +433,13 @@ public:
                         send(socket, 200, searchBody);
                         return;
                     }
+                    if (path == QStringLiteral("/mods/search")) {
+                        send(socket, 200,
+                             QByteArrayLiteral("{\"data\":[],\"pagination\":{"
+                                               "\"index\":0,\"pageSize\":20,"
+                                               "\"resultCount\":0,\"totalCount\":0}}"));
+                        return;
+                    }
                     if (path.startsWith(QStringLiteral("/project/")) &&
                         path.endsWith(QStringLiteral("/version"))) {
                         const QString projectId = path.mid(9, path.size() - 9 - 8);
@@ -1752,10 +1759,73 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                           "T47.20 无界面装模组开得起来", problem);
                     check(pumpUntil([&] { return finished; }, 20000),
                           "T47.20 结果回来了");
-                    check(!result.ok && result.errorCode == QStringLiteral("dependency_unverified"),
-                          "★ T47.20 实例的 mods 没认过就回 dependency_unverified",
+                    check(!result.ok &&
+                              result.errorCode == QStringLiteral("dependency_unresolved") &&
+                              result.error.contains(QStringLiteral("head-unknown-dep")),
+                          "★ T47.20 未打开文件页也先反查实例（空 mods 视为已核对），前置取不到回 dependency_unresolved",
                           result.errorCode + QLatin1Char(' ') + result.error);
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-unknown"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.20b 反查失败且本地声明对不上：dependency_unverified + reason/suggestion ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.20b 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    ScopedLookupBase lookupBase(window, api.base());
+                    api.setLookupFails(true);
+                    const QString instanceId = QStringLiteral("t47h-unverified");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QString modsDir =
+                        QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
+                    QDir().mkpath(modsDir);
+                    writeFileAt(QDir(modsDir).filePath(QStringLiteral("unrelated-1.0.jar")),
+                                QByteArrayLiteral("not-a-real-jar-unrelated"));
+                    const QByteArray body("head-unverified-bytes");
+                    api.files.insert(QStringLiteral("/files/head-unverified.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-unverified-main"),
+                        QJsonDocument(QJsonArray{headlessVersionJson(
+                                          QStringLiteral("head-unverified-release"),
+                                          QStringLiteral("1.0"), QStringLiteral("release"),
+                                          QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                          api.fileUrl(QStringLiteral("/files/head-unverified.jar")),
+                                          QStringLiteral("head-unverified.jar"), body,
+                                          QJsonArray{QJsonObject{
+                                              {QStringLiteral("project_id"),
+                                               QStringLiteral("head-unverified-dep")},
+                                              {QStringLiteral("version_id"), QString()},
+                                              {QStringLiteral("dependency_type"),
+                                               QStringLiteral("required")}}})})
+                            .toJson(QJsonDocument::Compact));
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-unverified-main");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.20b 预览开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 30000),
+                          "T47.20b 结果回来了（含反查失败）");
+                    check(!result.ok && result.errorCode == QStringLiteral("dependency_unverified") &&
+                              !result.suggestion.isEmpty() &&
+                              result.unverified.contains(QStringLiteral("head-unverified-dep")),
+                          "★ T47.20b 反查失败且本地对不上时回 dependency_unverified 并给降级建议",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
                 }
             }
 
@@ -2595,7 +2665,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     const QString instanceId = QStringLiteral("t47h-lookup");
                     seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
                                          QStringLiteral("Fabric"));
-                    recognizeHeadlessInstance(window, instanceId);
+                    // 不调用 markInstanceRecognizedForTest：无界面反查自己认这个实例。
                     const QString jarName = QStringLiteral("sodium-0.5.jar");
                     const QByteArray jarBytes("headless-lookup-installed-jar-bytes");
                     const QString modsDir =
@@ -2667,7 +2737,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     const QString instanceId = QStringLiteral("t47h-lookupfail");
                     seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
                                          QStringLiteral("Fabric"));
-                    recognizeHeadlessInstance(window, instanceId);
+                    // 不预标记实例：反查失败时按本地声明兜底，无前置的安装仍能出 plan。
                     const QByteArray jarBytes("headless-lookupfail-installed-jar-bytes");
                     const QString modsDir =
                         QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
@@ -2733,6 +2803,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     HeadlessInstallApi api;
                     check(api.start(), "R19b 前提：本机接口起来了");
                     store->setModrinthApiBaseOverride(api.base());
+                    store->setCurseForgeApiBaseOverride(api.base());
                     const auto modsOf = [](const QString &instanceId) {
                         return QDir(AppPaths::versionDir(instanceId))
                             .filePath(QStringLiteral("mods"));

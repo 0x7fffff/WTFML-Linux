@@ -46,6 +46,11 @@ bool isDeferredReference(const QJsonValue &value) {
            !object.value(QStringLiteral("$from")).toString().trimmed().isEmpty();
 }
 
+/// 执行控制器会按当前活动事务自动补上的两个上下文键：计划步骤里可以省略它们。
+bool isImpliedContextKey(const QString &key) {
+    return key == QStringLiteral("workspaceId") || key == QStringLiteral("transactionId");
+}
+
 /// 把一步的参数拆成两份：静态值（现在就能校验）与待解析引用（执行时才有值）。
 /// 引用路径的语法也在这里判：写错路径和一个根本填不出来的参数不应该拖到执行期才发现。
 bool splitDeferred(const QJsonObject &arguments, QJsonObject *staticOut,
@@ -210,11 +215,29 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                                         path.indexOf(QLatin1Char('.')) - int(qstrlen("step:")))
                                    .toInt();
             if (source >= completedCount + i) {
+                const int maxIndex = completedCount + i - 1;
+                QString rangeHint = QCoreApplication::translate(
+                    "AgentWorkflow",
+                    "已完成 %1 步；本次剩余步骤从第 %2 步开始（索引 %3）；")
+                    .arg(completedCount)
+                    .arg(completedCount + 1)
+                    .arg(completedCount);
+                if (maxIndex >= 0) {
+                    rangeHint += QCoreApplication::translate(
+                                     "AgentWorkflow",
+                                     "只能引用索引 0–%1，可用 step:<索引>.result.data.<字段>。")
+                                     .arg(maxIndex);
+                } else {
+                    rangeHint += QCoreApplication::translate(
+                        "AgentWorkflow",
+                        "当前步骤没有可引用的前序步骤，可用 step:<索引>.result.data.<字段>。");
+                }
                 return fail(QCoreApplication::translate(
                                 "AgentWorkflow",
                                 "%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。")
                                 .arg(label, it.key())
-                                .arg(source + 1));
+                                .arg(source + 1) +
+                            rangeHint);
             }
         }
         QString schemaProblem;
@@ -248,10 +271,34 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                 .arg(AgentToolRegistry::wireName(QStringLiteral("repair.begin")))
                 .arg(beginAt);
         };
+        // 前置 repair.begin 存在时，workspaceId / transactionId 可以在执行期按活动事务自动注入，
+        // 计划步骤里允许省略；校验用的副本补一个占位值，计划卡与快照里仍保留用户写的原参数。
+        int priorBeginIndex = -1;
+        for (int j = 0; j < completedCount + i; ++j) {
+            const AgentPlanStep &prior = j < completedCount ? m_steps.at(j)
+                                                            : steps.at(j - completedCount);
+            if (prior.tool == QStringLiteral("repair.begin")) {
+                priorBeginIndex = j;
+                break;
+            }
+        }
+        QJsonObject schemaArgs = staticArgs;
+        if (priorBeginIndex >= 0) {
+            const QJsonObject properties =
+                toolSpec.schema.value(QStringLiteral("properties")).toObject();
+            for (const QString &field : {QStringLiteral("workspaceId"),
+                                         QStringLiteral("transactionId")}) {
+                if (!properties.contains(field) || staticArgs.contains(field) ||
+                    deferred.contains(field)) {
+                    continue;
+                }
+                schemaArgs.insert(field, QStringLiteral("__implied_context__"));
+            }
+        }
         // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。空参数也要校 ——
         // `repair.verify` 传 `{}` 少一个必填的 transactionId 时，原先因为 `staticArgs` 为空直接
         // 跳过了校验，计划能提交、能进快照、能弹审批卡，直到执行时才失败（#294-4）。
-        if (!AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
+        if (!AgentToolRegistry::validateArguments(toolSpec.schema, schemaArgs, &schemaProblem)) {
             const bool onlyDeferredMissing =
                 schemaProblem.contains(QStringLiteral("is missing required field"));
             if (!onlyDeferredMissing || deferred.isEmpty()) {
@@ -425,25 +472,42 @@ bool AgentWorkflow::matchesPlannedStep(const AgentPlanStep &step, const QJsonObj
         if (!arguments.contains(it.key())) return false;
         if (arguments.value(it.key()) != it.value()) return false;
     }
-    // 多出来的键只许是引用字段：模型自己猜的值会被真值覆盖，不算“参数对不上”。
+    // 多出来的键只许是引用字段或执行控制器自动注入的上下文：模型自己猜的值会被真值覆盖，
+    // 自动注入的 workspaceId / transactionId 不算“参数对不上”。
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         if (step.arguments.contains(it.key())) continue;
-        if (!step.deferredArguments.contains(it.key())) return false;
+        if (step.deferredArguments.contains(it.key())) continue;
+        if (isImpliedContextKey(it.key()) && it.value().isString() &&
+            !it.value().toString().trimmed().isEmpty()) {
+            continue;
+        }
+        return false;
     }
     return true;
 }
 
 bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments) {
-    // 整份参数对象比：计划这一步的静态参数，加上执行控制器从 `$from` 解析出来填进去的字段。
-    // 键集合相同、静态字段的值相同才算。`$from` 字段的取值只有执行控制器能给，计划里存的是
-    // 引用路径，这里确认它确实属于这一步就够了。
-    if (arguments.size() != step.arguments.size() + step.deferredArguments.size()) return false;
+    // 整份参数对象比：计划这一步的静态参数，加上执行控制器从 `$from` 解析出来填进去的字段，
+    // 以及计划省略后由执行控制器按活动事务自动补上的 workspaceId / transactionId。静态字段
+    // 的值必须相同；`$from` 字段的取值只有执行控制器能给，计划里存的是引用路径，这里确认它
+    // 确实属于这一步就够了。
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         if (step.arguments.contains(it.key())) {
             if (step.arguments.value(it.key()) != it.value()) return false;
             continue;
         }
-        if (!step.deferredArguments.contains(it.key())) return false;
+        if (step.deferredArguments.contains(it.key())) continue;
+        if (isImpliedContextKey(it.key()) && it.value().isString() &&
+            !it.value().toString().trimmed().isEmpty()) {
+            continue;
+        }
+        return false;
+    }
+    for (auto it = step.arguments.begin(); it != step.arguments.end(); ++it) {
+        if (!arguments.contains(it.key())) return false;
+    }
+    for (auto it = step.deferredArguments.begin(); it != step.deferredArguments.end(); ++it) {
+        if (!arguments.contains(it.key())) return false;
     }
     return true;
 }

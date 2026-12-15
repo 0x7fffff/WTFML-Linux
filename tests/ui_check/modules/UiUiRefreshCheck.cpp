@@ -257,6 +257,101 @@ int UiUiRefreshCheck(QApplication &app) {
             } else expect(false, "home picker list exists");
             ui.closeHomeInstancePicker();
         }
+        {
+            // #387：实例切换弹层随窗口大小缩放、向上展开，搜索过滤时不改变尺寸与位置。
+            const QSize savedSize = preview.size();
+            QList<MainWindowUI::HomePickerInstance> many;
+            many.reserve(30);
+            for (int i = 0; i < 30; ++i) {
+                MainWindowUI::HomePickerInstance item;
+                item.id = QStringLiteral("resize-inst-%1").arg(i);
+                item.title = i == 17 ? QStringLiteral("UniqueSearchTargetInstance")
+                                     : QStringLiteral("生存整合包实例 %1").arg(i + 1);
+                item.folderPath = QStringLiteral("D:/Games/Minecraft");
+                item.loaderKey = (i % 2 == 0) ? QStringLiteral("fabric") : QStringLiteral("neoforge");
+                item.subtitle = QStringLiteral("1.21.4");
+                item.recent = i < 5;
+                item.recentRank = i < 5 ? i : -1;
+                item.current = (i == 0);
+                many.append(item);
+            }
+            MainWindowUI::HomeQuickItem current;
+            current.key = many.first().id;
+            current.name = many.first().title;
+            current.detail = QStringLiteral("1.21.4 / Fabric");
+            current.current = true;
+            ui.setHomeQuickRows({current}, {}, {});
+            preview.resize(960, 620);
+            app.processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            ui.openHomeInstancePicker({}, many, {}, {});
+            app.processEvents();
+
+            auto *picker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+            auto *anchor = preview.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName());
+            auto *search = picker ? picker->findChild<QLineEdit *>(QStringLiteral("homePickerSearch")) : nullptr;
+            auto *list = picker ? picker->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList")) : nullptr;
+            const auto coversAnchor = [](const QWidget *p, const QWidget *a) {
+                if (!p || !a || !p->parentWidget()) return false;
+                const QRect ar(a->mapTo(p->parentWidget(), QPoint(0, 0)), a->size());
+                return p->geometry().contains(ar);
+            };
+            if (picker && anchor && search && list) {
+                const QRect smallRect = picker->geometry();
+                QWidget *host = picker->parentWidget();
+                expect(smallRect.y() >= 48 && smallRect.y() + smallRect.height() == host->height() - 16 &&
+                           coversAnchor(picker, anchor),
+                       "home picker covers anchor and sits 16px above bottom at 960x620");
+
+                preview.resize(1480, 970);
+                app.processEvents();
+                const QRect largeRect = picker->geometry();
+                expect(largeRect.height() > smallRect.height() && largeRect.width() > smallRect.width(),
+                       "open home picker grows wider and taller when window grows to 1480x970");
+                expect(largeRect.y() >= 48 && largeRect.y() + largeRect.height() == host->height() - 16 &&
+                           coversAnchor(picker, anchor),
+                       "home picker covers anchor and sits 16px above bottom at 1480x970");
+
+                search->setText(QStringLiteral("UniqueSearchTargetInstance"));
+                app.processEvents();
+                expect(list->isVisible() && list->count() == 1 && picker->geometry() == largeRect,
+                       "filtering to 1 instance keeps home picker geometry unchanged");
+
+                preview.resize(960, 620);
+                app.processEvents();
+                expect(picker->geometry() == smallRect,
+                       "resizing window while filtered still uses full-list height");
+                preview.resize(1480, 970);
+                app.processEvents();
+                expect(picker->geometry() == largeRect,
+                       "resizing back while filtered restores large geometry");
+
+                search->setText(QStringLiteral("NoSuchInstanceMatchesThisQuery"));
+                app.processEvents();
+                expect(list->isHidden() && picker->geometry() == largeRect,
+                       "filtering to 0 instances keeps home picker geometry unchanged");
+
+                search->clear();
+                app.processEvents();
+                expect(list->isVisible() && picker->geometry() == largeRect,
+                       "clearing search keeps home picker geometry unchanged");
+            } else {
+                expect(false, "home picker resize fixtures exist");
+            }
+            ui.closeHomeInstancePicker();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+            ui.openHomeInstancePicker({}, {instance}, {}, {});
+            app.processEvents();
+            auto *singlePicker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+            expect(singlePicker != nullptr && singlePicker->height() < qRound(970 * 0.6),
+                   "home picker with 1 instance does not stretch to 60% window height");
+            ui.closeHomeInstancePicker();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+            preview.resize(savedSize);
+            app.processEvents();
+        }
         auto *button = ui.getToolboxButton();
         // 7a：工具箱是左导航轨底部的一项，和导航项一样铺满轨宽（不再按字宽收缩）。
         expect(button->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding &&

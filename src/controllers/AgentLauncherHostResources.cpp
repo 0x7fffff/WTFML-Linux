@@ -218,6 +218,8 @@ bool AgentLauncherHostImpl::previewResourceInstall(
             out.errorCode = result.errorCode;
             out.error = result.error;
             out.installedFile = result.installedFile;
+            out.suggestion = result.suggestion;
+            out.unverified = result.unverified;
             if (done) done(out);
             return;
         }
