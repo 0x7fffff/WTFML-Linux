@@ -77,6 +77,8 @@ void runJavaManageTests() {
     const QVariant addedBefore = sandbox.value(QStringLiteral("Java/AddedPaths"));
     const QVariant javaPathBefore = sandbox.value(QStringLiteral("Java/Path"));
     const QVariant javaAutoBefore = sandbox.value(QStringLiteral("Java/AutoSelect"));
+    const QVariant javaScanDirsBefore = sandbox.value(QStringLiteral("Java/ScanDirs"));
+    const QVariant javaDownloadSourceBefore = sandbox.value(QStringLiteral("Java/DownloadSource"));
     const auto restoreSettings = [&] {
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
@@ -84,6 +86,8 @@ void runJavaManageTests() {
         else sandbox.remove(QStringLiteral("Java/AddedPaths"));
         sandbox.setValue(QStringLiteral("Java/Path"), javaPathBefore);
         sandbox.setValue(QStringLiteral("Java/AutoSelect"), javaAutoBefore);
+        sandbox.setValue(QStringLiteral("Java/ScanDirs"), javaScanDirsBefore);
+        sandbox.setValue(QStringLiteral("Java/DownloadSource"), javaDownloadSourceBefore);
         sandbox.sync();
         AppPaths::setMinecraftDir(originalDir);
     };
@@ -517,6 +521,51 @@ void runJavaManageTests() {
                           GlobalJavaSettings::addedJavaPaths().isEmpty() && QFileInfo::exists(externalJava) &&
                           rowLabel.at(i25)->text() == JavaManageDialog::rowText(25, sandboxJava(25)),
                       "T26.8 移除当前记录恢复自动，外部 Java 文件和同版本候选均保留");
+            }
+
+            // ---------- T26.10 下载来源与额外扫描目录的接线 ----------
+            if (controller != nullptr) {
+                auto *sourceCombo = byObjectName<QComboBox>(
+                    dialog, JavaManageDialog::downloadSourceComboName());
+                const int zuluIndex = sourceCombo != nullptr
+                                          ? sourceCombo->findData(QStringLiteral("zulu"))
+                                          : -1;
+                if (zuluIndex >= 0) sourceCombo->setCurrentIndex(zuluIndex);
+                QApplication::processEvents();
+                check(zuluIndex >= 0 &&
+                          GlobalJavaSettings().javaDownloadSource() == QStringLiteral("zulu"),
+                      "T26.10 下载来源改了立刻落盘",
+                      GlobalJavaSettings().javaDownloadSource());
+                const int adoptiumIndex = sourceCombo != nullptr
+                                              ? sourceCombo->findData(QStringLiteral("adoptium"))
+                                              : -1;
+                if (adoptiumIndex >= 0) sourceCombo->setCurrentIndex(adoptiumIndex);
+                QApplication::processEvents();
+
+                const QString scanRoot = root.path() + QStringLiteral("/tools");
+                check(controller->addScanDir(scanRoot),
+                      "T26.10 添加一个存在的额外扫描目录");
+                GlobalJavaSettings scanRead;
+                const QString expectedScan =
+                    QFileInfo(scanRoot).canonicalFilePath().isEmpty()
+                        ? QFileInfo(scanRoot).absoluteFilePath()
+                        : QFileInfo(scanRoot).canonicalFilePath();
+                check(scanRead.extraJavaScanDirs().contains(expectedScan),
+                      "T26.10 额外扫描目录落盘并读得回来",
+                      scanRead.extraJavaScanDirs().join(QStringLiteral(" | ")));
+                auto *scanLabel =
+                    byObjectName<QLabel>(dialog, JavaManageDialog::scanDirsLabelName());
+                check(scanLabel != nullptr && !scanLabel->isHidden() &&
+                          scanLabel->text().contains(QStringLiteral("tools")),
+                      "T26.10 页面显示刚添加的扫描目录");
+                // 增删扫描目录后控制器会按 refresh=true 重扫一遍（常见安装位置那份缓存作废，
+                // 预算 20 秒），等待上限与开页那一趟同口径。
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
+                controller->clearScanDirs();
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
+                check(GlobalJavaSettings().extraJavaScanDirs().isEmpty() &&
+                          scanLabel != nullptr && scanLabel->isHidden(),
+                      "T26.10 清除扫描目录后盘上和页面都空了");
             }
 
             // ---------- 收页：点左上角那颗返回箭头（就是上面验过的那一颗） ----------

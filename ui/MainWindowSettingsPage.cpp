@@ -476,6 +476,12 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     panel.layout->addWidget(advanced);
     SettingsGroup *jvm = new SettingsGroup(QCoreApplication::translate("MainWindowSettingsPage", "JVM 参数"), advanced);
     advanced->bodyLayout()->addWidget(jvm);
+    garbageCollectorCombo = new QComboBox(form);
+    garbageCollectorCombo->setObjectName(garbageCollectorComboName());
+    WheelGuard::install(garbageCollectorCombo);
+    addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "垃圾回收器"), garbageCollectorCombo,
+           Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage", "ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。"));
     extraJvmArgsEdit = new QPlainTextEdit(form);
     extraJvmArgsEdit->setObjectName(extraJvmArgsEditName());
     extraJvmArgsEdit->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -XX:MaxGCPauseMillis=50"));

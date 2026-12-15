@@ -66,7 +66,7 @@ JavaSettingsController::JavaSettingsController(MainWindowUI *ui, GlobalJavaSetti
             log(tr("Java %1 运行时下载失败").arg(major));
             if (!batch && m_page != nullptr && m_page->isVisible())
                 InlineMessage::warning(m_ui->overlay(), tr("Java 运行时下载失败"),
-                    tr("Java %1 从 Adoptium 下载失败。\n请重试，或在安装 Java 后选择「检测已有 Java」。"
+                    tr("Java %1 运行时下载失败。\n请重试，或在安装 Java 后选择「检测已有 Java」。"
                        "也可在实例设置中指定 Java。")
                         .arg(major));
         }
@@ -123,6 +123,15 @@ void JavaSettingsController::openManagePage() {
         connect(m_page, &JavaManageDialog::removeRequested, this, &JavaSettingsController::removeJava);
         connect(m_page, &JavaManageDialog::manualPathRequested, this,
                 &JavaSettingsController::browseManualJava);
+        connect(m_page, &JavaManageDialog::addScanDirRequested, this,
+                &JavaSettingsController::browseScanDir);
+        connect(m_page, &JavaManageDialog::clearScanDirsRequested, this,
+                &JavaSettingsController::clearScanDirs);
+        connect(m_page, &JavaManageDialog::downloadSourceChanged, this,
+                [this](const QString &source) {
+                    m_settings->setJavaDownloadSource(source);
+                    m_settings->save();
+                });
         connect(m_page, &QDialog::rejected, m_runtime,
                 &JavaRuntimeController::cancelAfterCurrent);
     }
@@ -211,6 +220,8 @@ void JavaSettingsController::pushRows() {
     if (m_page == nullptr) return;
     for (int major : JavaManageDialog::managedMajors())
         m_page->setRuntime(major, m_versions.value(major));
+    m_page->setExtraScanDirs(m_settings->extraJavaScanDirs());
+    m_page->setDownloadSource(m_settings->javaDownloadSource());
     m_page->setSelection(m_settings->autoSelectJava(), m_settings->javaPath());
 }
 
@@ -305,6 +316,41 @@ void JavaSettingsController::addJava(const QString &path) {
     }));
 }
 
+bool JavaSettingsController::addScanDir(const QString &path) {
+    const QFileInfo info(path.trimmed());
+    if (!info.exists() || !info.isDir()) {
+        log(tr("未找到扫描目录：%1").arg(QDir::toNativeSeparators(info.filePath())));
+        return false;
+    }
+    if (!m_settings->addExtraJavaScanDir(info.absoluteFilePath())) {
+        log(tr("该扫描目录已存在或无法添加：%1").arg(QDir::toNativeSeparators(info.filePath())));
+        return false;
+    }
+    m_settings->save();
+    log(tr("已添加 Java 扫描目录：%1").arg(QDir::toNativeSeparators(info.absoluteFilePath())));
+    pushRows();
+    if (m_page != nullptr) scanInventory(true);
+    return true;
+}
+
+void JavaSettingsController::clearScanDirs() {
+    if (m_settings->extraJavaScanDirs().isEmpty()) return;
+    m_settings->clearExtraJavaScanDirs();
+    m_settings->save();
+    log(tr("已清除额外的 Java 扫描目录。"));
+    pushRows();
+    if (m_page != nullptr) scanInventory(true);
+}
+
+void JavaSettingsController::browseScanDir() {
+    if (m_page == nullptr) return;
+    const QString current = m_settings->javaPath();
+    const QString startDir = current.isEmpty() ? QString() : QFileInfo(current).absolutePath();
+    const QString path = QFileDialog::getExistingDirectory(
+        m_dialogParent, tr("选择要扫描的 Java 目录"), startDir);
+    if (!path.isEmpty()) addScanDir(path);
+}
+
 void JavaSettingsController::removeJava(const QString &path) {
     if (m_adding || m_runtime->isBusy() ||
         !GlobalJavaSettings::addedJavaPaths().contains(path, Qt::CaseInsensitive)) return;
@@ -330,14 +376,22 @@ void JavaSettingsController::scanInventory(bool refresh) {
 }
 
 void JavaSettingsController::detect() { if (m_page) scanInventory(true); }
-void JavaSettingsController::download(int major) { if (m_page != nullptr && major > 0) m_runtime->downloadRuntime(major); }
+void JavaSettingsController::download(int major) {
+    if (m_page == nullptr || major <= 0) return;
+    m_runtime->downloadRuntime(major, m_page->downloadSource());
+}
 
 void JavaSettingsController::downloadAllMissing() {
     if (m_page == nullptr) return;
+    const QString source = m_page->downloadSource();
     QList<int> missing;
-    for (int major : JavaManageDialog::managedMajors())
-        if (m_versions.value(major).isEmpty()) missing.append(major);
-    m_runtime->downloadMissing(missing);
+    for (int major : JavaManageDialog::managedMajors()) {
+        if (m_versions.value(major).isEmpty() &&
+            JavaManageDialog::downloadSourceSupportsMajor(source, major)) {
+            missing.append(major);
+        }
+    }
+    m_runtime->downloadMissing(missing, source);
 }
 
 void JavaSettingsController::applyMemoryLimits(qint64 totalMb) {

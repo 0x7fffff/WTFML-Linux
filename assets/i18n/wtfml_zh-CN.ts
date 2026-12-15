@@ -17415,6 +17415,54 @@ Minecraft %2 / %3 %4</source>
             <source>不可用，请检查文件路径。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>添加扫描目录…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清除扫描目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Azul Zulu</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GraalVM CE</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Oracle GraalVM（EE）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Temurin（Adoptium）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择要递归扫描 Java 的目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>额外扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该下载来源不提供 Java %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>JavaMismatchDialog</name>
@@ -17628,6 +17676,31 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已添加 Java %1：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java %1 运行时下载失败。
+请重试，或在安装 Java 后选择「检测已有 Java」。也可在实例设置中指定 Java。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该扫描目录已存在或无法添加：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已添加 Java 扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已清除额外的 Java 扫描目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择要扫描的 Java 目录</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -18325,6 +18398,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>当前已是最新正式版。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已保存垃圾回收器：%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -21568,6 +21645,30 @@ Minecraft 版本：%3
 
 %5</translation>
         </message>
+        <message>
+            <source>G1GC（默认）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ZGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ShenandoahGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ParallelGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>SerialGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>由 JVM 决定</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -22085,6 +22186,14 @@ Minecraft 版本：%3
         <message>
             <source>模组显示名</source>
             <translation>模组显示名</translation>
+        </message>
+        <message>
+            <source>垃圾回收器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>

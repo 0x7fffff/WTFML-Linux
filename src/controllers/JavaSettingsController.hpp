@@ -37,6 +37,9 @@ public:
     /// 登记只更新候选，选用时才修改全局模式。
     void addJava(const QString &path);
     void removeJava(const QString &path);
+    /// 添加一个额外的 Java 扫描目录并立刻持久化；目录不存在或已在列表里返回 false。
+    bool addScanDir(const QString &path);
+    void clearScanDirs();
     void detect();
     void download(int major);
     void downloadAllMissing();
@@ -54,6 +57,8 @@ signals:
 
 private:
     void browseManualJava();
+    /// 「添加扫描目录…」那一颗：开系统选目录框，选完交给 `addScanDir()`。
+    void browseScanDir();
     void usePath(const QString &path);
     void scanInventory(bool refresh = false);
     void queueDiscovery(std::function<QMap<int, QString>()> scan);

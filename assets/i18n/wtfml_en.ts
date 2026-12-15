@@ -17648,6 +17648,54 @@ File changes:
             <translation>Download and install Java %1.</translation>
         </message>
         <message>
+            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <translation>Redownload Java %1 and replace the installed version.</translation>
+        </message>
+        <message>
+            <source>添加扫描目录…</source>
+            <translation>Add folder…</translation>
+        </message>
+        <message>
+            <source>清除扫描目录</source>
+            <translation>Clear folders</translation>
+        </message>
+        <message>
+            <source>Azul Zulu</source>
+            <translation>Azul Zulu</translation>
+        </message>
+        <message>
+            <source>GraalVM CE</source>
+            <translation>GraalVM CE</translation>
+        </message>
+        <message>
+            <source>Oracle GraalVM（EE）</source>
+            <translation>Oracle GraalVM (EE)</translation>
+        </message>
+        <message>
+            <source>Temurin（Adoptium）</source>
+            <translation>Temurin (Adoptium)</translation>
+        </message>
+        <message>
+            <source>下载来源</source>
+            <translation>Download source</translation>
+        </message>
+        <message>
+            <source>GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。</source>
+            <translation>GraalVM CE and EE provide Java 17, 21, and 25 only. ZGC and ShenandoahGC need newer Java versions.</translation>
+        </message>
+        <message>
+            <source>选择要递归扫描 Java 的目录。</source>
+            <translation>Choose a folder to scan recursively for Java runtimes.</translation>
+        </message>
+        <message>
+            <source>额外扫描目录：%1</source>
+            <translation>Extra scan folders: %1</translation>
+        </message>
+        <message>
+            <source>该下载来源不提供 Java %1。</source>
+            <translation>This download source does not provide Java %1.</translation>
+        </message>
+        <message>
             <source>移除</source>
             <translation>Remove</translation>
         </message>
@@ -17867,6 +17915,32 @@ Select a working java.exe from a Java installation's bin folder.</translation>
         <message>
             <source>未知</source>
             <translation>Unknown</translation>
+        </message>
+        <message>
+            <source>Java %1 运行时下载失败。
+请重试，或在安装 Java 后选择「检测已有 Java」。也可在实例设置中指定 Java。</source>
+            <translation>Java %1 download failed.
+Retry, or install Java and choose "Detect Java". You can also pick a runtime in the instance settings.</translation>
+        </message>
+        <message>
+            <source>未找到扫描目录：%1</source>
+            <translation>Scan folder not found: %1</translation>
+        </message>
+        <message>
+            <source>该扫描目录已存在或无法添加：%1</source>
+            <translation>This scan folder already exists or can not be added: %1</translation>
+        </message>
+        <message>
+            <source>已添加 Java 扫描目录：%1</source>
+            <translation>Added Java scan folder: %1</translation>
+        </message>
+        <message>
+            <source>已清除额外的 Java 扫描目录。</source>
+            <translation>Cleared extra Java scan folders.</translation>
+        </message>
+        <message>
+            <source>选择要扫描的 Java 目录</source>
+            <translation>Choose a folder to scan for Java</translation>
         </message>
         <message>
             <source>无法添加 Java</source>
@@ -18600,6 +18674,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>当前已是最新正式版。</source>
             <translation>You have the latest stable release.</translation>
+        </message>
+        <message>
+            <source>已保存垃圾回收器：%1</source>
+            <translation>Garbage collector saved: %1</translation>
         </message>
     </context>
     <context>
@@ -21967,6 +22045,30 @@ Exit details: %4
 
 %5</translation>
         </message>
+        <message>
+            <source>G1GC（默认）</source>
+            <translation>G1GC (default)</translation>
+        </message>
+        <message>
+            <source>ZGC</source>
+            <translation>ZGC</translation>
+        </message>
+        <message>
+            <source>ShenandoahGC</source>
+            <translation>ShenandoahGC</translation>
+        </message>
+        <message>
+            <source>ParallelGC</source>
+            <translation>ParallelGC</translation>
+        </message>
+        <message>
+            <source>SerialGC</source>
+            <translation>SerialGC</translation>
+        </message>
+        <message>
+            <source>由 JVM 决定</source>
+            <translation>JVM default</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -22484,6 +22586,14 @@ Exit details: %4
         <message>
             <source>模组显示名</source>
             <translation>Mod display name</translation>
+        </message>
+        <message>
+            <source>垃圾回收器</source>
+            <translation>Garbage collector</translation>
+        </message>
+        <message>
+            <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
+            <translation>ZGC needs Java 15 or newer; ShenandoahGC needs Java 17 or newer. Unsupported versions are skipped.</translation>
         </message>
     </context>
     <context>

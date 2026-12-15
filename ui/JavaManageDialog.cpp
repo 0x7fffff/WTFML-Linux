@@ -8,12 +8,14 @@
 #include <QCoreApplication>
 #include "Theme.hpp"   // 「重新检测」那一颗的身份（一般性）
 
+#include <QComboBox>
 #include <QFont>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPalette>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -71,6 +73,37 @@ QString JavaManageDialog::detectText() {
 
 QString JavaManageDialog::manualText() {
     return QCoreApplication::translate("JavaManageDialog", "添加 Java…");
+}
+
+QString JavaManageDialog::addScanDirText() {
+    return QCoreApplication::translate("JavaManageDialog", "添加扫描目录…");
+}
+
+QString JavaManageDialog::clearScanDirsText() {
+    return QCoreApplication::translate("JavaManageDialog", "清除扫描目录");
+}
+
+QStringList JavaManageDialog::downloadSourceKeys() {
+    return {QStringLiteral("adoptium"), QStringLiteral("zulu"), QStringLiteral("graalvm-ce"),
+            QStringLiteral("graalvm-ee")};
+}
+
+QString JavaManageDialog::downloadSourceText(const QString &key) {
+    if (key == QLatin1String("zulu"))
+        return QCoreApplication::translate("JavaManageDialog", "Azul Zulu");
+    if (key == QLatin1String("graalvm-ce"))
+        return QCoreApplication::translate("JavaManageDialog", "GraalVM CE");
+    if (key == QLatin1String("graalvm-ee"))
+        return QCoreApplication::translate("JavaManageDialog", "Oracle GraalVM（EE）");
+    return QCoreApplication::translate("JavaManageDialog", "Temurin（Adoptium）");
+}
+
+bool JavaManageDialog::downloadSourceSupportsMajor(const QString &key, int major) {
+    if (major <= 0) return false;
+    if (key == QLatin1String("graalvm-ce") || key == QLatin1String("graalvm-ee")) {
+        return major == 17 || major == 21 || major == 25;
+    }
+    return key == QLatin1String("adoptium") || key == QLatin1String("zulu");
 }
 
 QString JavaManageDialog::autoRowText() {
@@ -145,6 +178,32 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     applyHintStyle(hint);
     outer->addWidget(hint);
 
+    m_scanDirsLabel = new QLabel(this);
+    m_scanDirsLabel->setObjectName(scanDirsLabelName());
+    applyHintStyle(m_scanDirsLabel);
+    m_scanDirsLabel->setVisible(false);
+    outer->addWidget(m_scanDirsLabel);
+
+    auto *sourceRow = new QHBoxLayout;
+    sourceRow->setContentsMargins(0, 0, 0, 0);
+    m_sourceLabel = new QLabel(QCoreApplication::translate("JavaManageDialog", "下载来源"), this);
+    m_sourceCombo = new QComboBox(this);
+    m_sourceCombo->setObjectName(downloadSourceComboName());
+    for (const QString &key : downloadSourceKeys()) {
+        m_sourceCombo->addItem(downloadSourceText(key), key);
+    }
+    m_sourceCombo->setToolTip(QCoreApplication::translate(
+        "JavaManageDialog", "GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。"));
+    sourceRow->addWidget(m_sourceLabel);
+    sourceRow->addWidget(m_sourceCombo);
+    sourceRow->addStretch(1);
+    outer->addLayout(sourceRow);
+    connect(m_sourceCombo, &QComboBox::currentIndexChanged, this, [this] {
+        refreshRowAvailability();
+        refreshDownloadAllState();
+        emit downloadSourceChanged(downloadSource());
+    });
+
     auto *actions = new QHBoxLayout;
     actions->setContentsMargins(0, 0, 0, 0);
     m_downloadAll = new QPushButton(downloadAllText(), this);
@@ -164,9 +223,21 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     Theme::markButton(m_manual, Theme::ButtonKind::Neutral);
     m_manual->setAutoDefault(false);
     m_manual->setToolTip(QCoreApplication::translate("JavaManageDialog", "手动选择本地 java.exe 文件。"));
+    m_addScanDir = new QPushButton(addScanDirText(), this);
+    m_addScanDir->setObjectName(addScanDirButtonName());
+    Theme::markButton(m_addScanDir, Theme::ButtonKind::Neutral);
+    m_addScanDir->setAutoDefault(false);
+    m_addScanDir->setToolTip(QCoreApplication::translate("JavaManageDialog", "选择要递归扫描 Java 的目录。"));
+    m_clearScanDirs = new QPushButton(clearScanDirsText(), this);
+    m_clearScanDirs->setObjectName(clearScanDirsButtonName());
+    Theme::markButton(m_clearScanDirs, Theme::ButtonKind::Neutral);
+    m_clearScanDirs->setAutoDefault(false);
+    m_clearScanDirs->setVisible(false);
     actions->addWidget(m_downloadAll);
     actions->addWidget(m_detect);
     actions->addWidget(m_manual);
+    actions->addWidget(m_addScanDir);
+    actions->addWidget(m_clearScanDirs);
     actions->addStretch(1);
     outer->addLayout(actions);
 
@@ -177,6 +248,8 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
             &JavaManageDialog::downloadAllMissingRequested);
     connect(m_detect, &QPushButton::clicked, this, &JavaManageDialog::detectRequested);
     connect(m_manual, &QPushButton::clicked, this, &JavaManageDialog::manualPathRequested);
+    connect(m_addScanDir, &QPushButton::clicked, this, &JavaManageDialog::addScanDirRequested);
+    connect(m_clearScanDirs, &QPushButton::clicked, this, &JavaManageDialog::clearScanDirsRequested);
 
     // 各行先按“没装”显示，控制器打开页面后会灌入扫描结果。
     //
@@ -297,12 +370,9 @@ void JavaManageDialog::setRuntime(int major, const QString &javaPath) {
     entry.path = javaPath.trimmed();
     entry.installed = !entry.path.isEmpty();
     entry.button->setText(rowButtonText(entry.installed));
-    // 说明里那句"点下去会发生什么"得跟着状态走：已经装好了的那行，用户点之前
-    // 有权利知道这一下是要**覆盖**掉现有的那份。
-    entry.button->setToolTip(
-        entry.installed
-            ? QCoreApplication::translate("JavaManageDialog", "重新下载启动器管理的 Java %1，不修改外部安装。").arg(major)
-            : QCoreApplication::translate("JavaManageDialog", "下载并安装 Java %1。").arg(major));
+    // 说明里那句"点下去会发生什么"由 refreshRowAvailability() 按下载来源与状态写：
+    // 该来源不提供这一档时写明原因，否则写清是覆盖现有的那份还是新装一份。
+    refreshRowAvailability();
     // 「选用」在没装的那几行上是**藏起来**的，不是画灰 —— 灰按钮的位置上写着一个
     // "现在不能按"，而这一行压根没有可选的路径，那不是"暂时不行"，是"还没有"。
     // （这也是这一层别处的取向：挪不动的那一侧不画。）
@@ -315,6 +385,34 @@ void JavaManageDialog::setSelection(bool autoSelect, const QString &javaPath) {
     m_autoSelect = autoSelect;
     m_selectedPath = javaPath.trimmed();
     refreshUsedMarks();
+}
+
+void JavaManageDialog::setExtraScanDirs(const QStringList &dirs) {
+    const bool has = !dirs.isEmpty();
+    if (m_scanDirsLabel != nullptr) {
+        m_scanDirsLabel->setText(
+            QCoreApplication::translate("JavaManageDialog", "额外扫描目录：%1")
+                .arg(dirs.join(QStringLiteral("; "))));
+        m_scanDirsLabel->setVisible(has);
+    }
+    if (m_clearScanDirs != nullptr) {
+        m_clearScanDirs->setVisible(has);
+        m_clearScanDirs->setEnabled(!m_busy && has);
+    }
+}
+
+QString JavaManageDialog::downloadSource() const {
+    return m_sourceCombo != nullptr ? m_sourceCombo->currentData().toString()
+                                    : QStringLiteral("adoptium");
+}
+
+void JavaManageDialog::setDownloadSource(const QString &key) {
+    if (m_sourceCombo == nullptr) return;
+    const int index = m_sourceCombo->findData(key);
+    const QSignalBlocker block(m_sourceCombo);
+    m_sourceCombo->setCurrentIndex(index >= 0 ? index : 0);
+    refreshRowAvailability();
+    refreshDownloadAllState();
 }
 
 bool JavaManageDialog::isInstalled(int major) const {
@@ -334,19 +432,49 @@ bool JavaManageDialog::hasMissing() const {
 void JavaManageDialog::setBusy(bool busy) {
     m_busy = busy;
     for (auto it = m_rows.cbegin(); it != m_rows.cend(); ++it) {
-        it.value().button->setEnabled(!busy);
         it.value().use->setEnabled(!busy);
     }
     m_detect->setEnabled(!busy);
     if (m_manual != nullptr) m_manual->setEnabled(!busy);
+    if (m_addScanDir != nullptr) m_addScanDir->setEnabled(!busy);
+    if (m_clearScanDirs != nullptr) m_clearScanDirs->setEnabled(!busy && !m_clearScanDirs->isHidden());
+    if (m_sourceCombo != nullptr) m_sourceCombo->setEnabled(!busy);
+    refreshRowAvailability();
     refreshUsedMarks();
     refreshDownloadAllState();
 }
 
+bool JavaManageDialog::hasDownloadableMissing() const {
+    const QString source = downloadSource();
+    for (auto it = m_rows.cbegin(); it != m_rows.cend(); ++it) {
+        if (!it.value().installed && downloadSourceSupportsMajor(source, it.key())) return true;
+    }
+    return false;
+}
+
+void JavaManageDialog::refreshRowAvailability() {
+    const QString source = downloadSource();
+    for (auto it = m_rows.begin(); it != m_rows.end(); ++it) {
+        Row &entry = it.value();
+        const int major = it.key();
+        const bool supported = downloadSourceSupportsMajor(source, major);
+        entry.button->setEnabled(!m_busy && supported);
+        if (!supported) {
+            entry.button->setToolTip(QCoreApplication::translate(
+                "JavaManageDialog", "该下载来源不提供 Java %1。").arg(major));
+        } else {
+            entry.button->setToolTip(
+                entry.installed
+                    ? QCoreApplication::translate("JavaManageDialog", "重新下载 Java %1 并替换已安装的版本。").arg(major)
+                    : QCoreApplication::translate("JavaManageDialog", "下载并安装 Java %1。").arg(major));
+        }
+    }
+}
+
 void JavaManageDialog::refreshDownloadAllState() {
-    // 忙的时候一律禁掉（理由见 .hpp）；闲的时候只在**真有缺的**才亮 ——
+    // 忙的时候一律禁掉（理由见 .hpp）；闲的时候只在**真有能下载的缺项**才亮 ——
     // 一个都不缺时那颗按钮点下去什么都不会发生，留着它可点就是让用户白点一下。
-    m_downloadAll->setEnabled(!m_busy && hasMissing());
+    m_downloadAll->setEnabled(!m_busy && hasDownloadableMissing());
 }
 
 void JavaManageDialog::refreshUsedMarks() {

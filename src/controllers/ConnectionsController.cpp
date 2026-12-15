@@ -963,6 +963,9 @@ void ConnectionsController::setup() {
             &MainWindow::onWarnDuplicateLaunchChanged);
     connect(m_owner->m_ui->getWarnWorldLossCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onWarnWorldLossChanged);
+    // 垃圾回收器下拉框改完立刻落盘（下一次启动生效）。
+    connect(m_owner->m_ui->getGarbageCollectorCombo(), &QComboBox::currentIndexChanged, m_owner,
+            &MainWindow::onGarbageCollectorChanged);
     // JVM 参数刻意**不**接 textChanged：边打字边存会把打到一半的半条参数写进配置，
     // 而它是直接塞进命令行的东西，半条参数会让游戏起不来。改为失焦（或 Ctrl+Enter）即存。
     connect(m_owner->m_ui->getExtraJvmArgsCommit(), &SettingsParts::CommitOnFocusOut::committed, m_owner,
