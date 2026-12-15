@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace {
 
@@ -949,4 +950,95 @@ void runAgentRepairTests() {
                                        &problem),
               "事务：验证失败摘要夹具收尾", problem);
     }
+    // ---------- M7：repair.verify 显式保留工作区（keepWorkspaceOnFailure） ----------
+    {
+        AgentRepairTransactionRecord keepRecord = record;
+        keepRecord.id = AgentRepairTransactionStore::newId();
+        keepRecord.instanceId = QStringLiteral("keep-instance-") +
+                                QUuid::createUuid().toString(QUuid::WithoutBraces);
+        keepRecord.workspaceId = QStringLiteral("ws-keep");
+        keepRecord.state = QStringLiteral("ready");
+        keepRecord.verification = {};
+        AgentRepairTransactionStore keepStore;
+        check(keepStore.create(keepRecord, &problem), "M7 keepWorkspace：事务夹具创建", problem);
+
+        FakeRepairHost keepRepairHost;
+        FakeLaunchHost keepLaunchHost;
+        AgentRepairToolEngine keepEngine(&keepRepairHost, &keepLaunchHost,
+                                         [](QString *contextProblem) {
+                                             if (contextProblem != nullptr) contextProblem->clear();
+                                             AgentToolContext ctx = testContext();
+                                             ctx.instanceId = QStringLiteral("keep-instance");
+                                             return ctx;
+                                         });
+        AgentAutoSafe::Authorizer keepSafe;
+        keepSafe.enable(QStringLiteral("keep-instance"), QStringLiteral("session-keep"),
+                        QDateTime::currentDateTimeUtc());
+        keepEngine.setAutoSafe(&keepSafe);
+        bool keepDelivered = false;
+        AgentToolResult keepResult;
+        keepEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            keepDelivered = true;
+            keepResult = value;
+        });
+        const AgentToolResult keepVerify = keepEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("keepWorkspaceOnFailure"), true}}));
+        check(keepVerify.status == AgentToolResult::Status::Pending,
+              "M7 keepWorkspace：verify 进入等待", keepVerify.summary);
+        AgentTestLaunchSummary keepFailed;
+        keepFailed.ok = false;
+        keepFailed.launchId = QStringLiteral("launch-keep");
+        keepFailed.workspaceId = keepRecord.workspaceId;
+        keepFailed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult keepRun;
+        keepRun.processStarted = true;
+        keepRun.crashed = true;
+        keepFailed.runs.append(keepRun);
+        keepLaunchHost.launchDone(keepFailed);
+
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Error &&
+                  keepResult.data.value(QStringLiteral("workspaceKept")).toBool() &&
+                  keepResult.data.value(QStringLiteral("autoRollback")).toObject()
+                          .value(QStringLiteral("skipped")).toBool() &&
+                  keepResult.data.value(QStringLiteral("autoRollback")).toObject()
+                          .value(QStringLiteral("reason")).toString() ==
+                      QStringLiteral("keepWorkspaceOnFailure") &&
+                  keepResult.data.value(QStringLiteral("transactionState")).toString() ==
+                      QStringLiteral("failed"),
+              "M7 keepWorkspace：失败结果标 workspaceKept 与 skipped 的自动回滚",
+              keepResult.summary);
+        check(keepRepairHost.finishTransactionId.isEmpty(),
+              "M7 keepWorkspace：显式保留工作区时不触发自动回滚",
+              keepRepairHost.finishTransactionId);
+        AgentRepairTransactionRecord keepStored;
+        check(keepStore.load(keepRecord.id, &keepStored, &problem) &&
+                  keepStored.state == QStringLiteral("failed"),
+              "M7 keepWorkspace：事务状态落 failed", keepStored.state);
+
+        // failed 但工作区仍在的事务随后能用 repair.finish(rollback) 收尾。
+        keepDelivered = false;
+        const AgentToolResult keepRollback = keepEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(keepRollback.status == AgentToolResult::Status::Pending &&
+                  keepRepairHost.finishTransactionId == keepRecord.id &&
+                  !keepRepairHost.finishCommit,
+              "M7 keepWorkspace：failed 事务仍可发起 rollback", keepRollback.summary);
+        AgentRepairFinishResult keepFinish;
+        keepFinish.ok = true;
+        keepFinish.committed = false;
+        keepFinish.transactionId = keepRecord.id;
+        keepRepairHost.finishDone(keepFinish);
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Ok &&
+                  keepResult.summary.contains(QStringLiteral("回滚")),
+              "M7 keepWorkspace：rollback 收尾成功", keepResult.summary);
+        check(keepStore.updateState(keepRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "M7 keepWorkspace：夹具收尾", problem);
+    }
+
+
 }

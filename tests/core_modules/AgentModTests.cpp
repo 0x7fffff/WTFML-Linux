@@ -812,6 +812,11 @@ displayName="Forge Example"
               parsedMod.version);
         check(parsedMod.name == QStringLiteral("Forge Example"), "模组声明：toml 的显示名",
               parsedMod.name);
+        check(declaration.requiredDependencies.size() == 1 &&
+                  declaration.requiredDependencies.constFirst().id == QStringLiteral("libw") &&
+                  declaration.requiredDependencies.constFirst().range == QStringLiteral("[1.0,)"),
+              "模组声明：必需依赖带版本区间",
+              QString::number(declaration.requiredDependencies.size()));
 
         const QByteArray legacy = R"LEGACY([{"modid":"oldmod","name":"Old","version":"1.0",
                                      "acceptedMinecraftVersions":"[1.12,1.13)",
@@ -829,7 +834,7 @@ displayName="Forge Example"
         check(declaration.requiredDependencies.size() == 1 &&
                   declaration.requiredDependencies.constFirst().id == QStringLiteral("libold") &&
                   declaration.requiredDependencies.constFirst().range == QStringLiteral("[1.0]"),
-              "模组声明：必需依赖带版本区间",
+              "模组声明：mcmod.info 的必需依赖带版本区间",
               declaration.requiredDependencies.isEmpty()
                   ? QString()
                   : declaration.requiredDependencies.constFirst().id + QLatin1Char('|') +

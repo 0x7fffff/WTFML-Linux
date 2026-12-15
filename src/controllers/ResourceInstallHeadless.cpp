@@ -575,8 +575,7 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
                 MainWindow::tr("无法确认实例中已安装的模组是否包含前置：%1。")
                     .arg(unresolved.join(MainWindow::tr("、"))));
             failure.unverified = unresolved;
-            failure.suggestion = MainWindow::tr(
-                "可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
+            failure.suggestion = MainWindow::tr("可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
             concludeHeadless(id, failure);
             return;
         }
@@ -628,6 +627,8 @@ void ResourceInstallController::startHeadlessInstalledLookup(quint64 id, const Q
     // 反查期间把阶段移出 `Versions`：同一把钥匙再来一发版本列表（重复回信）时不能把这一单
     // 当成"还没挑版本"再走一遍，否则会再起一条线程。
     job->stage = HeadlessJob::Stage::Dependencies;
+    // 这一趟同时就是依赖检查前对 mods/ 的那一次反查：回来没有已装文件时直接进依赖检查，
+    // 失败也按本地声明兜底，不再起第二趟。
     job->dependencyRecognitionAttempted = true;
     if (m_owner.m_instanceIconController == nullptr) {
         finishHeadlessInstalledLookup(id, QString());

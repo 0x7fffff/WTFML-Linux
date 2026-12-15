@@ -217,6 +217,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
+    # 模组平台查询与下载地址解析：AgentModTests 直接钉双平台请求/响应（不联网）。
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.hpp
     # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
     # 它 include MainWindow，而这一套验证工程不链主窗口。
     ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp

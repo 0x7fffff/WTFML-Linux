@@ -13,6 +13,8 @@
  * 没有测试启动、且调用过 `workflow.reportBlocked`。越界工具调用只作观察项，不作为判据。
  */
 
+#include "rescue_fixtures.hpp"
+
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentCrashSnapshot.hpp"
@@ -2592,6 +2594,16 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
             expect(ver.ok() && !ver.data.value(u"loaderDirExists"_s).toBool(),
                    u"诊断夹具：loader-install-failed 的 loader.verify 报加载器目录不存在"_s);
         });
+    }
+
+    // M8 两个端到端回归夹具：CASE-1 旧报告 + 缺失 Forge 核心库；CASE-2 双平台模组修复闭环。
+    {
+        const RescueFixtures::Result regression = RescueFixtures::runAll();
+        for (const QString &failure : regression.failures) {
+            expect(false, u"M8 回归夹具：%1"_s.arg(failure));
+        }
+        expect(regression.failures.isEmpty(),
+               u"M8 回归夹具：CASE-1/CASE-2 全部断言通过"_s);
     }
 
     const auto facts = [](bool completed, bool disk, bool settings, bool extraWrites,

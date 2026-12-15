@@ -14,6 +14,7 @@
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentTool.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/AgentToolError.hpp"
@@ -28,6 +29,7 @@
 #include <QPair>
 #include <QString>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace {
 
@@ -2346,5 +2348,137 @@ void runAgentExecutionControllerTests() {
                   &problem),
               "阶段 C：1200 字的 detail 通过本地校验", problem);
     }
+
+    // ---------------------------------------------------------------- M7：事务上下文自动注入
+    {
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = QStringLiteral("m7-inject-") +
+                        QUuid::createUuid().toString(QUuid::WithoutBraces);
+        tx.workspaceId = QStringLiteral("ws-m7-injected");
+        tx.state = QStringLiteral("ready");
+        tx.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        QString txProblem;
+        check(store.create(tx, &txProblem), "M7 注入：活动事务夹具创建", txProblem);
+
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("mods.remove"));
+        inner.tools.append(QStringLiteral("settings.set"));
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        workflow.setInstanceId(tx.instanceId);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        const QJsonObject writeArgs{{QStringLiteral("projectId"), QStringLiteral("123456")}};
+        const QJsonObject verifyArgs{{QStringLiteral("milestone"), QStringLiteral("main_menu")}};
+        QString planProblem;
+        QList<AgentPlanStep> steps;
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        steps.append(beginStep);
+        AgentPlanStep writeStep;
+        writeStep.tool = QStringLiteral("mods.installFix");
+        writeStep.arguments = writeArgs;
+        writeStep.reason = QStringLiteral("装模组");
+        steps.append(writeStep);
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("repair.verify");
+        verifyStep.arguments = verifyArgs;
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        steps.append(verifyStep);
+        check(workflow.submitPlan(QStringLiteral("M7 自动注入"), steps, &planProblem),
+              "M7 注入：计划可省略 workspaceId / transactionId 提交", planProblem);
+        workflow.approvePlan(true);
+
+        const AgentToolResult begun = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        check(begun.status == AgentToolResult::Status::Ok && workflow.nextStepIndex() == 1,
+              "M7 注入：计划第 1 步 repair.begin 照常推进", begun.summary);
+
+        const AgentToolResult wrote = controller.invoke(
+            callFor(QStringLiteral("mods.installFix"), writeArgs));
+        check(wrote.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      tx.workspaceId,
+              "M7 注入：mods.installFix 省略 workspaceId 自动填入活动事务工作区",
+              inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString());
+        check(workflow.nextStepIndex() == 2,
+              "M7 注入：注入后的参数仍算计划这一步",
+              QString::number(workflow.nextStepIndex()));
+
+        const AgentToolResult verified = controller.invoke(
+            callFor(QStringLiteral("repair.verify"), verifyArgs));
+        check(verified.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("transactionId")).toString() ==
+                      tx.id,
+              "M7 注入：repair.verify 省略 transactionId 自动填入活动事务",
+              inner.lastCall.arguments.value(QStringLiteral("transactionId")).toString());
+        check(workflow.nextStepIndex() == 3,
+              "M7 注入：repair.verify 步骤推进完成",
+              QString::number(workflow.nextStepIndex()));
+
+        // 显式给出的值不被注入覆盖：错误值保留到引擎，由引擎按原规则报 transaction_conflict /
+        // invalid_arguments。
+        FakeInnerEngine explicitInner;
+        AgentWorkflow explicitWorkflow;
+        explicitWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        explicitWorkflow.setInstanceId(tx.instanceId);
+        AgentCompositeToolEngine explicitComposite;
+        explicitComposite.addEngine(&explicitInner);
+        explicitComposite.setWorkflow(&explicitWorkflow);
+        AgentExecutionController explicitController;
+        explicitController.setEngine(&explicitComposite);
+        explicitController.setWorkflow(&explicitWorkflow);
+        explicitController.beginIncident();
+        const AgentToolResult explicitWrong = explicitController.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-wrong")}}));
+        check(explicitWrong.status == AgentToolResult::Status::Ok &&
+                  explicitInner.lastCall.arguments.value(QStringLiteral("workspaceId"))
+                          .toString() == QStringLiteral("ws-wrong"),
+              "M7 注入：显式 workspaceId 不被活动事务覆盖（由引擎判不匹配）",
+              explicitInner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString());
+
+        // 没有活动事务时不注入，维持原来的缺少必填字段错误。
+        FakeInnerEngine noTxInner;
+        AgentWorkflow noTxWorkflow;
+        noTxWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        noTxWorkflow.setInstanceId(QStringLiteral("m7-no-tx-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces));
+        AgentCompositeToolEngine noTxComposite;
+        noTxComposite.addEngine(&noTxInner);
+        noTxComposite.setWorkflow(&noTxWorkflow);
+        AgentExecutionController noTxController;
+        noTxController.setEngine(&noTxComposite);
+        noTxController.setWorkflow(&noTxWorkflow);
+        noTxController.beginIncident();
+        const int before = noTxInner.invokes;
+        const AgentToolResult noTx = noTxController.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")}}));
+        check(noTx.status == AgentToolResult::Status::Error &&
+                  noTx.summary.contains(QStringLiteral("workspaceId")) &&
+                  noTxInner.invokes == before,
+              "M7 注入：没有活动事务时省略 workspaceId 仍按原规则被拒", noTx.summary);
+
+        check(store.updateState(tx.id, QStringLiteral("rolled_back"), QString(), &txProblem),
+              "M7 注入：活动事务夹具收尾", txProblem);
+    }
+
 
 }

@@ -14,6 +14,7 @@
 | S5.5 | 依赖感知二分 `mods.bisect`（纯状态机 + 工作区重置/恢复） | AGENT §9.4.6 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.6 | Prompt V2 与知识分层；自由对话显式白名单；提示词预算 | AGENT §11.4 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.7 | Auto-safe 事务授权（D12）：同一事务工作区的写入与测试启动、开事务、建备份不再逐次确认，提交仍确认一次；验证失败自动回滚，事务结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
+| 补齐（M1–M8） | 验证失败摘要与合并日志、多源日志与分段 `fs.read`、陈旧快照/退出码/profile 完整性、加载器识别与安装器 Java、`java.select`、模组双平台与替换/求解、资源合并搜索与无界面依赖检查、事务上下文自动注入与验证保留工作区；两个端到端回归夹具 | AGENT §8、§9.4、§11.3 | ACCEPTANCE_LOG 2026-12-14 |
 
 ## 2. 代码在哪
 
@@ -26,6 +27,12 @@
 | 模组声明（无 UI） | `src/operations/ModDeclarations`（升级评估与智能体共用） |
 | 模组兼容、修复、二分 | `AgentModCompat`、`AgentModToolEngine`、`AgentModBisect`、`src/controllers/AgentModPlatform` |
 | 事务与工作区 | `AgentRepairTransaction`、`AgentRepairToolEngine`、`AgentRepairRunner`、`AgentWorkspaceStore` |
+| 工作流上下文注入与计划修订 | `AgentExecutionController`（省略的 `workspaceId` / `transactionId` 按活动事务注入）、`AgentWorkflow`（步骤校验、`amendPlan` 报错范围） |
+| 验证失败信号与日志/文件可读性 | `AgentDiagnosticProjection::launchFailureFindings`、`AgentTestLaunchRunner::mergeTestLaunchLog`、`AgentTestLaunchToolEngine`、`AgentLauncherToolsDiagnostics`（多源日志）、`AgentFileToolEngine`（`fs.read` offset/tailBytes） |
+| 陈旧快照、退出码与 profile | `AgentCrashSnapshot`（missingPaths）、`AgentLauncherToolsDiagnostics`（陈旧判定合并最新启动）、`LaunchHistory`（exitCode）、`VersionIntegrity::checkLoaderProfile`、`StartupDiagnosis`（`startup-profile`） |
+| 加载器与安装器 Java | `AgentLauncherToolsLoader`、`AgentLauncherToolsQueries`（`java.list` details / `java.select`）、`AgentLauncherHostImpl`（loader 列表缓存/超时、安装器 Java 解析） |
+| 模组双平台与资源无界面安装 | `AgentModPlatform`、`AgentModSolve`、`AgentModToolEngine*`、`AgentLauncherToolsResources`、`ResourceInstallHeadless`、`InstanceIconController::recognizeInstanceHeadless` |
+| 端到端回归夹具 | `tests/acceptance/agent_rescue/rescue_fixtures.hpp`、`tests/acceptance/agent_rescue/main.cpp`（`--self-check`）、`tests/core_modules/AgentRescueRegressionTests.cpp` |
 | 测试启动 | `AgentTestLaunch`、`AgentTestLaunchToolEngine`、`AgentTestLaunchRunner` |
 | Auto-safe 授权与审计 | `AgentAutoSafe` + `AgentCompositeToolEngine`（替用户点“允许”、收尾写审计） |
 | 业务宿主 | `AgentLauncherHost` / `AgentLaunchHost` / `AgentRepairHost` / `AgentModHost`，实现都在 `src/controllers/AgentLauncherHostImpl.*` |

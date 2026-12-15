@@ -317,6 +317,7 @@ AgentToolResult AgentWorkflowEngine::handleAmendPlan(const Agent::ToolCall &call
     }
     AgentToolResult card = planCard(call, goal, m_workflow->planSteps());
     card.data.insert(QStringLiteral("amended"), true);
+    card.data.insert(QStringLiteral("startIndex"), executed);
     card.data.insert(QStringLiteral("executedSteps"), executed);
     card.data.insert(QStringLiteral("remainingSteps"), int(steps.size()));
     return card;
