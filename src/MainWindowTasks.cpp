@@ -22,6 +22,8 @@
  */
 
 #include "MainWindow.hpp"
+#include "auth/AuthManager.hpp"
+#include "controllers/InstallPageController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\InstanceFilesPage.hpp"
@@ -147,6 +149,7 @@ bool MainWindow::cancelWouldWork(const Tasks::TaskSnapshot &task) const {
         // 最长几分钟）就能取消 —— 点了之后流程在下一个检查点停下，不拉起游戏。
         return m_launchController != nullptr && m_launchController->isStarting();
     }
+    if (m_installPage && m_installPage->canCancelJavaPreparation(task.id)) return true;
     if (m_modTransferCancels.contains(task.id)) return true;
     // 智能体发起的那几项：停当前回复（`repair.finish` 写回那一段点不动）。和 `cancelTaskFromDetail()` 同口径。
     if (m_agentController != nullptr && m_agentController->ownsTask(task.id)) {
@@ -237,12 +240,13 @@ void MainWindow::onTaskDetailAction(const QString &key, TaskDetailPage::Action a
     m_taskDetail->action(key, action);
 }
 
-MainWindowUI::LaunchCard MainWindow::launchCardFor(const Tasks::TaskSnapshot &task, bool offline) {
+MainWindowUI::LaunchCard MainWindow::launchCardFor(const Tasks::TaskSnapshot &task, bool offline,
+                                                    bool thirdParty) {
     using Phase = MainWindowUI::LaunchCard::Phase;
     MainWindowUI::LaunchCard card;
     card.taskId = task.id;
     card.instanceKey = task.targetId;
-    card.login = offline ? tr("离线登录") : tr("微软账号登录");
+    card.login = thirdParty ? tr("第三方认证") : (offline ? tr("离线登录") : tr("微软账号登录"));
     // 步骤见 LaunchController：校验登录状态 / 检查启动文件 / 准备 Java 运行环境 / 等待游戏启动 / 完成。
     int step = 0;
     while (step < task.steps.size() && task.steps.at(step).state == Tasks::TaskStepState::Done) ++step;
@@ -288,7 +292,9 @@ void MainWindow::syncLaunchCard(Tasks::TaskId id) {
         if (!Tasks::isActiveState(task.state)) return;
         m_launchCardTask = id;
     }
-    m_ui->setLaunchCard(launchCardFor(task, offlineIdentity()));
+    // 第三种身份：第三方认证账号既不是离线、也不是微软，卡片上那句要跟着说清楚。
+    m_ui->setLaunchCard(launchCardFor(task, offlineIdentity(),
+                                      m_authManager->accountKind() == AuthManager::AccountKind::Authlib));
 }
 
 bool MainWindow::cancelLaunch(const Tasks::TaskSnapshot &task) {
@@ -338,6 +344,8 @@ void MainWindow::cancelTaskFromDetail(const QString &key) {
         && transferId == m_updateFlowTask && m_updateFlowCancel && m_updateFlowCancel()) {
         return;
     }
+    if (transferParsed && m_installPage &&
+        m_installPage->cancelJavaPreparation(transferId)) return;
     if (transferParsed && m_modTransferCancels.contains(transferId)) {
         m_modTransferCancels.value(transferId)();
         return;

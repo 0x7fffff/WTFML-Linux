@@ -14,10 +14,15 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
             Tasks::TaskId id = Tasks::invalidTaskId();
             for (const auto &task : childActivity.tasks()->all())
                 if (childTool.owns(task.id) && task.capabilities.canRecover) { id = task.id; break; }
-            if (id == Tasks::invalidTaskId() || !childTool.resume(id)) return 3;
-            QElapsedTimer timer; timer.start();
-            while (Tasks::isActiveState(childActivity.tasks()->snapshot(id).state) && timer.elapsed() < 10000)
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (id == Tasks::invalidTaskId()) return 3;
+            QEventLoop recovery;
+            QObject::connect(childActivity.tasks(), &Tasks::TaskManager::taskFinished, &recovery,
+                             [&recovery, id](Tasks::TaskId finishedId) {
+                                 if (finishedId == id) recovery.quit();
+                             });
+            if (!childTool.resume(id)) return 3;
+            // 父进程负责总超时。子进程等这一个任务收尾，空闲时让出 CPU。
+            if (Tasks::isActiveState(childActivity.tasks()->snapshot(id).state)) recovery.exec();
             return childActivity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded ? 0 : 4;
         }
 
@@ -143,8 +148,8 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         // 校验失败也不得先替换旧目标；原版/加载器下载共用这条流式提交路径。
         const QString kept = fixture.filePath(QStringLiteral("kept.bin"));
         { QFile file(kept); expect(file.open(QIODevice::WriteOnly) && file.write("old") == 3, "original-file fixture created"); }
-        { StreamedFile stream(kept); stream.file.write("bad"); stream.bytes = 3; stream.hash.addData(QByteArray("bad"));
-          expect(!stream.finish(QString(40, QLatin1Char('0')), 3, false).isEmpty(), "bad hash rejected before atomic commit"); }
+        { StreamedFile stream(kept, true, -1); stream.file.write("bad"); stream.bytes = 3; stream.hash.addData(QByteArray("bad"));
+          expect(!stream.finish(QString(40, QLatin1Char('0')), false).isEmpty(), "bad hash rejected before atomic commit"); }
         expect(read(kept) == "old", "hash failure leaves original bytes untouched");
         // 开头那四个字节的判据三处同源（`ZipMagic.hpp`）：`PK\x03\x04` 本地文件头、
         // `PK\x05\x06` 空档案之外，`PK\x07\x08`（跨卷标记，APPNOTE 4.4.1 —— 单卷归档也可能带）
@@ -152,14 +157,14 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         {
             const QString spanningZip = fixture.filePath(QStringLiteral("spanning.zip"));
             const QByteArray spanningBody = QByteArrayLiteral("PK\x07\x08") + QByteArray(64, 's');
-            StreamedFile stream(spanningZip);
+            StreamedFile stream(spanningZip, true, -1);
             stream.file.write(spanningBody);
             stream.bytes = spanningBody.size();
             stream.hash.addData(spanningBody);
             // 真实下载里 `prefix` 由 `drain()` 在写盘时顺手攒下（见 StreamedFile.hpp 第 41 行）；
             // 这一条不经过网络，就直接把"开头四个字节"摆成下载器会看见的那个样子。
             stream.prefix = spanningBody.left(4);
-            expect(stream.finish(QString(), -1, true).isEmpty(),
+            expect(stream.finish(QString(), true).isEmpty(),
                    "spanning-signature prefix is accepted as a zip head (PK0708)");
             expect(read(spanningZip) == spanningBody, "accepted zip body is committed");
         }
@@ -167,12 +172,12 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         {
             const QString htmlZip = fixture.filePath(QStringLiteral("error-page.zip"));
             const QByteArray htmlBody = QByteArrayLiteral("<!doctype html><title>404</title>");
-            StreamedFile stream(htmlZip);
+            StreamedFile stream(htmlZip, true, -1);
             stream.file.write(htmlBody);
             stream.bytes = htmlBody.size();
             stream.hash.addData(htmlBody);
             stream.prefix = htmlBody.left(4);
-            expect(!stream.finish(QString(), -1, true).isEmpty(),
+            expect(!stream.finish(QString(), true).isEmpty(),
                    "html error page is rejected as a zip body");
             expect(!QFileInfo::exists(htmlZip), "rejected zip body is not committed");
         }
@@ -225,16 +230,41 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
             expect(firstSession.tasks()->historyPath() == history, "parent and child use an explicit isolated history path");
             expect(QFileInfo::exists(childRoot + "/child-history.json"), "child receives the real persisted task history");
             slowNow = false;
-            QProcess child; QEventLoop childLoop;
+            QProcess child;
+            QEventLoop childLoop;
+            QTimer childDeadline;
+            childDeadline.setSingleShot(true);
+            constexpr int childTimeoutMs = 60000;
+            bool childTimedOut = false;
             QObject::connect(&child, &QProcess::finished, &childLoop, &QEventLoop::quit);
-            QTimer::singleShot(15000, &childLoop, [&] { child.kill(); childLoop.quit(); });
+            QObject::connect(&child, &QProcess::errorOccurred, &childLoop, [&childLoop](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) childLoop.quit();
+            });
+            QObject::connect(&childDeadline, &QTimer::timeout, &childLoop, [&] {
+                childTimedOut = true;
+                child.kill();
+                childLoop.quit();
+            });
             QStringList args;
             if (app.arguments().value(1) == QStringLiteral("mw_check_high_speed_download")) args << app.arguments().value(1);
             args << "--resume-root" << childRoot;
-            child.start(app.applicationFilePath(), args); childLoop.exec();
+            childDeadline.start(childTimeoutMs);
+            child.start(app.applicationFilePath(), args);
+            // 续传仍从父进程的本地 HTTP 夹具读数据，等待时必须继续处理父进程的事件。
+            if (child.state() != QProcess::NotRunning) childLoop.exec();
+            childDeadline.stop();
             if (child.state() != QProcess::NotRunning) { child.kill(); child.waitForFinished(2000); }
-            expect(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0 && read(childRequest.path) == body,
-                "a fresh OS process restores the persisted executor and publishes the complete file");
+            const bool restored = !childTimedOut && child.error() != QProcess::FailedToStart &&
+                child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0 && read(childRequest.path) == body;
+            if (!restored) {
+                if (childTimedOut) {
+                    std::fprintf(stderr, "Cross-process download recovery timed out after %d ms\n", childTimeoutMs);
+                } else {
+                    std::fprintf(stderr, "Cross-process recovery: exit status %d, exit code %d, process error %d\n",
+                                 int(child.exitStatus()), child.exitCode(), int(child.error()));
+                }
+            }
+            expect(restored, "a fresh OS process restores the persisted executor and publishes the complete file");
             // The live parent intentionally does not mutate the child's completed ledger.
             // A separate new controller exercises explicit renewal of an expired source.
             ActivityCenterController renewalActivity;

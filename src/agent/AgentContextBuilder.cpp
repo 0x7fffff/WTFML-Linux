@@ -1,15 +1,23 @@
 /**
  * @file AgentContextBuilder.cpp
- * @brief 确定性裁剪（没有 LLM 摘要，见 docs/features/AGENT.md §7.3）。
+ * @brief 预算估算与请求投影（摘要压缩见 AgentContextCompactor）。
  */
 
 #include "AgentContextBuilder.hpp"
 
 #include "../../ui/UiLanguage.hpp"
 
+#include <QHash>
+#include <QJsonDocument>
+#include <QSet>
+
 #include <cmath>
+#include <limits>
+#include <utility>
 
 namespace {
+
+constexpr int kMessageOverhead = 4;
 
 bool isCjk(uint ucs4) {
     return (ucs4 >= 0x3040 && ucs4 <= 0x30ff) ||   // 日文假名
@@ -37,22 +45,135 @@ int AgentContextBuilder::estimateTokens(const QString &text) {
     return int(ascii + cjk + 0.999);
 }
 
-int AgentContextBuilder::reservedOutputTokens(int maxOutput) {
-    return qMax(1, maxOutput);
+int AgentContextBuilder::estimateMessage(const Agent::Message &message, bool echoReasoning) {
+    const auto estimateTokens = AgentContextBuilder::estimateTokens;
+    if (message.role == Agent::Role::System) return 0;
+    int cost = estimateTokens(message.content) + kMessageOverhead;
+    if (message.role == Agent::Role::User && !message.modelContext.isEmpty()) {
+        cost += estimateTokens(message.modelContext) + 1;  // 正文与快照间的换行
+    } else if (message.role == Agent::Role::Tool) {
+        cost += estimateTokens(message.toolCallId) + estimateTokens(message.toolName);
+    } else if (message.role == Agent::Role::Assistant) {
+        if (echoReasoning) cost += estimateTokens(message.reasoning);
+        for (const Agent::ToolCall &call : message.toolCalls) {
+            const auto arguments = QJsonDocument(call.arguments).toJson(QJsonDocument::Compact);
+            cost += estimateTokens(call.id) + estimateTokens(call.name) +
+                    estimateTokens(QString::fromUtf8(arguments)) + 16;
+        }
+    }
+    return cost;
+}
+
+int AgentContextBuilder::estimateMessages(const QList<Agent::Message> &messages,
+                                          bool echoReasoning) {
+    int total = 0;
+    for (const Agent::Message &message : messages) {
+        total += estimateMessage(message, echoReasoning);
+    }
+    return total;
+}
+
+int AgentContextBuilder::estimateSystemPrompt(const QString &systemPrompt) {
+    if (systemPrompt.trimmed().isEmpty()) return 0;
+    return estimateTokens(systemPrompt) + kMessageOverhead;
+}
+
+int AgentContextBuilder::estimateTools(const QJsonArray &tools) {
+    if (tools.isEmpty()) return 0;
+    const QByteArray schemaJson = QJsonDocument(tools).toJson(QJsonDocument::Compact);
+    return estimateTokens(QString::fromUtf8(schemaJson));
+}
+
+int AgentContextBuilder::estimateRequest(const QList<Agent::Message> &messages,
+                                         const QString &systemPrompt, const QJsonArray &tools,
+                                         bool echoReasoning) {
+    return estimateSystemPrompt(systemPrompt) + estimateTools(tools) +
+           estimateMessages(messages, echoReasoning);
+}
+
+int AgentContextBuilder::reservedOutputTokens(int contextWindow, int maxOutput) {
+    return qMax(1, qMin(maxOutput, contextWindow / 4));
+}
+
+int AgentContextBuilder::safetyMargin(int contextWindow, int estimatedInput) {
+    // #311/#291-4 输入预算安全余量：max(512, ceil(W/100), ceil(E/20))。
+    // 全部用 qint64 中间量，避免大窗口或大估算输入下的 int 溢出。
+    const qint64 w = qMax<qint64>(0, contextWindow);
+    const qint64 e = qMax<qint64>(0, estimatedInput);
+    const qint64 windowPortion = (w + 99) / 100;  // ceil(W/100)
+    const qint64 inputPortion = (e + 19) / 20;    // ceil(E/20)
+    const qint64 margin = qMax<qint64>(512, qMax(windowPortion, inputPortion));
+    return int(qMin<qint64>(margin, std::numeric_limits<int>::max()));
+}
+
+QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
+    // 端点只认「一条 Assistant(tool_calls) + 紧跟其后的连续 Tool 段」这一种形状：结果在调用之前、
+    // 中间夹一条别的消息、同一个 id 两条结果、空 id，都会被整轮拒（#293-1）。所以按批匹配，
+    // 不做全局集合配对。
+    QList<Agent::Message> paired;
+    paired.reserve(messages.size());
+    for (qsizetype i = 0; i < messages.size(); ++i) {
+        Agent::Message message = messages.at(i);
+        if (message.role == Agent::Role::Tool) {
+            // 不是任何一条 assistant 的紧邻下一段：丢掉。
+            continue;
+        }
+        if (message.role != Agent::Role::Assistant) {
+            paired.append(message);
+            continue;
+        }
+        // 收下紧跟着的连续 Tool 段，按 id 认领：只认这一批里声明过、且只认第一次出现的。
+        QList<qsizetype> batch;  // 这一批 Tool 在 messages 里的下标
+        qsizetype scan = i + 1;
+        while (scan < messages.size() && messages.at(scan).role == Agent::Role::Tool) {
+            batch.append(scan);
+            ++scan;
+        }
+        QSet<QString> declaredIds;
+        for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
+            if (!call.id.isEmpty()) declaredIds.insert(call.id);
+        }
+        QSet<QString> answered;
+        QSet<qsizetype> keptToolIndexes;
+        for (const qsizetype index : std::as_const(batch)) {
+            const QString id = messages.at(index).toolCallId;
+            if (id.isEmpty() || !declaredIds.contains(id) || answered.contains(id)) continue;
+            answered.insert(id);
+            keptToolIndexes.insert(index);
+        }
+        // 没拿到结果的调用去掉（正文留着）：短一截的 tool_calls 比整轮 400 强。
+        QList<Agent::ToolCall> kept;
+        for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
+            if (answered.remove(call.id)) kept.append(call);
+        }
+        message.toolCalls = kept;
+        // 调用全被剥光的 assistant 只剩正文：没有正文就整条不发 —— 严格的网关会拒空 assistant，
+        // 也会拒连续两条 assistant（#293-2）。
+        if (!message.toolCalls.isEmpty() || !message.content.trimmed().isEmpty() ||
+            !message.reasoning.trimmed().isEmpty()) {
+            paired.append(message);
+        }
+        for (const qsizetype index : std::as_const(batch)) {
+            if (keptToolIndexes.contains(index)) paired.append(messages.at(index));
+        }
+        i = scan - 1;
+    }
+    return paired;
 }
 
 int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
-    return qMax(0, contextWindow - reservedOutputTokens(maxOutput) - 512);
+    const qint64 room = qint64(contextWindow) - reservedOutputTokens(contextWindow, maxOutput);
+    if (room <= 0) return 0;
+    // 输入加 5% 余量等于 ceil(input * 21 / 20)，同时还要满足固定与窗口余量。
+    const qint64 byInput = room * 20 / 21;
+    const qint64 byWindow = room - safetyMargin(contextWindow, 0);
+    return int(qMax<qint64>(0, qMin(byInput, byWindow)));
 }
 
 int AgentContextBuilder::usedPercent(int usedTokens, int contextWindow, int maxOutput) {
     const int budget = budgetFor(contextWindow, maxOutput);
-    if (budget <= 0) return 100;
-    return qBound(0, int(std::ceil(usedTokens * 100.0 / budget)), 100);
-}
-
-QString AgentContextBuilder::omissionMarker(int omittedCount) {
-    return QStringLiteral("(Earlier %1 message(s) omitted)").arg(qMax(0, omittedCount));  // i18n-ignore
+    if (budget <= 0 || usedTokens >= budget) return 100;
+    return qMax(0, int(std::ceil(usedTokens * 100.0 / budget)));
 }
 
 QString AgentContextBuilder::interfaceLanguageName() {
@@ -71,53 +192,32 @@ QString AgentContextBuilder::withRuntimeContext(const QString &systemPrompt) {
 
 QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &history,
                                                  const QString &systemPrompt, int contextWindow,
-                                                 int maxOutput, AgentContextReport *report) {
+                                                 int maxOutput, AgentContextReport *report,
+                                                 const QJsonArray &tools, bool echoReasoning,
+                                                 double calibration) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
+
     QList<Agent::Message> picked;
-    if (history.isEmpty()) {
-        if (report != nullptr) *report = result;
-        return picked;
+    picked.reserve(history.size());
+    for (const Agent::Message &message : history) {
+        if (message.role == Agent::Role::System) continue;  // 只在本地显示
+        picked.append(message);
+    }
+    picked = pairToolMessages(picked);
+    qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
+    for (const Agent::Message &message : std::as_const(picked)) {
+        fixedTokens += estimateMessage(message, echoReasoning);
     }
 
-    // 从最新往回装；永远保留最后一条（通常是 user 消息）。
-    double used = estimateTokens(systemPrompt);
-    int firstKept = history.size();
-    for (int i = history.size() - 1; i >= 0; --i) {
-        const double cost = estimateTokens(history.at(i).content) +
-                             estimateTokens(history.at(i).reasoning) +
-                             estimateTokens(history.at(i).modelContext) + 4;
-        const bool mustKeep = i == history.size() - 1;
-        if (!mustKeep && used + cost > result.budgetTokens) {
-            break;
-        }
-        used += cost;
-        firstKept = i;
-    }
-    // assistant/tool 配对不能拆开：截断点落在 tool 消息上时，把产生它的 assistant
-    // 调用一起带上；中间不允许只剩孤立 tool 结果。
-    while (firstKept > 0 && history.at(firstKept).role == Agent::Role::Tool) {
-        --firstKept;
-        while (firstKept > 0 && history.at(firstKept).role != Agent::Role::Assistant) {
-            --firstKept;
-        }
-    }
-    if (firstKept > 0) {
-        Agent::Message marker;
-        marker.role = Agent::Role::System;
-        marker.content = omissionMarker(firstKept);
-        marker.status = Agent::MessageStatus::Complete;
-        marker.createdAt = history.at(0).createdAt;
-        picked.append(marker);
-        result.omittedMessages = firstKept;
-        result.truncated = true;
-        used += estimateTokens(marker.content);
-    }
-    for (int i = firstKept; i < history.size(); ++i) {
-        picked.append(history.at(i));
-    }
     result.messageCount = picked.size();
-    result.estimatedTokens = int(used + 0.999);
+    result.rawEstimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
+    // 校正只放大：估算偏低时把占用算大一点，预算判断才拦得住；偏高时不缩小，免得放出去被端点拒。
+    // 校正后向上取整，估算宁多勿少。
+    const double scaled = double(fixedTokens) * qMax(1.0, calibration);
+    result.estimatedTokens =
+        int(qMin<double>(std::ceil(scaled), double(std::numeric_limits<int>::max())));
+    result.overBudget = result.estimatedTokens > result.budgetTokens;
     result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
     if (report != nullptr) *report = result;
     return picked;

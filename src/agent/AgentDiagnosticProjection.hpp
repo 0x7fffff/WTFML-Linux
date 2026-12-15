@@ -34,6 +34,14 @@ struct InstanceFacts {
     /// 取值只认这三处，按顺序：meta 的 `realVersion`、版本 json 的 `inheritsFrom` 链底、
     /// id 本身**当且仅当**它长得像版本号（以数字开头且带点）。
     QString minecraftVersion;
+    /// `minecraftVersion` 是从哪儿来的：`meta` / `inheritsfrom` / `manifest` / `empty`。
+    ///
+    /// 为什么单列一个字段：三个来源以前不一致时**静默取前一档**，模型只能看到一个数字，
+    /// 分不清「这是用户确认过的」还是「这是从目录名猜的」。现在来源跟版本一起给，冲突时
+    /// 由调用方决定报错还是跳过，不在投影层替人拍板。
+    QString minecraftVersionSource;
+    /// 各来源给出的不同版本号（`{"meta":"26.2","inheritsfrom":"26.1"}`）。空 = 无冲突。
+    QJsonObject versionConflicts;
     /// 加载器：类型（`fabric` / `forge` / `neoforge` / `quilt` / 空 = 原版或认不出）
     /// 与版本号分开存，不和 Minecraft 版本混在一个字段里。
     QString loaderName;
@@ -47,6 +55,8 @@ struct InstanceFacts {
     int disabledModCount = 0;
     bool running = false;
 
+    /// 三个来源是否互相矛盾（`versionConflicts` 非空）。
+    bool versionConflicted() const { return !versionConflicts.isEmpty(); }
     QJsonObject toJson() const;
 };
 
@@ -84,6 +94,42 @@ QString scrubLogText(const QString &text);
 
 /// 本机账户名候选（`USERNAME` / `USER` / 主目录最后一段），只用来做整词替换。
 QStringList localAccountNames();
+
+/// Fabric loader 的模组解析结论：`Immediate reason` / `Reason` / `Fix` 三行。
+///
+/// 验证失败时 `repair.verify` 会把日志尾整段给模型，但结论层只说「进程在达到观察窗口前
+/// 退出」；这三行是 loader 自己给的机器可读结论，抽出来才能直接说清“还差哪一步”（#297）。
+struct ModResolutionFindings {
+    QString immediateReason;   ///< `Immediate reason:` 后面那段（已剥掉外层方括号）
+    QString reason;            ///< `Reason:` 后面那段
+    QStringList add;           ///< `Fix:` 里的 add 列表
+    QStringList remove;
+    QStringList replace;
+
+    bool isEmpty() const {
+        return immediateReason.isEmpty() && reason.isEmpty() && add.isEmpty() &&
+               remove.isEmpty() && replace.isEmpty();
+    }
+    /// 第一条冲突（`reason` 的第一项，没有就退到 `immediateReason`）；空 = 没有。
+    QString firstConflict() const;
+    QJsonObject toJson() const;
+};
+
+/// 从日志文本里抽这三行；没有就回空结构。纯函数：不读盘、不联网。
+ModResolutionFindings modResolutionFindings(const QString &logText);
+
+/// 测试启动/事务验证失败时给模型看的一眼结论（M1）。
+///
+/// `summary` 是一句可直接进结果摘要的原因；`signals` 每项固定形状：
+/// `{kind, headline, exceptionType, missingPaths[], excerpt}`，kind 取
+/// `missing_loader_libraries` / `mod_resolution` / `native_crash` / `exception` / `other`，
+/// 最多 4 条。纯函数：不读盘、不联网，路径已脱敏归一。
+struct LaunchFailureFindings {
+    QString summary;
+    QJsonArray failureSignals;
+};
+
+LaunchFailureFindings launchFailureFindings(const QString &text);
 
 /// 启动诊断 → 允许进模型上下文的 JSON。`report.findings` 的 `detail` 只过 sanitize 后再给。
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,

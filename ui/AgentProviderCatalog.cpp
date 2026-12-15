@@ -11,9 +11,44 @@
 #include "AgentProviderCatalog.hpp"
 
 #include <QCoreApplication>
+#include <QHostAddress>
 #include <QSet>
+#include <QUrl>
 
 namespace {
+
+bool inV4Range(quint32 address, quint32 base, int bits) {
+    const quint32 mask = bits == 0 ? 0u : (0xFFFFFFFFu << (32 - bits));
+    return (address & mask) == (base & mask);
+}
+
+bool isLocalOrLanV4(quint32 v) {
+    if (v == 0) return false;
+    return inV4Range(v, 0x7F000000u, 8) ||   // 127/8 回环
+           inV4Range(v, 0x0A000000u, 8) ||   // 10/8 私有
+           inV4Range(v, 0xAC100000u, 12) ||  // 172.16/12 私有
+           inV4Range(v, 0xC0A80000u, 16) ||  // 192.168/16 私有
+           inV4Range(v, 0x64400000u, 10) ||  // 100.64/10 CGNAT / Tailscale
+           inV4Range(v, 0xA9FE0000u, 16);    // 169.254/16 链路本地
+}
+
+bool isLocalOrLanAddress(const QHostAddress &address) {
+    if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+        bool ok = false;
+        const quint32 v = address.toIPv4Address(&ok);
+        return ok && isLocalOrLanV4(v);
+    }
+    if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+        if (address.isLoopback()) return true;
+        if (address.isNull() || address.isMulticast()) return false;
+        bool hasV4 = false;
+        const quint32 mapped = address.toIPv4Address(&hasV4);
+        if (hasV4) return isLocalOrLanV4(mapped);
+        return address.isInSubnet(QHostAddress(QStringLiteral("fc00::")), 7) ||
+               address.isInSubnet(QHostAddress(QStringLiteral("fe80::")), 10);
+    }
+    return false;
+}
 
 AgentCatalogModel model(const QString &id, int contextWindow, int maxOutput,
                         bool reasoning = false, const QString &name = QString()) {
@@ -51,7 +86,12 @@ QList<AgentCatalogProvider> providers() {
         p.id = QStringLiteral("deepseek");
         p.name = QStringLiteral("DeepSeek");
         p.baseUrl = QStringLiteral("https://api.deepseek.com/v1");
-        p.models = {model(QStringLiteral("deepseek-chat"), 65536, 8192),
+        // 数字来自 DeepSeek 官方「模型 & 价格」页（2026-12）：上下文长度 1M、输出长度最大 384K，
+        // 两个模型都支持思考模式。`deepseek-chat` / `deepseek-reasoner` 已不在该页的模型表里，
+        // 它们的数字没人能再核实，先按原样留着，别猜。
+        p.models = {model(QStringLiteral("deepseek-flash"), 1048576, 384000, true),
+                    model(QStringLiteral("deepseek-v4-pro"), 1048576, 384000, true),
+                    model(QStringLiteral("deepseek-chat"), 65536, 8192),
                     model(QStringLiteral("deepseek-reasoner"), 65536, 8192, true)};
         list.append(p);
     }
@@ -101,7 +141,7 @@ QList<AgentCatalogProvider> providers() {
         p.baseUrl = QStringLiteral("https://openrouter.ai/api/v1");
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "OpenRouter 的模型 id 带厂商前缀，例如 openai/gpt-4.1。");
+            "OpenRouter 的模型 ID 带厂商前缀，例如 openai/gpt-4.1。");
         // 不写死具体模型：这家的清单变得快，靠 GET /models 拉。
         list.append(p);
     }
@@ -111,11 +151,9 @@ QList<AgentCatalogProvider> providers() {
         p.name = QCoreApplication::translate("AgentProviderCatalog", "Ollama（本机）");
         p.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
         p.authMode = QStringLiteral("none");
-        p.deployment = QStringLiteral("local");
-        p.localHttpAllowed = true;
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "本机 Ollama 默认不校验密钥；先 `ollama serve`，模型名用 `ollama list` 里的那个。");
+            "本机 Ollama 默认不校验密钥，使用前请先运行 `ollama serve`。");
         list.append(p);
     }
     {
@@ -124,10 +162,8 @@ QList<AgentCatalogProvider> providers() {
         p.name = QCoreApplication::translate("AgentProviderCatalog", "LM Studio（本机）");
         p.baseUrl = QStringLiteral("http://127.0.0.1:1234/v1");
         p.authMode = QStringLiteral("none");
-        p.deployment = QStringLiteral("local");
-        p.localHttpAllowed = true;
         p.note = QCoreApplication::translate(
-            "AgentProviderCatalog", "在 LM Studio 里先开 Local Server。");
+            "AgentProviderCatalog", "使用前请先在 LM Studio 中启动 Local Server。");
         list.append(p);
     }
     {
@@ -137,10 +173,36 @@ QList<AgentCatalogProvider> providers() {
         p.baseUrl = QString();
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "自建端点或上面没列的服务：自己填接口地址与模型 id。");
+            "适用于自建端点及未列出的服务，请填写接口地址。");
         list.append(p);
     }
     return list;
+}
+
+bool isLocalBaseUrl(const QString &baseUrl) {
+    const QUrl url(baseUrl.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()) return false;
+    if (!url.userInfo().isEmpty() || url.hasFragment() || !url.query().isEmpty()) return false;
+    QString host = url.host().trimmed().toLower();
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']'))) {
+        host = host.mid(1, host.size() - 2);
+    }
+    if (host.isEmpty()) return false;
+
+    QHostAddress address;
+    if (address.setAddress(host)) return isLocalOrLanAddress(address);
+
+    if (host.contains(QLatin1Char(':'))) return false;
+    if (host.endsWith(QLatin1Char('.'))) host.chop(1);
+    if (host.isEmpty() || host.startsWith(QLatin1Char('.')) || host.contains(QLatin1String(".."))) {
+        return false;
+    }
+    if (!host.contains(QLatin1Char('.'))) return true;
+    return host.endsWith(QLatin1String(".local")) ||
+           host.endsWith(QLatin1String(".lan")) ||
+           host.endsWith(QLatin1String(".home.arpa")) ||
+           host.endsWith(QLatin1String(".internal")) ||
+           host.endsWith(QLatin1String(".ts.net"));
 }
 
 AgentCatalogProvider find(const QString &providerId) {
@@ -196,9 +258,7 @@ QStringList validate() {
             // `AgentProviderAdapters::validateBaseUrl()`，保存配置时照旧跑。
             const QString url = provider.baseUrl;
             const bool ok = url.startsWith(QLatin1String("https://")) ||
-                            (provider.localHttpAllowed &&
-                             (url.startsWith(QLatin1String("http://127.0.0.1")) ||
-                              url.startsWith(QLatin1String("http://localhost"))));
+                            (url.startsWith(QLatin1String("http://")) && isLocalBaseUrl(url));
             if (!ok) {
                 problems.append(QStringLiteral("%1 的 baseUrl 形状不对：%2")  // i18n-ignore
                                     .arg(provider.id, url));
@@ -216,12 +276,13 @@ QStringList validate() {
             }
             modelIds.insert(entry.id);
             if (entry.contextWindow != 0 &&
-                (entry.contextWindow < 1024 || entry.contextWindow > 20000000)) {
+                (entry.contextWindow < 1024 || entry.contextWindow > 10000000)) {
                 problems.append(QStringLiteral("%1/%2 的上下文上限不可信：%3")  // i18n-ignore
                                     .arg(provider.id, entry.id)
                                     .arg(entry.contextWindow));
             }
-            if (entry.maxOutput < 0 || (entry.contextWindow > 0 && entry.maxOutput > entry.contextWindow)) {
+            if (entry.maxOutput < 0 || entry.maxOutput > 1000000 ||
+                (entry.contextWindow > 0 && entry.maxOutput >= entry.contextWindow)) {
                 problems.append(QStringLiteral("%1/%2 的输出上限不合理：%3")  // i18n-ignore
                                     .arg(provider.id, entry.id)
                                     .arg(entry.maxOutput));

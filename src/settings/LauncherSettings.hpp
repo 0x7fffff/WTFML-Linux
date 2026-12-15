@@ -8,6 +8,7 @@
 
 #include <QDate>
 #include <QObject>
+#include <QPoint>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -31,6 +32,18 @@ enum class LauncherBehaviour {
     Minimize,        ///< 最小化启动器
     Close,           ///< 收起启动器（游戏退出后不自动回来）
     CloseAndRestore, ///< 收起启动器，游戏退出后自动重新显示
+};
+
+/**
+ * @brief 启动器启动时开哪个窗口。
+ *
+ * NOTE: 存的是**字符串**（`full` / `hud`）不是下标：以后加一档、或者两档调个顺序，
+ * 用户存下来的旧值不会被解读成另一档。认不出来的值一律按 Full —— 那是所有人
+ * 现在的行为，"谁都没动过这一项时行为一个字都不变"。
+ */
+enum class StartupView {
+    Full, ///< 完整界面（默认）
+    Hud,  ///< HUD 小窗
 };
 
 /**
@@ -177,6 +190,23 @@ public:
 
     /// 设置档位并立刻落盘。
     void setLauncherBehaviour(LauncherBehaviour behaviour);
+
+    // ------------------------------------------------------------------
+    // 启动时开哪个窗口（设置界面「个性化 → 外观」里的「启动时打开」那一项）
+    // ------------------------------------------------------------------
+    // 存的就是 `Launcher/StartupView`：`full` / `hud`。
+
+    /// 当前档位；盘上没有这一项、或者存的是不认识的值时是 Full。
+    StartupView startupView() const { return m_startupView; }
+
+    /// 设置档位并立刻落盘。
+    void setStartupView(StartupView view);
+
+    /// HUD 输入条底边中点（`Launcher/HudAnchor`，用户拖过才记）。没记过时 `hasHudAnchor()` 为假，用默认位置；
+    /// 记下的点落不落在哪块屏幕上由 MainWindow 核对（屏幕会被拔掉）。
+    bool hasHudAnchor() const { return m_hasHudAnchor; }
+    QPoint hudAnchor() const { return m_hudAnchor; }
+    void setHudAnchor(const QPoint &anchor);
 
     // ------------------------------------------------------------------
     // 下载源
@@ -347,6 +377,15 @@ public:
     /// 设置优先级并立刻落盘。
     void setProcessPriority(ProcessPriority priority);
 
+    /// 启动包装器（wrapper）那一行：在 java 前面插一条命令和它的参数。
+    ///
+    /// 空 = 没配，启动命令与从前逐字一致。存的是**用户填的那一行原文**（引号原样留着），
+    /// 拆词与校验在 `launcher/LaunchWrapper`：读侧写侧共用同一个出处，这里不解释它。
+    QString launchWrapper() const { return m_launchWrapper; }
+
+    /// 设置包装器并立刻落盘。空串 = 清掉这一项（键照样写，值写成空）。
+    void setLaunchWrapper(const QString &command);
+
     /// 游戏窗口大小的取值范围；load()/save() 都拿它钳位。
     ///
     /// NOTE: 界面那一份是 MainWindowUI::windowMinWidth() 那一组 —— **必须和这里一样**
@@ -372,7 +411,7 @@ public:
     static int mainWindowMaxExtent() { return 16384; }
 
     // ------------------------------------------------------------------
-    // 「启动提醒」（设置页「提示」栏里那一组）
+    // 启动提醒（设置页「启动 → 启动前」）
     // ------------------------------------------------------------------
     // 两条都是**启动之前挡一下**的那种确认框：同一份游戏存档被两个进程同时打开，
     // 谁的进度都不算数（后写的覆盖先写的），而作者这边没有任何办法事后补救 ——
@@ -409,6 +448,11 @@ public:
     static LauncherBehaviour behaviourFromKey(const QString &key);
 
     /// @return 存进 QSettings 的字符串。
+    static QString startupViewKey(StartupView view);
+    /// @return 认不出来的值一律当 Full。
+    static StartupView startupViewFromKey(const QString &key);
+
+    /// @return 存进 QSettings 的字符串。
     static QString downloadSourceKey(DownloadSource source);
     /// @return 认不出来的值一律当 Official。
     static DownloadSource downloadSourceFromKey(const QString &key);
@@ -436,14 +480,20 @@ private:
     QString m_lastSelectedVersion;
     /// 界面语言档位（`system` / `zh_CN` / `en`）。见上面那一节。
     QString m_language;
-    int m_homeFavoriteCount = 3;
-    int m_homeRecentCount = 3;
+    /// 出厂默认**隐藏**（0）：主页实例带默认不摆「收藏 / 上次游玩」的卡片，
+    /// 设置页那两个数量显示「隐藏」。用户自己调大才摆。
+    int m_homeFavoriteCount = 0;
+    int m_homeRecentCount = 0;
     bool m_homeQuickCollapsed = false;
     QStringList m_folders;
     QString m_currentFolder;
     QStringList m_folderNames;
     QStringList m_serverFavorites;
     LauncherBehaviour m_launcherBehaviour = LauncherBehaviour::Unchanged;
+    /// 默认**完整界面**：谁都不动这一项时，行为和加这一项之前一个字都不变。
+    StartupView m_startupView = StartupView::Full;
+    bool m_hasHudAnchor = false;
+    QPoint m_hudAnchor;
     DownloadSource m_downloadSource = DownloadSource::Official;
     /// 同时最多几个下载（见上面那一节）。默认取判据层那个出厂值 —— 别在这儿另写一个 24。
     int m_downloadConcurrency = DownloadConcurrency::kDefault;
@@ -467,6 +517,8 @@ private:
     int m_gameWindowWidth = 854;
     int m_gameWindowHeight = 480;
     ProcessPriority m_processPriority = ProcessPriority::Normal;
+    /// 启动包装器那一行（见 `launchWrapper()`）。空 = 没配。
+    QString m_launchWrapper;
     /// 主窗口大小（见 `mainWindowSize()`）。默认空 = 没记过。
     QSize m_mainWindowSize;
     /// 两条启动提醒。**默认开**：它们是"挡一下手滑"的，默认关就等于没做。

@@ -15,6 +15,7 @@
 #include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "util/SearchText.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -71,7 +72,6 @@ class PopRow final : public QAbstractButton {
 public:
     explicit PopRow(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     void setOn(bool on) { m_on = on; }
@@ -231,17 +231,14 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false)
-        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection) {
+                       bool confirmSelection = false, bool groupRecent = true)
+        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection),
+          m_groupRecent(groupRecent) {
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
-        m_search = new QLineEdit(this);
-        m_search->setObjectName(QStringLiteral("homePickerSearch"));
-        m_search->setPlaceholderText(QCoreApplication::translate("MainWindowUI", "搜索实例"));
-        m_search->setClearButtonEnabled(true);
-        m_search->setFixedHeight(34);
-        addSearchIcon(m_search);
+        m_search = makeSearchEdit(this, QStringLiteral("homePickerSearch"),
+                                  QCoreApplication::translate("MainWindowUI", "搜索实例"));
         box->addWidget(m_search);
         m_list = new QListWidget(this);
         m_list->setObjectName(QStringLiteral("homePickerInstanceList"));
@@ -336,8 +333,7 @@ private:
         else haystack += QStringLiteral(" 模组 modded");  // i18n-ignore
         if (instance.favorite) haystack += QStringLiteral(" 收藏 置顶 favorite starred");  // i18n-ignore
         if (instance.recent) haystack += QStringLiteral(" 最近 上次游玩 recent played");  // i18n-ignore
-        return std::all_of(terms.cbegin(), terms.cend(),
-                           [&haystack](const QString &term) { return haystack.contains(term, Qt::CaseInsensitive); });
+        return SearchText::matchesAll({haystack}, terms);
     }
     void addHead(const QString &text) {
         auto *item = new QListWidgetItem(text, m_list);
@@ -363,6 +359,7 @@ private:
     QList<MainWindowUI::HomePickerInstance> m_instances;
     bool m_confirmSelection;
     QString m_selectedId;
+    bool m_groupRecent;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_empty = nullptr;
@@ -403,7 +400,6 @@ public:
                                              std::function<void()> fn) {
             auto *b = new QPushButton(text, this);
             b->setObjectName(name);
-            b->setCursor(Qt::PointingHandCursor);
             Theme::markButton(b, Theme::ButtonKind::Ghost);
             QFont f = b->font();
             f.setPixelSize(Theme::textSize(Theme::TextRole::Body));
@@ -464,8 +460,7 @@ void InstancePickerList::rebuild() {
         m_list->clear();
         const QStringList terms =
             m_search->text().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (!terms.isEmpty()) {
-            // 搜的时候只列结果（不分段）。
+        if (!terms.isEmpty() || !m_groupRecent) {
             for (const auto &instance : m_instances)
                 if (matches(instance, terms)) addRow(instance);
         } else {
@@ -505,7 +500,7 @@ void InstancePickerList::rebuild() {
 // 账号弹层（设计稿 .acpop）
 // ---------------------------------------------------------------------------
 
-/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「添加账号」「管理账号与皮肤」。
+/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「管理账号与皮肤」「退出登录」。
 /// 一个账号都没有：居中一块占位头像 48 +「未登录」+ 一颗「登录」主按钮。
 /// 从锚点（主页右上那颗账号胶囊）下面 8 弹出，右边和它对齐（窄窗时夹在窗口里）。
 class AccountPopover final : public GlassPopover {
@@ -533,7 +528,6 @@ public:
             for (int i = 1; i < rows.size(); ++i) {
                 auto *login = new QPushButton(rows.at(i).title, this);
                 login->setObjectName(QStringLiteral("accountPopoverRow%1").arg(i));
-                login->setCursor(Qt::PointingHandCursor);
                 Theme::markButton(login, Theme::ButtonKind::Primary);
                 connectAction(login, rows.at(i).key);
                 box->addSpacing(4);
@@ -662,6 +656,22 @@ T *openPopover(QWidget *anchor, const QString &name) {
     return nullptr;
 }
 
+QString execInstancePicker(OverlayHost *host, InlineMessageBox &box,
+                           const QList<MainWindowUI::HomePickerInstance> &instances,
+                           bool groupRecent = true) {
+    auto *content = new InstancePickerList(instances, &box, true, groupRecent);
+    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
+    box.setContent(content);
+    auto *confirm = box.buttonAt(0);
+    content->onSelectionChanged = [content, confirm]() {
+        confirm->setEnabled(!content->selectedId().isEmpty());
+    };
+    content->onSelectionChanged();
+    content->onActivate = [confirm](const QString &, const QString &) { confirm->click(); };
+    host->execPrompt(&box);
+    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+}
+
 }  // namespace
 
 QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
@@ -675,18 +685,18 @@ QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInsta
                          {action, QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
                           QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
     box.setObjectName(resourceDownloadInstancePickerName());
-    auto *content = new InstancePickerList(instances, &box, true);
-    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
-    box.setContent(content);
-    auto *download = box.buttonAt(0);
-    content->onSelectionChanged = [content, download]() {
-        download->setEnabled(!content->selectedId().isEmpty());
-    };
-    content->onSelectionChanged();
-    content->onActivate = [download](const QString &, const QString &) { download->click(); };
-    overlay()->execPrompt(&box);
+    const QString selected = execInstancePicker(overlay(), box, instances);
     *otherFolder = box.clickedIndex() == 1;
-    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+    return selected;
+}
+
+QString MainWindowUI::chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note) {
+    InlineMessageBox box(MessageKind::Question, QCoreApplication::translate("MainWindowUI", "选择导入实例"),
+                         note,
+                         {QCoreApplication::translate("MainWindowUI", "继续"),
+                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
+    box.setObjectName(QStringLiteral("worldImportInstancePicker"));
+    return execInstancePicker(overlay(), box, instances, false);
 }
 
 void MainWindowUI::openHomeInstancePicker(const QList<HomePickerFolder> &folders,

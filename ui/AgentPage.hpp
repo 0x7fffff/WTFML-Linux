@@ -36,9 +36,11 @@ class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 class AgentApprovalCard;
+class AgentAutoExecutedCard;
 class AgentComposer;
 class AgentMessageView;
 class AgentToolCard;
+namespace Popups { class ChevronRotator; }
 
 class AgentPage : public ThemeBackground {
     Q_OBJECT
@@ -50,6 +52,8 @@ public:
     static int sidebarWidth();
     static int sidebarNarrowWidth();
     static QString relativeTime(const QDateTime &when, const QDateTime &now);
+    /// 智能体页没配 API 时输入框的占位文字。
+    static QString unconfiguredPlaceholder();
 
     bool isSessionDrawerOpen() const { return m_drawerOpen; }
     void openSessionDrawer();
@@ -63,11 +67,20 @@ public:
     void setTitle(const QString &title);
     void setMessages(const QList<AgentView::Message> &messages);
     void upsertMessage(const AgentView::Message &message);
+    /// 同上，但先攒到下一轮事件循环再改：一段正文只排一次字。
+    /// 流式增量走这一道，收尾（Status != Streaming）与别的调用仍走 `upsertMessage()` 即时生效，
+    /// 所以调用方拿到的保证不变：调完之后再取状态，看到的总是最新那一份。
+    void upsertMessageBatched(const AgentView::Message &message);
+    /// 把攒着的改动立刻落到界面（切会话、清空、停止、取图前）。
+    void flushBatchedMessages();
     void removeMessage(const QString &messageId);
     void clearMessages();
     void setToolCards(const QList<AgentView::ToolCard> &cards);
     void upsertToolCard(const AgentView::ToolCard &card);
     void clearToolCards();
+    void setAutoExecutedCards(const QList<AgentView::AutoExecutedCard> &cards);
+    void upsertAutoExecutedCard(const AgentView::AutoExecutedCard &card);
+    void clearAutoExecutedCards();
     void showApproval(const QJsonObject &request);
     void hideApproval();
 
@@ -76,35 +89,40 @@ public:
     void setConfigured(bool configured, const QString &statusText = QString());
     /// 当前模型（「配置名 · 模型 ID」），写进 ⚙ 的悬停提示。
     void setModelLabel(const QString &label);
-    /// 模式卡片（自由对话 / 体检 / 崩溃急救 / 升级 / 模组维护）。@p currentId 是选中的那个。
-    void setSkills(const QList<AgentView::SkillOption> &skills, const QString &currentId);
     /// 工作流的阶段/计划进度那一行（空串收起）。
     void setWorkflowStatus(const QString &text);
     /// 「思考强度」那颗循环胶囊：空 = 当前模型不支持（整颗收起来）。
     /// @param levels 可选的档位（值, 显示名），第一项是"不发送"那一档。
     void setReasoningLevels(const QList<QPair<QString, QString>> &levels, const QString &current);
     QString reasoningLevel() const;
-    /// Auto-safe 开关（S5.7）：只在崩溃急救/模组维护显示；打开后由控制器授权事务。
-    void setAutoSafeVisible(bool visible);
-    void setAutoSafeEnabled(bool enabled);
-    bool autoSafeEnabled() const;
-    QString autoSafeText() const;
+    /// 输入框工具条里的权限档选择器（#317 E5）：ask / auto / full，缺省 auto。
+    void setPermissionMode(const QString &modeKey);
+    QString permissionMode() const { return m_permissionMode; }
+    QString permissionModeText() const;
+    /// 严格外发开着时在权限档旁亮一颗警示胶囊（点了发 strictEgressDisableRequested）。
+    /// 它与权限档正交：自动审批 / 完全访问下仍把读取与平台查询锁成逐次确认，页面上必须看得见。
+    void setStrictEgressHint(bool strict);
     /// 「实例」胶囊右半边的值：已关联的实例名，未关联时是主页当前实例或「无」。
     void setInstanceChip(const QString &text, bool locked);
     /// 弹出实例下拉：第一行「跟随主页」，下面每个实例一行；@p lockedId 为空表示跟随主页。
     void showInstanceMenu(const QList<AgentView::InstanceOption> &instances, const QString &lockedId);
     void setEncryptionChecked(bool checked);
     /// 系统提示：对话流末尾居中一行淡字 + 两侧细线；空串收起。
-    void showNotice(const QString &text);
+    /// @param actionText 非空时右侧多一颗按钮（「新建会话」），点了发 newSessionRequested。
+    void showNotice(const QString &text, const QString &actionText = QString());
+    /// 输入框上方「对话已较长」的提示条（本会话压缩过或上一次请求达到预算的 70%）。
+    void setLongConversationHint(bool visible);
     void showEmptyState(bool empty);
 
     AgentComposer *composer() const { return m_composer; }
     QListWidget *sessionList() const { return m_sessionList; }
     AgentApprovalCard *approvalCard() const { return m_approvalCard; }
-    /// ⋯ 菜单与实例下拉（测试和验收图用；没弹过时实例下拉为空）。
+    /// ⋯ 菜单、实例下拉与权限档菜单（测试和验收图用；没弹过时下拉为空）。
     QWidget *moreMenu() const { return m_moreMenu; }
     QWidget *instanceMenu() const { return m_instanceMenu; }
+    QWidget *permissionMenu() const { return m_permissionMenu; }
     void openMoreMenu();
+    void openPermissionMenu();
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -123,7 +141,6 @@ signals:
     void settingsRequested();
     void retryRequested(const QString &messageId);
     void encryptToggled(bool encrypted);
-    void textChanged();
     /// 点了「实例」胶囊：控制器回一句 showInstanceMenu()。
     void instanceChipRequested();
     /// 在实例下拉里选了一项；空串 = 跟随主页。
@@ -131,10 +148,12 @@ signals:
     void approvalAllowed(const QString &approvalId);
     void approvalDenied(const QString &approvalId);
     void approvalSessionAllowed(const QString &approvalId);
-    /// 点了模式卡片。
-    void skillChosen(const QString &skillId);
-    /// 点了 Auto-safe 开关。
-    void autoSafeToggled(bool enabled);
+    /// 在输入框权限档下拉里选了一项（ask / auto / full）。
+    void permissionModeChosen(const QString &modeKey);
+    /// 点了权限档旁那颗「严格外发已开」胶囊：请求关掉严格外发模式。
+    void strictEgressDisableRequested();
+    /// 点了「已自动执行」卡上的还原按钮。
+    void autoExecutedUndoRequested(const QString &recordId);
     /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
     void reasoningLevelChosen(const QString &level);
 
@@ -149,6 +168,7 @@ private:
     void updateEmptyState();
     void updateComposerHint();
     void insertStreamWidget(QWidget *widget);
+    int anchoredInsertIndex(const QString &afterMessageId) const;
     AgentMessageView *viewFor(const QString &messageId);
     /// 长会话窗口：只渲染末尾一段，前面的用「显示更早的消息」按需补。
     int messageIndex(const QString &messageId) const;
@@ -163,6 +183,16 @@ private:
     void beginTitleRename();
     void beginListRename(QListWidgetItem *item);
     void placeSessionDrawer();
+    // 构造分段（AgentPageBuild.cpp）：构造函数只按顺序调用这六个，其余文件按职责分到
+    // AgentPageParts.cpp（内部小部件）、AgentPageStream.cpp、AgentPageSessions.cpp。
+    void buildHeader(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildStream(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildChipBar(QWidget *chat, QVBoxLayout *chatLayout);
+    /// 思考强度胶囊不显示时收起整行。
+    void refreshChipBar();
+    void buildComposer(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildDrawer();
+    void wire();
 
     QWidget *m_sidebar = nullptr;
     QWidget *m_header = nullptr;
@@ -180,6 +210,7 @@ private:
     QPushButton *m_moreButton = nullptr;
     QFrame *m_moreMenu = nullptr;
     QFrame *m_instanceMenu = nullptr;
+    QFrame *m_permissionMenu = nullptr;
     QPushButton *m_renameAction = nullptr;
     QPushButton *m_pinAction = nullptr;
     QPushButton *m_exportAction = nullptr;
@@ -194,13 +225,20 @@ private:
     QPushButton *m_configure = nullptr;
     QWidget *m_notice = nullptr;
     QLabel *m_noticeText = nullptr;
-    QWidget *m_skillBar = nullptr;
-    QHBoxLayout *m_skillLayout = nullptr;
+    QPushButton *m_noticeAction = nullptr;
+    QWidget *m_longHint = nullptr;
+    QWidget *m_chipBar = nullptr;
     QLabel *m_workflowStatus = nullptr;
     QPushButton *m_reasoningChip = nullptr;
     QList<QPair<QString, QString>> m_reasoningLevels;
     int m_reasoningIndex = 0;
-    QPushButton *m_autoSafeButton = nullptr;
+    QWidget *m_composerRow = nullptr;
+    QPushButton *m_permissionButton = nullptr;
+    QLabel *m_permissionValue = nullptr;
+    Popups::ChevronRotator *m_permissionChevron = nullptr;
+    QPushButton *m_strictChip = nullptr;
+    bool m_strictEgress = false;
+    QString m_permissionMode = QStringLiteral("auto");
     AgentComposer *m_composer = nullptr;
     QLabel *m_keyHint = nullptr;
     QPushButton *m_send = nullptr;
@@ -211,8 +249,12 @@ private:
     int m_visibleFrom = 0;
     QHash<QString, AgentMessageView *> m_views;
     QHash<QString, AgentToolCard *> m_toolCards;
+    QHash<QString, AgentAutoExecutedCard *> m_autoExecutedCards;
     AgentApprovalCard *m_approvalCard = nullptr;
     QHash<QString, AgentView::SessionMeta> m_metaById;
+    /// 攒着等下一轮事件循环再落的正文（流式增量，一段正文只排一次字）。
+    QHash<QString, AgentView::Message> m_pendingMessages;
+    bool m_messageFlushQueued = false;
     QString m_currentSessionId;
     QString m_modelLabel;
     QString m_statusText;

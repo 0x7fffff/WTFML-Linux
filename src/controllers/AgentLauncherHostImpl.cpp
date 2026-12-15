@@ -18,6 +18,7 @@
 #include "InstancePagesController.hpp"
 #include "agent/AgentInstancePaths.hpp"
 #include "agent/AgentPaths.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "manage/BackupFiles.hpp"
 #include "manage/InstanceFiles.hpp"
@@ -29,19 +30,24 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "operations/TransferPlanner.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QSaveFile>
+#include <QFutureWatcher>
 #include <QEventLoop>
 #include <QTimer>
+#include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
@@ -49,9 +55,15 @@ namespace {
 constexpr qint64 kLogTailBytes = 256 * 1024;
 constexpr qint64 kCrashHeadBytes = 8 * 1024;
 constexpr int kIntegrityBudgetMs = 8000;
-constexpr qint64 kBackupFileLimit = 8 * 1024 * 1024;
-constexpr qint64 kBackupTotalLimit = 32 * 1024 * 1024;
-constexpr int kBackupFileCountLimit = 400;
+constexpr int kLoaderVersionsWaitMs = 35000;
+constexpr int kLoaderVersionCacheSeconds = 60;
+
+/// 「要备份的文件太大」那一句：`backup.create` 的计划阶段和执行阶段共用，措辞只有一份。
+QString backupTooLargeProblem() {
+    return QCoreApplication::translate(
+        "AgentLauncherHostImpl",
+        "要备份的文件超过 512 MB，未创建备份。请缩小范围（例如只备份 config）。");
+}
 
 QString readHead(const QString &path, qint64 bytes) {
     QFile file(path);
@@ -73,6 +85,16 @@ QStringList lastLines(const QString &text, int lines) {
     return all.mid(from);
 }
 
+QString relativeToMinecraft(const QString &path) {
+    QString relative = QDir(AppPaths::minecraftDir()).relativeFilePath(path);
+    if (relative.isEmpty() || relative.startsWith(QStringLiteral("../")) ||
+        QDir::isAbsolutePath(relative)) {
+        relative = QFileInfo(path).fileName();
+    }
+    relative.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return relative;
+}
+
 /// 这一趟实际用的 Java 主版本：只读 `<javaHome>/release`，绝不起进程（D9 才允许起命令）。
 int javaMajorForPath(const QString &javaPath) {
     if (javaPath.isEmpty()) return -1;
@@ -85,6 +107,57 @@ int javaMajorForPath(const QString &javaPath) {
     const QString text = readHead(release, 64 * 1024);
     if (text.isEmpty()) return -1;
     return GlobalJavaSettings::majorVersionFromReleaseFile(text);
+}
+
+bool loaderKindFromText(const QString &text, VersionManager::LoaderKind *out) {
+    const QString key = text.trimmed().toLower();
+    if (key.isEmpty()) return false;
+    if (out != nullptr) {
+        if (key.contains(QLatin1String("neoforge"))) {
+            *out = VersionManager::LoaderKind::NeoForge;
+        } else if (key.contains(QLatin1String("quilt"))) {
+            *out = VersionManager::LoaderKind::Quilt;
+        } else if (key.contains(QLatin1String("forge"))) {
+            *out = VersionManager::LoaderKind::Forge;
+        } else if (key.contains(QLatin1String("fabric"))) {
+            *out = VersionManager::LoaderKind::Fabric;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString loaderKindName(VersionManager::LoaderKind kind) {
+    switch (kind) {
+    case VersionManager::LoaderKind::Fabric: return QStringLiteral("fabric");
+    case VersionManager::LoaderKind::Quilt: return QStringLiteral("quilt");
+    case VersionManager::LoaderKind::Forge: return QStringLiteral("forge");
+    case VersionManager::LoaderKind::NeoForge: return QStringLiteral("neoforge");
+    case VersionManager::LoaderKind::OptiFine: return QStringLiteral("optifine");
+    }
+    return QStringLiteral("fabric");
+}
+
+int requiredInstallerJavaMajor(VersionManager *versions, const QString &minecraftVersion) {
+    if (versions != nullptr) {
+        const QJsonObject json = versions->getVersionJson(minecraftVersion);
+        const int declared = json.value(QStringLiteral("javaVersion"))
+                                 .toObject()
+                                 .value(QStringLiteral("majorVersion"))
+                                 .toInt(0);
+        if (declared > 0) return declared;
+    }
+    const QStringList parts = minecraftVersion.trimmed().split(QLatin1Char('.'));
+    if (parts.size() >= 2 && parts.at(0) == QStringLiteral("1")) {
+        const int minor = parts.at(1).toInt();
+        const int patch = parts.size() >= 3 ? parts.at(2).toInt() : 0;
+        if (minor > 20 || (minor == 20 && patch >= 5)) return 21;
+        if (minor >= 18) return 17;
+        if (minor == 17) return 16;
+        return 8;
+    }
+    return 17;
 }
 
 }  // namespace
@@ -109,7 +182,9 @@ AgentLauncherHostImpl::AgentLauncherHostImpl(MainWindow *owner)
                                            })
                                       : nullptr) {}
 
-AgentLauncherHostImpl::~AgentLauncherHostImpl() = default;
+AgentLauncherHostImpl::~AgentLauncherHostImpl() {
+    if (m_modDownloadJob) m_modDownloadJob->cancelled->store(true);
+}
 
 // ---------------------------------------------------------------- 模组（S5.4）
 
@@ -164,12 +239,28 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
         return false;
     }
     m_modResolveBusy = true;
+    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
+    // 版本认不出来或三个来源互相矛盾时，不带着推错的版本去问平台：那一步会给出
+    // 「这个版本没有可用版本」的假结论，模型接着就会去猜版本号。
+    if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
+        m_modResolveBusy = false;
+        if (problem != nullptr) {
+            *problem = facts.versionConflicted()
+                           ? QCoreApplication::translate(
+                                 "AgentLauncherHostImpl",
+                                 "实例的 Minecraft 版本来源互相矛盾，已停止解析下载地址。")
+                           : QCoreApplication::translate(
+                                 "AgentLauncherHostImpl",
+                                 "无法识别此实例的 Minecraft 版本，已停止解析下载地址。");
+        }
+        return false;
+    }
     AgentModPlatform::TargetQuery query;
     query.projectId = projectId;
     query.versionId = versionId;
     query.expectedSha1 = expectedSha1;
-    query.gameVersion = factsFor(instanceId).minecraftVersion;
-    query.loader = factsFor(instanceId).loaderName.toLower();
+    query.gameVersion = facts.minecraftVersion;
+    query.loader = facts.loaderName.toLower();
     query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
     QPointer<MainWindow> owner(m_owner);
     (void)QtConcurrent::run([this, owner, query, done]() {
@@ -203,6 +294,18 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
         return false;
     }
     const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
+    if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
+        if (problem != nullptr) {
+            *problem = facts.versionConflicted()
+                           ? QCoreApplication::translate(
+                                 "AgentLauncherHostImpl",
+                                 "实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。")
+                           : QCoreApplication::translate(
+                                 "AgentLauncherHostImpl",
+                                 "无法识别此实例的 Minecraft 版本，已停止查询版本列表。");
+        }
+        return false;
+    }
     AgentModPlatform::VersionQuery query;
     query.projectId = projectId;
     query.gameVersion = facts.minecraftVersion;
@@ -249,7 +352,7 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
                         {QStringLiteral("files"), files},
                         {QStringLiteral("dependencies"), dependencies}});
                 }
-                if (done) done(versions, result.problem);
+                if (done) done(versions, result.problem, result.httpStatus);
             },
             Qt::QueuedConnection);
     });
@@ -276,40 +379,60 @@ bool AgentLauncherHostImpl::downloadModFile(const AgentHostModTarget &target,
         return false;
     }
     if (m_modDownloader == nullptr) {
-        m_modDownloader = new DownloadManager(nullptr);
+        m_modDownloader = std::make_unique<DownloadManager>();
         m_modDownloader->setAllowOverwrite(false);
         QObject::connect(
-            m_modDownloader, &DownloadManager::downloadFinished, m_owner,
+            m_modDownloader.get(), &DownloadManager::downloadFinished, m_modDownloader.get(),
             [this](const QString &fileName, bool success, const QString &errorMessage) {
-                if (!m_modDownloadJob || m_modDownloadJob->fileName != fileName) return;
-                auto job = std::move(m_modDownloadJob);
-                AgentModHost::DownloadOutcome outcome;
-                outcome.ok = success;
-                outcome.problem = errorMessage;
-                if (success) {
-                    const QString path = m_modDownloader->property("wtfml.agent.stagedPath").toString();
-                    outcome.stagedPath = path;
-                    QFile file(path);
-                    outcome.bytes = file.exists() ? file.size() : -1;
-                    if (file.open(QIODevice::ReadOnly)) {
-                        QCryptographicHash hash(QCryptographicHash::Sha1);
-                        while (!file.atEnd()) hash.addData(file.read(1024 * 1024));
-                        outcome.sha1 = QString::fromLatin1(hash.result().toHex());
-                    }
+                if (!m_modDownloadJob ||
+                    QFileInfo(m_modDownloadJob->stagedPath).fileName() != fileName) return;
+                if (!success) {
+                    auto job = std::move(m_modDownloadJob);
+                    DownloadOutcome outcome;
+                    outcome.problem = errorMessage;
+                    if (job->done) job->done(outcome);
+                    return;
                 }
-                m_modDownloader->setProperty("wtfml.agent.stagedPath", QVariant());
-                if (job && job->done) job->done(outcome);
+                // 后台只持有路径和取消标记。校验结束之前保持占用，取消后旧结果不能取走下一份作业。
+                const auto cancelled = m_modDownloadJob->cancelled;
+                const QString path = m_modDownloadJob->stagedPath;
+                auto *watcher = new QFutureWatcher<FileHash::Result>(m_modDownloader.get());
+                QObject::connect(watcher, &QFutureWatcher<FileHash::Result>::finished, watcher,
+                                 [this, watcher, cancelled] {
+                    watcher->deleteLater();
+                    if (!m_modDownloadJob || m_modDownloadJob->cancelled != cancelled) return;
+                    auto job = std::move(m_modDownloadJob);
+                    const auto digest = watcher->result();
+                    DownloadOutcome outcome;
+                    outcome.ok = digest.ok;
+                    outcome.problem = digest.error;
+                    outcome.stagedPath = job->stagedPath;
+                    outcome.bytes = digest.bytes;
+                    outcome.sha1 = digest.hex;
+                    if (job->done) job->done(outcome);
+                });
+                watcher->setFuture(QtConcurrent::run([path, cancelled] {
+                    return FileHash::digestOfFile(path, FileHash::Algorithm::Sha1, {},
+                                                  [cancelled] { return cancelled->load(); });
+                }));
             });
     }
     const QString stagedPath =
         stagingDir + QLatin1Char('/') + QLatin1String("mod-") +
         QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".jar");
-    m_modDownloader->setProperty("wtfml.agent.stagedPath", stagedPath);
     m_modDownloadJob = std::make_unique<ModDownloadJob>();
-    m_modDownloadJob->fileName = QFileInfo(stagedPath).fileName();
+    m_modDownloadJob->stagedPath = stagedPath;
     m_modDownloadJob->done = done;
     m_modDownloader->downloadFile(target.url, stagedPath, target.sha1, target.size);
     return true;
+}
+
+void AgentLauncherHostImpl::cancelModDownload(const QString &stagingDir) {
+    if (!m_modDownloadJob || QFileInfo(m_modDownloadJob->stagedPath).absolutePath() !=
+                                 QDir(stagingDir).absolutePath()) return;
+    m_modDownloadJob->cancelled->store(true);
+    m_modDownloadJob.reset();
+    m_modDownloader->cancelBatch();
 }
 
 bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
@@ -330,6 +453,25 @@ bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "下载队列中还有任务正在进行，请待其完成后再修复。");
         return false;
     }
+    const VersionIntegrity::ProfileReport profile = VersionIntegrity::checkLoaderProfile(
+        m_owner->m_versionManager->runtimeVersionJson(instanceId), instanceId,
+        AppPaths::versionDir(instanceId), AppPaths::libraryDir());
+    QList<VersionIntegrity::ExpectedFile> expectedFiles;
+    if (!flaggedPaths.isEmpty()) {
+        for (const QString &path : flaggedPaths) {
+            VersionIntegrity::ExpectedFile file;
+            file.label = QFileInfo(path).fileName();
+            file.path = path;
+            expectedFiles.append(file);
+        }
+    } else {
+        QString planError;
+        const QList<VersionIntegrity::ExpectedFile> plan =
+            m_owner->m_versionManager->integrityPlan(instanceId, &planError);
+        for (const VersionIntegrity::ExpectedFile &file : plan) {
+            if (!VersionIntegrity::check(file).ok()) expectedFiles.append(file);
+        }
+    }
     struct State {
         bool finished = false;
         RepairCompletion completion;
@@ -339,7 +481,8 @@ bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
     auto *guard = new QObject(m_owner);
     QObject::connect(
         m_owner->m_versionManager, &VersionManager::versionDownloadFinished, guard,
-        [state, guard, instanceId](const QString &id, bool ok, const QString &message) {
+        [state, guard, instanceId, profile, expectedFiles](const QString &id, bool ok,
+                                                           const QString &message) {
             if (state->finished || id != instanceId) return;
             state->finished = true;
             guard->deleteLater();
@@ -347,6 +490,16 @@ bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
                 AgentModHost::RepairOutcome outcome;
                 outcome.ok = ok;
                 outcome.problem = message;
+                outcome.profile = profile;
+                if (ok) {
+                    for (const VersionIntegrity::ExpectedFile &file : expectedFiles) {
+                        if (!VersionIntegrity::check(file).ok()) continue;
+                        const QString relative = relativeToMinecraft(file.path);
+                        if (!relative.isEmpty() && !outcome.changedFiles.contains(relative)) {
+                            outcome.changedFiles.append(relative);
+                        }
+                    }
+                }
                 state->completion(outcome);
             }
         });
@@ -378,6 +531,32 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     // （r138：实例 `hyperlands` 的 id 被当成 Minecraft 版本，兼容性分析器报出成片的
     // 「声明不支持 Minecraft hyperlands」）。见 `VersionManager::instanceMinecraftVersion()`。
     facts.minecraftVersion = m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
+    // 来源与冲突分开记：三个来源以前不一致时静默取前一档，模型只看到一个数字，
+    // 分不清是用户确认过的还是从目录名猜的。
+    const QString metaVersion = parts.realVersion.trimmed();
+    const QString chainVersion = InstanceFiles::minecraftVersionOf(instanceId);
+    const QString clientVersion = m_owner->m_versionManager->instanceClientVersion(instanceId);
+    if (!metaVersion.isEmpty()) {
+        facts.minecraftVersionSource = QStringLiteral("meta");
+    } else if (!chainVersion.isEmpty() && facts.minecraftVersion == chainVersion) {
+        // 链上真的给出了这个值才算 `inheritsfrom`：链底认不出来（`1.21.1-neoforge-*` 那类
+        // 合并型实例）时链那一路是空的，值其实来自 `clientVersion`（#294-2）。
+        facts.minecraftVersionSource = QStringLiteral("inheritsfrom");
+    } else if (!facts.minecraftVersion.isEmpty()) {
+        // 走到这里说明前两档都没给值：要么是 `instanceMinecraftVersion()` 的最后一档
+        // （目录名像版本号且清单认账），要么是版本 json 自己写的 `clientVersion`
+        // （PCL / HMCL 那类合并过的实例只有这一格说得出基于哪个原版）。
+        facts.minecraftVersionSource = clientVersion.isEmpty() ? QStringLiteral("manifest")
+                                                               : QStringLiteral("clientversion");
+    } else {
+        facts.minecraftVersionSource = QStringLiteral("empty");
+    }
+    QJsonObject conflicts;
+    if (!metaVersion.isEmpty() && !chainVersion.isEmpty() && metaVersion != chainVersion) {
+        conflicts.insert(QStringLiteral("meta"), metaVersion);
+        conflicts.insert(QStringLiteral("inheritsfrom"), chainVersion);
+    }
+    if (!conflicts.isEmpty()) facts.versionConflicts = conflicts;
     QString loaderVersion;
     facts.loaderName = InstancePagesController::loaderName(parts, m_owner->m_versionManager,
                                                           &loaderVersion);
@@ -477,8 +656,10 @@ bool AgentLauncherHostImpl::crashFacts(const QString &instanceId,
     built.instanceId = instanceId;
     built.instanceName = latest.instanceName;
     built.crashed = latest.result == LaunchHistory::Result::Crash;
-    // 账本里没有退出码这一格：0 = 不知道，别编一个具体的 NTSTATUS 出来。
-    built.exitCode = 0;
+    // 新记录带真实退出码（崩溃码是负的 NTSTATUS，同样算已知）；旧记录 exitCode = -1（未知），
+    // 不能编成「退出码 0」。
+    built.exitCodeKnown = latest.exitCode != -1;
+    built.exitCode = built.exitCodeKnown ? latest.exitCode : 0;
     const AgentDiagnosticProjection::InstanceFacts info = factsFor(instanceId);
     built.loaderName = info.loaderName;
     built.loaderVersion = info.loaderVersion;
@@ -607,6 +788,9 @@ bool AgentLauncherHostImpl::integrity(const QString &instanceId, VersionIntegrit
     const QList<VersionIntegrity::ExpectedFile> files =
         m_owner->m_versionManager->integrityPlan(instanceId, &planError);
     VersionIntegrity::Report result;
+    result.profile = VersionIntegrity::checkLoaderProfile(
+        m_owner->m_versionManager->runtimeVersionJson(instanceId), instanceId,
+        instanceDir(instanceId), AppPaths::libraryDir());
     if (!planError.isEmpty()) {
         result.error = planError;
         if (report != nullptr) *report = result;
@@ -647,37 +831,67 @@ bool AgentLauncherHostImpl::mods(const QString &instanceId, QList<AgentHostModEn
 }
 
 bool AgentLauncherHostImpl::setModEnabled(const QString &instanceId, const QString &fileName,
-                                          bool enabled, QString *previous, QString *problem) {
+                                          bool enabled, QString *previous, QString *problem,
+                                          bool *noopOut) {
+    if (noopOut != nullptr) *noopOut = false;
     QDir dir(modsDir(instanceId));
     if (!dir.exists()) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该实例没有 mods 目录。");
         return false;
     }
-    QString source = fileName;
-    QString target;
-    if (enabled) {
-        if (!source.endsWith(QStringLiteral(".jar.disabled"))) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该文件未被禁用。");
-            return false;
+    // 统一按“启用形态”（`x.jar`）算：两种输入都先归一化，再决定要不要改。
+    // 以前分两条路判（`.jar.disabled` / `.jar`），目标名已存在时直接失败，也不说
+    // “本来就是我们要的状态”——重复启用于是变成一条看起来像故障的错误。
+    if (!fileName.endsWith(QStringLiteral(".jar")) &&
+        !fileName.endsWith(QStringLiteral(".jar.disabled"))) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "只能处理 .jar 和 .jar.disabled 文件。");
         }
-        target = source;
-        target.chop(int(qstrlen(".disabled")));
-    } else {
-        if (!source.endsWith(QStringLiteral(".jar"))) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该文件未启用。");
-            return false;
-        }
-        target = source + QStringLiteral(".disabled");
-    }
-    if (QFileInfo::exists(dir.filePath(target))) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "目标文件名已存在，未修改任何文件。");
         return false;
     }
-    if (!dir.rename(source, target)) {
+    const bool currentlyEnabled = fileName.endsWith(QStringLiteral(".jar"));
+    QString base = fileName;
+    if (!currentlyEnabled) base.chop(int(qstrlen(".disabled")));
+    // 最后一道闸：归一化之后必须还是个 `.jar`。
+    if (!base.endsWith(QStringLiteral(".jar"))) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                "AgentLauncherHostImpl", "模组文件名异常（%1），未修改任何文件。").arg(base);
+        }
+        return false;
+    }
+    const QString sourcePath = dir.filePath(fileName);
+    if (!QFileInfo(sourcePath).isFile()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "mods 目录中没有该文件。");
+        }
+        return false;
+    }
+    if (previous != nullptr) *previous = fileName;
+    if (currentlyEnabled == enabled) {
+        // 已经是目标状态：不算失败，也不算“改了一个文件”。
+        if (noopOut != nullptr) *noopOut = true;
+        return true;
+    }
+    const QString target = enabled ? base : base + QStringLiteral(".disabled");
+    const QString targetPath = dir.filePath(target);
+    if (QFileInfo::exists(targetPath)) {
+        // 两个形态同时存在：不覆盖、不删任何一份，把两条出路说清楚。
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                           "AgentLauncherHostImpl",
+                           "目标文件名已存在（%1），未修改任何文件。"
+                           "请先确认保留哪一份，再重试。")
+                           .arg(target);
+        }
+        return false;
+    }
+    if (!dir.rename(fileName, target)) {
+        // 改名失败时原文件还在原处：这里只报原因，不谎称改过。
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "重命名失败，文件可能被占用。");
         return false;
     }
-    if (previous != nullptr) *previous = source;
     return true;
 }
 
@@ -693,6 +907,7 @@ bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *probl
     values.insert(QStringLiteral("memory.xms"), m_owner->m_javaSettings->xms());
     values.insert(QStringLiteral("java.autoSelect"), m_owner->m_javaSettings->autoSelectJava());
     values.insert(QStringLiteral("args.extraJvm"), m_owner->m_javaSettings->extraJvmArgs());
+    values.insert(QStringLiteral("launch.wrapper"), m_owner->m_settings->launchWrapper());
     values.insert(QStringLiteral("launch.afterLaunch"),
                   LauncherSettings::behaviourKey(m_owner->m_settings->launcherBehaviour()));
     values.insert(QStringLiteral("launch.showGameLog"), m_owner->m_settings->showGameLog());
@@ -706,6 +921,7 @@ bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *probl
                               QStringLiteral("java.autoSelect"),
                               QStringLiteral("java.path"),
                               QStringLiteral("args.extraJvm"),
+                              QStringLiteral("launch.wrapper"),
                               QStringLiteral("launch.afterLaunch"),
                               QStringLiteral("launch.showGameLog"),
                               QStringLiteral("launch.processPriority")};
@@ -732,6 +948,8 @@ bool AgentLauncherHostImpl::applySetting(const QString &key, const QJsonValue &v
         m_owner->m_javaSettings->save();
     } else if (key == QStringLiteral("args.extraJvm")) {
         m_owner->m_javaSettings->setExtraJvmArgs(value.toString());
+    } else if (key == QStringLiteral("launch.wrapper")) {
+        m_owner->m_settings->setLaunchWrapper(value.toString());
     } else if (key == QStringLiteral("launch.afterLaunch")) {
         m_owner->m_settings->setLauncherBehaviour(
             LauncherSettings::behaviourFromKey(value.toString()));
@@ -754,6 +972,48 @@ bool AgentLauncherHostImpl::javaVersions(QList<int> *majors, QString *problem) {
     const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
     for (auto it = scanned.begin(); it != scanned.end(); ++it) majors->append(it.key());
     Q_UNUSED(problem);
+    return true;
+}
+
+bool AgentLauncherHostImpl::javaListDetails(QJsonArray *details, QString *problem) {
+    if (details == nullptr) return false;
+    *details = QJsonArray{};
+    const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
+    const int activeMajor =
+        m_owner != nullptr && m_owner->m_javaSettings != nullptr
+            ? javaMajorForPath(m_owner->m_javaSettings->javaPath())
+            : -1;
+    const bool autoSelect = m_owner != nullptr && m_owner->m_javaSettings != nullptr &&
+                            m_owner->m_javaSettings->autoSelectJava();
+    for (auto it = scanned.cbegin(); it != scanned.cend(); ++it) {
+        details->append(QJsonObject{{QStringLiteral("major"), it.key()},
+                                    {QStringLiteral("available"), true},
+                                    {QStringLiteral("autoSelected"),
+                                     autoSelect && it.key() == activeMajor}});
+    }
+    Q_UNUSED(problem);
+    return true;
+}
+
+bool AgentLauncherHostImpl::selectJava(int major, QString *problem) {
+    if (m_owner == nullptr || m_owner->m_javaSettings == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");
+        }
+        return false;
+    }
+    const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
+    const QString path = scanned.value(major);
+    if (major <= 0 || path.isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "本机没有发现 Java %1。")
+                           .arg(major);
+        }
+        return false;
+    }
+    m_owner->m_javaSettings->setJavaPath(path);
+    m_owner->m_javaSettings->save();
     return true;
 }
 
@@ -812,8 +1072,8 @@ bool AgentLauncherHostImpl::planBackup(const QString &instanceId, const QStringL
     const auto addFile = [&](const QString &relative) {
         const QFileInfo info(root + QLatin1Char('/') + relative);
         if (!info.isFile()) return;
-        if (relativePaths.size() >= kBackupFileCountLimit) return;
-        if (bytes + info.size() > kBackupTotalLimit) return;
+        // 数量和大小都不在这里静默截断：范围内的文件全部列入，超过 512 MB 在计划阶段就报错
+        // （以前超过 400 个 / 8 MB / 合计 32 MB 的被静默漏掉，备份却报成功）。
         relativePaths.append(relative);
         bytes += info.size();
     };
@@ -836,6 +1096,11 @@ bool AgentLauncherHostImpl::planBackup(const QString &instanceId, const QStringL
             addFile(QStringLiteral("servers.dat"));
         }
     }
+    if (bytes > BackupFiles::kMaxFilesBackupBytes) {
+        // 计划和执行之间文件还会变大，`createBackup` 里同一个上限照旧再判一次。
+        if (problem != nullptr) *problem = backupTooLargeProblem();
+        return false;
+    }
     plan->scope = scopes.join(QStringLiteral("+"));
     plan->relativePaths = relativePaths;
     plan->bytes = bytes;
@@ -845,30 +1110,53 @@ bool AgentLauncherHostImpl::planBackup(const QString &instanceId, const QStringL
 
 bool AgentLauncherHostImpl::createBackup(const QString &sessionId, const QString &instanceId,
                                          const AgentHostBackupPlan &plan, QString *backupId,
-                                         QString *problem) {
+                                         QString *problem, QStringList *skipped) {
     const QString root = instanceDir(instanceId);
-    QList<BackupFiles::FilePayload> files;
-    qint64 total = 0;
-    for (const QString &relative : plan.relativePaths) {
-        QFile file(root + QLatin1Char('/') + relative);
-        if (!file.open(QIODevice::ReadOnly)) continue;
-        const QByteArray bytes = file.read(kBackupFileLimit + 1);
-        if (bytes.size() > kBackupFileLimit) continue;
-        total += bytes.size();
-        if (total > kBackupTotalLimit) break;
-        files.append({relative, bytes});
+    // 流式拷贝，单次 512 MB 上限加空间预检；超出整次失败（不做半份备份）。
+    // 读不到的文件不再静默略过：列进 `skipped`，由调用方的 summary 说明。
+    BackupFiles::Manifest manifest;
+    manifest.kind = BackupFiles::Kind::Files;
+    manifest.root = QStringLiteral("files");
+    manifest.label = instanceId;
+    manifest.sourceInstanceId = instanceId;
+    manifest.createdAt = QDateTime::currentDateTime();
+    manifest.trigger = QString(AgentBackups::kTriggerCreate);
+    manifest.sessionId = sessionId;
+    if (!plan.scope.isEmpty()) manifest.scope = QStringList{plan.scope};
+    const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+    QDir().mkpath(filesRoot);
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString dir = QDir(filesRoot).filePath(id);
+    // 单次最多 512 MB 的流式拷贝放后台线程，主线程用局部事件循环等结果，窗口不「未响应」。
+    BackupFiles::WriteResult written;
+    {
+        QFutureWatcher<BackupFiles::WriteResult> watcher;
+        QEventLoop loop;
+        QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+        const QStringList relativePaths = plan.relativePaths;
+        watcher.setFuture(QtConcurrent::run([manifest, root, relativePaths, dir] {
+            return BackupFiles::writeFilesBackupFromDisk(manifest, root, relativePaths, dir, {},
+                                                         true);
+        }));
+        loop.exec();
+        written = watcher.result();
     }
-    if (files.isEmpty()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "未读取到可备份的文件。");
+    if (!written.ok) {
+        if (problem != nullptr) {
+            *problem = written.tooLarge ? backupTooLargeProblem() : written.problem;
+        }
         return false;
     }
-    return AgentBackups::write(QString(AgentBackups::kTriggerCreate), instanceId, sessionId,
-                               QString(), plan.scope, files, backupId, nullptr,
-                               problem);
+    if (skipped != nullptr) *skipped = written.skipped;
+    BackupFiles::pruneFilesBackups(instanceId, sessionId);
+    if (backupId != nullptr) *backupId = id;
+    return true;
 }
 
 bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QString &backupId,
-                                          QString *preRestoreBackupId, QString *problem) {
+                                          QString *preRestoreBackupId, QString *problem,
+                                          QStringList *skippedSettings,
+                                          QStringList *keptModified) {
     const auto failWith = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
         return false;
@@ -895,21 +1183,79 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
          (m_owner->m_backupController != nullptr && m_owner->m_backupController->busy()))) {
         return failWith(QCoreApplication::translate("AgentLauncherHostImpl", "实例正在运行或正被其他操作占用，已拒绝还原。请等待结束后再试。"));
     }
-    QList<BackupFiles::FilePayload> files;
-    if (!AgentBackups::readFiles(item, &m_maintenance, &files, problem)) return false;
+    // 新增的一道闸：这个实例有活动修复事务时不还原（智能体正在改它，两边会互相踩）。
+    {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord active;
+        if (transactions.activeForInstance(instanceId, &active, nullptr)) {
+            return failWith(QCoreApplication::translate(
+                "AgentLauncherHostImpl", "智能体正在修复此实例，请等修复结束后再还原。"));
+        }
+    }
     BackupFiles::Manifest safety;
     safety.root = QStringLiteral("files");
     safety.label = instanceId;
     safety.sourceInstanceId = instanceId;
     safety.sessionId = sessionId;
+    // 修复备份：放回原文件、删掉修复新增的文件（`item.added`）；先给被删的那些做安全备份。
+    // 读清单（流式核 sha1）和写回都放后台线程，主线程用局部事件循环等结果；
+    // 忙碌标记在开工前打、等完再撤，都在主线程。
+    struct RestoreWork {
+        QList<BackupFiles::FilePayload> files;
+        BackupFiles::RestoreResult restored;
+        QString readProblem;
+    };
     if (m_owner != nullptr) m_owner->markFileOperationBusy(instanceId);
-    const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(root, files, safety);
+    RestoreWork work;
+    {
+        QFutureWatcher<RestoreWork> watcher;
+        QEventLoop loop;
+        QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run([this, item, root, safety] {
+            RestoreWork result;
+            if (!AgentBackups::readFiles(item, &m_maintenance, &result.files,
+                                          &result.readProblem)) {
+                return result;
+            }
+            const auto budget = AgentBackups::safetyBudget(item, AgentRepairTransactionStore{});
+            QSet<QString> unverified;
+            for (const QString &path : item.added) {
+                if (!item.addedHashes.contains(path)) unverified.insert(path.toLower());
+            }
+            result.restored = BackupFiles::restoreFiles(root, result.files, safety, item.added,
+                                                        item.addedHashes, {}, budget, item.settings,
+                                                        unverified);
+            return result;
+        }));
+        loop.exec();
+        work = watcher.result();
+    }
     if (m_owner != nullptr) m_owner->releaseFileOperationBusy(instanceId);
     BackupFiles::pruneFilesBackups(instanceId, sessionId);
-    if (!restored.ok) return failWith(restored.problem);
+    if (!work.readProblem.isEmpty()) return failWith(work.readProblem);
+    if (!work.restored.ok) return failWith(work.restored.problem);
+    // 文件都回去了才动设置：当前值等于修复写入的 new 才改回 old；
+    // 修复后被玩家改过的那几项列进 `skippedSettings`，不覆盖。
+    QStringList skipped;
+    const QString settingsProblem = AgentBackups::restoreManifestSettings(
+        item.settings,
+        [this](const QString &key) {
+            AgentHostSettings current;
+            QString readProblem;
+            if (!settings(&current, &readProblem)) return QJsonValue();
+            return current.values.value(key);
+        },
+        [this](const QString &key, const QJsonValue &value, QString *applyProblem) {
+            return applySetting(key, value, nullptr, applyProblem);
+        },
+        &skipped);
+    if (skippedSettings != nullptr) *skippedSettings = skipped;
+    if (keptModified != nullptr) *keptModified = work.restored.keptModified;
+    if (!settingsProblem.isEmpty()) return failWith(settingsProblem);
     if (preRestoreBackupId != nullptr) {
         *preRestoreBackupId =
-            restored.safetyZip.isEmpty() ? QString() : QFileInfo(restored.safetyZip).fileName();
+            work.restored.safetyZip.isEmpty() ? QString()
+                                              : QFileInfo(work.restored.safetyZip).fileName();
     }
     return true;
 }
@@ -922,7 +1268,6 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
         }
         return false;
     }
-    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
     // 实例 json 的 `inheritsFrom` 就是它挂在哪一个加载器目录上（自立的原版实例为空）。
     const QString relative =
         QStringLiteral("versions/%1/%1.json").arg(instanceId);
@@ -933,18 +1278,44 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
         const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
         loaderId = object.value(QStringLiteral("inheritsFrom")).toString();
     }
+    // 加载器类型与版本走 `factsFor()`：它能直接从版本 json 的 `libraries` 里认出
+    // `net.fabricmc:fabric-loader:<ver>`（扁平实例就靠这一条），而 `displayParts()` 只读
+    // `wtfml.meta` —— meta 里缺 `loaderVersion` 时它是空串，于是扁平实例会被报成“没装加载器”。
+    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
+    const QString loaderType = !facts.loaderName.isEmpty() ? facts.loaderName.toLower()
+                                                          : parts.loaderName.toLower();
+    const QString loaderVersion =
+        !facts.loaderVersion.isEmpty() ? facts.loaderVersion : parts.loaderVersion;
+    const QString minecraftVersion =
+        !facts.minecraftVersion.isEmpty()
+            ? facts.minecraftVersion
+            : m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
+    // 三种形状：挂在外部加载器目录上（inherited）、自己就是扁平自包含目录（flat）、原版。
+    const QString layout = !loaderId.isEmpty()  ? QStringLiteral("inherited")
+                          : !loaderType.isEmpty() ? QStringLiteral("flat")
+                                                  : QStringLiteral("vanilla");
+    const bool loaderDirExists =
+        !loaderId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(loaderId));
     *data = QJsonObject{{QStringLiteral("instanceId"), instanceId},
                         {QStringLiteral("loaderId"), loaderId},
-                        {QStringLiteral("loaderType"), parts.loaderName.toLower()},
-                        {QStringLiteral("loaderVersion"), parts.loaderVersion},
-                        {QStringLiteral("minecraftVersion"),
-                         m_owner->m_versionManager->instanceMinecraftVersion(instanceId)},
+                        {QStringLiteral("loaderType"), loaderType},
+                        {QStringLiteral("loaderVersion"), loaderVersion},
+                        {QStringLiteral("minecraftVersion"), minecraftVersion},
                         {QStringLiteral("relativeJsonPath"), relative},
                         {QStringLiteral("jsonExists"), jsonExists},
-                        {QStringLiteral("loaderDirExists"),
-                         !loaderId.isEmpty() &&
-                             QFileInfo::exists(AppPaths::versionDir(loaderId))}};
+                        {QStringLiteral("loaderDirExists"), loaderDirExists},
+                        {QStringLiteral("layout"), layout},
+                        // 扁平实例没有外部目录可查：json 在、加载器认得出来就是可用。
+                        {QStringLiteral("loaderAvailable"),
+                         layout == QStringLiteral("flat") ? (jsonExists && !loaderType.isEmpty())
+                                                          : loaderDirExists}};
     return true;
+}
+
+void AgentLauncherHostImpl::invalidateVersionCache(const QString &instanceId) {
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) return;
+    m_owner->m_versionManager->invalidateVersionCache(instanceId);
 }
 
 bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion,
@@ -958,12 +1329,8 @@ bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion
         }
         return false;
     }
-    const QString kindKey = loaderKind.trimmed().toLower();
-    const VersionManager::LoaderKind kind =
-        kindKey.contains(QLatin1String("neoforge")) ? VersionManager::LoaderKind::NeoForge
-        : kindKey.contains(QLatin1String("quilt"))  ? VersionManager::LoaderKind::Quilt
-        : kindKey.contains(QLatin1String("forge"))  ? VersionManager::LoaderKind::Forge
-                                                    : VersionManager::LoaderKind::Fabric;
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    if (!loaderKindFromText(loaderKind, &kind)) kind = VersionManager::LoaderKind::Fabric;
     if (minecraftVersion.trimmed().isEmpty() || loaderVersion.trimmed().isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl",
@@ -985,6 +1352,34 @@ bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion
         return true;
     }
 
+    // 安装器要跑在一个够新的 Java 上：不再传空串让子进程去 PATH 里碰运气。
+    const int requiredMajor =
+        requiredInstallerJavaMajor(m_owner->m_versionManager, minecraftVersion);
+    const QString configuredJava = m_owner->m_javaSettings != nullptr
+                                       ? m_owner->m_javaSettings->javaPath()
+                                       : QString();
+    QString installerJava = configuredJava;
+    QString javaReason;
+    if (!GlobalJavaSettings::installerJavaFor(requiredMajor, configuredJava, &installerJava,
+                                              &javaReason)) {
+        const bool needsInstaller = kind == VersionManager::LoaderKind::Forge ||
+                                    kind == VersionManager::LoaderKind::NeoForge ||
+                                    kind == VersionManager::LoaderKind::OptiFine;
+        if (needsInstaller) {
+            if (problem != nullptr) {
+                const QString safeReason =
+                    AgentDiagnosticProjection::scrubLogText(javaReason);
+                *problem = QCoreApplication::translate(
+                               "AgentLauncherHostImpl",
+                               "已尝试本机检测到的 Java 与启动器管理的 Java %1 运行时，但未能启动安装器：%2")
+                               .arg(requiredMajor)
+                               .arg(safeReason);
+            }
+            return false;
+        }
+        installerJava = configuredJava;
+    }
+
     // 一次性等这一发安装的终态；`versionDownloadFinished` 是公共收尾信号。
     auto finished = std::make_shared<bool>(false);
     auto loaderIdOut = std::make_shared<QString>(expectedId);
@@ -996,7 +1391,7 @@ bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion
             if (done) done(ok, id, ok ? QString() : message);
         },
         Qt::DirectConnection);
-    m_owner->m_versionManager->installLoaderVersion(minecraftVersion, kind, QString(),
+    m_owner->m_versionManager->installLoaderVersion(minecraftVersion, kind, installerJava,
                                                    loaderVersion);
     if (!*finished) {
         QEventLoop loop;
@@ -1023,90 +1418,131 @@ bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion
 bool AgentLauncherHostImpl::loaderVersions(const QString &instanceId, const QString &loader,
                                            const QString &minecraftVersion,
                                            QStringList *versionsOut, QList<bool> *stableOut,
-                                           QString *problem) {
-    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "版本管理未接入。");
-        }
+                                           QString *problem, QString *errorCode) {
+    if (errorCode != nullptr) errorCode->clear();
+    const auto fail = [problem, errorCode](const QString &message, const QString &code) {
+        if (problem != nullptr) *problem = message;
+        if (errorCode != nullptr) *errorCode = code;
         return false;
+    };
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl", "版本管理未接入。"),
+                    QStringLiteral("missing_required_context"));
     }
     if (versionsOut != nullptr) versionsOut->clear();
     if (stableOut != nullptr) stableOut->clear();
 
-    // 加载器没指定就用实例当前那个；Minecraft 版本没指定就从实例查（**不用实例 id 兜底**）。
-    QString kindKey = loader.trimmed().toLower();
+    // 加载器没指定就用实例当前那个；识别得出 Forge 就不会拿 Fabric 列表冒充。
+    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
     const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    const QString explicitLoader = loader.trimmed();
+    if (!explicitLoader.isEmpty()) {
+        if (!loaderKindFromText(explicitLoader, &kind)) {
+            return fail(QCoreApplication::translate(
+                            "AgentLauncherHostImpl", "无法识别加载器类型：%1。")
+                            .arg(explicitLoader),
+                        QStringLiteral("invalid_arguments"));
+        }
+    } else {
+        QString inferred = facts.loaderName.trimmed();
+        if (inferred.isEmpty()) inferred = parts.loaderName.trimmed();
+        if (inferred.isEmpty() || !loaderKindFromText(inferred, &kind)) {
+            return fail(QCoreApplication::translate(
+                            "AgentLauncherHostImpl",
+                            "无法识别此实例的加载器类型，未能获取加载器版本列表。"),
+                        QStringLiteral("missing_required_context"));
+        }
+    }
     QString targetGame = minecraftVersion.trimmed();
+    if (targetGame.isEmpty()) targetGame = facts.minecraftVersion.trimmed();
     if (targetGame.isEmpty()) {
         targetGame = m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
     }
-    if (kindKey.isEmpty()) kindKey = parts.loaderName.trimmed().toLower();
-    const VersionManager::LoaderKind kind =
-        kindKey.contains(QLatin1String("neoforge")) ? VersionManager::LoaderKind::NeoForge
-        : kindKey.contains(QLatin1String("quilt"))  ? VersionManager::LoaderKind::Quilt
-        : kindKey.contains(QLatin1String("forge"))  ? VersionManager::LoaderKind::Forge
-        : kindKey.contains(QLatin1String("fabric")) ? VersionManager::LoaderKind::Fabric
-                                                    : VersionManager::LoaderKind::Fabric;
     if (targetGame.isEmpty()) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate(
-                "AgentLauncherHostImpl",
-                "无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。");
-        }
-        return false;
+        return fail(QCoreApplication::translate(
+                        "AgentLauncherHostImpl",
+                        "无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。"),
+                    QStringLiteral("missing_required_context"));
     }
 
-    // 一次性等这一次请求的结果（`requestLoaderVersions` 每次必回一发）。
-    QStringList versions;
-    QList<bool> stable;
-    QString failure;
-    bool answered = false;
-    const QMetaObject::Connection connection = QObject::connect(
-        m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, m_owner,
-        [&](const QString &gameVersion, VersionManager::LoaderKind fetched, bool ok,
-            const LoaderMeta::LoaderVersionList &list, const QString &errorMessage) {
-            if (answered || fetched != kind || gameVersion != targetGame) return;
-            answered = true;
-            if (!ok) {
-                failure = errorMessage;
-                return;
-            }
-            for (const LoaderMeta::LoaderVersionEntry &entry : list) {
-                versions.append(entry.version);
-                stable.append(entry.stable);
-            }
-        },
-        Qt::DirectConnection);
-    m_owner->m_versionManager->requestLoaderVersions(targetGame, kind);
-    // 网络请求是异步的：上面那次等待用事件循环推进，直到有结果或超时。
-    if (!answered) {
-        QEventLoop loop;
-        QTimer timer;
-        timer.setSingleShot(true);
-        QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-        const QMetaObject::Connection wake = QObject::connect(
-            m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, &loop,
-            [&](const QString &, VersionManager::LoaderKind, bool, const LoaderMeta::LoaderVersionList &,
-                const QString &) { loop.quit(); },
+    const QString cacheKey = loaderKindName(kind) + QLatin1Char('\n') + targetGame;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto cached = m_loaderVersionCache.constFind(cacheKey);
+    if (cached != m_loaderVersionCache.constEnd() && cached->fetchedAt.isValid() &&
+        cached->fetchedAt.secsTo(now) <= kLoaderVersionCacheSeconds) {
+        if (versionsOut != nullptr) *versionsOut = cached->versions;
+        if (stableOut != nullptr) *stableOut = cached->stable;
+        return true;
+    }
+
+    QSharedPointer<LoaderVersionRequestState> state =
+        m_loaderVersionRequests.value(cacheKey);
+    QMetaObject::Connection connection;
+    if (!state) {
+        state = QSharedPointer<LoaderVersionRequestState>::create();
+        m_loaderVersionRequests.insert(cacheKey, state);
+        connection = QObject::connect(
+            m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, m_owner,
+            [this, state, cacheKey, kind, targetGame](
+                const QString &gameVersion, VersionManager::LoaderKind fetched, bool ok,
+                const LoaderMeta::LoaderVersionList &list, const QString &errorMessage) {
+                if (state->finished || fetched != kind || gameVersion != targetGame) return;
+                state->finished = true;
+                state->ok = ok;
+                if (!ok) {
+                    state->failure = errorMessage;
+                    state->errorCode = errorMessage.contains(QStringLiteral("暂不支持"))  // i18n-ignore
+                                           ? QStringLiteral("unsupported_operation")
+                                           : QStringLiteral("network_error");
+                } else {
+                    for (const LoaderMeta::LoaderVersionEntry &entry : list) {
+                        state->versions.append(entry.version);
+                        state->stable.append(entry.stable);
+                    }
+                    m_loaderVersionCache.insert(cacheKey,
+                                                {QDateTime::currentDateTimeUtc(),
+                                                 state->versions, state->stable});
+                }
+                if (m_loaderVersionRequests.value(cacheKey) == state) {
+                    m_loaderVersionRequests.remove(cacheKey);
+                }
+            },
             Qt::DirectConnection);
-        timer.start(20000);
-        if (!answered) loop.exec();
-        QObject::disconnect(wake);
+        m_owner->m_versionManager->requestLoaderVersions(targetGame, kind);
     }
-    QObject::disconnect(connection);
-    if (!answered) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
-                                                   "获取加载器版本列表超时（20 秒）。");
+    // 等待事件循环推进，给足底层请求 30 秒预算（35 秒超时）。
+    if (!state->finished) {
+        QEventLoop loop;
+        QTimer poll;
+        poll.setInterval(25);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (state->finished || elapsed.elapsed() >= kLoaderVersionsWaitMs) loop.quit();
+        });
+        poll.start();
+        loop.exec();
+    }
+    if (connection) QObject::disconnect(connection);
+    if (!state->finished) {
+        if (m_loaderVersionRequests.value(cacheKey) == state) {
+            m_loaderVersionRequests.remove(cacheKey);
         }
-        return false;
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl",
+                                                "获取加载器版本列表超时（35 秒）。"),
+                    QStringLiteral("timeout"));
     }
-    if (!failure.isEmpty()) {
-        if (problem != nullptr) *problem = failure;
-        return false;
+    if (!state->ok) {
+        return fail(state->failure.isEmpty()
+                        ? QCoreApplication::translate("AgentLauncherHostImpl",
+                                                      "获取加载器版本列表失败。")
+                        : state->failure,
+                    state->errorCode.isEmpty() ? QStringLiteral("network_error")
+                                               : state->errorCode);
     }
-    if (versionsOut != nullptr) *versionsOut = versions;
-    if (stableOut != nullptr) *stableOut = stable;
+    if (versionsOut != nullptr) *versionsOut = state->versions;
+    if (stableOut != nullptr) *stableOut = state->stable;
     return true;
 }
 
@@ -1192,12 +1628,23 @@ void AgentLauncherHostImpl::cancelTestLaunch() {
 
 bool AgentLauncherHostImpl::beginTransaction(const QString &instanceId,
                                               const QStringList &scopes,
+                                              const AgentRepairBudgetRequest &budget,
                                               const BeginCompletion &done, QString *problem) {
     if (m_repairRunner == nullptr) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "修复事务未接入。");
         return false;
     }
-    return m_repairRunner->begin(instanceId, scopes, done, problem);
+    return m_repairRunner->begin(instanceId, scopes, budget, done, problem);
+}
+
+bool AgentLauncherHostImpl::measureTransaction(const QString &instanceId,
+                                               const QStringList &scopes, qint64 *scopeBytes,
+                                               QString *problem) {
+    if (m_repairRunner == nullptr) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "修复事务未接入。");
+        return false;
+    }
+    return m_repairRunner->measureScopeBytes(instanceId, scopes, scopeBytes, problem);
 }
 
 bool AgentLauncherHostImpl::finishTransaction(const QString &transactionId, bool commit,

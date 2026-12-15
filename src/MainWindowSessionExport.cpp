@@ -37,6 +37,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/ModpackExport.hpp"
 #include "launcher/LaunchScriptExport.hpp"
+#include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
@@ -145,12 +146,21 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     m_crashReports->report(sessionId, exitCode, crashed, facts, errors, all);
 }
 
-void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId) {
+void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
+                                    const QString &crashKey) {
     if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
         return;
     }
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    m_agentController->askAboutCrash(context, instanceId);
+    m_agentController->askAboutCrash(context, instanceId, crashKey);
+}
+
+void MainWindow::askAgentAboutMissingFiles(const QString &context, const QString &instanceId) {
+    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
+        return;
+    }
+    m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    m_agentController->askAboutMissingFiles(context, instanceId);
 }
 
 void MainWindow::exportCrashReport(const QString &key) {
@@ -278,7 +288,7 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
         return;
     }
 
-    const QJsonObject versionJson = m_versionManager->getVersionJson(versionId);
+    const QJsonObject versionJson = m_versionManager->runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         appendLog(tr("导出启动脚本失败：未找到版本 %1 的 version.json").arg(versionId));
         InlineMessage::warning(m_ui->overlay(), tr("导出失败"),
@@ -318,8 +328,10 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     // 和 LauncherManager 那边"从 PATH 找"是同一个兜底。
     const JavaSettingsOverride override =
         javaOverrideFromJson(m_versionManager->versionMeta(versionId));
-    EffectiveJavaSettings javaSettings =
-        resolveJavaSettings(m_javaSettings->effective(), override);
+    // 全局包装器在 LauncherSettings 里，不在 GlobalJavaSettings 那份运行时设置里；
+    // `resolveLaunchSettings()` 把它接进全局那一份再叠实例覆盖。
+    EffectiveJavaSettings javaSettings = resolveLaunchSettings(
+        m_javaSettings->effective(), m_settings->launchWrapper(), override);
     resolveMemoryForLaunch(versionId, javaSettings, override);
 
     // 正文（引号规矩、`%` 写两遍、本地代码页那句注释、令牌换成环境变量引用、拼完再过一道
@@ -329,6 +341,14 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     LaunchScriptExport::Input scriptInput;
     scriptInput.dataDir = AppPaths::minecraftDir();
     scriptInput.program = javaSettings.javaPath;
+    // 包装器：和真启动同一份值、同一套拆词规矩（`LaunchWrapper::parse()`）。导出**不拦**
+    // "包装器程序不在盘上"那一档 —— 脚本可以拷到另一台机器上跑，那台机器上有没有那条
+    // 命令是它的事。真正拦人的是启动那条路（见 LaunchController）。
+    {
+        const LaunchWrapper::Command wrapper = LaunchWrapper::parse(javaSettings.launchWrapper);
+        scriptInput.wrapperProgram = wrapper.program;
+        scriptInput.wrapperArgs = wrapper.args;
+    }
     scriptInput.args = launchArguments(
         versionId, versionJson, javaSettings,
         offlineMode ? token : LaunchScriptCredentials::placeholder(), offlineMode);

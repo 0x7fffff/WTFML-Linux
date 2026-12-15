@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "launcher/LibraryRules.hpp"
+#include "util/ImageDecode.hpp"
 #include <QProcess>
 
 void runMultiMCPatchImportTests(const QString &sandbox) {
@@ -10,7 +11,8 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
     const QHash<QString, QByteArray> files{{"Pack/libraries/runtime-1.jar", QByteArray("runtime-fixture")}};
     const QHash<QString, QByteArray> patches{{"net.minecraft", minecraft}, {"special.runtime", special}};
     const auto convert = [&](const QHash<QString, QByteArray> &parts, const QHash<QString, QByteArray> &libs = QHash<QString, QByteArray>{}) {
-        return ModpackImport::parsePatchedMultiMCInstance(manifest, "name=Patched Pack\n", parts, libs, "Pack/.minecraft/", "fallback");
+        return ModpackImport::parsePatchedMultiMCInstance(
+            manifest, "name=Patched Pack\n", parts, libs, "Pack/.minecraft/", "fallback");
     };
     const auto result = convert(patches, files);
     check(result.ok, "Patch conversion succeeds without executing code", result.problem);
@@ -123,15 +125,27 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
         writeFileAt(basePath, QJsonDocument(base).toJson());
         writeFileAt(indexPath, QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{{"id", "1.99.77"}, {"type", "release"}, {"url", QUrl::fromLocalFile(basePath).toString()}}}}}).toJson());
         writeFileAt(fixture + "/source.txt", "config-fixture");
+        const QString iconPath = fixture + "/cover.png";
+        const QString fallbackIconPath = fixture + "/fallback.png";
+        QImage icon(16, 16, QImage::Format_ARGB32);
+        icon.fill(Qt::red);
+        const bool iconSaved = icon.save(iconPath);
+        icon.fill(Qt::blue);
         const QString archive = fixture + "/pack.zip";
-        check(ZipUtil::createZip(archive, {{".minecraft/config/test.txt", fixture + "/source.txt"}}, &error), "Patched engine test archive prepared", error);
+        check(iconSaved && icon.save(fallbackIconPath) && ZipUtil::createZip(archive, {
+            {"Pack/.minecraft/config/test.txt", fixture + "/source.txt"},
+            {"Pack/gtnh_icon.png", iconPath}, {"Pack/icon.png", fallbackIconPath}}, &error),
+            "Patched engine test archive prepared", error);
         AppPaths::setMinecraftDir(fixture);
         {
             VersionManager manager;
             manager.setUseMirror(false);
             manager.downloads()->setVersionManifestUrlOverride(QUrl::fromLocalFile(indexPath).toString());
             auto pack = result.pack;
-            pack.gameVersion = "1.99.77"; pack.overridesDir = ".minecraft";
+            pack.gameVersion = "1.99.77";
+            pack.instanceIconEntry = ModpackImport::multiMCIconEntry(
+                {QStringLiteral("Pack/gtnh_icon.png"), QStringLiteral("Pack/icon.png")},
+                QStringLiteral("Pack/"), "iconKey=gtnh_icon\n");
             pack.bundledLibraries.clear();
             pack.patchedRuntime["libraries"] = QJsonArray{};
             pack.patchedRuntime.remove("assetIndex");
@@ -150,6 +164,9 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
             loop.exec();
             check(done && succeeded == !wrongClient, "Patched import state machine succeeds only for the matching original client", message);
             if (!wrongClient) {
+                const QImage installedIcon(InstanceFiles::modpackCoverPath(QStringLiteral("patched-engine")));
+                check(!installedIcon.isNull() && installedIcon.pixelColor(8, 8) == Qt::red,
+                      "Prism declared bundled icon takes precedence over icon.png beside instance.cfg");
                 const QStringList versionDirs =
                     QDir(fixture + "/versions").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
                 const QJsonObject patchedJson = QJsonDocument::fromJson(
@@ -179,6 +196,13 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
     QByteArray mmc, cfg;
     ZipUtil::readEntry(archive, layout.mmcPackEntry, &mmc, &error);
     ZipUtil::readEntry(archive, layout.instanceCfgEntry, &cfg, &error);
+    const QString iconEntry = ModpackImport::multiMCIconEntry(entries, layout.rootPrefix, cfg);
+    if (!iconEntry.isEmpty()) {
+        const auto metadata = ZipUtil::readMetadataBatch({archive}, {iconEntry}, &error);
+        const auto icon = ImageDecode::decode(metadata.value(archive).entries.value(iconEntry),
+                                              {1024, 1024 * 1024});
+        check(!icon.isNull(), "Real GTNH declared icon is readable and decodable", iconEntry);
+    }
     QHash<QString, QByteArray> realPatches, realLibraries;
     for (const QString &entry : entries) {
         const QString prefix = layout.rootPrefix + "patches/";

@@ -8,15 +8,18 @@
 #include <QFileInfo>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
 #include "MainWindow.hpp"
 #include "MainWindowViewData.hpp"
 #include "OverlayHost.hpp"
 #include "ResourceDetailPage.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/InstanceIconController.hpp"
 #include "download/ResourceStore.hpp"
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "download/ModNameIndex.hpp"
 #include "InlineMessage.hpp"
 #include "util/AppPaths.hpp"
 
@@ -41,6 +44,8 @@ void ResourcePageController::setup() {
             &ResourcePageController::onShowSnapshotsChanged);
     connect(m_page, &ResourceDetailPage::rowActivated, this,
             &ResourcePageController::downloadVersion);
+    connect(m_page, &ResourceDetailPage::versionSourceRequested, this,
+            &ResourcePageController::selectVersionSource);
     // 开浏览器 / 复制名字**由这一层动手**（那一页只发信号）：开浏览器要走
     // QDesktopServices（验证工程把 url handler 换掉就能拦，见那一页的文件头），
     // 复制要能进日志。
@@ -94,6 +99,13 @@ void ResourcePageController::applyChips() {
         chip.text = series == ResourceCatalog::otherSeriesKey() ? tr("其他") : series;
         chips.append(chip);
     }
+    if (m_state.keepVersionFilter && !m_state.chip.isEmpty() &&
+        std::none_of(chips.cbegin(), chips.cend(), [this](const auto &chip) {
+            return chip.key == m_state.chip;
+        })) {
+        const QString label = m_state.chip == ResourceCatalog::otherSeriesKey() ? tr("其他") : m_state.chip;
+        chips.insert(1, {m_state.chip, label});
+    }
     m_page->setChips(chips, m_state.chip);
     if (m_state.loaded) {
         m_state.chip = m_page->currentChip();
@@ -103,8 +115,28 @@ void ResourcePageController::applyChips() {
 void ResourcePageController::refreshVersions() {
     m_state.loaded = false;
     m_page->setLoading(tr("正在读取版本列表…"));
+    // 详情页要的是**整份**版本清单：CurseForge 的 `/files` 默认只回第一页 50 条，
+    // 不翻页的话按游戏版本筛选后只剩第一页里的那几条（Sodium 26.2 只剩 2 条）。
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
-                                          QString());
+                                          QString(), QString(), /*allPages=*/true);
+}
+
+void ResourcePageController::selectVersionSource(const QString &key) {
+    if (!m_state.open || key == ResourceCatalog::sourceKey(m_state.source)) return;
+    const auto found = std::find_if(m_versionSources.cbegin(), m_versionSources.cend(),
+        [&key](const auto &hit) { return ResourceCatalog::sourceKey(hit.source) == key; });
+    if (found == m_versionSources.cend()) return;
+    m_state.source = found->source;
+    m_state.projectId = found->projectId;
+    m_state.iconKey = found->iconCacheId();
+    m_state.requestKey = ResourceCatalog::versionsRequestKey(found->projectId, {}, {}, found->source);
+    m_state.keepVersionFilter = true;
+    m_state.versions.clear();
+    m_state.dependencyAskedIds.clear();
+    m_state.dependencyRequestKey.clear();
+    m_state.dependencies.clear();
+    m_page->setDependencies({});
+    refreshVersions();
 }
 
 void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEntry> &versions,
@@ -120,7 +152,7 @@ void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEnt
     m_state.versions = versions;
     m_state.loaded = true;
     applyChips();
-    fillGroups();
+    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty());
 }
 
 bool ResourcePageController::open(const QString &iconKey, const QString &kindKey,
@@ -157,6 +189,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     m_state.iconKey = iconKey;
     m_state.title = hit->title;
     m_state.chip.clear();
+    m_state.keepVersionFilter = false;
     m_state.showSnapshots = false;
     m_state.versions.clear();
     m_state.loaded = false;
@@ -169,6 +202,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     m_state.requestKey = ResourceCatalog::versionsRequestKey(
         hit->projectId, QString(), QString(), hit->source);
 
+    m_versionSources = {*hit};
     ResourceDetail::Header header;
     header.title = hit->title;
     header.description = hit->description;
@@ -178,11 +212,56 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     // 按钮 —— 摆一颗点了没反应的键比不摆糟。
     header.openLabel = ResourceCatalog::sourceLabel(hit->source);
     header.openUrl = ResourceCatalog::projectPageUrl(hit->source, kind, hit->slug);
-    // MC 百科那边**没有按 id 直接跳的路**（它是另一套号），只能拿名字去搜 —— 这是
-    // "跳到那儿附近"，不是"跳到那一页"。
     header.mcmodUrl = ResourceCatalog::mcmodSearchUrl(hit->title);
+    if (!header.openUrl.isEmpty()) header.platformLinks.append({header.openLabel, header.openUrl});
+    if (kind == ResourceCatalog::Kind::Mod) {
+        const auto match = ModNameIndex::local().match(hit->source, hit->projectId, header.openUrl, hit->title);
+        if (match.entry != nullptr) {
+            header.title = ModNameIndex::displayName(hit->title, match.entry);
+            header.mcmodUrl = match.entry->wikiUrl();
+            header.mcmodDirect = true;
+        }
+        if (match.projectIdentity) {
+            const auto alternate = hit->source == ResourceCatalog::Source::Modrinth
+                ? ResourceCatalog::Source::CurseForge : ResourceCatalog::Source::Modrinth;
+            const auto &project = match.entry->project(alternate);
+            const QString label = ResourceCatalog::sourceLabel(alternate);
+            for (const auto &url : project.urls) {
+                const QString display = project.urls.size() == 1
+                    ? label : label + QStringLiteral(" · ") + QUrl(url).fileName();
+                header.platformLinks.append({display, url});
+            }
+            if (!project.id.isEmpty()) {
+                ResourceCatalog::Hit other;
+                other.source = alternate;
+                other.projectId = project.id;
+                other.title = hit->title;
+                if (project.urls.size() == 1) other.slug = QUrl(project.urls.first()).fileName();
+                m_versionSources.append(other);
+            }
+        }
+        if (m_versionSources.size() == 1 && m_owner.m_instanceIconController) {
+            const auto paired = m_owner.m_instanceIconController->pairedModProject(iconKey);
+            if (!paired.projectId.isEmpty()) {
+                m_versionSources.append(paired);
+                const QString url = ResourceCatalog::projectPageUrl(paired.source, kind, paired.slug);
+                const auto exists = std::any_of(header.platformLinks.cbegin(), header.platformLinks.cend(),
+                    [&url](const auto &link) { return link.second == url; });
+                if (!url.isEmpty() && !exists)
+                    header.platformLinks.append({ResourceCatalog::sourceLabel(paired.source), url});
+            }
+        }
+    }
+    if (header.openUrl.isEmpty() && !header.platformLinks.isEmpty()) {
+        header.openLabel = header.platformLinks.first().first;
+        header.openUrl = header.platformLinks.first().second;
+    }
     header.nameToCopy = hit->title;
     page->setHeader(header);
+    QList<ResourceDetail::Chip> sources;
+    for (const auto &source : std::as_const(m_versionSources))
+        sources.append({ResourceCatalog::sourceKey(source.source), ResourceCatalog::sourceLabel(source.source)});
+    page->setVersionSources(sources, ResourceCatalog::sourceKey(hit->source));
 
     // ---------- 从某个实例进来的那一次：预选到**那个实例的**版本 / 加载器----------
     //
@@ -274,6 +353,7 @@ void ResourcePageController::onChipChanged(const QString &gameVersion) {
         return;
     }
     m_state.chip = gameVersion;
+    m_state.keepVersionFilter = false;
     fillGroups();
 }
 
@@ -294,7 +374,7 @@ void ResourcePageController::onShowSnapshotsChanged(bool showSnapshots) {
     }
 }
 
-void ResourcePageController::fillGroups() {
+void ResourcePageController::fillGroups(bool positionInitialVersion) {
     if (!m_state.open || m_page == nullptr || !m_state.loaded) {
         return;
     }
@@ -326,6 +406,8 @@ void ResourcePageController::fillGroups() {
         return false;
     };
     QList<ResourceDetail::Group> groups;
+    int initialGroup = -1;
+    int bestMatch = -1;
     // 第三个参数 = 从实例进来时那个实例的加载器（**小写**，见 loaderGroupKey）：同一个游戏
     // 版本里把它的组排到前面（要求「对应的模组加载器的版本放在前面」）。不是从实例
     // 进来的那一次是空串 = 照旧按固定的 fabric/forge/neoforge/quilt 次序。
@@ -360,6 +442,16 @@ void ResourcePageController::fillGroups() {
             }
             out.rows.append(row);
         }
+        if (positionInitialVersion && out.expanded) {
+            const bool exactGroup = group.gameVersion == (m_state.showSnapshots ? pre : preFolded);
+            const bool matchingLoader = !m_state.preferredLoader.isEmpty() &&
+                                        group.loader == m_state.preferredLoader;
+            const int match = (matchingLoader ? 2 : 0) + (exactGroup ? 1 : 0);
+            if (match > bestMatch) {
+                bestMatch = match;
+                initialGroup = static_cast<int>(groups.size());
+            }
+        }
         groups.append(out);
     }
     // 中间那一行（"这一版要装的前置"）跟着**这一次摆上去的那一份**走 —— 列表空的（下面
@@ -379,7 +471,7 @@ void ResourcePageController::fillGroups() {
         }
         return;
     }
-    m_page->setGroups(groups);
+    m_page->setGroups(groups, initialGroup);
 }
 
 void ResourcePageController::updateDependencies() {
@@ -478,6 +570,12 @@ void ResourcePageController::downloadVersion(const QString &versionId) {
 
 void ResourcePageController::onDownloadFinished(const QString &label, bool success,
                                             const QString &errorMessage) {
+    // 无界面安装（#209 D1）的收尾归 `ResourceInstallController`：它要按盘上的实际字节写
+    // 安装记录，而且这条路**不许弹「下载完成」**（调用方是智能体工具，没有人在看）。
+    if (m_owner.m_resourceInstall != nullptr &&
+        m_owner.m_resourceInstall->handleHeadlessDownloadFinished(label, success, errorMessage)) {
+        return;
+    }
     // 这一批是不是「更新中心」那一批？是的话收尾归那一边 —— 那边
     // 要说的是"**每个资源**的结果"（任务账本里那几步 + 一行一条的日志），而不是一句
     // "下好了 / 没下下来"。所以这里**整个交出去**（不弹那个通用框：那边失败时会弹一份

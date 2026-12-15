@@ -1,10 +1,12 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
+#include "AuthlibLoginPrompt.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QElapsedTimer>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
@@ -65,13 +67,13 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(ui.getTabWidget()->tabText(MainWindowUI::instancesTabIndex()) == QStringLiteral("管理"), "management navigation label");
         auto *launchSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("launch")));
-        auto *warningSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("warn")));
+        auto *downloadSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("download")));
         expect(launchSettings && launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::showGameLogCheckName())) &&
                    launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::processPriorityComboName())),
                "game logs and process priority belong to launch settings");
-        expect(warningSettings && warningSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
-               "dependency warning belongs to safety settings");
-        // 7a：实例带只剩「最近 / 收藏」两颗胶囊页签（设计稿 r2 .seg：28 高），「当前」是上面那块启动区。
+        expect(downloadSettings && downloadSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
+               "dependency warning belongs to download settings");
+        // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
         for (const QString &name : {QStringLiteral("homeQuickRecentTab"), QStringLiteral("homeQuickFavoriteTab")}) {
             auto *tab = preview.findChild<QPushButton *>(name);
             expect(tab && tab->minimumSizeHint().width() >= 48 && tab->sizeHint().height() >= 28,
@@ -100,6 +102,13 @@ int UiUiRefreshCheck(QApplication &app) {
         instance.recentRank = 0;
         instance.current = true;
         instance.searchKeywords = QStringLiteral("1.21.1 0.16.9 我的整合包");
+        // #255：中文实例名要能用全拼和首字母缩写查到。夹具沿用同一个 homePickerSearch。
+        MainWindowUI::HomePickerInstance shenghuo;
+        shenghuo.id = QStringLiteral("shenghuofixture");
+        shenghuo.title = QStringLiteral("生活大冒险");
+        shenghuo.folderPath = QStringLiteral("D:/Games/ShengHuo");
+        shenghuo.loaderKey = QStringLiteral("forge");
+        shenghuo.searchKeywords = QStringLiteral("1.20.1");
         {
             // 弹层锚在启动区那块「名字 + 版本」上：先摆一张当前实例卡。
             MainWindowUI::HomeQuickItem current;
@@ -141,6 +150,60 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(!ui.homeInstancePickerOpen(), "escape closes home picker");
         ui.closeHomeInstancePicker();
+        {
+            // #255：中文实例名支持全拼与首字母缩写；拼音流按字段、按单个汉字切，
+            // 不许把未识别字符（数字）跳过后再拼接，也不许跨字段拼出假命中。
+            MainWindowUI::HomePickerInstance shenghuoDigit = shenghuo;
+            shenghuoDigit.id = QStringLiteral("shenghuofixture-digit");
+            shenghuoDigit.title = QStringLiteral("生活2大冒险");
+
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            ui.openHomeInstancePicker({}, {instance, shenghuo, shenghuoDigit}, {}, {});
+            app.processEvents();
+            auto *pinSearch = preview.findChild<QLineEdit *>(QStringLiteral("homePickerSearch"));
+            auto *pinList = preview.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+            if (pinSearch == nullptr || pinList == nullptr) {
+                expect(false, "home picker search controls exist for the pinyin fixture");
+            } else {
+                // 命中的那一行必须是目标实例，不能只是行数对得上。
+                const auto matchedId = [pinSearch, pinList](const QString &query) {
+                    pinSearch->setText(query);
+                    return pinList->count() == 1 && pinList->item(0)->flags() != Qt::NoItemFlags
+                               ? pinList->item(0)->data(Qt::UserRole).toString()
+                               : QString();
+                };
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
+                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
+                       "the pinyin fixture starts from the existing 最近 / 全部 · N sections");
+                // 全拼与首字母都只该命中「生活大冒险」那一条：数字 2 不被跳过，
+                // 否则「生活2大冒险」会被拼成同一条全拼 / 缩写，这里就该出两条。
+                expect(matchedId(QStringLiteral("shenghuodamaoxian")) == shenghuo.id,
+                       "full pinyin finds the Chinese instance and does not skip the digit in the other name");
+                expect(matchedId(QStringLiteral("shdmx")) == shenghuo.id,
+                       "initials find the Chinese instance and do not skip the digit in the other name");
+                expect(matchedId(QStringLiteral("SHDMX")) == shenghuo.id,
+                       "initials match regardless of case");
+                expect(matchedId(QStringLiteral("shenghuodamaoxian 1.20.1")) == shenghuo.id,
+                       "separate pinyin and version terms still match across fields");
+                expect(matchedId(QStringLiteral("生活2大冒险")) == shenghuoDigit.id,
+                       "the literal Chinese name of the digit fixture still finds it");
+                // 字段之间不拼接：名字全拼的尾巴接不上后一个字段（id / 加载器）的开头。
+                pinSearch->setText(QStringLiteral("xianshenghuo"));
+                expect(pinList->count() == 0, "pinyin of the name does not run into the next field");
+                pinSearch->setText(QStringLiteral("xianforge"));
+                expect(pinList->count() == 0, "pinyin of the name does not run into the loader key");
+                pinSearch->setText(QStringLiteral("shdmx 1.21"));
+                expect(pinList->count() == 0, "a pinyin hit and another field's term still need every term");
+                pinSearch->setText(QString());
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
+                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
+                       "clearing the query restores the 最近 / 全部 · N sections");
+                pinSearch->setText(QStringLiteral("   "));
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近"),
+                       "a whitespace-only query restores the sections too");
+            }
+            ui.closeHomeInstancePicker();
+        }
         {
             // #194：弹层定宽，不随当前实例名变；长名那块收省略号、右边不从弹层下露出来；
             // 列表里名字被截断的行才出全名提示。
@@ -609,9 +672,10 @@ int UiUiRefreshCheck(QApplication &app) {
                 app.processEvents();
                 for (QWidget *control : {static_cast<QWidget *>(filter), static_cast<QWidget *>(search),
                                          static_cast<QWidget *>(clear)}) {
-                    expect(control && control->height() == 36 && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
+                    const int want = control == clear ? Theme::actionHeight() : Theme::inputHeight();
+                    expect(control && control->height() == want && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
                                control->mapTo(crumb, QPoint(0, 0)).y() + control->height() <= crumb->height(),
-                           "36px header control fits inside the breadcrumb row");
+                           "header control (input / button height) fits inside the breadcrumb row");
                 }
                 host->closeOverlay();
                 expect(panel.headerActions()->parentWidget() == &panel, "closing the page returns toolbar ownership safely");
@@ -878,53 +942,82 @@ int UiUiRefreshCheck(QApplication &app) {
             ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
         }
+        // #316 实例带收起 / 展开：选中的页签兼做开合钮（箭头在它字后面）；开合时当前实例区、启动按钮、
+        // 立绘、账号头像、页签自己都不挪。默认窗口和 912×600 各量一次，动效开着，连动画中间帧一起量。
         {
-            auto *toggle = home->findChild<QPushButton *>(QStringLiteral("homeQuickToggle"));
             auto *cards = home->findChild<QWidget *>(QStringLiteral("homeQuickCards"));
             auto *favTab = home->findChild<QPushButton *>(QStringLiteral("homeQuickFavoriteTab"));
             auto *recentTab = home->findChild<QPushButton *>(QStringLiteral("homeQuickRecentTab"));
             auto *favSection = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
             auto *recentSection = home->findChild<QWidget *>(QStringLiteral("homeQuickRecentSection"));
+            auto *current = home->findChild<QWidget *>(QStringLiteral("homeQuickCurrentSection"));
             auto *viewer = home->findChild<QWidget *>(MainWindowUI::skinViewerName());
             auto *launch = home->findChild<QWidget *>(QStringLiteral("homeCurrentLaunch"));
+            auto *account = home->findChild<QWidget *>(MainWindowUI::accountSkinButtonName());
             QList<bool> reported;
             ui.setHomeQuickCollapsedHandler([&reported](bool collapsed) { reported.append(collapsed); });
-            expect(toggle && cards && favTab && recentTab && favSection && recentSection && viewer && launch,
-                   "the strip exposes its toggle, card body, tabs and both pages");
-            if (toggle && cards && favTab && recentTab && favSection && recentSection && viewer && launch) {
-                const auto feetGap = [&] {
-                    return viewer->mapTo(&preview, QPoint(0, viewer->height())).y() -
-                           launch->mapTo(&preview, QPoint(0, launch->height())).y();
+            expect(home->findChild<QWidget *>(QStringLiteral("homeQuickToggle")) == nullptr,
+                   "the strip has no separate collapse arrow; the selected tab carries it");
+            expect(cards && favTab && recentTab && favSection && recentSection && current && viewer && launch && account,
+                   "the strip exposes its card body, tabs, both pages, and the home anchors to measure");
+            if (cards && favTab && recentTab && favSection && recentSection && current && viewer && launch && account) {
+                const auto run = [&app](int ms) {
+                    QElapsedTimer clock;
+                    clock.start();
+                    while (clock.elapsed() < ms) app.processEvents();
                 };
-                ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Recent);
-                settle();
-                expect(cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
-                           toggle->toolTip() == QStringLiteral("收起最近与收藏") &&
-                           toggle->accessibleName() == toggle->toolTip(),
-                       "expanded strip shows its cards and the toggle offers to collapse");
-                const int gapBefore = feetGap();
-                const int tabsTop = recentTab->mapTo(&preview, QPoint(0, 0)).y();
-                toggle->click();
-                settle();
-                expect(ui.homeQuickCollapsed() && !cards->isVisibleTo(&preview) && !recentSection->isVisibleTo(&preview) &&
-                           recentTab->isVisibleTo(&preview) && favTab->isVisibleTo(&preview) &&
-                           toggle->toolTip() == QStringLiteral("展开最近与收藏") && reported == QList<bool>{true},
-                       "clicking the toggle hides the card row, keeps the tabs and reports the collapsed state");
-                expect(feetGap() == gapBefore && recentTab->mapTo(&preview, QPoint(0, 0)).y() > tabsTop,
-                       "collapsing moves the strip down while the figure's feet stay level with the launch button");
-                toggle->click();
-                settle();
-                expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
-                           reported == QList<bool>({true, false}) && feetGap() == gapBefore &&
-                           recentTab->mapTo(&preview, QPoint(0, 0)).y() == tabsTop,
-                       "clicking again restores the card row to exactly where it was");
-                toggle->click();
-                settle();
-                favTab->click();
-                settle();
-                expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && favSection->isVisibleTo(&preview) &&
-                           !recentSection->isVisibleTo(&preview) && reported == QList<bool>({true, false, true, false}),
-                       "clicking a tab while collapsed expands the strip and switches to that page");
+                const auto rectOf = [&preview](QWidget *w) { return QRect(w->mapTo(&preview, QPoint(0, 0)), w->size()); };
+                const auto anchors = [&] {
+                    return QList<QRect>{rectOf(current), rectOf(launch), rectOf(viewer), rectOf(account),
+                                        rectOf(recentTab), rectOf(favTab)};
+                };
+                const QSize previousSize = preview.size();
+                const bool animWas = Anim::enabled();
+                Anim::setEnabled(true);
+                for (const QSize size : {QSize(MainWindowPageLayout::kMainWindowDefaultWidth,
+                                               MainWindowPageLayout::kMainWindowDefaultHeight),
+                                         QSize(912, 600)}) {
+                    printf("  #316 strip at %dx%d\n", size.width(), size.height());
+                    preview.resize(size);
+                    ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Recent);
+                    run(300);
+                    reported.clear();
+                    expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
+                               recentTab->isChecked() && !favTab->isChecked() &&
+                               recentTab->toolTip() == QStringLiteral("收起最近与收藏") &&
+                               recentTab->accessibleName() == recentTab->toolTip() && favTab->toolTip().isEmpty(),
+                           "expanded strip shows its cards and the selected tab offers to collapse");
+                    const QList<QRect> before = anchors();
+                    recentTab->click();
+                    run(90);
+                    const QList<QRect> mid = anchors();
+                    run(300);
+                    expect(mid == before, "mid-collapse: current section, launch, figure, account and tabs stay put");
+                    expect(ui.homeQuickCollapsed() && !cards->isVisibleTo(&preview) && !recentSection->isVisibleTo(&preview) &&
+                               recentTab->isVisibleTo(&preview) && favTab->isVisibleTo(&preview) && recentTab->isChecked() &&
+                               recentTab->toolTip() == QStringLiteral("展开最近与收藏") && reported == QList<bool>{true},
+                           "clicking the selected tab hides the card row, keeps the tabs and reports the collapsed state");
+                    expect(anchors() == before, "collapsed: nothing above the card row moved");
+                    recentTab->click();
+                    run(90);
+                    const QList<QRect> midOpen = anchors();
+                    run(300);
+                    expect(midOpen == before && anchors() == before && !ui.homeQuickCollapsed() &&
+                               cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
+                               reported == QList<bool>({true, false}),
+                           "clicking it again expands the card row in place; nothing above moved");
+                    recentTab->click();
+                    run(300);
+                    favTab->click();
+                    run(300);
+                    expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && favSection->isVisibleTo(&preview) &&
+                               !recentSection->isVisibleTo(&preview) && favTab->isChecked() && !recentTab->isChecked() &&
+                               favTab->toolTip() == QStringLiteral("收起最近与收藏") && recentTab->toolTip().isEmpty() &&
+                               reported == QList<bool>({true, false, true, false}) && anchors() == before,
+                           "clicking the other tab while collapsed expands, switches and moves the arrow there");
+                }
+                Anim::setEnabled(animWas);
+                preview.resize(previousSize);
                 // 启动时还原：不播动画，直接是收起的样子，也不再回调落盘。
                 ui.setHomeQuickCollapsedHandler(nullptr);
                 ui.setHomeQuickCollapsed(true, false);
@@ -1089,6 +1182,24 @@ int UiUiRefreshCheck(QApplication &app) {
                    "over-page task center retains filtering and header actions");
             expect(!host->graphicsEffect() && !host->promptCardWidget()->graphicsEffect(),
                    "full-size task center avoids a second prompt opacity effect");
+            QDialog confirmation;
+            auto *confirmationLayout = new QVBoxLayout(&confirmation);
+            confirmationLayout->addWidget(new QLabel(QStringLiteral("Test confirmation"), &confirmation));
+            QTimer::singleShot(0, &confirmation, [&] {
+                QWidget *surface = confirmation.parentWidget();
+                QImage image(surface->size(), QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                surface->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+                const QColor sampled = image.pixelColor(8, image.height() / 2);
+                const QColor expected = Theme::tokens().card;
+                expect(sampled.alpha() >= 240 && qAbs(sampled.red() - expected.red()) <= 2 &&
+                           qAbs(sampled.green() - expected.green()) <= 2 &&
+                           qAbs(sampled.blue() - expected.blue()) <= 2,
+                       "a confirmation over the task center paints the normal prompt surface");
+                confirmation.accept();
+            });
+            expect(host->execPromptOverTaskCenter(&confirmation) == QDialog::Accepted && host->promptOpen(),
+                   "closing a nested confirmation leaves the task center open");
             if (auto *close = host->findChild<QPushButton *>(QStringLiteral("taskCenterPromptClose"))) {
                 close->click();
                 QElapsedTimer closeWait2;
@@ -1321,6 +1432,154 @@ int UiUiRefreshCheck(QApplication &app) {
             pop->close();
             QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             Anim::setEnabled(animWas);
+        }
+        {
+            QMainWindow window;
+            MainWindowUI management(&window);
+            auto *tree = management.getInstanceList();
+            for (int i = 0; i < 60; ++i) {
+                new QTreeWidgetItem(tree, {QStringLiteral("Fixture instance %1").arg(i)});
+            }
+            window.resize(1000, 650);
+            auto *scrollbar = tree->verticalScrollBar();
+            window.show();
+            app.processEvents();
+
+            Anim::installScrollBarAnimation(app);
+            Anim::setEnabled(true);
+            auto *tabs = management.getTabWidget();
+            management.titleBar()->navButton(MainWindowUI::instancesTabIndex())->click();
+            QCoreApplication::sendPostedEvents(tabs, QEvent::MetaCall);
+            auto *cover = tabs->findChild<QWidget *>(QStringLiteral("wtfmlPageCurtain"),
+                                                     Qt::FindDirectChildrenOnly);
+            expect(tabs->currentIndex() == MainWindowUI::instancesTabIndex() &&
+                       cover && cover->isVisible() && scrollbar->isVisible() && scrollbar->maximum() > 0,
+                   "first sidebar visit animates a scrollable management list");
+            expect(scrollbar->graphicsEffect() == nullptr,
+                   "management snapshot includes the scrollbar at its final opacity");
+            const auto pageShot = [&window] {
+                const qreal dpr = window.devicePixelRatioF();
+                QImage snapshot((QSizeF(window.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+                snapshot.setDevicePixelRatio(dpr);
+                snapshot.fill(Qt::transparent);
+                window.render(&snapshot);
+                return snapshot;
+            };
+            const auto scrollbarPixel = [&window, scrollbar](const QImage &snapshot) {
+                const qreal dpr = snapshot.devicePixelRatio();
+                const QPoint point = scrollbar->mapTo(&window, QPoint(scrollbar->width() / 2, 20));
+                return snapshot.pixelColor((QPointF(point) * dpr).toPoint());
+            };
+            QImage transitionShot;
+            if (cover && cover->isVisible()) {
+                if (auto *motion = cover->findChild<QVariantAnimation *>()) {
+                    motion->setCurrentTime(motion->duration() - 1);
+                }
+                expect(!cover->testAttribute(Qt::WA_OpaquePaintEvent),
+                       "the management animation reveals the live page before its curtain is removed");
+                transitionShot = pageShot();
+            }
+            Anim::finishPageAppear(tabs);
+            const auto liveShot = pageShot();
+            const auto transitionPixel = transitionShot.isNull() ? QColor() : scrollbarPixel(transitionShot);
+            const auto livePixel = scrollbarPixel(liveShot);
+            const bool matchingPixel = transitionPixel.isValid() && livePixel.isValid() &&
+                       qAbs(transitionPixel.red() - livePixel.red()) <= 3 &&
+                       qAbs(transitionPixel.green() - livePixel.green()) <= 3 &&
+                       qAbs(transitionPixel.blue() - livePixel.blue()) <= 3;
+            if (!matchingPixel) {
+                printf("Scrollbar pixels at handoff: %s, %s\n",
+                       qUtf8Printable(transitionPixel.name(QColor::HexArgb)),
+                       qUtf8Printable(livePixel.name(QColor::HexArgb)));
+            }
+            expect(matchingPixel,
+                   "the scrollbar looks the same as the management animation hands off to the live page");
+            const auto listRegion = QRect(tree->viewport()->mapTo(&window, QPoint()), tree->viewport()->size());
+            const qreal dpr = liveShot.devicePixelRatio();
+            const auto pixelRegion = QRect((QPointF(listRegion.topLeft()) * dpr).toPoint(),
+                                           (QSizeF(listRegion.size()) * dpr).toSize()).intersected(liveShot.rect());
+            const auto before = transitionShot.copy(pixelRegion);
+            const auto after = liveShot.copy(pixelRegion);
+            const bool validFrames = !before.isNull() && before.size() == after.size();
+            int changed = 0;
+            if (validFrames) {
+                for (int y = 0; y < before.height(); ++y) {
+                    const auto *a = reinterpret_cast<const QRgb *>(before.constScanLine(y));
+                    const auto *b = reinterpret_cast<const QRgb *>(after.constScanLine(y));
+                    for (int x = 0; x < before.width(); ++x)
+                        changed += qMax(qAbs(qRed(a[x]) - qRed(b[x])),
+                                        qMax(qAbs(qGreen(a[x]) - qGreen(b[x])), qAbs(qBlue(a[x]) - qBlue(b[x])))) > 8;
+                }
+            }
+            printf("management list handoff: %d changed pixels in %dx%d at %.2f DPR\n",
+                   changed, before.width(), before.height(), double(dpr));
+            expect(validFrames && changed == 0,
+                   "management list pixels stay consistent when the transition reveals the live page");
+
+            scrollbar->hide();
+            scrollbar->show();
+            expect(scrollbar->graphicsEffect() != nullptr,
+                   "scrollbars that appear outside a page transition still fade in");
+            Anim::setEnabled(false);
+        }
+        // #378: AuthlibLoginPrompt hint/status labels must not get inflated by QLabel::sizeHint()
+        // narrow-width wrapping in either step 1 or confirmation step, at default or minimum window size.
+        {
+            for (const QSize winSize : {QSize(MainWindowPageLayout::kMainWindowDefaultWidth,
+                                              MainWindowPageLayout::kMainWindowDefaultHeight),
+                                        QSize(900, 590)}) {
+                preview.resize(winSize);
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                AuthlibLoginPrompt prompt;
+                expect(prompt.show(ui.overlay()), "authlib prompt opens on overlay");
+                prompt.serverEdit()->setText(QStringLiteral("https://littleskin.cn"));
+                prompt.userEdit()->setText(QStringLiteral("alex@example.com"));
+                prompt.passwordEdit()->setText(QStringLiteral("example-password"));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                QWidget *card = ui.overlay()->promptCardWidget();
+                QWidget *content = prompt.box() ? prompt.box()->content() : nullptr;
+                QLabel *status = prompt.statusLabel();
+                QLabel *hint = nullptr;
+                if (content != nullptr) {
+                    for (QLabel *label : content->findChildren<QLabel *>()) {
+                        if (label != status) {
+                            hint = label;
+                            break;
+                        }
+                    }
+                }
+                const auto checkSpacing = [&](bool confirmed) {
+                    if (card == nullptr || content == nullptr || hint == nullptr || status == nullptr) {
+                        expect(false, "authlib prompt geometry widgets exist");
+                        return;
+                    }
+                    const int spacing = content->layout() ? content->layout()->spacing() : 8;
+                    const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
+                    expect(pwdToHint >= spacing - 1 && pwdToHint <= spacing + 2,
+                           confirmed ? "authlib confirm step keeps hint tight below password field"
+                                     : "authlib step 1 keeps hint tight below password field");
+                    expect(hint->height() <= hint->heightForWidth(hint->width()) + 2,
+                           confirmed ? "authlib confirm step hint height matches heightForWidth"
+                                     : "authlib step 1 hint height matches heightForWidth");
+                    expect(card->height() <= card->heightForWidth(card->width()) + 2,
+                           confirmed ? "authlib confirm step card height matches heightForWidth"
+                                     : "authlib step 1 card height matches heightForWidth");
+                    if (confirmed) {
+                        const int hintToStatus = status->geometry().top() - hint->geometry().bottom() - 1;
+                        expect(hintToStatus >= spacing - 1 && hintToStatus <= spacing + 2,
+                               "authlib confirm step keeps status tight below hint label");
+                        expect(status->height() <= status->heightForWidth(status->width()) + 2,
+                               "authlib confirm step status height matches heightForWidth");
+                    }
+                };
+                checkSpacing(false);
+                prompt.setConfirmation(QStringLiteral("LittleSkin"),
+                                       QUrl(QStringLiteral("https://littleskin.cn/api/yggdrasil")));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                checkSpacing(true);
+                prompt.close();
+                for (int i = 0; i < 4; ++i) app.processEvents();
+            }
         }
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

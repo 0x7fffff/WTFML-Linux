@@ -22,7 +22,10 @@
 #include "..\ui\VersionIcons.hpp"
 #include "..\ui\ListRowDelegate.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/AgentController.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/GameSessionController.hpp"
+#include "controllers/LaunchController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "manage/InstanceFilter.hpp"
@@ -48,12 +51,14 @@ using namespace MainWindowViewData;
 namespace {
 
 void applyInstanceListRow(QTreeWidgetItem *item, const QString &id, InstanceListRowText labels,
-                          const LaunchHistory::PlayTime &playTime, bool running, bool busy) {
+                          const LaunchHistory::PlayTime &playTime, bool running, bool busy, bool starting) {
     QString tooltip = QDir::toNativeSeparators(AppPaths::versionDir(id));
     if (playTime.totalMs > 0) {
         tooltip += QLatin1Char('\n') + MainWindow::tr("游玩 %1").arg(LaunchHistory::playTimeText(playTime.totalMs));
     }
-    if (running) {
+    if (starting) {
+        labels.title += QStringLiteral("（%1）").arg(MainWindow::tr("启动中"));  // i18n-ignore
+    } else if (running) {
         labels.title += MainWindowUI::instanceRunningSuffixText();
     }
     if (busy) {
@@ -63,9 +68,24 @@ void applyInstanceListRow(QTreeWidgetItem *item, const QString &id, InstanceList
     item->setText(0, labels.title);
     item->setData(0, ListRowDelegate::SubtitleRole, labels.subtitle);
     item->setToolTip(0, tooltip);
+    item->setData(0, ListRowDelegate::LaunchKindRole,
+                  static_cast<int>(starting ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Start));
+    item->setData(0, ListRowDelegate::LaunchTextRole, starting ? MainWindow::tr("启动中") : QString());
 }
 
 }  // namespace
+
+bool MainWindow::InstancePageRow::operator==(const InstancePageRow &other) const {
+    const auto samePixmap = [](const QPixmap &first, const QPixmap &second) {
+        return first.cacheKey() == second.cacheKey()
+            || (first.devicePixelRatio() == second.devicePixelRatio() && first.toImage() == second.toImage());
+    };
+    return text.title == other.text.title && text.subtitle == other.text.subtitle
+        && loaderLabel == other.loaderLabel && searchTexts == other.searchTexts
+        && instanceKey == other.instanceKey
+        && samePixmap(mark, other.mark) && samePixmap(cover, other.cover)
+        && samePixmap(metaMark, other.metaMark);
+}
 
 void MainWindow::markFileOperationBusy(const QString &versionId) {
     // 判据（引用计数、空 id、成对释放、没记过不许变负）都在 `FileOperationOccupancy`
@@ -110,7 +130,7 @@ void MainWindow::refreshInstalledVersions() {
     QStringList warnings;
     const QStringList installed = m_versionManager->installedVersions(
         m_reportedUnrecognizedVersions ? nullptr : &warnings);
-    applyInstalledVersions(installed, warnings);
+    applyInstalledVersions(installed, warnings, /*background=*/false);
 }
 
 void MainWindow::refreshInstalledVersionsAsync() {
@@ -121,7 +141,7 @@ void MainWindow::refreshInstalledVersionsAsync() {
 }
 
 void MainWindow::applyInstalledVersions(const QStringList &installed,
-                                        const QStringList &warnings) {
+                                        const QStringList &warnings, bool background) {
     QElapsedTimer refreshTimer;
     refreshTimer.start();
     if (!warnings.isEmpty()) {
@@ -173,16 +193,16 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
             managementParts.append(part);
         }
     }
-    // 第一次用这一份 .minecraft：把五个默认组（置顶 / 可安装mod / 原版 / 快照版 /
-    // 远古版）种进去。
+    // 第一次用这一份 .minecraft：把六个默认组（置顶 / 可装模组 / 原版 / 快照版 /
+    // 远古版 / 愚人节版）种进去。
     //
-    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是五个
+    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是六个
     // 空组头加一个「未分组」，纯噪声）。这个函数每次刷实例都走一遍，但种只在文件还不
     // 存在的那一次真的发生（见 seedDefaultGroups()），代价是一次 QFile::exists。
     //
     // NOTE: 挡住信号。这一趟本来就要把树重画一遍（下面那一段），而 groupsChanged 接的
     // 正是本函数 —— 不挡的话会把自己再叫一遍，白扫一次盘。
-    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把那五个删光之后不会再长回来
+    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把那六个删光之后不会再长回来
     // （"默认可以删"就体现在 seedDefaultGroups() 里）。
     // NOTE: 种不下去（盘写不了）只说一句日志 —— 默认组是锦上添花，"没分过组就
     // 平铺"的样子照样能用，为它弹一个框反而吓人。
@@ -201,29 +221,41 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     const int previousIndex = combo->currentIndex();
     fillVersionCombo(combo, parts);
 
-    // 实例页那张树：**扫盘这一段先把原料留好**（见 m_instancePageParts 那段 —— 搜索框每
-    // 敲一个字都要重灌树，那一条路不许再扫盘），然后重灌一遍。筛选条件此刻是什么样，
-    // 那一趟自己会读（`instanceFilterQuery()`）。
-    m_instancePageParts = managementParts;
-    m_instancePageRowTexts.clear();
-    m_instancePageRowTexts.reserve(managementParts.size());
-    m_instancePageMarks.clear();
-    m_instancePageMarks.reserve(managementParts.size());
-    m_instancePageCovers.clear();
-    m_instancePageCovers.reserve(managementParts.size());
+    QHash<QString, InstancePageRow> managementRows;
+    managementRows.reserve(managementParts.size());
     for (const VersionDisplayParts &part : managementParts) {
         VersionDisplayParts rowParts = part;
         if (rowParts.realVersion.trimmed().isEmpty()) {
-            rowParts.realVersion = m_versionManager->instanceGameVersion(part.id);
+            rowParts.realVersion = m_versionManager->instanceDisplayGameVersion(part.id);
         }
         rowParts.loaderName = instanceLoaderName(part, m_versionManager, &rowParts.loaderVersion);
-        m_instancePageRowTexts.insert(part.id, formatInstanceListRow(rowParts));
-        m_instancePageMarks.insert(part.id, QIcon(instanceRowMark(
-                                                  part, m_versionManager,
-                                                  MainWindowUI::instanceTreeIconSize())));
-        m_instancePageCovers.insert(part.id, QIcon(instanceCoverMark(part, 48)));
+        InstancePageRow row;
+        row.text = formatInstanceListRow(rowParts);
+        row.loaderLabel = rowParts.loaderName.isEmpty()
+            ? MainWindowViewData::instanceChannelLabel(m_versionManager, part.id)
+            : (rowParts.loaderName + QLatin1Char(' ') + rowParts.loaderVersion).trimmed();
+        // 搜索材料在这里算一次（`rowParts.realVersion` 上面刚从 meta / 版本 json 补齐）——
+        // 搜索框每敲一个字都会重建整棵树，不能在那条路径上回读版本 json。
+        row.searchTexts = InstanceFilter::textsFor(rowParts, rowParts.loaderName,
+                                                   rowParts.loaderVersion, rowParts.realVersion);
+        row.instanceKey = instanceKey(part.id);
+        const int iconSize = MainWindowUI::instanceTreeIconSize();
+        row.mark = instanceRowMark(part, m_versionManager, iconSize);
+        row.cover = instanceCoverMark(part, 48);
+        row.metaMark = row.mark;
+        if (!part.icon.isEmpty()) {
+            VersionDisplayParts plain = part;
+            plain.icon.clear();
+            row.metaMark = instanceRowMark(plain, m_versionManager, iconSize);
+        }
+        managementRows.insert(part.id, std::move(row));
     }
-    rebuildInstanceTree();
+    // 在线清单返回后会补扫一次本地实例。显示数据相同时保留已经上屏的条目和视口。
+    if (!background || managementParts != m_instancePageParts || managementRows != m_instancePageRows) {
+        m_instancePageParts = std::move(managementParts);
+        m_instancePageRows = std::move(managementRows);
+        rebuildInstanceTree();
+    }
 
     // 占位文案随上下文变。**两个串都必须非空**：空占位文案会让 QComboBox 在往空
     // 模型里插第一批数据时静默选中第 0 项（qcombobox.cpp:1753-1759）—— 当前实例挑谁
@@ -276,18 +308,17 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
                 << "installed versions";
     }
 
-    // 服务端那一页也顺手重扫一遍：它扫的是 `<数据目录>/servers`，和上面那条实例目录同源，
-    // 而"换数据目录"正是这个函数被叫的场合之一（另一处是启动那一刻）。两页各自重灌，
-    // 谁也不去猜对方缓存了什么。
-    refreshServerList();
+    // 服务端 JAR 清单读取需要启动归档读取进程。当前留在客户端时，由切到服务端模式的入口扫描。
+    if (!background && m_instanceMode == MainWindowUI::InstanceMode::Server) refreshServerList();
     // 「预设」那一页的两个实例下拉框跟着这份清单走（页面还没建出来时它自己什么都不做，
     // 建过之后按 id 保留当前选择）。**不能只在切到「预设」那一档时灌**：用户切到别的
     // 顶栏页之后后台装好了一份实例，再切回来时模式行还停在「预设」上，`open()` 不会被
     // 叫到 —— 下拉框里就少那一份，用户以为没装上。
-    if (m_presetController != nullptr) {
-        m_presetController->refreshInstances();
-    }
     updateHomeRecent();
+
+    // 实例清单变了（装完 / 补完 / 换游戏目录）：智能体右上角那颗胶囊按新清单重画一次，
+    // 免得它停在「已绑定」而实例工具那边已经改口（见 AgentController::updateInstanceChip()）。
+    if (m_agentController != nullptr) m_agentController->homeInstanceChanged();
 }
 
 InstanceFilter::Query MainWindow::instanceFilterQuery() const {
@@ -322,7 +353,11 @@ InstanceFilter::Facts MainWindow::instanceFilterFacts(const VersionDisplayParts 
     // 筛不出这种实例（它明明带着 Fabric），搜「fabric」也搜不到。
     QString loaderVersion;
     const QString loaderName = instanceLoaderName(part, m_versionManager, &loaderVersion);
-    facts.texts = InstanceFilter::textsFor(part, loaderName, loaderVersion);
+    const auto row = m_instancePageRows.constFind(part.id);
+    facts.texts = row != m_instancePageRows.constEnd()
+                      ? row->searchTexts
+                      : InstanceFilter::textsFor(part, loaderName, loaderVersion,
+                                                 m_versionManager->instanceDisplayGameVersion(part.id));
     facts.hasLoader = !loaderName.isEmpty();
     // 「可更新」认的是**实例设置里那趟检查**的结果（键在不在 = 查过没有，见
     // m_instanceOutdatedPaths 那段）。没查过的实例在这一档里筛不出来 —— 那是对的，
@@ -427,31 +462,25 @@ void MainWindow::rebuildInstanceTree() {
         rest.parts = ungrouped;
         buckets.append(rest);
     }
-    fillInstanceTree(tree, buckets, m_instancePageMarks, pinnedGroupId, pinnedInstanceIds);
-    QHash<QString, VersionDisplayParts> partOf;
-    for (const VersionDisplayParts &part : shown) partOf.insert(part.id, part);
+    QHash<QString, QIcon> marks;
+    marks.reserve(shown.size());
+    for (const VersionDisplayParts &part : shown) marks.insert(part.id, QIcon(m_instancePageRows.value(part.id).mark));
+    fillInstanceTree(tree, buckets, marks, pinnedGroupId, pinnedInstanceIds);
     const auto completedPlayTimes = m_launchHistory->completedPlayTimes();
     const QSet<QString> runningIds = runningVersionIds();
+    auto startingIds = m_gameSessionController->startingVersionIds();
+    startingIds.insert(m_launchController->startingVersionId());
     for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
         // 列表行第二行与行尾（ListRowDelegate）：游戏版本 / 加载器。
-        const auto found = partOf.constFind(instanceIdOf(*it));
-        if (found != partOf.constEnd()) {
-            QString loaderVersion;
-            const QString loader = instanceLoaderName(*found, m_versionManager, &loaderVersion);
-            const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(found->id));
-            applyInstanceListRow(*it, found->id, m_instancePageRowTexts.value(found->id), playTime,
-                                 runningIds.contains(found->id), m_fileOperationOccupancy.contains(found->id));
-            (*it)->setData(0, ListRowDelegate::MetaRole,
-                           loader.isEmpty() ? tr("原版") : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
-            // 加载器列始终用版本或加载器行标，封面是独立的一张图。
-            const QIcon mark = m_instancePageMarks.value(found->id);
-            VersionDisplayParts plain = *found;
-            plain.icon.clear();
-            (*it)->setData(0, ListRowDelegate::CoverRole, m_instancePageCovers.value(found->id));
-            (*it)->setData(0, ListRowDelegate::MetaIconRole,
-                           found->icon.isEmpty() ? mark
-                                                 : QIcon(instanceRowMark(plain, m_versionManager,
-                                                                         MainWindowUI::instanceTreeIconSize())));
+        const QString id = instanceIdOf(*it);
+        const auto row = m_instancePageRows.constFind(id);
+        if (row != m_instancePageRows.constEnd()) {
+            const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
+            applyInstanceListRow(*it, id, row->text, playTime, runningIds.contains(id),
+                                 m_fileOperationOccupancy.contains(id), startingIds.contains(id));
+            (*it)->setData(0, ListRowDelegate::MetaRole, row->loaderLabel);
+            (*it)->setData(0, ListRowDelegate::CoverRole, QIcon(row->cover));
+            (*it)->setData(0, ListRowDelegate::MetaIconRole, QIcon(row->metaMark));
         }
     }
     syncTreeToCombo(m_ui->getInstalledVersionCombo(), tree);
@@ -509,13 +538,15 @@ void MainWindow::updateInstanceTreeRunState() {
     const QSignalBlocker blocker(tree);
     const auto completedPlayTimes = m_launchHistory->completedPlayTimes();
     const QSet<QString> runningIds = runningVersionIds();
+    auto startingIds = m_gameSessionController->startingVersionIds();
+    startingIds.insert(m_launchController->startingVersionId());
     QTreeWidgetItemIterator it(tree);
     while (*it != nullptr) {
         const QString id = instanceIdOf(*it);
         if (!id.isEmpty()) {
             const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
-            applyInstanceListRow(*it, id, m_instancePageRowTexts.value(id), playTime,
-                                 runningIds.contains(id), m_fileOperationOccupancy.contains(id));
+            applyInstanceListRow(*it, id, m_instancePageRows.value(id).text, playTime,
+                                 runningIds.contains(id), m_fileOperationOccupancy.contains(id), startingIds.contains(id));
         }
         ++it;
     }
@@ -593,7 +624,10 @@ void MainWindow::refreshAvailableVersions() {
     // ⇒ 不加这一格它从一开始就是收着的。而"树是不是空的"这个判据不能当替身 ——
     // refreshAvailableVersions() 之外还有别人能清这棵树（那样用户收起来的东西会被
     // 又撑开一次），用成员就与"谁清了树"无关。
-    if (!mLatestGroupExpandSeeded) {
+    // 清单没拉回来之前那一发里「最新版本」是空的，Qt 不会把没有子条目的条目记成展开；
+    // 那一发不算「摆过」，等里面真有条目的那一发再摆，否则启动后它一直是收着的。
+    const QList<VersionManager::LatestVersion> latestEntries = m_versionManager->availableLatestVersions();
+    if (!mLatestGroupExpandSeeded && !latestEntries.isEmpty()) {
         expandedKeys.insert(VersionManager::latestGroupKey());
         mLatestGroupExpandSeeded = true;
     }
@@ -619,12 +653,15 @@ void MainWindow::refreshAvailableVersions() {
     latestTop->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole,
                        VersionManager::latestGroupKey());
     latestTop->setText(MainWindowUI::versionTreeKeyColumn(), VersionManager::latestGroupText());
-    for (const VersionManager::LatestVersion &entry : m_versionManager->availableLatestVersions()) {
+    // 分组标题行是开关行，不是能选中的条目：不清掉 ItemIsSelectable 的话，收起分类时
+    // Qt 会把选中从被收起的子条目挪到标题行上，标题行就一直亮着。
+    latestTop->setFlags(latestTop->flags() & ~Qt::ItemIsSelectable);
+    for (const VersionManager::LatestVersion &entry : latestEntries) {
         auto *child = new QTreeWidgetItem(latestTop);
         child->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, entry.version.id);
         child->setText(MainWindowUI::versionTreeKeyColumn(), entry.version.id);
         child->setData(MainWindowUI::versionTreeKeyColumn(), MainWindowUI::rowSubTextRole(),
-                       releaseDateText(entry.version.releaseTime));
+                       VersionManager::latestVersionNote(entry));
         const QPixmap mark =
             VersionIcons::versionChannelMark(VersionCategory::channelIndex(entry.channel),
                                              MainWindowUI::versionTreeIconSize());
@@ -638,6 +675,7 @@ void MainWindow::refreshAvailableVersions() {
 
     for (const VersionManager::VersionChannel &channel : channels) {
         auto *top = new QTreeWidgetItem(tree);
+        top->setFlags(top->flags() & ~Qt::ItemIsSelectable);  // 同「最新版本」那一行
         // 身份在 userData（= 分类键），文字只是给人看的 —— 和左栏那列分类同一个约定。
         top->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, channel.key);
         top->setText(MainWindowUI::versionTreeKeyColumn(),

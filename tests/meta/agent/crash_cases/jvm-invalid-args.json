@@ -1,0 +1,19 @@
+{
+  "id": "jvm-invalid-args",
+  "title": "JVM 启动参数非法",
+  "rootCause": "JVM_INVALID_ARGS",
+  "phase": "startup",
+  "expectedAction": "check_jvm_args",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "Unrecognized VM option 'UseExampleGarbageCollector'\nError: Could not create the Java Virtual Machine.\nError: A fatal exception has occurred. Program will exit.",
+  "filesBefore": {},
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

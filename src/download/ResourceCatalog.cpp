@@ -4,7 +4,9 @@
  * （这个文件里没有 QNetworkAccessManager，将来也不会加 —— 发请求是 ResourceStore 的事）。
  */
 #include "ResourceCatalog.hpp"
+#include "ModNameIndex.hpp"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <cmath>
 
 #include "manage/ModpackImport.hpp"  // curseForgeApiBase() —— CurseForge 那张接口根地址的唯一出处
@@ -38,6 +40,12 @@ SearchRank searchRank(const Hit &hit, QStringView query) {
     if (title.contains(query, insensitive) || slug.contains(query, insensitive))
         return {SearchMatch::Contains, hit.downloads, hit.source};
     return {SearchMatch::Other, hit.downloads, hit.source};
+}
+
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms) {
+    SearchRank best{SearchMatch::Other, hit.downloads, hit.source};
+    for (const auto &term : terms) best = std::min(best, searchRank(hit, term));
+    return best;
 }
 
 namespace {
@@ -671,6 +679,50 @@ QString Hit::iconCacheId() const {
     // 也是合法的 —— 不带来源的话，撞上之后那格的图标会一直是**另一个**资源的
     // （缓存默认不过期 ⇒ 一直错下去，而且看起来一个错都没有）。
     return sourceKey(source) + QLatin1Char('-') + projectId;
+}
+
+static bool containsHan(const QString &query) {
+    static const QRegularExpression han(QStringLiteral("\\p{Han}"));
+    return han.match(query).hasMatch();
+}
+
+QString canonicalSearchText(Kind kind, const QString &query) {
+    // 只替换「整串相等」的已确认别名（issue #255），其余原样返回。中文名是搜词、
+    // 不是界面文案，行尾标 i18n-ignore。
+    if (kind == Kind::Mod) {
+        // 机械动力（Create）：中文名 + 全拼 + 首字母。
+        if (query == QStringLiteral("机械动力")      // i18n-ignore
+            || query.compare(QStringLiteral("jixiedongli"), Qt::CaseInsensitive) == 0
+            || query.compare(QStringLiteral("jxdl"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("create");
+        }
+        // 应用能源 2（Applied Energistics 2）：中文名 + 常见缩写。
+        if (query == QStringLiteral("应用能源2")      // i18n-ignore
+            || query.compare(QStringLiteral("AE2"), Qt::CaseInsensitive) == 0
+            || query.compare(QStringLiteral("yy2"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("applied energistics 2");
+        }
+        return containsHan(query) ? ModNameIndex::local().searchName(query) : query;
+    } else if (kind == Kind::Modpack) {
+        // 整合包：BMC4（Better MC [FORGE] - BMC4 的社区缩写）→ 精确项目短名
+        // better-mc-forge-bmc4。评审在两站实测过：这个短名在 Modrinth 和 CurseForge
+        // 都能精确命中 Better MC [FORGE] - BMC4，比裸「BMC4」更稳（后者在 CurseForge
+        // 会带进噪声）。
+        if (query.compare(QStringLiteral("BMC4"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("better-mc-forge-bmc4");
+        }
+    }
+    // 其余分类没有别名；按 kind 分表，模组/整合包别名绝不互相漏。
+    return query;
+}
+
+QStringList interactiveSearchTerms(Kind kind, const QString &query) {
+    const QString canonical = canonicalSearchText(kind, query);
+    if (kind == Kind::Mod && canonical == query && containsHan(query)) {
+        const QStringList partialNames = ModNameIndex::local().partialSearchNames(query);
+        if (!partialNames.isEmpty()) return partialNames;
+    }
+    return {canonical};
 }
 
 QString searchUrl(Kind kind, const QString &query, int offset, int limit,
@@ -1656,7 +1708,8 @@ const FileEntry *VersionEntry::primaryFile() const {
 }
 
 QString versionsUrl(const QString &projectId, const QString &gameVersion,
-                    const QString &loader, Source source, const QString &apiBase) {
+                    const QString &loader, Source source, const QString &apiBase,
+                    int index, int pageSize) {
     // 加载器**先按来源翻一遍**（`loaderRequestValue()`，唯一出处）：两边要的词形不是一套
     // （Modrinth 是小写词、CurseForge 是数字），而递一个对不上的上去**不报错、只是筛不出
     // 东西**。 之前这一层收的是**显示名**（`instanceLoaderName()` 给的「Fabric」），
@@ -1674,6 +1727,14 @@ QString versionsUrl(const QString &projectId, const QString &gameVersion,
             // 这里要的**就是数字**（`loaderRequestValue()` 已经翻好了）—— 传一个 `fabric`
             // 上去不会报错，只是筛不出东西。
             params.append(QStringLiteral("modLoaderType=") + enc(loaderParam));
+        }
+        // 这一家的 `/files` **默认只回第一页 50 条**。详情页要全量时由调用方把
+        // index/pageSize 递进来逐页翻；负值 = 不翻页（老调用点保持原样）。
+        if (index >= 0) {
+            params.append(QStringLiteral("index=") + QString::number(index));
+        }
+        if (pageSize > 0) {
+            params.append(QStringLiteral("pageSize=") + QString::number(pageSize));
         }
         QString url = curseForgeApiRoot(apiBase) + QStringLiteral("/mods/") + enc(projectId) +
                       QStringLiteral("/files");
@@ -1782,6 +1843,29 @@ static VersionEntry entryFromModrinthObject(const QJsonObject &object) {
     return entry;
 }
 
+QList<VersionEntry> versionsNewestFirst(const QList<VersionEntry> &versions) {
+    // 接口通常按发布时间新的在前，但这不是接口契约（#349：更新检查拿到的第一条不一定
+    // 是目标实例能用的那一版）。按 `datePublished` 稳定降序排一次，读不出时间的条目排在
+    // 能读出来的后面、彼此保持原序 —— 这样"最新"这件事不必依赖接口返回的顺序。
+    QList<VersionEntry> out = versions;
+    const auto publishedAt = [](const QString &text) {
+        if (text.isEmpty()) return QDateTime();
+        QDateTime parsed = QDateTime::fromString(text, Qt::ISODateWithMs);
+        if (!parsed.isValid()) parsed = QDateTime::fromString(text, Qt::ISODate);
+        return parsed;
+    };
+    std::stable_sort(out.begin(), out.end(), [&publishedAt](const auto &left, const auto &right) {
+        const QDateTime leftTime = publishedAt(left.datePublished);
+        const QDateTime rightTime = publishedAt(right.datePublished);
+        if (leftTime.isValid() != rightTime.isValid()) return leftTime.isValid();
+        if (leftTime.isValid() && rightTime.isValid() && leftTime != rightTime) {
+            return leftTime > rightTime;
+        }
+        return false;
+    });
+    return out;
+}
+
 QList<VersionEntry> parseVersions(const QByteArray &json) {
     QList<VersionEntry> out;
 
@@ -1807,10 +1891,9 @@ QList<VersionEntry> parseVersions(const QByteArray &json) {
         out.append(entryFromModrinthObject(item.toObject()));
     }
 
-    // 顺序**原样**返回：接口给的就是新的在前（两份真响应的 date_published 都严格递减，
-    // 见头文件那段），界面直接从上往下画。这里刻意不排：写一个"1.9 比 1.10 旧"的
-    // 比较器，错了不会有任何东西报警。
-    return out;
+    // 按发布日期倒序再出去（#349）：两份真响应本来是新的在前，但接口顺序不是契约；
+    // 更新检查拿它当"最新"的兜底。时间读不出来的条目留在后面、彼此保持原序。
+    return versionsNewestFirst(out);
 }
 
 QByteArray versionFilesUpdateRequestBody(const QStringList &sha1s, const QString &gameVersion,
@@ -1975,7 +2058,7 @@ static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document
         out.append(entry);
     }
 
-    return out;
+    return versionsNewestFirst(out);
 }
 
 // ---------- 前置模组（这一轮只留接口）----------

@@ -3,24 +3,30 @@
  * @brief S5.4 的四个工具：`mods.analyzeCompatibility`、`mods.verifyFiles`、
  *        `mods.installFix`、`instance.repairCore`。
  *
+ * 实现按职责分在五个 .cpp（主文件、扫描与兼容分析、安装修复、二分、版本与求解），
+ * 共用的小工具在 `AgentModToolEngineInternals.hpp`。
+ *
  * 分工：参数/审批/证据/异步交付在这一层；纯判断在 `AgentModCompat`，本地声明解析在
  * `ModDeclarations`；联网、下载、核心文件修复经 `AgentModHost`（controllers 层实现）。
  *
- * 平台查询（把 SHA-1 发给 Modrinth）**必须**先拿到确认：非严格模式下同一实例只确认一次，
+ * 平台查询（把 SHA-1 发给 Modrinth）**必须**先拿到确认：非严格模式下同一会话同一实例只确认一次，
  * 严格模式下每次；`offline=true` 完全不发。`mods.installFix` 只在活动事务的工作区里写文件，
  * 没有事务就拒绝，原实例一个字节不改。
  */
 
 #pragma once
 
+#include "AgentEgressPolicy.hpp"
 #include "AgentLaunchHost.hpp"
 #include "AgentLauncherHost.hpp"
 #include "AgentModBisect.hpp"
 #include "AgentModGraph.hpp"
 #include "AgentModHost.hpp"
+#include "AgentModSolve.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkspaceStore.hpp"
 
+#include <QCache>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -31,6 +37,8 @@
 
 #include <functional>
 #include <memory>
+
+class AgentArtifactStore;
 
 class AgentModToolEngine : public AgentToolEngine {
 public:
@@ -43,6 +51,7 @@ public:
                        AgentLaunchHost *launchHost = nullptr);
 
     static QList<AgentToolSpec> specs();
+    void setArtifactStore(AgentArtifactStore *store) { m_artifacts = store; }
 
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
@@ -66,15 +75,51 @@ public:
         int hashed = 0;
         bool truncated = false;
     };
+    /// 真有依赖解不开时，才去读"声明了 `jars` 的模组"的嵌套 JAR（整批一个进程 + 按外层 SHA-1 缓存）。
+    /// 没有缺口就一个进程都不起 —— 这是把兼容分析从"分钟级"拉回"秒级"的关键。
+    /// @p forceExpand 为真时无视「有没有缺失依赖」，直接展开所有声明了 `jars` 的模组
+    /// （`mods.resolveProject` 按嵌套 mod id 如 `gca` 反查外层 JAR 时用）。
+    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target,
+                                     bool forceExpand = false);
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
+    /// @param expandNested 是否读声明里的嵌套 JAR（会起一个 PowerShell 进程，命中缓存后不再起）。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
-                              const AgentModCompat::Target &target, int hashBudgetMs = 60000);
+                              const AgentModCompat::Target &target, int hashBudgetMs = 60000,
+                              bool expandNested = false);
 
     /// 平台查询一次最多多少个哈希（和 `Modrinth` 的分批上限一致）。
     static int platformHashLimit();
 
+    /// `mods.listVersions` 的过滤 + 排序 + 分页（纯函数，给测试单独钉）。
+    ///
+    /// 排序是"精确匹配当前 Minecraft 版本 → 加载器匹配 → 稳定版 → 版本号降序"：
+    /// 模型看到的第一条就是最该试的那一个，不必再靠抬 `limit` 拿全量自己挑。
+    /// @param cursor 上一页回的 `nextCursor`；空 = 第一页。游标是偏移量的十进制串。
+    static QJsonObject pageVersions(const QJsonArray &versions, const QString &versionType,
+                                    const QString &gameVersion, const QString &loader,
+                                    int limit, const QString &cursor, int *totalOut = nullptr);
+
+    /// 问题列表的稳定排序 + 去重（纯函数，给测试单独钉）。
+    ///
+    /// 先按严重度排（problem → warning → info，同档保持原顺序）；去重键是
+    /// (type, severity, modId, detail)。合并后保留第一条的字段，多于一个文件时追加
+    /// `fileNames`（去重，最多 5 个）与 `occurrences`（合并了多少条）；`evidenceBasis` 取并集、
+    /// 保持先后顺序 —— 合并不能丢证据。
+    static QJsonArray mergeIssues(const QList<AgentModCompat::Issue> &issues);
+
 private:
-    enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph };
+    enum class Job {
+        Analyze,
+        Verify,
+        Install,
+        RepairCore,
+        Bisect,
+        VersionList,
+        Graph,
+        ResolveProject,
+        ResolveSet,
+        ReadDeliver
+    };
 
     struct Pending {
         Job job = Job::Analyze;
@@ -84,6 +129,8 @@ private:
         /// `mods.dependencyGraph` 的参数。
         QStringList graphRoots;
         int graphDepth = 2;
+        /// 顶层清单指纹，分析开始时算一次，`finishAnalyze` 存进 `m_issuesListing`。
+        QString listingHash;
         QStringList sha1s;
         bool platform = false;
         bool installDependencies = true;
@@ -97,9 +144,30 @@ private:
         QString projectId;
         int limit = 20;
         QJsonObject egress;
+        QJsonObject readData;
+        QString readSummary;
         QString versionId;
         QString expectedSha1;
         QStringList flaggedPaths;
+        QString versionCacheKey;
+        // mods.listVersions 的过滤/分页
+        QString versionType;      ///< release / beta / alpha；空 = 不过滤
+        QString cursor;           ///< 分页游标（上一页回的 `nextCursor`）
+        // mods.resolveProject
+        QString wantModId;        ///< 按 mod id 认（从本地 jar 的 fabric.mod.json）
+        QString wantFileName;     ///< 按 mods/ 下的文件名认
+        QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
+        bool resolvedEnabled = true;  ///< 认领到的那个文件是否启用（点名 fileName 时可能是禁用的）
+        /// 这次是按哪一格认上的：`declared`（顶层 modId）/ `embedded`（嵌套 JAR）/ `provided`。
+        QString matchedVia;
+        /// 同 mod id 的另外几个启用文件（重复副本）：`[{fileName, declaredVersion}]`。
+        QJsonArray duplicateFiles;
+        /// `mods.installFix` 的 `replace`：装完新版本后从工作区里删掉的旧文件名。
+        QStringList replaceFiles;
+        // mods.resolveCompatibleSet
+        QList<QPair<QString, QString>> targets;  ///< (projectId, modId)
+        QStringList keep;         ///< 必须保留启用的 mod id
+        bool allowDisable = true;
         // mods.bisect
         QStringList prioritizedCandidates;
         int maxLaunches = 8;
@@ -136,20 +204,48 @@ private:
         bool platformComplete = false;
         QString platformProblem;
         int generation = 0;
+        /// `mods.resolveCompatibleSet` 收上来的候选。回调按值捕获 `Run` 时一并带走这个指针，
+        /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
+        std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
     };
 
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
+    bool fillInstanceMods(const QString &instanceId, Pending *pending, QString *problem);
+    /// `mods.resolveProject` 的执行：本地找文件 → 算 SHA-1 → 平台按哈希认领。
+    AgentToolResult startResolveProject(const Pending &pending);
+    /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
+    AgentToolResult startResolveSet(const Pending &pending);
+    void querySetTargets(const Run &run, int index);
+    /// 候选收齐：把项目号换成 mod id，再交给纯函数求解。
+    void solveSet(const Run &run);
+    /// 候选收不齐：按错误码交付（平台没接入、查询没能开始都不是可重试的网络错）。
+    void finishSetProblem(const Run &run, const QString &problem, Agent::ErrorKind kind,
+                          const QString &errorCode, bool retryable);
+
+    /// @p errorCode 不为空时写进 `data.errorCode`：控制器按码判可重试/封口，不给就一律落回
+    /// `unknown`（终止类），模型连「改完参数再来」都读不出来。
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
                                      const QString &summary, const QString &preview,
                                      const QString &backupHint, const QJsonObject &egress);
+    AgentToolResult deliverRead(const AgentToolContext &context, const Agent::ToolCall &call,
+                                AgentEgressPolicy::Kind kind, const QString &displayName,
+                                const QString &summary, const QString &preview, QJsonObject data);
     QJsonObject externalSendEgress(const QString &reason, int fileCount) const;
-    bool needsPlatformApproval(const Pending &pending) const;
 
     AgentToolResult startAnalyzeOrVerify(const Pending &pending);
+    /// `invoke()` 里两段只读大分支（实现在 `AgentModToolEngineScan.cpp`）。
+    AgentToolResult handleDependencyGraph(const Agent::ToolCall &call,
+                                          const AgentToolContext &context);
+    AgentToolResult handleListIssues(const Agent::ToolCall &call, const AgentToolContext &context);
     void startInstall(const Pending &pending);
+    AgentToolResult versionPage(const Pending &pending, const QJsonArray &versions) const;
     /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
     AgentToolResult startVersionList(const Pending &pending);
     void startRepairCore(const Pending &pending);
+    /// `instance.repairCore` 的审批请求（实现在 `AgentModToolEngineInstall.cpp`）。
+    AgentToolResult requestRepairCore(const Agent::ToolCall &call, const AgentToolContext &context);
     void startBisect(const Pending &pending);
     void bisectNext();
     void onBisectLaunchDone(const AgentTestLaunchSummary &summary, const QString &problem);
@@ -173,8 +269,14 @@ private:
     void onDownloaded(Run run, const AgentModHost::DownloadOutcome &outcome);
     void copyStagedIntoWorkspace(Run run);
 
+    /// 顶层清单指纹（`mods/` 下一层文件：文件名 + 大小 + 启用状态，受 `kMaxModFiles` 限制）。
+    /// `mods.listIssues` 翻页前按同一口径现算一遍，用来发现"分析之后模组增删或启停变了"。
+    static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
+
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
-    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message);
+    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message,
+                         const QString &errorCode = QString(),
+                         const QJsonObject &extra = QJsonObject());
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
     void post(const std::function<void()> &work);
     bool runAlive(const Run &run) const;
@@ -186,13 +288,31 @@ private:
     AgentLaunchHost *m_launchHost = nullptr;
     std::unique_ptr<AgentModBisect::Bisect> m_bisect;
     BisectState m_bisectState;
-    /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
+    /// `mods.analyzeCompatibility` 从开始到出结果的时间（进会话日志，用来量化"卡住"）。
+    QElapsedTimer m_analysisClock;
+    /// 最近一次依赖图解析的结果，按同一清单和环境复用子图。
     AgentModGraph::Graph m_graph;
+    /// 同一分析按严重度排好、去重后的**完整**问题列表（`mods.analyzeCompatibility` 只交前 20 条，
+    /// 其余由 `mods.listIssues` 分页取）。`m_issuesRef` 为空 = 还没分析过；非空时恒等于
+    /// `AgentModGraph::refFor(m_graph.hash)`，`m_issues` / `m_issuesRef` / `m_issuesListing`
+    /// 三份一起写、一起作废。
+    QJsonArray m_issues;
+    QString m_issuesRef;
+    /// 分析开始时那份顶层清单的指纹（与 `m_issues` 一起写）。`mods.listIssues` 现算一遍比对：
+    /// 分析之后用户或智能体增删了模组，光靠 `m_issuesRef`（来自依赖图哈希）发现不了翻页请求。
+    QString m_issuesListing;
+    /// 分析时锁定的实例：实例不同，同一个 graphRef 也不作数。
+    QString m_issuesInstanceId;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;
+    AgentArtifactStore *m_artifacts = nullptr;
+    QString m_cacheSession;
+    QCache<QString, QJsonArray> m_versions{32};
+    QString m_graphCacheKey;
+    bool m_graphTruncated = false;
     QHash<QString, Pending> m_pending;
-    QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的实例
+    QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
     bool m_active = false;
     Run m_run;
     int m_generation = 0;

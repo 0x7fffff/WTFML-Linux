@@ -6,6 +6,7 @@
 #include "ServerSettingsPage.hpp"
 
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFont>
@@ -24,12 +25,12 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextCursor>
-#include <QTabWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
 #include "MainWindowUI.hpp"
+#include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "RowActivation.hpp"
 // MOTD 那块预览：`§` 码那套解析在 `MotdText` 里（ui 层自己的东西，反过来 include src
@@ -374,7 +375,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_contentAddButton = new QPushButton(MainWindowUI::serverSettingsContentAddText(), row);
             m_contentAddButton->setObjectName(MainWindowUI::serverSettingsContentAddButtonName());
             Theme::markButton(m_contentAddButton, Theme::ButtonKind::Accent);
-            m_contentAddButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentAddButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentAddRequested);
             rowLayout->addWidget(m_contentAddButton);
@@ -385,7 +385,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsContentToggleButtonName());
             // 改名而已，不做危险动作那一档（文件一个字节都不动，随时能改回来）。
             Theme::markButton(m_contentToggleButton, Theme::ButtonKind::Neutral);
-            m_contentToggleButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentToggleButton, &QPushButton::clicked, this, [this] {
                 const QString name = selectedContentName();
                 if (name.isEmpty()) {
@@ -401,7 +400,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsContentOpenFolderButtonName());
             // 看一眼而已 ⇒ 一般性那一档；服务端在跑的时候照样能按。
             Theme::markButton(m_contentOpenFolderButton, Theme::ButtonKind::Ghost);
-            m_contentOpenFolderButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentOpenFolderButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentOpenFolderRequested);
             rowLayout->addWidget(m_contentOpenFolderButton);
@@ -410,7 +408,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_contentRefreshButton->setObjectName(
                 MainWindowUI::serverSettingsContentRefreshButtonName());
             Theme::markButton(m_contentRefreshButton, Theme::ButtonKind::Ghost);
-            m_contentRefreshButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentRefreshButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentRefreshRequested);
             rowLayout->addWidget(m_contentRefreshButton);
@@ -430,22 +427,44 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_activateWorld = new QPushButton(tr("设为启动世界"));
         m_activateWorld->setObjectName(QStringLiteral("serverSettingsActivateWorld"));
         tools->addWidget(m_activateWorld);
+        m_addWorld = new QPushButton(tr("添加世界"));
+        m_addWorld->setObjectName(QStringLiteral("serverSettingsAddWorld"));
+        tools->addWidget(m_addWorld);
+        connect(m_addWorld, &QPushButton::clicked, this, &ServerSettingsPage::addWorldRequested);
         connect(m_worldSelector, &QComboBox::currentIndexChanged, this, [this] {
             refreshSectionActions();
             emit worldChanged();
         });
         connect(m_activateWorld, &QPushButton::clicked, this, &ServerSettingsPage::activateWorldRequested);
         Theme::addScrollGutterAligned(layout, tools);
-        auto *tabs = new QTabWidget;
+        auto *segments = new QWidget;
+        auto *segmentLayout = new QHBoxLayout(segments);
+        segmentLayout->setContentsMargins(3, 3, 3, 3);
+        segmentLayout->setSpacing(2);
+        auto *editTab = new QPushButton(tr("编辑存档"), segments);
+        auto *backupTab = new QPushButton(tr("备份"), segments);
+        editTab->setObjectName(QStringLiteral("serverWorldEditTab"));
+        backupTab->setObjectName(QStringLiteral("serverWorldBackupTab"));
+        segmentLayout->addWidget(editTab);
+        segmentLayout->addWidget(backupTab);
+        Theme::markSegmented(segments, {editTab, backupTab});
+        editTab->setChecked(true);
+        layout->addWidget(segments, 0, Qt::AlignLeft);
+        auto *tabs = new QStackedWidget;
+        tabs->setObjectName(QStringLiteral("serverWorldPanels"));
         m_worldEditor = new WorldSettingsPage;
         m_worldEditor->renameButton()->hide();
         m_worldEditor->deleteButton()->hide();
-        tabs->addTab(m_worldEditor, tr("编辑存档"));
+        tabs->addWidget(m_worldEditor);
         auto *backupPage = new QWidget;
         auto *backupLayout = new QVBoxLayout(backupPage);
         backupLayout->setContentsMargins(0, 8, 0, 0);
-        tabs->addTab(backupPage, tr("备份"));
-        tabs->setDocumentMode(true);
+        tabs->addWidget(backupPage);
+        connect(editTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(0); });
+        connect(backupTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(1); });
+        connect(tabs, &QStackedWidget::currentChanged, segments, [editTab, backupTab](int index) {
+            (index == 0 ? editTab : backupTab)->setChecked(true);
+        });
         layout->addWidget(tabs, 1);
         connect(m_worldEditor, &WorldSettingsPage::fullBackupRequested, this, &ServerSettingsPage::backupNowRequested);
         connect(m_worldEditor, &WorldSettingsPage::openBackupFolderRequested, this,
@@ -486,7 +505,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_backupNowButton->setObjectName(MainWindowUI::serverSettingsBackupNowButtonName());
         // 做一份备份 = 这一页的确认性动作，走主题色那一档。
         Theme::markButton(m_backupNowButton, Theme::ButtonKind::Accent);
-        m_backupNowButton->setCursor(Qt::PointingHandCursor);
         connect(m_backupNowButton, &QPushButton::clicked, this,
                 &ServerSettingsPage::backupNowRequested);
         rowLayout->addWidget(m_backupNowButton);
@@ -497,7 +515,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         // 看一眼而已 ⇒ 一般性那一档；服务端在跑的时候它照样能按（开个文件夹不碰盘上那些
         // 正被写着的文件）。
         Theme::markButton(m_openBackupFolderButton, Theme::ButtonKind::Ghost);
-        m_openBackupFolderButton->setCursor(Qt::PointingHandCursor);
         connect(m_openBackupFolderButton, &QPushButton::clicked, this,
                 &ServerSettingsPage::openBackupFolderRequested);
         rowLayout->addWidget(m_openBackupFolderButton);
@@ -506,7 +523,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_deleteBackupButton->setObjectName(MainWindowUI::serverSettingsDeleteBackupButtonName());
         // 删了就拿不回来 ⇒ 危险那一档的红。
         Theme::markButton(m_deleteBackupButton, Theme::ButtonKind::Danger);
-        m_deleteBackupButton->setCursor(Qt::PointingHandCursor);
         connect(m_deleteBackupButton, &QPushButton::clicked, this, [this] {
             const QString path = selectedBackup();
             if (!path.isEmpty()) {
@@ -519,7 +535,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         // 把世界换回旧那一份 —— 现在这一份会被先存成一张安全快照（`BackupFiles::restoreBackup`
         // 那五步），所以它不是"删了拿不回来"那一档。
         Theme::markButton(m_restoreButton, Theme::ButtonKind::Accent);
-        m_restoreButton->setCursor(Qt::PointingHandCursor);
         connect(m_restoreButton, &QPushButton::clicked, this, [this] {
             const QString path = selectedBackup();
             if (!path.isEmpty()) {
@@ -582,7 +597,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsPlayerAddText(m_playerListIndex), row);
             m_playerAddButton->setObjectName(MainWindowUI::serverSettingsPlayerAddButtonName());
             Theme::markButton(m_playerAddButton, Theme::ButtonKind::Accent);
-            m_playerAddButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerAddButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::playerAddRequested);
             rowLayout->addWidget(m_playerAddButton);
@@ -593,7 +607,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsPlayerRemoveButtonName());
             // 从名单上拿掉一个人 = 他会进不来 / 不再是管理员 —— 危险那一档。
             Theme::markButton(m_playerRemoveButton, Theme::ButtonKind::Danger);
-            m_playerRemoveButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerRemoveButton, &QPushButton::clicked, this, [this] {
                 const QString identity = selectedPlayerIdentity();
                 if (!identity.isEmpty()) emit playerRemoveRequested(identity);
@@ -606,7 +619,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_playerKickButton->setObjectName(
                 MainWindowUI::serverSettingsPlayerKickButtonName());
             Theme::markButton(m_playerKickButton, Theme::ButtonKind::Neutral);
-            m_playerKickButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerKickButton, &QPushButton::clicked, this, [this] {
                 const QString name = selectedPlayerName();
                 if (!name.isEmpty()) emit playerKickRequested(name);
@@ -656,7 +668,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_recheckButton->setObjectName(MainWindowUI::serverSettingsRecheckButtonName());
         // 重查一遍 = 一般性那一档；在跑的时候也留着（它只读、不改任何东西）。
         Theme::markButton(m_recheckButton, Theme::ButtonKind::Ghost);
-        m_recheckButton->setCursor(Qt::PointingHandCursor);
         connect(m_recheckButton, &QPushButton::clicked, this, &ServerSettingsPage::recheckRequested);
         rowLayout->addWidget(m_recheckButton, 0);
         Theme::addScrollGutterAligned(layout, row);
@@ -717,14 +728,22 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         });
         layout->addLayout(java);
         auto *memory = new QHBoxLayout;
+        m_launchMemoryCapMb = MainWindowUI::memoryLimitMaxMb();
+        m_launchMemorySlider = new MemorySlider(this);
+        m_launchMemorySlider->setObjectName(QStringLiteral("serverSettingsMemorySlider"));
+        m_launchMemorySlider->setAccessibleName(tr("最大内存"));
+        m_launchMemorySlider->setRangeMb(0, m_launchMemoryCapMb);
+        WheelGuard::install(m_launchMemorySlider);
         m_launchMemory = new QSpinBox;
         m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
         m_launchMemory->setRange(0, 1048576);
         m_launchMemory->setSuffix(QStringLiteral(" MB"));
         m_launchMemory->setSpecialValueText(tr("跟随全局设置"));
+        m_launchMemory->setSingleStep(MainWindowUI::memoryStepMb());
+        WheelGuard::install(m_launchMemory);
         memory->addWidget(new QLabel(tr("最大内存")));
+        memory->addWidget(m_launchMemorySlider, 1);
         memory->addWidget(m_launchMemory);
-        memory->addStretch();
         layout->addLayout(memory);
         m_launchJvm = new QLineEdit;
         m_launchJvm->setObjectName(QStringLiteral("serverSettingsJvm"));
@@ -732,6 +751,11 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJvm->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -Dfile.encoding=UTF-8"));
         layout->addWidget(new QLabel(tr("JVM 参数")));
         layout->addWidget(m_launchJvm);
+        m_launchNativeConsole = new QCheckBox(tr("使用原生命令行窗口"));
+        m_launchNativeConsole->setObjectName(QStringLiteral("serverSettingsNativeConsole"));
+        m_launchNativeConsole->setToolTip(tr("启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。"));
+        layout->addWidget(m_launchNativeConsole);
+        connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
         layout->addWidget(m_launchSave, 0, Qt::AlignRight);
@@ -740,7 +764,15 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         for (auto *edit : {m_launchJava, m_launchJvm}) {
             connect(edit, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
         }
-        connect(m_launchMemory, &QSpinBox::valueChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_launchMemory, &QSpinBox::valueChanged, this, [this] {
+            setLaunchMemoryCapMb(m_launchMemoryCapMb);
+            refreshSectionActions();
+        });
+        connect(m_launchMemorySlider, &QSlider::valueChanged, this, [this] {
+            const QSignalBlocker block(m_launchMemory);
+            m_launchMemory->setValue(m_launchMemorySlider->valueMb());
+            refreshSectionActions();
+        });
     }
     {
         auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
@@ -769,22 +801,51 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     }
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
-        layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
-        auto addInput = [&](const QString &title) {
-            auto *edit = new QLineEdit;
-            edit->setAccessibleName(title);
-            layout->addWidget(new QLabel(title));
-            layout->addWidget(edit);
-            return edit;
+        layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。")));
+        auto addInput = [&](const QString &title, const QString &name, QWidget *option = nullptr) {
+            auto *row = new QWidget;
+            auto *rowLayout = new QVBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            auto *combo = new QComboBox(row);
+            combo->setObjectName(name);
+            combo->setAccessibleName(title);
+            combo->setInsertPolicy(QComboBox::NoInsert);
+            combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            rowLayout->addWidget(new QLabel(title));
+            if (option) {
+                auto *inputRow = new QHBoxLayout;
+                inputRow->addWidget(combo, 1);
+                inputRow->addWidget(option);
+                rowLayout->addLayout(inputRow);
+            } else {
+                rowLayout->addWidget(combo);
+            }
+            layout->addWidget(row);
+            return combo;
         };
-        m_upgradeVersion = addInput(tr("目标游戏版本"));
-        m_upgradeLoader = addInput(tr("目标加载器版本"));
-        m_upgradeInstaller = addInput(tr("目标安装器版本"));
-        m_upgradeBuild = addInput(tr("目标构建号（可留空）"));
+        m_upgradeShowSnapshots = new QCheckBox(tr("显示快照版"));
+        m_upgradeShowSnapshots->setObjectName(QStringLiteral("serverUpgradeShowSnapshots"));
+        connect(m_upgradeShowSnapshots, &QCheckBox::toggled, this, &ServerSettingsPage::upgradeSnapshotVisibilityChanged);
+        m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"), m_upgradeShowSnapshots);
+        m_upgradeVersion->setPlaceholderText(QCoreApplication::translate("QObject", "请选择 Minecraft 版本"));
+        m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
+        m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
+        m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
+        auto *statusRow = new QHBoxLayout;
+        m_upgradeChoiceStatus = makeNoteLabel(nullptr, QString());
+        statusRow->addWidget(m_upgradeChoiceStatus, 1);
+        auto *retry = new QPushButton(tr("刷新版本列表"));
+        retry->setAutoDefault(false);
+        statusRow->addWidget(retry);
+        layout->addLayout(statusRow);
+        connect(retry, &QPushButton::clicked, this, &ServerSettingsPage::upgradeChoicesRetryRequested);
         m_upgrade = new QPushButton(tr("创建升级副本"));
         layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
         connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
-        connect(m_upgradeVersion, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_upgradeVersion, &QComboBox::currentTextChanged, this, [this] {
+            refreshSectionActions();
+            emit upgradeVersionEdited();
+        });
         layout->addStretch();
     }
 
@@ -800,12 +861,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_revertButton = new QPushButton(MainWindowUI::serverSettingsRevertText(), row);
         m_revertButton->setObjectName(MainWindowUI::serverSettingsRevertButtonName());
         Theme::markButton(m_revertButton, Theme::ButtonKind::Neutral);
-        m_revertButton->setCursor(Qt::PointingHandCursor);
         connect(m_revertButton, &QPushButton::clicked, this, &ServerSettingsPage::revertRequested);
         m_saveButton = new QPushButton(MainWindowUI::serverSettingsSaveText(), row);
         m_saveButton->setObjectName(MainWindowUI::serverSettingsSaveButtonName());
         Theme::markButton(m_saveButton, Theme::ButtonKind::Neutral);
-        m_saveButton->setCursor(Qt::PointingHandCursor);
         connect(m_saveButton, &QPushButton::clicked, this, &ServerSettingsPage::saveRequested);
         layout->addWidget(m_revertButton);
         layout->addWidget(m_saveButton);
@@ -820,6 +879,9 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     refreshContentActions();
     refreshPlayerActions();
 
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
+        if (index == int(Section::Upgrade)) emit upgradeSectionOpened();
+    });
     connect(m_sectionList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_settingSection || item == nullptr) {
             return;
@@ -886,9 +948,12 @@ void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts
     }
 }
 
-void ServerSettingsPage::setRunButtons(bool running, bool stopping) {
+void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QString &idleAction,
+                                      const QString &idleToolTip) {
     m_running = running;
     m_stopping = stopping;
+    m_idleRunAction = idleAction;
+    m_idleRunToolTip = idleToolTip;
     refreshSaveBar();
 }
 
@@ -899,11 +964,24 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchMemory->setValue(settings.memoryMb);
     m_launchJvm->setText(settings.jvmArguments);
     m_launchJvm->setCursorPosition(0);
+    m_launchNativeConsole->setChecked(settings.nativeConsole);
     refreshSectionActions();
 }
 
+void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
+    m_launchMemoryCapMb = capMb;
+    const int mb = m_launchMemory->value();
+    const int sliderMax = qMax(capMb, mb);
+    const QSignalBlocker block(m_launchMemorySlider);
+    if (m_launchMemorySlider->maximumMb() != sliderMax) {
+        m_launchMemorySlider->setRangeMb(0, sliderMax);
+    }
+    m_launchMemorySlider->setValueMb(mb);
+}
+
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
-    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed()};
+    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed(),
+            m_launchNativeConsole->isChecked()};
 }
 
 void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -952,18 +1030,79 @@ void ServerSettingsPage::setLogText(const QString &text) {
     m_log->moveCursor(QTextCursor::End);
 }
 
-QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->text().trimmed(); }
-QString ServerSettingsPage::upgradeLoader() const { return m_upgradeLoader->text().trimmed(); }
-QString ServerSettingsPage::upgradeInstaller() const { return m_upgradeInstaller->text().trimmed(); }
-QString ServerSettingsPage::upgradeBuild() const { return m_upgradeBuild->text().trimmed(); }
+QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->currentText().trimmed(); }
+bool ServerSettingsPage::showsUpgradeSnapshots() const { return m_upgradeShowSnapshots->isChecked(); }
+QString ServerSettingsPage::upgradeLoader() const {
+    if (m_upgradeLoader->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeLoader->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+QString ServerSettingsPage::upgradeInstaller() const {
+    return m_upgradeInstaller->parentWidget()->isHidden() ? QString() : m_upgradeInstaller->currentText().trimmed();
+}
+QString ServerSettingsPage::upgradeBuild() const {
+    if (m_upgradeBuild->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeBuild->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+
+void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bool build) {
+    m_upgradeLoader->parentWidget()->setVisible(loader);
+    m_upgradeInstaller->parentWidget()->setVisible(installer);
+    m_upgradeBuild->parentWidget()->setVisible(build);
+}
+
+void ServerSettingsPage::setUpgradeGameVersions(const QStringList &values) {
+    const QString previous = upgradeVersion();
+    setUpgradeChoices(UpgradeField::Game, values);
+    if (upgradeVersion() != previous) emit upgradeVersionEdited();
+}
+
+void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
+                                            bool automatic, bool selectFirst, bool keepValue) {
+    QComboBox *combo = m_upgradeVersion;
+    switch (field) {
+    case UpgradeField::Game: break;
+    case UpgradeField::Loader: combo = m_upgradeLoader; break;
+    case UpgradeField::Installer: combo = m_upgradeInstaller; break;
+    case UpgradeField::Build: combo = m_upgradeBuild; break;
+    }
+    const QString current = keepValue ? combo->currentText() : QString();
+    const QSignalBlocker blocked(combo);
+    combo->clear();
+    if (automatic) combo->addItem(tr("自动选择"));
+    combo->addItems(values);
+    if (field != UpgradeField::Game && !current.isEmpty() && combo->findText(current) < 0)
+        combo->addItem(current);
+    const int selected = current.isEmpty() ? -1 : combo->findText(current);
+    if (selected >= 0) {
+        combo->setCurrentIndex(selected);
+    } else if (!automatic && !selectFirst) {
+        combo->setCurrentIndex(-1);
+    }
+    refreshSectionActions();
+}
+
+void ServerSettingsPage::setUpgradeChoiceStatus(const QString &status) {
+    m_upgradeChoiceStatus->setText(status);
+}
 
 void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
-                                         const QString &installer, const QString &build, bool available) {
-    m_upgradeVersion->clear();
-    m_upgradeVersion->setPlaceholderText(version);
-    m_upgradeLoader->setText(loader);
-    m_upgradeInstaller->setText(installer);
-    m_upgradeBuild->setText(build);
+                                          const QString &installer, const QString &build, bool available) {
+    const QSignalBlocker blocked(m_upgradeVersion);
+    const QSignalBlocker blockedSnapshots(m_upgradeShowSnapshots);
+    m_upgradeShowSnapshots->setChecked(false);
+    setUpgradeChoices(UpgradeField::Game, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Loader, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Installer, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Build, {}, false, false, false);
+    for (const auto &[combo, value] : {std::pair{m_upgradeVersion, version}, std::pair{m_upgradeLoader, loader},
+                                      std::pair{m_upgradeInstaller, installer}, std::pair{m_upgradeBuild, build}}) {
+        if (!value.isEmpty()) {
+            combo->addItem(value);
+            combo->setCurrentIndex(0);
+        }
+    }
     m_upgradeAvailable = available;
     refreshSectionActions();
 }
@@ -1703,10 +1842,12 @@ void ServerSettingsPage::refreshSaveBar() {
         m_saveButton->setEnabled(m_editable && m_saveAllowed && dirty);
     }
     if (m_startButton != nullptr) {
-        m_startButton->setText(m_running ? tr("停止服务端") : tr("启动服务端"));
+        const QString idleText = m_idleRunAction.isEmpty() ? tr("启动服务端") : m_idleRunAction;
+        m_startButton->setText(m_running ? tr("停止服务端") : idleText);
         const bool pending = dirty || (m_launchJava && launchSettingsChanged());
         m_startButton->setEnabled(m_running ? !m_stopping : m_editable && !pending);
-        m_startButton->setToolTip(!m_running && pending ? tr("请先保存或放弃修改") : QString());
+        m_startButton->setToolTip(m_running ? QString()
+            : pending ? tr("请先保存或放弃修改") : m_idleRunToolTip);
     }
     if (m_revertButton != nullptr) {
         m_revertButton->setEnabled(m_editable && dirty);
@@ -1717,9 +1858,12 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);
+    m_launchMemorySlider->setEnabled(m_editable);
     m_launchJvm->setReadOnly(!m_editable);
+    m_launchNativeConsole->setEnabled(m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
+    m_addWorld->setEnabled(m_editable);
     m_worldEditor->setEnabled(m_editable);
     m_activateWorld->setEnabled(m_editable && !selectedWorld().isEmpty() && selectedWorld() != m_startupWorld);
     m_migration->setEnabled(m_editable);
@@ -1767,7 +1911,6 @@ void ServerSettingsPage::refreshCheckActions() {
             continue;
         }
         auto *button = new QPushButton(text, m_checkActions);
-        button->setCursor(Qt::PointingHandCursor);
         // 看一眼 / 挪个地方那两颗（"去「常用设置」""去「世界备份」"）服务端在跑的时候也
         // 留着能按 —— 只翻页、不改任何东西；其余三颗（重装 / 同意 EULA / 改回缺省值）
         // 都要动盘，跟表单一起被锁上。

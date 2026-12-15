@@ -27,6 +27,7 @@
 #include "../download/AssetDirectorKnownSet.hpp"
 #include "../download/DownloadRetryPolicy.hpp"
 #include "../download/InstallerFailure.hpp"
+#include "../launcher/FreeTypeRuntimePatch.hpp"
 #include "../net/RequestBudget.hpp"
 #include "../download/DownloadConcurrency.hpp"
 #include "../settings/GlobalJavaSettings.hpp"
@@ -303,6 +304,19 @@ QStringList VersionManager::availableVersions() const {
     return versions;
 }
 
+QStringList VersionManager::upgradeGameVersions(QStringList candidates, bool showSnapshots) const {
+    if (showSnapshots) return candidates;
+    QHash<QString, VersionCategory::Channel> channels;
+    for (const auto &version : downloadManager->getAvailableVersions())
+        channels.insert(version.id, VersionCategory::channelFor(version.id, version.type));
+    candidates.removeIf([&channels](const QString &id) {
+        const auto channel = channels.constFind(id);
+        if (channel != channels.cend()) return *channel == VersionCategory::Channel::Snapshot;
+        return !VersionCategory::isAprilFoolsVersion(id) && ResourceCatalog::isSnapshotGameVersion(id);
+    });
+    return candidates;
+}
+
 QList<VersionManager::VersionChannel>
 VersionManager::groupIntoChannels(const QList<MinecraftVersion> &versions) {
     // 四堆**先全摆出来**（空的那几堆也在）：界面那四条分类是一条都不少的，点开是空的
@@ -369,6 +383,17 @@ QList<VersionManager::LatestVersion> VersionManager::latestVersions(
         latest.append(snapshot);
     }
     return latest;
+}
+
+QString VersionManager::latestVersionNote(const LatestVersion &entry) {
+    const bool release = entry.channel == VersionCategory::Channel::Release;
+    const QString date = releaseDateText(entry.version.releaseTime);
+    if (date.isEmpty()) {
+        return release ? QCoreApplication::translate("VersionManager", "最新正式版")
+                       : QCoreApplication::translate("VersionManager", "最新快照版");
+    }
+    return release ? QCoreApplication::translate("VersionManager", "最新正式版，发布于 %1").arg(date)
+                   : QCoreApplication::translate("VersionManager", "最新快照版，发布于 %1").arg(date);
 }
 
 QList<VersionManager::LatestVersion> VersionManager::availableLatestVersions() const {
@@ -456,6 +481,7 @@ void VersionManager::unwindDownloadBatch(const QString &reason) {
     if (m_resourceDownload.running) {
         const QString label = m_resourceDownload.label;
         m_resourceDownload.reset();
+        downloadManager->setAllowOverwrite(true);
         emit resourceDownloadFinished(label, false, reason);
         return;
     }
@@ -599,7 +625,9 @@ bool VersionManager::retryDownload(QString *problem) {
     // 一次模组补下会被报成「版本 <上一个实例> 的文件已全部就绪」。
     if (batch.resource) {
         m_resourceDownload.running = true;
+        m_resourceDownload.preserveExisting = batch.preserveExisting;
         m_resourceDownload.label = batch.label;
+        downloadManager->setAllowOverwrite(!batch.preserveExisting);
     }
     m_currentVersionDownloading = batch.id;
 
@@ -640,6 +668,23 @@ void VersionManager::fetchVersionDetails(const QString &versionId) {
     }
 }
 
+void VersionManager::inspectVersionDetails(const QString &versionId, QObject *context,
+                                           std::function<void(const QJsonObject &)> completed) {
+    const QPointer<QObject> guard(context);
+    const auto request = [this, versionId, guard, completed] {
+        downloadManager->fetchVersionJson(versionId, [guard, completed](const QJsonObject &json) {
+            if (guard) completed(json);
+        });
+    };
+    if (!downloadManager->getAvailableVersions().isEmpty()) {
+        request();
+        return;
+    }
+    connect(downloadManager, &DownloadManager::versionManifestFetched, context, request,
+            Qt::SingleShotConnection);
+    downloadManager->fetchVersionManifest();
+}
+
 bool VersionManager::isDownloading() const { return downloadManager->isBusy(); }
 
 QString VersionManager::busyVersionId() const {
@@ -648,6 +693,10 @@ QString VersionManager::busyVersionId() const {
     // 那一段时间里 isDownloading() 是真的，可这一格在写的是**上一次下过的那个版本号**，
     // 照它答的话就是"用户在装服务端，1.20.1 那个实例忽然点不动了"。
     return m_ownBatchOpen ? m_currentVersionDownloading : QString();
+}
+
+QSet<QString> VersionManager::activeResourceDownloadPaths() const {
+    return m_resourceDownload.running ? m_resourceDownload.targetPaths : QSet<QString>();
 }
 
 void VersionManager::setUseMirror(bool useMirror) { downloadManager->setUseMirror(useMirror); }
@@ -981,6 +1030,10 @@ void VersionManager::registerVersionFiles(const QJsonObject &versionJson,
 
 void VersionManager::repairVersionFiles(const QString &versionId,
                                         const QStringList &flaggedPaths) {
+    // 新的一次补全开始：上一批的失败清单不代表“这一次”。下面的早退都在开批次之前，
+    // 留着上一批的清单会让「询问智能体」把别的实例的作业报成这一趟的原因。
+    m_lastBatchFailures.clear();
+    m_lastBatchVersionId.clear();
     // 盘不在时，下面那句 `getVersionJson()` 只会回一个空对象，报"读不出 version.json"——
     // 用户会以为这个实例的 json 坏了，去别处找修法。先问一次卷，直说盘没了。
     const QString storageProblem =
@@ -992,7 +1045,7 @@ void VersionManager::repairVersionFiles(const QString &versionId,
         return;
     }
     // 这几道早退都在 beginBatch() 之前，而且都要发终态（理由见 downloadVersion() 顶部那段 NOTE）。
-    const QJsonObject versionJson = getVersionJson(versionId);
+    const QJsonObject versionJson = runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         qWarning() << "No version json on disk for" << versionId << ". Cannot repair.";
         emit versionDownloadFinished(versionId, false,
@@ -1179,7 +1232,7 @@ QList<VersionIntegrity::ExpectedFile> VersionManager::integrityPlan(const QStrin
     }
     // 和 repairVersionFiles() 同一条：**盘上那份**（走继承链合并）才是权威，不是 versionJsons
     // 那张内存表 —— 体检一个早就装好的实例恰恰最常发生在重开启动器之后，那时候表是空的。
-    const QJsonObject versionJson = getVersionJson(versionId);
+    const QJsonObject versionJson = runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         if (error != nullptr) {
             *error = tr("无法读取实例的 version.json，无法列出所需文件。");
@@ -1221,7 +1274,7 @@ VersionIntegrity::Report VersionManager::checkInstanceIntegrity(const QString &v
 
 bool VersionManager::downloadResourceFiles(const QString &destinationDir,
                                            const QString &busyInstanceId, const QString &label,
-                                           const QList<ResourceFile> &files) {
+                                           const QList<ResourceFile> &files, bool preserveExisting) {
     // 下面这几道早退**必须在 beginBatch() 之前**（理由见 downloadVersion() 顶部那段 NOTE：
     // beginBatch() 与 endBatch() 之间提前 return，m_batchOpen 就永远是 true）。
     // 每一道都要发终态信号 —— 界面那边点一下就在等一个结果，不发就等于"点了没反应"。
@@ -1265,7 +1318,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     }
 
     QStringList paths;
+    QSet<QString> targetPaths;
     paths.reserve(files.size());
+    targetPaths.reserve(files.size());
     for (const ResourceFile &file : files) {
         // 文件名来自接口，**不能**直接往盘上拼：里面出现 `../` 或者一个绝对路径，写出去的
         // 位置就不在目标目录里了。这不是防谁，是"接口给的东西要当数据看"这条底线 ——
@@ -1286,7 +1341,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
         // NOTE: `dir` 是我们自己拼的绝对路径（来自 `QFileInfo::absolutePath()`），**不是**
         // 接口给的东西 —— 所以这里不需要再防它一次（要防的是 `filename`，上面刚防过）。
         const QString dir = file.dir.isEmpty() ? destinationDir : file.dir;
-        paths.append(dir + QLatin1Char('/') + file.filename);
+        const QString path = dir + QLatin1Char('/') + file.filename;
+        paths.append(path);
+        targetPaths.insert(QDir::cleanPath(path));
     }
 
     // 这一批在写哪个实例记进 m_currentVersionDownloading（缓存那一类传空串 = 谁都不锁）。
@@ -1298,7 +1355,10 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     m_currentVersionDownloading = busyInstanceId;
 
     m_resourceDownload.running = true;
+    m_resourceDownload.preserveExisting = preserveExisting;
     m_resourceDownload.label = label;
+    m_resourceDownload.targetPaths = targetPaths;
+    downloadManager->setAllowOverwrite(!preserveExisting);
 
     beginOwnBatch();
     for (int i = 0; i < files.size(); ++i) {
@@ -1336,6 +1396,26 @@ void VersionManager::clearVersionJsonCache() {
     // 元数据缓存按**完整路径**做键，换文件夹本来就不会串；这里一起丢掉是为了别让
     // 上一份目录的那几百格留在表里（那些路径在接下来的会话里不会再被读到）。
     m_metaCache.clear();
+}
+
+void VersionManager::invalidateVersionCache(const QString &versionId) {
+    if (versionId.isEmpty()) {
+        return;
+    }
+    versionJsons.remove(versionId);
+    mergedVersionJsons.remove(versionId);
+    m_unreadableVersionJsons.remove(InstanceFiles::jsonPath(versionId));
+    m_metaCache.remove(AppPaths::versionMetaPath(versionId));
+    // 继承链告警的键是 `versionId + '\n' + parentId`：父版本换了一个之后，那句旧告警
+    // 不该再压住新的那条，所以按前缀整批丢。
+    const QString prefix = versionId + QLatin1Char('\n');
+    for (auto it = m_reportedInheritance.begin(); it != m_reportedInheritance.end();) {
+        if (it->startsWith(prefix)) {
+            it = m_reportedInheritance.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 QJsonObject VersionManager::rawVersionJson(const QString &versionId) const {
@@ -1397,6 +1477,11 @@ QJsonObject VersionManager::rawVersionJson(const QString &versionId) const {
     // 填回缓存，同一次会话里不再重复读盘
     versionJsons[versionId] = doc.object();
     return doc.object();
+}
+
+QJsonObject VersionManager::runtimeVersionJson(const QString &versionId) const {
+    return FreeTypeRuntimePatch::apply(getVersionJson(versionId), LibraryRules::platformName(),
+                                       LibraryRules::platformArch());
 }
 
 QJsonObject VersionManager::getVersionJson(const QString &versionId) const {
@@ -2390,6 +2475,12 @@ void VersionManager::onAllDownloadsFinished(bool success) {
 
     const DownloadStats stats = downloadManager->stats();
 
+    // 失败清单的**全量**快照（提示只列前 10 条，转发给智能体要全部）：下载器那一份会被
+    // 下一批 `beginBatch()` 清空，所以在这里留一份，后面那些早退分支也都带着它。
+    // 连版本号一起记：早退的终态没有批次，靠它把上一批别的实例的清单挡在外面。
+    m_lastBatchVersionId = m_currentVersionDownloading;
+    m_lastBatchFailures = success ? QList<DownloadManager::FailedJob>() : downloadManager->failedJobs();
+
     // 「GTNH 首启资源预取」那一批：**排在最前**。它不是版本文件、也不是加载器安装，
     // 落到下面任何一条分支里都会报出「版本 X 的文件已全部就绪」这种错话，而且没有
     // “重试那颗按钮”的语义（重试 = 界面重新发起一次预取，见 MainWindow）。
@@ -2514,6 +2605,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
             // 没有可重做的，别露那颗按钮。
             m_failedBatch.valid = !m_failedBatch.jobs.isEmpty();
             m_failedBatch.resource = m_resourceDownload.running;
+            m_failedBatch.preserveExisting = m_resourceDownload.preserveExisting;
             m_failedBatch.label = m_resourceDownload.label;
             m_failedBatch.id = m_currentVersionDownloading;
             if (m_modpackInstall.active() && m_failedBatch.jobs.size() == stats.failed && m_failedBatch.valid) {
@@ -2721,6 +2813,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     if (m_resourceDownload.running) {
         const QString label = m_resourceDownload.label;
         m_resourceDownload.reset();
+        downloadManager->setAllowOverwrite(true);
         emit resourceDownloadFinished(label, success, message);
         return;
     }

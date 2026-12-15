@@ -2,8 +2,12 @@
 #include "PresetDependencyChecks.hpp"
 #include "PresetManifestChecks.hpp"
 #include "PresetPreviewChecks.hpp"
+#include "PresetNavigationChecks.hpp"
 #include "Theme.hpp"
+#include "InlineMessage.hpp"
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include "presets/PresetModInstaller.hpp"
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -105,15 +109,23 @@ int runPresetInstallChecks() {
             !ok && !detail.isEmpty() ? (" [" + detail + "]").toUtf8().constData() : "");
         if (!ok) ++failures;
     };
-    const auto pump = [](const std::function<bool()> &done) {
+    const auto pumpFor = [](const std::function<bool()> &done, int limitMs) {
         QElapsedTimer deadline;
         deadline.start();
-        while (!done() && deadline.elapsed() < 4000) {
+        while (!done() && deadline.elapsed() < limitMs) {
             QApplication::processEvents();
             QThread::msleep(1);
         }
         QApplication::processEvents();
         return done();
+    };
+    const auto pump = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 4000);
+    };
+    /// 32 MiB 本地文件的后台哈希在慢 runner 上会超过 4 秒（CI #319）；这一档只给
+    /// 预设安装那几段用，普通界面断言仍按 4 秒判"没有立刻发生"。
+    const auto pumpSlow = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 30000);
     };
     struct CatalogGate {
         QSemaphore entered, release;
@@ -374,6 +386,64 @@ int runPresetInstallChecks() {
             qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
         }
     }
+    {
+        QTemporaryDir root;
+        check(root.isValid(), "preset validation fixture has an isolated root");
+        if (root.isValid()) {
+            const auto previousRoot = qApp->property("wtfml.testDefaultMinecraftDir");
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", root.path());
+            {
+                const auto manifest = Presets::create(PresetController::presetsRoot(), QStringLiteral("Validation fixture"), {},
+                                                      Presets::PresetCategory::GameSettings);
+                QWidget host;
+                host.resize(1000, 700);
+                host.show();
+                PresetController controller(nullptr, &host, PresetController::Host{});
+                controller.open();
+                check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+                      "preset validation fixture loads");
+                auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+                if (list && list->currentItem()) list->itemClicked(list->currentItem(), 0);
+                auto *nav = host.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+                auto *apply = host.findChild<QPushButton *>(PresetManagePage::applyButtonName());
+                auto *blocker = host.findChild<QLabel *>(QStringLiteral("presetApplyBlocker"));
+                auto *target = host.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
+                if (nav && nav->topLevelItemCount() > 1) {
+                    auto *transfer = nav->topLevelItem(nav->topLevelItemCount() - 1);
+                    nav->setCurrentItem(transfer->child(1));
+                    check(apply && target && apply->parentWidget() == target->parentWidget() &&
+                              apply->isVisibleTo(&host) && !apply->isEnabled() &&
+                              blocker && blocker->isVisibleTo(&host) && !blocker->text().isEmpty(),
+                          "preset apply row owns its button and shows why it is disabled");
+                    nav->setCurrentItem(transfer->child(0));
+                    check(apply && !apply->isVisibleTo(&host),
+                          "preset extraction does not show the apply button");
+                    nav->setCurrentItem(nav->topLevelItem(1)->child(0));
+                }
+                auto *editor = host.findChild<QDialog *>(QStringLiteral("presetEditorPage"));
+                auto *name = editor ? editor->findChild<QLineEdit *>(QStringLiteral("presetEditorName")) : nullptr;
+                auto *save = editor ? editor->findChild<QPushButton *>(QStringLiteral("presetEditorPublish")) : nullptr;
+                auto *error = editor ? editor->findChild<QLabel *>(QStringLiteral("presetEditorProblem")) : nullptr;
+                check(nav && name && save && error && !name->isVisibleTo(editor),
+                      "preset validation starts from a non-overview editor section");
+                if (nav && name && save && error) {
+                    name->clear();
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("请填写预设名称")); }) &&
+                              name->isVisibleTo(editor) && name->hasFocus() &&
+                              nav->currentItem() == nav->topLevelItem(0) &&
+                              error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "missing name highlights the editor error and focuses the overview name field");
+                    name->setText(manifest.name);
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("至少添加并启用一项")); }) &&
+                              !error->isHidden() && error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "publishing with no enabled content shows the error in the editor");
+                }
+            }
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
+        }
+    }
     QTemporaryDir scratch;
     QTcpServer server;
     check(scratch.isValid() && server.listen(QHostAddress::LocalHost, 0), "local preset fixture starts");
@@ -390,6 +460,7 @@ int runPresetInstallChecks() {
     bool holdPresetDownload = false;
     int presetFileRequests = 0;
     int presetProjectRequests = 0;
+    int pickerFingerprintRequests = 0;
     bool failPresetProjects = false;
     QPointer<QTcpSocket> deferredFingerprints;
     QJsonArray requestedFingerprints;
@@ -439,6 +510,7 @@ int runPresetInstallChecks() {
                 }
                 if (request.startsWith("POST /v1/fingerprints ")) {
                     requestedFingerprints = QJsonDocument::fromJson(request.mid(headerEnd)).object().value("fingerprints").toArray();
+                    ++pickerFingerprintRequests;
                     deferredFingerprints = socket;
                     return;
                 }
@@ -668,7 +740,7 @@ int runPresetInstallChecks() {
             QApplication::processEvents();
             check(task.isNull() && !finished, "destroyed initial snapshot owner never delivers a completion callback");
         } else {
-            check(pump([&]{return finished;}), "initial snapshot reaches a bounded completion");
+            check(pumpSlow([&]{return finished;}), "initial snapshot reaches a bounded completion");
             check(mode == "normal" ? result.ok : (!result.ok && (mode != "cancel" || result.cancelled)),
                   "initial snapshot accepts normal state and rejects cancelled or changed state");
         }
@@ -696,7 +768,7 @@ int runPresetInstallChecks() {
         bool finished = false; Presets::PresetModInstaller::Result result;
         holdPresetDownload = true; const int before = presetFileRequests;
         task->start({ref}, root, "1.20.1", "fabric", {}, [] { return false; }, [&](auto value) { result = value; finished = true; });
-        const bool paused = pump([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
+        const bool paused = pumpSlow([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
         check(paused, "live preset download pauses before asynchronous target scan");
         holdPresetDownload = false;
         if (!paused) { if (task) task->cancel(); continue; }
@@ -713,12 +785,12 @@ int runPresetInstallChecks() {
         check(!task->resumeDownload(), "preset resume rejects duplicate directory scans");
         if (mode == "cancel") task->cancel();
         if (mode == "changed") {
-            check(pump([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
+            check(pumpSlow([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
                 !QFileInfo::exists(root + "/mods/main.jar") && QFileInfo::exists(root + "/mods/external.json"),
                 "changed directory blocks resume and preserves the external user file");
             if (task) task->cancel();
         } else {
-            check(pump([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
+            check(pumpSlow([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
                 "background preset scan resumes successfully or honours cancellation");
             check(QFileInfo::exists(root + "/mods/main.jar") == (mode == "resume"),
                 "cancelled directory scan never deploys a mod");
@@ -833,6 +905,11 @@ int runPresetInstallChecks() {
             "unknown installed optional release is reported without blocking required mods");
         if (scenario == 29) check(mutatedInventory && !QDir(root).exists(),
             "externally removed empty instance is not recreated by the commit phase");
+        if (scenario == 0) check(result.installedFiles.contains(QStringLiteral("modrinth:main")),
+            "success exposes which project produced which installed file");
+        if (scenario == 20) check(result.installedFiles.contains(QStringLiteral("modrinth:main")) &&
+            result.alreadyInstalledKeys.contains(QStringLiteral("modrinth:dep")),
+            "already-installed dependencies are reported separately from downloaded files");
         if (scenario == 0 || scenario == 2)
             check(QFile::exists(root + "/mods/main.jar") && QFile::exists(root + "/mods/dep.jar"), "main mod and required dependency reach the instance");
         if (scenario == 1 || scenario == 3 || scenario == 5 || scenario == 6)
@@ -914,6 +991,318 @@ int runPresetInstallChecks() {
               addInstance("d-recent-vanilla", "1.20.1", {}) &&
               addInstance("e-optifine", "1.20.1", "OptiFine"),
               "preset instance picker fixtures are installed with isolated version metadata");
+        {
+            const auto vanilla = QStringLiteral("d-recent-vanilla");
+            const QDir vanillaRoot(AppPaths::versionDir(vanilla));
+            check(write(vanillaRoot.filePath(QStringLiteral("options.txt")),
+                        "fov:0.5\nkey_key.jump:key.keyboard.z\n"),
+                  "new preset extraction fixture has a game setting");
+            const auto localPack = QStringLiteral("saves/world/datapacks/test-pack");
+            check(vanillaRoot.mkpath(localPack) &&
+                      write(vanillaRoot.filePath(localPack + QStringLiteral("/pack.mcmeta")), "fixture"),
+                  "current preset extraction fixture has a directory data pack");
+            QImage resourceIcon(16, 16, QImage::Format_ARGB32);
+            resourceIcon.fill(Qt::cyan);
+            const auto resourceIconPath = scratch.filePath(QStringLiteral("capture-pack-icon.png"));
+            const auto resourcePack = QStringLiteral("resourcepacks/§aClear Pack.zip");
+            check(resourceIcon.save(resourceIconPath) && vanillaRoot.mkpath(QStringLiteral("resourcepacks")) &&
+                      ZipUtil::createZip(vanillaRoot.filePath(resourcePack),
+                                         {{QStringLiteral("pack.png"), resourceIconPath}}),
+                  "capture fixture has a resource pack with formatting and an embedded icon");
+            const auto presetRoot = PresetController::presetsRoot();
+            const auto id = Presets::newPresetId();
+            QJsonArray initialSections;
+            for (const auto &section : Presets::sectionsFromOptions(
+                     Presets::parseOptions("fov:0.25\nkey_key.jump:key.keyboard.a\n"
+                                           "key_key.fixture.openMenu:key.keyboard.g:SHIFT\n"
+                                           "key_key.fixture.map:key.keyboard.m\n"),
+                     {QStringLiteral("fov"), QStringLiteral("key_key.jump"),
+                      QStringLiteral("key_key.fixture.openMenu"), QStringLiteral("key_key.fixture.map")})) {
+                initialSections.append(Presets::sectionToJson(section));
+            }
+            const auto original = Presets::saveEditorDocument(presetRoot, QJsonObject{
+                {"id", id}, {"name", QStringLiteral("Capture into this preset")},
+                {"modReferences", QJsonArray{Presets::modReferenceToJson(apple)}},
+                {"sections", initialSections}}, false);
+            const bool originalReady = original.ok &&
+                !original.manifest.editorState.value("components").toObject().isEmpty();
+            check(originalReady, "current-preset extraction starts with a published composite");
+            QWidget captureSurface;
+            captureSurface.resize(760, 620);
+            captureSurface.show();
+            QPointer<QDialog> shown;
+            PresetController::Host captureHost;
+            bool sourceRunning = false;
+            captureHost.isRunning = [&](const QString &instanceId) { return sourceRunning && instanceId == vanilla; };
+            captureHost.showPage = [&](QDialog *page, const QString &, int, std::function<void(int)> onClosed) {
+                page->setParent(&captureSurface, Qt::Widget);
+                shown = page;
+                QObject::connect(page, &QDialog::finished, &captureSurface, std::move(onClosed));
+                page->show();
+                return true;
+            };
+            PresetController captureController(&versions, &captureSurface, captureHost);
+            captureController.open();
+            auto *manage = captureSurface.findChild<PresetManagePage *>();
+            if (!manage) return 1;
+            check(pump([&] { return !captureController.catalogLoading(); }), "new preset catalog is ready");
+            check(!manage->findChild<QPushButton *>(QStringLiteral("presetCaptureAsNewButton")) &&
+                      !manage->findChild<QLineEdit *>(QStringLiteral("presetNewNameEdit")),
+                  "extract as new and its name input are absent from preset details");
+            if (originalReady) {
+                auto *catalog = manage->findChild<QTreeWidget *>(PresetManagePage::presetListName());
+                const auto rows = catalog->findItems(original.manifest.name, Qt::MatchExactly | Qt::MatchRecursive);
+                if (!rows.isEmpty()) {
+                    catalog->setCurrentItem(rows.first());
+                    catalog->itemClicked(rows.first(), 0);
+                }
+                auto *nav = manage->findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+                auto *transfer = nav ? nav->topLevelItem(2) : nullptr;
+                auto *update = manage->findChild<QPushButton *>(PresetManagePage::captureButtonName());
+                auto *source = manage->findChild<QComboBox *>(PresetManagePage::captureInstanceComboName());
+                check(transfer && update && source && pump([&] {
+                    return manage->currentPresetId() == id && !captureController.detailsLoading();
+                }), "capture test opens the published preset details");
+                if (transfer && update && source) {
+                    nav->setCurrentItem(transfer->child(0));
+                    check(pump([&] {
+                        return update->isVisible() && !captureController.catalogLoading() &&
+                               !captureController.detailsLoading();
+                    }), "capture options are ready after leaving the overview");
+                    const auto *panel = manage->findChild<PresetCapturePanel *>();
+                    const auto captureOptions = panel->findChildren<QCheckBox *>();
+                    for (auto *box : captureOptions)
+                        box->setChecked(box->text() == QStringLiteral("基础设置") ||
+                                        box->text() == QStringLiteral("存档数据包") ||
+                                        box->text() == QStringLiteral("资源包"));
+                    check(std::any_of(captureOptions.cbegin(), captureOptions.cend(), [](const auto *box) {
+                                          return box->text() == QStringLiteral("模组");
+                                      }), "existing preset extraction offers the mod option");
+                    source->setCurrentIndex(source->findData(vanilla));
+                    const auto drafts = presetRoot + QStringLiteral("/drafts");
+                    const auto draftsBefore = QDir(drafts).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+                    check(update->isVisible() && update->isEnabled(), "current preset can update checked game settings",
+                          QStringLiteral("visible=%1 source=%2 selection=%3")
+                              .arg(update->isVisible()).arg(source->currentData().toString())
+                              .arg(!manage->captureChoice().isEmpty()));
+                    update->click();
+                    check(pump([&] { return update->isEnabled() && !captureController.catalogLoading() &&
+                                            !captureController.detailsLoading(); }),
+                          "updated preset finishes refreshing before checking its contents");
+                    const auto updated = Presets::loadManifest(presetRoot, id);
+                    const auto *status = manage->findChild<QLabel *>(PresetManagePage::statusLabelName());
+                    check(updated.sourceInstanceId == vanilla, "extracting from detail updates the same published preset",
+                          status ? status->text() : QString());
+                    const auto optionId = Presets::sectionIdFor(Presets::SectionKind::VanillaOptions);
+                    const auto keyId = Presets::sectionIdFor(Presets::SectionKind::VanillaKeys);
+                    const auto sectionValue = [&](const QString &sectionId) {
+                        for (const auto &section : updated.sections)
+                            if (section.id == sectionId && !section.items.isEmpty())
+                                return section.items.first().toObject().value("value").toString();
+                        return QString();
+                    };
+                    const auto components = updated.editorState.value("components").toObject();
+                    const auto child = Presets::loadManifest(presetRoot, components.value("gameSettings").toString());
+                    const auto packId = components.value("dataPacks").toString();
+                    const auto packs = Presets::loadManifest(presetRoot, packId);
+                    const auto packPath = packs.sections.isEmpty() || packs.sections.first().items.isEmpty()
+                        ? QString() : packs.sections.first().items.first().toObject().value("path").toString();
+                    QFile packaged(QDir(Presets::filesDir(presetRoot, packId)).filePath(
+                        packPath + QStringLiteral("/pack.mcmeta")));
+                    check(updated.id == id && updated.name == original.manifest.name &&
+                              updated.modReferences.size() == 1 && updated.modReferences.first().key() == apple.key() &&
+                              sectionValue(optionId) == QStringLiteral("0.5") &&
+                              sectionValue(keyId) == QStringLiteral("key.keyboard.a") &&
+                              child.sections.size() == 2 && child.sections.first().items.first().toObject().value("value") ==
+                                  QStringLiteral("0.5") &&
+                              QDir(drafts).entryList(QDir::Dirs | QDir::NoDotAndDotDot) == draftsBefore,
+                          "update replaces the selected section in the editor and published component without a new draft");
+                    check(!packPath.isEmpty() && packaged.open(QIODevice::ReadOnly) && packaged.readAll() == "fixture",
+                          "current-preset capture publishes a directory data pack in its component");
+                    auto *content = nav->topLevelItem(1);
+                    nav->setCurrentItem(content->child(1));
+                    auto *packTable = manage->findChild<QTableWidget *>(QStringLiteral("presetEditorFiles_resourcePacks"));
+                    check(packTable && packTable->rowCount() == 1 && pump([&] {
+                        const auto item = packTable->item(0, 0);
+                        const auto pixmap = item->icon().pixmap(24, 24).toImage();
+                        return item->text() == QStringLiteral("Clear Pack.zip") &&
+                               !pixmap.isNull() && pixmap.pixelColor(12, 12) == QColor(Qt::cyan);
+                    }), "captured resource pack shows its clean name and saved icon");
+                    nav->setCurrentItem(transfer->child(1));
+                    auto *resume = manage->findChild<QPushButton *>(QStringLiteral("presetResumeButton"));
+                    auto *apply = manage->findChild<QPushButton *>(PresetManagePage::applyButtonName());
+                    auto *target = manage->findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
+                    check(pump([&] { return !manage->isBusy() && !captureController.detailsLoading(); }),
+                          "apply section is ready after leaving the resource-pack editor");
+                    if (target) target->setCurrentIndex(target->findData(vanilla));
+                    check(resume && apply && !resume->isEnabled() && !apply->isEnabled(),
+                          "resume and apply both wait for a preview");
+                    if (resume && apply) {
+                        PresetManagePage::PlanView preview;
+                        preview.ok = preview.canApply = true;
+                        preview.rows.append({QStringLiteral("fixture preview"), false});
+                        manage->showPlan(preview);
+                        check(resume->isEnabled() && apply->isEnabled(), "preview enables both operations");
+                        auto *results = manage->findChild<QListWidget *>(PresetManagePage::planListName());
+                        auto *report = manage->findChild<QPushButton *>(QStringLiteral("presetExecutionReportButton"));
+                        auto *reportStatus = manage->findChild<QLabel *>(QStringLiteral("presetApplyStatus"));
+                        auto *footer = manage->findChild<QLabel *>(PresetManagePage::statusLabelName());
+                        const QString footerBefore = footer ? footer->text() : QString();
+                        if (report) report->click();
+                        QApplication::processEvents();
+                        check(report && reportStatus && reportStatus->isVisible() &&
+                                  reportStatus->parentWidget() == report->parentWidget() &&
+                                  reportStatus->geometry().top() > report->geometry().bottom() &&
+                                  reportStatus->text().contains(QStringLiteral("无可读取的执行报告")) &&
+                                  footer && footer->text() == footerBefore && results && results->count() == 1 &&
+                                  apply->isEnabled(),
+                              "missing execution report appears under its controls and preserves the preview");
+                        nav->setCurrentItem(transfer->child(0));
+                        nav->setCurrentItem(transfer->child(1));
+                        check(reportStatus && reportStatus->isHidden() && reportStatus->text().isEmpty(),
+                              "leaving the apply section clears its report message");
+                        preview.rows.clear();
+                        manage->showPlan(preview);
+                        resume->click();
+                        check(results && results->count() == 0 && resume->isEnabled(),
+                              "resume confirmation keeps the current preview");
+                        resume->click();
+                        check(results && results->count() > 0 &&
+                                  results->item(0)->text().contains(QStringLiteral("报告")) &&
+                                  !vanillaRoot.exists(QStringLiteral("mods")) &&
+                                  !vanillaRoot.exists(QStringLiteral("wtfml.preset-apply.json")),
+                              "composite resume without a report stops before the mod stage");
+                        auto *scope = manage->findChild<QWidget *>(QStringLiteral("presetApplySections"));
+                        auto *previewButton = manage->findChild<QPushButton *>(PresetManagePage::previewButtonName());
+                        if (scope && previewButton) {
+                            for (auto *box : scope->findChildren<QCheckBox *>())
+                                box->setChecked(box->property("sectionId").toString() == optionId);
+                            check(!apply->isEnabled() && manage->selectedApplySections() == QStringList{optionId},
+                                  "changing apply scope invalidates an earlier plan");
+                            const auto optionsFile = vanillaRoot.filePath(QStringLiteral("options.txt"));
+                            check(write(optionsFile, "fov:0.1\nkey_key.jump:key.keyboard.z\n"
+                                                     "key_key.fixture.openMenu:key.keyboard.z\n"),
+                                  "partial application starts with different game settings and key bindings");
+                            previewButton->click();
+                            check(pump([&] { return apply->isEnabled(); }) && results && results->count() == 1,
+                                  "partial preview includes only the selected options section");
+                            apply->click();
+                            QFile options(optionsFile);
+                            const auto bytes = options.open(QIODevice::ReadOnly) ? options.readAll() : QByteArray();
+                            const bool appliedPartial = bytes.contains("fov:0.5") && bytes.contains("key_key.jump:key.keyboard.z") &&
+                                !vanillaRoot.exists(QStringLiteral("mods"));
+                            check(appliedPartial, "partial application updates settings without writing keys or mods");
+                            options.close();
+                            auto *modKeys = scope->findChild<QCheckBox *>(QStringLiteral("presetApplyModKeys"));
+                            check(modKeys && modKeys->isVisible() && !modKeys->isChecked() && !modKeys->isEnabled(),
+                                  "mod key application defaults to off and requires a key bindings section");
+                            for (auto *box : scope->findChildren<QCheckBox *>())
+                                if (box != modKeys) box->setChecked(box->property("sectionId").toString() == keyId);
+                            if (modKeys) {
+                                const auto binding = [&options](const QString &key) {
+                                    if (!options.open(QIODevice::ReadOnly)) return QString();
+                                    const auto contents = options.readAll();
+                                    options.close();
+                                    return Presets::parseOptions(contents).value(key);
+                                };
+                                check(modKeys->isEnabled(), "selecting the key section enables its mod-key choice");
+                                previewButton->click();
+                                check(pump([&] { return apply->isEnabled(); }), "mixed key bindings can be previewed");
+                                apply->click();
+                                check(binding("key_key.jump") == QStringLiteral("key.keyboard.a") &&
+                                          binding("key_key.fixture.openMenu") == QStringLiteral("key.keyboard.z") &&
+                                          binding("key_key.fixture.map").isEmpty(),
+                                      "default application changes vanilla keys and keeps existing mod keys");
+                                modKeys->click();
+                                check(!apply->isEnabled(), "changing the mod-key choice invalidates the preview");
+                                previewButton->click();
+                                check(pump([&] { return apply->isEnabled(); }), "mod-key opt-in produces an applicable preview");
+                                apply->click();
+                                check(binding("key_key.fixture.openMenu") == QStringLiteral("key.keyboard.g:SHIFT") &&
+                                          binding("key_key.fixture.map") == QStringLiteral("key.keyboard.m"),
+                                      "opting in writes original mod binding values, including new bindings");
+                            }
+                        } else {
+                            check(false, "partial apply options are visible");
+                        }
+                    }
+                    if (auto *report = manage->findChild<QPushButton *>(QStringLiteral("presetExecutionReportButton")))
+                        report->click();
+                    if (auto *back = manage->findChild<QPushButton *>(PresetManagePage::backButtonName())) back->click();
+                    const auto *reportStatus = manage->findChild<QLabel *>(QStringLiteral("presetApplyStatus"));
+                    check(reportStatus && reportStatus->text().isEmpty(),
+                          "returning to the preset list clears the apply message");
+                }
+            }
+            auto *create = manage->findChild<QPushButton *>(PresetManagePage::newButtonName());
+            check(create && pump([&] { return create->isVisible() && create->isEnabled(); }),
+                  "new action is ready after the previous capture refreshes the catalog");
+            if (create) create->click();
+            auto *nav = shown ? shown->findChild<QListWidget *>(QStringLiteral("presetEditorNavigation")) : nullptr;
+            auto *panel = shown ? shown->findChild<PresetCapturePanel *>() : nullptr;
+            auto *capture = panel ? panel->findChild<QPushButton *>(PresetManagePage::captureButtonName()) : nullptr;
+            check(nav && capture && !capture->isVisible() &&
+                      nav->findItems(QStringLiteral("实例操作"), Qt::MatchExactly).isEmpty() &&
+                      nav->item(nav->count() - 1)->text() == QStringLiteral("从实例提取"),
+                  "new preset extraction is a direct sidebar item");
+            if (capture) {
+                const auto originalEditor = shown;
+                const auto requestedName = QStringLiteral("Custom captured preset");
+                if (auto *name = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorName")))
+                    name->setText(requestedName);
+                const auto iconPath = scratch.filePath(QStringLiteral("capture-cover.png"));
+                QImage cover(16, 16, QImage::Format_ARGB32);
+                cover.fill(Qt::magenta);
+                check(cover.save(iconPath), "new preset capture has a custom icon fixture");
+                if (auto *icon = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorIcon")))
+                    icon->setText(iconPath);
+                if (nav) nav->setCurrentRow(nav->count() - 1);
+                auto *source = panel->findChild<QComboBox *>(PresetManagePage::captureInstanceComboName());
+                if (source) source->setCurrentIndex(source->findData(vanilla));
+                for (auto *box : panel->findChildren<QCheckBox *>())
+                    box->setChecked(box->text() == QStringLiteral("基础设置"));
+                const auto choice = panel->choice();
+                check(capture->isVisible() && capture->isEnabled() && choice.vanillaOptions && !choice.vanillaKeys &&
+                          !choice.servers && !choice.mods && !choice.dataPacks,
+                      "sidebar shows the shared extraction options");
+                const auto before = static_cast<PresetEditorPage *>(shown.data())->document();
+                const auto *blocked = shown->findChild<QLabel *>(QStringLiteral("presetEditorProblem"));
+                sourceRunning = true;
+                capture->click();
+                check(blocked && blocked->text().contains(QStringLiteral("请先停止实例")) &&
+                          static_cast<PresetEditorPage *>(shown.data())->document() == before,
+                      "extracting from a running instance preserves the open preset");
+                sourceRunning = false;
+                capture->click();
+                const bool captured = pump([&] {
+                    if (!shown || shown != originalEditor) return false;
+                    const auto state = static_cast<PresetEditorPage *>(shown.data())->document();
+                    const auto sections = state.value("sections").toArray();
+                    return state.value("name").toString() == requestedName && capture->isVisible() &&
+                           capture->isEnabled() && sections.size() == 1 &&
+                           sections.first().toObject().value("kind").toString() == QStringLiteral("vanillaOptions");
+                });
+                const auto state = shown ? static_cast<PresetEditorPage *>(shown.data())->document() : QJsonObject{};
+                const auto *problem = shown ? shown->findChild<QLabel *>(QStringLiteral("presetEditorProblem")) : nullptr;
+                QStringList kinds;
+                const auto sections = state.value("sections").toArray();
+                for (const auto &section : sections) kinds.append(section.toObject().value("kind").toString());
+                const QImage savedCover(state.value("icon").toString());
+                check(captured && !savedCover.isNull() && savedCover.pixelColor(0, 0) == QColor(Qt::magenta),
+                      "sidebar extraction preserves the name and icon and captures only the checked content",
+                      QStringLiteral("name=%1 sections=%2 visible=%3 enabled=%4 status=%5")
+                          .arg(state.value("name").toString(), kinds.join(QLatin1Char(',')))
+                          .arg(capture->isVisible()).arg(capture->isEnabled()).arg(problem ? problem->text() : QString()));
+                auto *editorPage = static_cast<PresetEditorPage *>(shown.data());
+                if (editorPage && nav) {
+                    editorPage->removeCapturePage();
+                    check(nav->count() == PresetEditorPage::sectionTitles().size() &&
+                              nav->item(nav->count() - 1)->text() == PresetEditorPage::sectionTitles().last(),
+                          "removing extraction preserves all standard sidebar items");
+                }
+            }
+            if (shown) shown->accept();
+        }
         const QDir sourceInstance(AppPaths::versionDir(QStringLiteral("c-favorite-fabric")));
         check(QDir().mkpath(sourceInstance.filePath("mods")), "picker fixture creates a mods directory");
         const QByteArray curseForgeJar("curseforge-only-fixture");
@@ -924,11 +1313,19 @@ int runPresetInstallChecks() {
         image.fill(Qt::red);
         const QString embeddedIcon = scratch.filePath("picker-icon.png");
         const QString modMetadata = scratch.filePath("picker-fabric.json");
+        const QString modLanguage = scratch.filePath("picker-language.json");
         const QString jar = sourceInstance.filePath("mods/picker.jar");
         check(image.save(embeddedIcon) && write(modMetadata, R"({"id":"picker","icon":"assets/picker.png"})") &&
+            write(modLanguage, R"({"key.picker.menu":"Open Picker Menu"})") &&
             ZipUtil::createZip(jar, {{QStringLiteral("fabric.mod.json"), modMetadata},
+                                    {QStringLiteral("assets/picker/lang/en_us.json"), modLanguage},
                                     {QStringLiteral("assets/picker.png"), embeddedIcon}}),
             "picker mod JAR embeds a red Fabric icon");
+        const auto languageFiles = ZipUtil::readMetadataBatch({jar}, {QStringLiteral("@wtfml-lang")})
+                                       .value(jar).entries.value(QStringLiteral("@wtfml-lang"));
+        check(QJsonDocument::fromJson(languageFiles).object().value("assets/picker/lang/en_us.json")
+                  .toString().contains(QStringLiteral("Open Picker Menu")),
+              "preset localization reads a mod language file from its JAR");
         QFile mod(jar);
         check(mod.open(QIODevice::ReadOnly), "picker fixture reads JAR identity");
         const QString sha1 = QString::fromLatin1(QCryptographicHash::hash(mod.readAll(), QCryptographicHash::Sha1).toHex());
@@ -949,12 +1346,22 @@ int runPresetInstallChecks() {
         controller.open();
         check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "preset catalog is ready for the metadata fixture");
+        for (const auto &comboName : {PresetManagePage::captureInstanceComboName(),
+                                      PresetManagePage::applyInstanceComboName()}) {
+            auto *combo = host.findChild<QComboBox *>(comboName);
+            check(combo && combo->count() >= 4 &&
+                      combo->itemData(0).toString() == QStringLiteral("c-favorite-fabric") &&
+                      combo->itemData(1).toString() == QStringLiteral("b-favorite-forge") &&
+                      combo->itemData(2).toString() == QStringLiteral("a-recent-fabric") &&
+                      combo->itemData(3).toString() == QStringLiteral("d-recent-vanilla"),
+                  "capture and apply pickers list favorites first and then most recently launched");
+        }
         auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
         const auto matches = list ? list->findItems(manifest.name, Qt::MatchExactly | Qt::MatchRecursive)
                                   : QList<QTreeWidgetItem *>();
         if (!matches.isEmpty()) list->itemClicked(matches.first(), 0);
         const int before = presetProjectRequests;
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         auto *table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("正在读取名称…"),
               "uncached platform titles show a loading label before the request completes");
@@ -1018,12 +1425,41 @@ int runPresetInstallChecks() {
                 picker->reject();
             });
             fromInstance->click();
+            const int requestsBeforeReopen = pickerFingerprintRequests;
+            QTimer::singleShot(0, &host, [&] {
+                auto *picker = host.findChild<PresetInstancePicker *>();
+                if (!picker) return;
+                auto *choices = picker->findChild<QListWidget *>();
+                const bool restored = choices && pump([&] {
+                    if (choices->count() != 3) return false;
+                    const auto icon = choices->item(1)->icon().pixmap(16, 16).toImage();
+                    return choices->item(0)->toolTip().contains(QStringLiteral("CurseForge / 123")) &&
+                           !icon.isNull() && icon.pixelColor(8, 8) == Qt::red;
+                });
+                check(restored && pickerFingerprintRequests == requestsBeforeReopen,
+                      "reopened mod picker reuses resolved identities and embedded icons");
+                if (restored) {
+                    for (int index : {0, 1}) {
+                        const QPointF pos = choices->visualItemRect(choices->item(index)).center();
+                        QMouseEvent press(QEvent::MouseButtonPress, pos, choices->viewport()->mapToGlobal(pos),
+                                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                        QMouseEvent release(QEvent::MouseButtonRelease, pos, choices->viewport()->mapToGlobal(pos),
+                                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                        QApplication::sendEvent(choices->viewport(), &press);
+                        QApplication::sendEvent(choices->viewport(), &release);
+                    }
+                    check(choices->property("wtfmlSelectionChecks").toBool() && picker->selectedItems().size() == 2,
+                          "two ordinary clicks check two mods for batch addition");
+                }
+                picker->reject();
+            });
+            fromInstance->click();
         }
         auto *pageWidget = host.findChild<QWidget *>(QStringLiteral("presetEditorPage"));
         check(pageWidget != nullptr, "picker fixture is hosted in the preset editor");
         if (pageWidget) {
             auto *editorPage = static_cast<PresetEditorPage *>(pageWidget);
-            editorPage->selectSection(5);
+            editorPage->selectSection(PresetEditorPage::DataPacks);
             const auto *sections = editorPage->findChild<QStackedWidget *>(QStringLiteral("presetEditorSections"));
             auto *packPage = sections ? sections->currentWidget() : nullptr;
             QPushButton *addPack = nullptr;
@@ -1048,7 +1484,7 @@ int runPresetInstallChecks() {
         failPresetProjects = true;
         check(controller.leaveEditor() && pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "retrieving project titles leaves the preset editor clean");
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("Sodium") &&
                   table->item(1, 2)->text() == QStringLiteral("AppleSkin") &&
@@ -1057,6 +1493,23 @@ int runPresetInstallChecks() {
         failPresetProjects = false;
     }
     PresetModEditor editor({{QStringLiteral("modrinth"), QStringLiteral("abc123"), QStringLiteral("Example"), {}, {}, false}});
+    {
+        QWidget parent;
+        PresetModEditor embedded({}, &parent);
+        embedded.setWindowFlags(Qt::Widget);
+        parent.show();
+        embedded.show();
+        auto *projectInput = embedded.findChild<QLineEdit *>(QStringLiteral("presetModQuickAdd"));
+        check(projectInput != nullptr, "embedded mod editor has a project input");
+        if (projectInput) {
+            projectInput->setText(QStringLiteral("unsaved-project"));
+            projectInput->setFocus();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(projectInput, &escape);
+            check(!embedded.isHidden() && projectInput->text() == QStringLiteral("unsaved-project"),
+                  "Escape in the embedded mod editor preserves the section and input");
+        }
+    }
     const auto values = editor.entries();
     check(values.size() == 1 && values[0].projectId == QStringLiteral("abc123") && !values[0].required,
           "mod preset editor round-trips stable identity and optional status");
@@ -1189,6 +1642,68 @@ int runPresetInstallChecks() {
         check(options.entries()[0].value == QStringLiteral("0.25"), "human-readable FOV writes the original normalized game format");
     }
     {
+        const auto modKey = QStringLiteral("key_key.fixture.openMenu");
+        const auto binding = QStringLiteral("key.keyboard.g:SHIFT");
+        PresetOptionsEditor editor({{QStringLiteral("forceUnicodeFont"), QStringLiteral("true")}, {modKey, binding}});
+        editor.setOptionLabels({{QStringLiteral("key.fixture.openMenu"), QStringLiteral("Open fixture menu")}});
+        auto *unicode = editor.findChild<QComboBox *>(QStringLiteral("presetValue_forceUnicodeFont"));
+        auto *key = editor.findChild<QPushButton *>(QStringLiteral("presetValue_") + modKey);
+        auto *table = editor.findChild<QTableWidget *>(QStringLiteral("presetOptionsEditorTable"));
+        check(unicode && unicode->currentText() == QStringLiteral("开") &&
+                  key && key->text() == QStringLiteral("Shift + G") &&
+                  table && table->item(1, 0)->toolTip().contains(QStringLiteral("Open fixture menu")) &&
+                  editor.entries().at(1).value == binding,
+              "localized mod key labels and Unicode controls preserve raw option values");
+    }
+    {
+        const QList<PresetOptionsEditor::Entry> imported{{"lang", "zh_cn"}, {"useNativeTransport", "true"},
+                                                       {"skipMultiplayerWarning", "false"}, {"syncChunkWrites", "false"},
+                                                       {"allowServerListing", "true"}, {"soundCategory_ui", "1.0"}};
+        PresetOptionsEditor editor(imported, nullptr, PresetOptionsEditor::Mode::Options);
+        editor.resize(680, 440);
+        editor.show();
+        auto *table = editor.findChild<QTableWidget *>(QStringLiteral("presetOptionsEditorTable"));
+        auto *search = editor.findChild<QLineEdit *>(QStringLiteral("presetOptionsSearch"));
+        const auto matching = table ? table->findItems(imported.first().key, Qt::MatchExactly)
+                                    : QList<QTableWidgetItem *>{};
+        if (!matching.isEmpty() && search) {
+            const int first = matching.first()->row();
+            auto *left = table->cellWidget(first, 1);
+            auto *right = table->cellWidget(first, 3);
+            check(left && right && table->item(first, 2) && table->item(first, 2)->text() == imported[1].key &&
+                      table->item(first + 1, 0) && table->item(first + 1, 0)->text() == imported[2].key &&
+                      table->item(first + 1, 2) && table->item(first + 1, 2)->text() == imported[3].key,
+                  "imported game settings fill both columns in their original order");
+            const QStringList names{QStringLiteral("游戏语言"), QStringLiteral("使用原生网络传输"),
+                                    QStringLiteral("跳过多人游戏警告"), QStringLiteral("同步写入区块"),
+                                    QStringLiteral("允许服务器列表显示玩家名"), QStringLiteral("界面音量")};
+            bool translated = true;
+            for (int i = 0; i < names.size(); ++i) {
+                const auto *item = table->item(first + i / 2, (i % 2) * 2);
+                translated &= item && item->toolTip().startsWith(names[i] + QLatin1Char('\n'));
+            }
+            auto *language = qobject_cast<QLineEdit *>(left);
+            check(translated && language && language->text() == QStringLiteral("zh_cn"),
+                  "imported game settings show localized labels and the original language code");
+            search->setText(names[1]);
+            check(left && right && left->isHidden() && !right->isHidden() &&
+                      !table->isRowHidden(first) && table->isRowHidden(first + 1),
+                  "search filters each half of a paired option row");
+            const auto serialized = editor.entries(false);
+            bool same = serialized.size() == imported.size();
+            for (int i = 0; same && i < imported.size(); ++i)
+                same = serialized[i].key == imported[i].key && serialized[i].value == imported[i].value;
+            check(same, "paired game settings keep their original keys and values");
+            if (language) {
+                language->setText(QStringLiteral("es_mx"));
+                check(editor.entries(false).first().value == QStringLiteral("es_mx"),
+                      "the game language editor preserves manually entered codes");
+            }
+        } else {
+            check(false, "paired game settings fixture is available");
+        }
+    }
+    {
         PresetManagePage manage;
         PresetManagePage::PresetItem one; one.id = QStringLiteral("one"); one.name = QStringLiteral("建筑"); one.description = QStringLiteral("creative keys");
         PresetManagePage::PresetItem two; two.id = QStringLiteral("two"); two.name = QStringLiteral("生存");
@@ -1202,8 +1717,8 @@ int runPresetInstallChecks() {
         check(!manage.currentPresetId().isEmpty(), "clearing preset search restores selectable entries");
         auto *body = manage.findChild<QWidget *>(QStringLiteral("presetCaptureBody"));
         auto *toggle = manage.findChild<QPushButton *>(QStringLiteral("presetCaptureToggle"));
-        check(body && body->isHidden(), "advanced extraction starts collapsed");
-        toggle->click(); check(!body->isHidden(), "extraction remains accessible with one click");
+        check(body && !body->isHidden(), "extraction options are visible without a redundant toggle");
+        check(toggle == nullptr, "extraction has no meaningless expand button");
     }
     {
         PresetManagePage manage;
@@ -1228,7 +1743,9 @@ int runPresetInstallChecks() {
             if (!filter || !search) return false;
             for (const auto &category : categories) {
                 auto *chip = filter->findChild<QPushButton *>(PresetManagePage::categoryChipName(category.key));
-                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y()) return false;
+                // 34 高的片在 36 高的行里竖直居中。
+                constexpr int inset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
+                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y() + inset) return false;
             }
             return true;
         };
@@ -1374,6 +1891,19 @@ int runPresetInstallChecks() {
     check(applied.ok && opened && contents.contains("fov:0.5") && contents.contains("unknownPreserved:yes"),
           "settings application changes selected keys and preserves unknown fields");
     {
+        using namespace Presets;
+        const auto target = parseOptions("key_key.jump:key.keyboard.z\nkey_key.attack:key.mouse.left\n"
+                                         "key_key.fixture.jump:key.keyboard.q\n");
+        const auto source = parseOptions("key_key.jump:key.keyboard.space\nkey_key.fixture.jump:key.keyboard.g\n");
+        const auto selected = QSet<QString>{QStringLiteral("key_key.jump"), QStringLiteral("key_key.fixture.jump")};
+        const auto allowlist = QSet<QString>{QStringLiteral("key_key.jump"), QStringLiteral("key_key.attack")};
+        const auto result = applyOptions(SectionKind::VanillaKeys, target, source, selected, ApplyMode::Replace, true,
+                                         allowlist);
+        check(result.report.ok && result.report.removed == 1 && result.report.written == 1 &&
+                  result.bytes == "key_key.jump:key.keyboard.space\nkey_key.fixture.jump:key.keyboard.q\n",
+              "vanilla-only replacement can remove vanilla bindings and preserves target mod keys");
+    }
+    {
         PresetEditorPage fresh(QJsonObject{{"id", manifest.id}, {"name", manifest.name},
             {"enabledParts", QJsonObject{{"gameSettings", true}}},
             {"modReferences", QJsonArray{QJsonObject{{"platform", "modrinth"}, {"projectId", "test-mod"}}}}});
@@ -1382,20 +1912,32 @@ int runPresetInstallChecks() {
               "legacy presets without game data keep the empty group unchecked but usable");
         const auto disabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
         check(disabled.ok && disabled.manifest.sections.isEmpty() &&
-                  !disabled.manifest.editorState.value("sections").toArray().isEmpty(),
-              "an empty group is excluded from application and retains its editable values");
+                  disabled.manifest.editorState.value("sections").toArray().isEmpty(),
+              "an empty group has no implicit game settings after moving the controls");
         if (enableGame) enableGame->setChecked(true);
-        const auto enabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
+        check(fresh.document().value("sections").toArray().isEmpty(),
+              "enabling an empty group does not inject vanilla defaults");
+        auto captured = fresh.document();
+        const QJsonArray sections{
+            QJsonObject{{"id", "vanillaOptions"}, {"kind", "vanillaOptions"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "fov"}, {"value", "0.25"}},
+                                             QJsonObject{{"key", "renderDistance"}, {"value", "15"}}}}},
+            QJsonObject{{"id", "vanillaKeys"}, {"kind", "vanillaKeys"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "key_key.jump"}, {"value", "key.keyboard.p"}}}}},
+        };
+        captured["sections"] = sections;
+        PresetEditorPage capturedEditor(captured);
+        const auto enabled = Presets::saveEditorDocument(presetRoot, capturedEditor.document(), false);
         auto withGameSettings = enabled.manifest;
         withGameSettings.modReferences.clear();
         const auto overwritten = Presets::applyPresetToInstance(presetRoot, withGameSettings, apply);
         const bool reopened = config.open(QIODevice::ReadOnly);
         const auto after = config.readAll(); config.close();
-        check(enableGame && enabled.ok && overwritten.ok && reopened && after.contains("fov:0.0") &&
-                  after.contains("renderDistance:12") && after.contains("key_key.jump:key.keyboard.space") &&
-                  after.contains("sprintWindow:7") && after.contains("key_key.friends:key.keyboard.o") &&
+        check(capturedEditor.document().value("sections").toArray() == sections &&
+                  enabled.ok && overwritten.ok && reopened && after.contains("fov:0.25") &&
+                  after.contains("renderDistance:15") && after.contains("key_key.jump:key.keyboard.p") &&
                   after.contains("unknownPreserved:yes"),
-              "enabling the group overwrites settings and key bindings even when their controls were untouched");
+              "preserved game settings and key bindings still apply from existing presets");
         check(Presets::optionsConflicts(Presets::parseOptions(after), {},
                                       Presets::defaultSelection(Presets::parseOptions(after))).isEmpty(),
               "original shared or unassigned bindings are not reported as conflicts");
@@ -1415,6 +1957,7 @@ int runPresetInstallChecks() {
     }
     failures += runPresetManifestChecks();
     failures += runPresetPreviewChecks();
+    failures += runPresetNavigationChecks();
     failures += runPresetDependencyChecks();
     return failures ? 1 : 0;
 }

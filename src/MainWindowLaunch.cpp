@@ -41,18 +41,20 @@
 using namespace MainWindowViewData;
 
 void MainWindow::applyLauncherBehaviourAfterLaunch() {
+    // 作用在当前形态上（HUD 或完整界面），藏起来的那一个可以从托盘叫回来。
+    QWidget *surface = activeSurface();
     switch (m_settings->launcherBehaviour()) {
     case LauncherBehaviour::Minimize:
-        showMinimized();
+        minimizeToTray();
         break;
     case LauncherBehaviour::Close:
         // hide() 而不是 close()：close() 是"关窗口"，启动器是最后一个窗口时那等于
         // 退出进程，而游戏是它的子进程 —— 用户以为只是把启动器收起来，游戏跟着没了。
-        hide();
+        surface->hide();
         break;
     case LauncherBehaviour::CloseAndRestore:
         m_gameSessionController->noteHiddenForGame();
-        hide();
+        surface->hide();
         break;
     case LauncherBehaviour::Unchanged:
         break;
@@ -131,17 +133,19 @@ void MainWindow::updateHomeRecent() {
                 const VersionDisplayParts parts = m_versionManager->displayParts(instance.id);
                 QString loaderVersion;
                 const QString loader = instanceLoaderName(parts, m_versionManager, &loaderVersion);
+                QString gameVersion = m_versionManager->instanceDisplayGameVersion(instance.id);
+                if (gameVersion.isEmpty()) {
+                    gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+                }
                 instance.version = QStringLiteral("Minecraft %1 / %2")
-                    .arg(parts.realVersion.isEmpty() ? parts.id : parts.realVersion,
+                    .arg(gameVersion,
                          loader.isEmpty() ? tr("原版")
                                           : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
             }
-            // 主页封面：用户挑过图标就用挑的那张，没挑就按实例名稳定配色的等距方块（设计稿 cover）。
+            // 主页封面：与管理页共用 instanceCoverMark()（手挑图标 → 整合包封面 → 等距方块）。
             const VersionDisplayParts iconParts =
                 m_versionManager != nullptr ? m_versionManager->displayParts(instance.id) : VersionDisplayParts{};
-            instance.icon = !iconParts.icon.isEmpty()
-                ? QIcon(instanceRowMark(iconParts, m_versionManager, 32))
-                : QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(instance.name), 64));
+            instance.icon = QIcon(instanceCoverMark(iconParts, 64));
             instance.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(instance.id));
             installed.append(instance);
         }
@@ -150,6 +154,7 @@ void MainWindow::updateHomeRecent() {
         installed, m_launchHistory->records(), currentId, m_settings->homeFavoriteCount(),
         m_settings->homeRecentCount());
     m_ui->setHomeQuickRows(rows.current, rows.favorites, rows.recent);
+    refreshHudInstances();
 }
 
 QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerRows(const QString &currentId) const {
@@ -178,13 +183,22 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
         QString loaderVersion;
         const QString loader = instanceLoaderName(part, m_versionManager, &loaderVersion);
         row.loaderKey = loaderGroupKey(loader);
-        row.searchKeywords =
-            QStringList{part.customName, part.realVersion, loader, loaderVersion, title}.join(QLatin1Char(' '));
+        // 搜索材料与实例页同一个出处（`InstanceFilter::textsFor()`）：显示名、目录名、
+        // 自定义名、实际版本、加载器名/版本。`instanceDisplayGameVersion()` 补的是合并实例
+        // 那一格 —— `parts.realVersion` 只有我们的安装器会写，PCL / HMCL 实例是空的，
+        // 屏幕上写着 1.20.1 却搜「1.20.1」搜不到，就是少了它。
+        row.searchKeywords = InstanceFilter::textsFor(
+                                 part, loader, loaderVersion,
+                                 m_versionManager->instanceDisplayGameVersion(part.id))
+                                 .join(QLatin1Char(' '));
+        QString gameVersion = m_versionManager->instanceDisplayGameVersion(part.id);
+        if (gameVersion.isEmpty()) {
+            gameVersion = part.realVersion.isEmpty() ? part.id : part.realVersion;
+        }
         row.subtitle = QStringLiteral("%1 %2")
-                           .arg(loader.isEmpty() ? tr("原版") : loader,
-                                part.realVersion.isEmpty() ? part.id : part.realVersion)
+                           .arg(loader.isEmpty() ? tr("原版") : loader, gameVersion)
                            .trimmed();
-        row.icon = m_instancePageMarks.value(part.id);
+        row.icon = QIcon(m_instancePageRows.value(part.id).mark);
         row.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(part.id));
         row.recentRank = recentRank.value(part.id, -1);
         row.recent = row.recentRank >= 0;

@@ -142,6 +142,11 @@ bool DownloadManager::isMirrorDemoted() const {
     return mirrorDemotedFor(QUrl(mirrorBase()).host());
 }
 
+void DownloadManager::clearMirrorDemotion() {
+    m_mirrorDemotedUntilByHost.clear();
+    m_reroutedOfficialFailures.clear();
+}
+
 bool DownloadManager::mirrorDemotedFor(const QString &host) const {
     if (host.isEmpty()) {
         return false;  // 查不到主机 = 没有"这个主机的降级记录"，按没降级算

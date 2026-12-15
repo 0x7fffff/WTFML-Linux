@@ -72,6 +72,8 @@ public:
     /// @param reportWarnings 要不要收"有 jar 但认不出客户端"的告警（见 `installedVersions()`）。
     void requestInstalledVersions(bool reportWarnings = true);
     QStringList availableVersions() const;
+    /// 按清单分类筛选升级目标，保留调用方（如 Paper）的候选顺序。
+    QStringList upgradeGameVersions(QStringList candidates, bool showSnapshots) const;
 
     /// 四个分类里的一个，连同它底下的版本。
     struct VersionChannel {
@@ -142,6 +144,10 @@ public:
      */
     static QList<LatestVersion> latestVersions(const QList<MinecraftVersion> &versions);
 
+    /// 「最新版本」里一条的说明（第二行小字）：「最新正式版，发布于 2026-09-15」；
+    /// 清单里没有发布时间就只写类别。
+    static QString latestVersionNote(const LatestVersion &entry);
+
     /// 走 downloadManager 手上那份（界面用的）。
     QList<LatestVersion> availableLatestVersions() const;
 
@@ -169,6 +175,9 @@ public:
     // Version fetching from Mojang API
     void fetchAvailableVersions();
     void fetchVersionDetails(const QString &versionId);
+    /// 仅供检查的版本详情，结果不进入安装状态机。
+    void inspectVersionDetails(const QString &versionId, QObject *context,
+                               std::function<void(const QJsonObject &)> completed);
 
     // Version downloading
     void downloadVersion(const QString &versionId, const QString &destinationPath);
@@ -204,6 +213,18 @@ public:
      */
     void repairVersionFiles(const QString &versionId,
                             const QStringList &flaggedPaths = QStringList());
+
+    /// 上一次收尾的那一批里**失败的全部作业**（成功的一批是空表）。
+    ///
+    /// 界面那句提示只列前 10 条（见 `onAllDownloadsFinished()`），「询问智能体」要的是全部；
+    /// 下载器自己那一份会被下一批 `beginBatch()` 清空，所以在这里留一份快照。
+    /// @param versionId 非空时只认这一批就是这个版本的清单。补全被早退拦下（磁盘不可用 /
+    ///        下载器忙 / 版本 json 读不出）时压根没有批次，不能把上一批别的实例的清单报成
+    ///        “这一批”的；漏传 = 不按版本过滤。
+    QList<DownloadManager::FailedJob> lastBatchFailures(const QString &versionId = QString()) const {
+        if (!versionId.isEmpty() && versionId != m_lastBatchVersionId) return {};
+        return m_lastBatchFailures;
+    }
 
     /**
      * @brief 预取 GTNH 首启 MCLib / AssetDirector 要的资源（2.1.6b）。
@@ -665,6 +686,11 @@ public:
     /// 前奏里还没开批次，那几段要靠调用方自己记的实例名（见 installingVersionIds()）。
     QString busyVersionId() const;
 
+    /// 当前这一批资源下载**真正会写**的绝对路径（空 = 不是在资源下载，或者这一批
+    /// 没有登记路径）。实例文件页的启用/禁用拿它做路径级冲突判断：只挡这几个文件，
+    /// 同一个实例里其它模组仍可切换。
+    QSet<QString> activeResourceDownloadPaths() const;
+
     // 下载源：官方 / 镜像。转发给内部的 DownloadManager，界面只跟这一层打交道。
     // 改完立刻对**之后发出的**请求生效：库和客户端 jar 的地址在批次开头一次算完，那部分
     // 不会改道；但 5000+ 个 asset 的地址是解析完 asset index 才拼的（而索引回复要等网络），
@@ -826,6 +852,9 @@ public:
      */
     QString instanceGameVersion(const QString &instanceId);
 
+    /// 管理列表显示用的版本号，只读本地元数据和版本 JSON。
+    QString instanceDisplayGameVersion(const QString &instanceId) const;
+
     /**
      * @brief 这个实例跑的是哪个 **Minecraft 版本**（`26.2` / `1.21.4`）。
      *
@@ -837,6 +866,17 @@ public:
      * 清单没取到时它是纯版本号形状）。都认不出来返回空串 = 不知道。
      */
     QString instanceMinecraftVersion(const QString &instanceId) const;
+
+    /**
+     * @brief 实例的 json（**没合并过**那一份）里写的 `clientVersion`；没有就是空串。
+     *
+     * PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出它基于哪个原版：
+     * 它们的 `id` 是用户起的名字、`inheritsFrom` 是空的。`instanceMinecraftVersion()` 的
+     * 最后一档读的就是它；调用方（智能体的实例事实）拿它区分版本是「清单认账的目录名」还是
+     * 「json 自己写的」。合并型实例有时把这一格写在链中间：这里沿 `inheritsFrom` 往上找。
+     * **不做清单校验**，只原样回读。
+     */
+    QString instanceClientVersion(const QString &instanceId) const;
 
     /**
      * @brief 那个游戏版本**有没有数据包这个东西** —— 纯函数那一半，不碰盘。
@@ -890,7 +930,7 @@ public:
      * · 实例设置里「模组」那一页灰着勾不上（用户 报的：`海波篮子` 是
      * Fabric 0.19.5、mods/ 里 48 个 jar 连 litematica 都有，却被判成"没有模组加载器"）；
      * · 实例行前面那个标志画成草方块（见 defaultInstanceMark()）；
-     * · 自动归类把 67 个实例全扔进「原版」组，而「可安装mod」永远是空的
+     * · 自动归类把 67 个实例全扔进「原版」组，而「可装模组」永远是空的
      * （见 defaultGroupIdFor()）—— 和 那个 `type` 的 bug 是同一个形状；
      * · 装模组时"加载器对不上"那一道闸恒不放行（见 MainWindow::instanceModsUsable()）。
      *
@@ -990,6 +1030,13 @@ public:
                                                const QString &mavenRoot,
                                                bool supportsMirror = true);
 
+    /// 把 `-jar <installer> --installClient <dir> ...` 换成带映射旁路目录的
+    /// `-cp <installer><sep><addon> <mainClass> --installClient <dir> ...`。
+    /// 纯函数；旁路目录为空或参数形状不对时原样返回。
+    static QStringList installerArgumentsWithClasspath(const QString &installerPath,
+                                                       const QString &classpathAddon,
+                                                       const QStringList &baseArguments);
+
     /// 一个安装器的命令行开关认到什么程度（跑一次 `--help` 探出来的）。
     ///
     /// NOTE: 为什么要探：Forge 1.8.9 那个年代的安装器（SimpleInstaller）**没有**
@@ -1027,6 +1074,8 @@ public:
     // 缓存，下载路径用的仍是原始的 —— 写进磁盘的必须是原样的 json，不能是我们合并出来的
     // 那一份（加载器的安装器、别的启动器都按原样读它）。见 rawVersionJson()。
     QJsonObject getVersionJson(const QString &versionId) const;
+    /// 合并后的启动清单，包含运行库安全修补。供启动、体检和补全共用。
+    QJsonObject runtimeVersionJson(const QString &versionId) const;
 
     // 把上面说的那**两个按 id 缓存的表**一起丢掉（`versionJsons` / `mergedVersionJsons`）。
     //
@@ -1038,6 +1087,15 @@ public:
     // 全程用的是上一份目录里那份 json（classpath / natives / javaVersion / assetIndex
     // 全按它算），而游戏自己去读新目录的 json。详见 .cpp 里那段。
     void clearVersionJsonCache();
+
+    /// 丢掉**某一个版本**的 json / meta 缓存：有人直接在盘上改了 `versions/<id>/` 里的
+    /// `<id>.json` 或 `wtfml.meta` 之后喊这一句（智能体 `loader.attach` / `loader.rollback`
+    /// 走的就是这条路）。不喊的症状：合并结果与加载器识别仍按旧 json 算，
+    /// 切完加载器之后实例行与启动参数还是旧的。
+    ///
+    /// NOTE: `wtfml.meta` 那张表自己会比修改时刻与字节数，但同长度重写（只改版本号那几位）
+    /// 可能落在同一个时间戳粒度里 —— 这里直接把那格丢掉，不靠那个判据。
+    void invalidateVersionCache(const QString &versionId);
 
     // 这个版本的继承链有没有问题：没问题返回空串，有问题返回给用户看的一句话（父版本
     // 没装 / 链成环 / 链太长）。
@@ -1355,7 +1413,8 @@ public:
      * label 撞上这道闸，然后拿着同一个 label 发一次假失败，把记录吃掉）。
      */
     bool downloadResourceFiles(const QString &destinationDir, const QString &busyInstanceId,
-                               const QString &label, const QList<ResourceFile> &files);
+                               const QString &label, const QList<ResourceFile> &files,
+                               bool preserveExisting = false);
 
 signals:
     void versionsFetched(const QStringList &versions);
@@ -1460,6 +1519,8 @@ private:
     // 磁盘/网络上的那一份，**原样**，不走继承链。getVersionJson() 和继承链的走法都从
     // 这里取数；下载路径（写 `<id>.json` 落盘）也只用它。
     QJsonObject rawVersionJson(const QString &versionId) const;
+
+    QString resolveInstanceGameVersion(const QString &instanceId, bool forDisplay) const;
 
     // ---- 加载器安装的内部状态机 ----
 
@@ -1918,7 +1979,11 @@ private:
     /// "版本 xxx 的文件已全部就绪"（而那个版本根本没有在下载）。
     struct ResourceDownload {
         bool running = false;
+        bool preserveExisting = false;
         QString label;
+        /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
+        /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
+        QSet<QString> targetPaths;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;
@@ -1931,6 +1996,7 @@ private:
         /// 是下载页那几类资源那一批 —— 收尾那一段靠它决定发 `resourceDownloadFinished`
         /// 还是 `versionDownloadFinished`（重试之后终态还能报对，全靠这两个快照）。
         bool resource = false;
+        bool preserveExisting = false;
         QString id;
         QString label;
         QString gameRoot;
@@ -1940,6 +2006,11 @@ private:
         void reset() { *this = FailedBatch(); }
     };
     FailedBatch m_failedBatch;
+
+    /// 上一次收尾那一批失败作业的快照（见 `lastBatchFailures()`）。
+    QList<DownloadManager::FailedJob> m_lastBatchFailures;
+    /// `m_lastBatchFailures` 属于哪个版本（`onAllDownloadsFinished()` 收尾时记）。
+    QString m_lastBatchVersionId;
 
     /// 正在跑的那一趟「GTNH 首启资源预取」。同一时刻只可能有一趟（开批次前就问过
     /// `downloadManager->isBusy()`），所以一格就够。

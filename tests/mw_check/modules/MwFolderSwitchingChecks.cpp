@@ -155,9 +155,9 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                     }
                 }
                 // 数的是**实例条目**（instanceItemsOf 跳过组头）。沙盒里本来没有
-                // wtfml.folders，开这个窗的时候产品把那五个默认组种了进去
+                // wtfml.folders，开这个窗的时候产品把那六个默认组种了进去
                 // （用户要的那五个），于是树是**分组**的 —— 三个实例一条不少，
-                // 只是各挂在「可安装mod」/「原版」底下。
+                // 只是各挂在「可装模组」/「原版」底下。
                 const QList<QTreeWidgetItem *> unsorted = instanceItemsOf(instances);
                 check(unsorted.size() == 3,
                       "右边列出沙盒里的 3 个实例（一条不多一条不少）",
@@ -168,7 +168,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 for (int i = 0; i < instances->topLevelItemCount(); ++i) {
                     underHeaders += instances->topLevelItem(i)->childCount();
                 }
-                // 组头只画**有实例**的那些：三个实例分属「可安装mod」和「原版」，
+                // 组头只画**有实例**的那些：三个实例分属「可装模组」和「原版」，
                 // 另外三个默认组和「未分组」都是空的（用户要的"空白的分组隐藏"）。
                 check(underHeaders == 3 && groupHeadersOf(instances).size() == 2,
                       "三个实例全都挂在组头底下（画出来的是有实例的那两个组）",
@@ -210,6 +210,27 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                       stored.join(QLatin1Char('|')));
                 check(sameDir(probe.currentFolder(), otherRoot), "当前那一份也落了盘",
                       probe.currentFolder());
+            }
+        }
+
+        // 合并型实例（PCL/HMCL）：目录名是用户起的名字，版本只在 json 的 clientVersion 里。
+        // 主页实例弹层右侧应显示这个版本，而不是把目录名再写一遍。放在 w6 的计数断言之后，
+        // 免得改变上一段“沙盒里 3 个实例”的基线。
+        const QString mergedId = QStringLiteral("海波篮子");
+        const QDir mergedVersions(QDir(AppPaths::defaultMinecraftDir()).filePath(QStringLiteral("versions")));
+        makeInstalledVersion(mergedVersions, mergedId);
+        {
+            const QString mergedDir = QDir(AppPaths::defaultMinecraftDir())
+                                          .filePath(QStringLiteral("versions/") + mergedId);
+            QDir().mkpath(mergedDir);
+            QFile mergedJson(mergedDir + QLatin1Char('/') + mergedId + QStringLiteral(".json"));
+            if (mergedJson.open(QIODevice::WriteOnly)) {
+                mergedJson.write(QByteArrayLiteral(
+                    "{\"id\":\"海波篮子\",\"type\":\"release\",\"clientVersion\":\"1.21.11\","
+                    "\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\","
+                    "\"libraries\":[{\"name\":\"net.fabricmc:fabric-loader:0.19.5\"},"
+                    "{\"name\":\"net.minecraft:client:1.21.11\"}]}"));
+                mergedJson.close();
             }
         }
 
@@ -260,14 +281,22 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                     if (picker) picker->click();
                     QApplication::processEvents();
                     auto *list = w7.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+                    QString mergedSubtitle;
                     if (list) {
                         for (int row = 0; row < list->count(); ++row) {
+                            if (list->item(row)->data(Qt::UserRole).toString() == mergedId)
+                                mergedSubtitle = list->item(row)->data(Qt::UserRole + 4).toString();
                             if (list->item(row)->data(Qt::UserRole).toString() == QStringLiteral("1.7.10")) {
                                 emit list->itemClicked(list->item(row));
                                 break;
                             }
                         }
                     }
+                    check(list != nullptr && !mergedSubtitle.isEmpty() &&
+                              mergedSubtitle.contains(QStringLiteral("1.21.11")) &&
+                              !mergedSubtitle.contains(mergedId),
+                          "主页实例弹层右侧显示合并实例的真实版本，不把名字当版本",
+                          mergedSubtitle);
                     const auto rows = instanceItemsOf(instances);
                     check(list && pill && sameDir(manager->currentFolder(), otherRoot) &&
                               folderListView->currentItem() &&
@@ -302,6 +331,12 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 }
             }
         }
+
+        // 收拾：上面那个合并实例样本只用一次 —— 后面的 T 节按沙盒里 3 个实例计数，
+        // 留着会多出一个「海波篮子」。
+        QDir(mergedVersions.filePath(mergedId)).removeRecursively();
+        check(!QDir(mergedVersions.filePath(mergedId)).exists(),
+              "合并实例样本删干净了（后面各节按沙盒里 3 个实例计数）");
 
         // ---- 移除当前在用的那一份：退回自带那份 ----
         {

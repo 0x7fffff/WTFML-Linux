@@ -1,6 +1,6 @@
-// 设置页：顶部 4 个分段页签（启动 / 提示 / 个性化 / 下载）+ 单栏表单（最宽 720，居中）。
+// 设置页：顶部四个分段页签与单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
-// 输入失焦或回车即存，右上淡出「已保存」；少用项收进每页底部「高级」展开行。
+// 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」和关于页的详细信息。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
 #include "HomeQuickLimit.hpp"
@@ -20,6 +20,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFont>
 #include <QGridLayout>
@@ -27,6 +28,8 @@
 #include <QAbstractButton>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPointer>
 #include <QPointer>
@@ -36,7 +39,9 @@
 #include <QSettings>
 #include <QSlider>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <QtGlobal>
 
 #include "MainWindowPageLayout.hpp"
 using namespace MainWindowPageLayout;
@@ -119,10 +124,19 @@ SettingsGroup *addGroup(const SettingsPanel &panel, const QString &title) {
     return group;
 }
 
+SettingsGroup *addFoldedGroup(const SettingsPanel &panel, const QString &title, const QString &key) {
+    auto *section = new ExpandSection(title, panel.form);
+    section->setObjectName(QStringLiteral("settingsGroup-") + key);
+    panel.layout->addWidget(section);
+    auto *group = new SettingsGroup(title, section, false);
+    section->bodyLayout()->addWidget(group);
+    return group;
+}
+
 SettingsParts::SettingsRow *addRow(SettingsGroup *group, const QString &label, QWidget *control,
                                    Placement placement = Placement::Column, const QString &help = QString(),
                                    const QString &tip = QString()) {
-    return group->addRow(RowSpec{label, help, tip, placement}, control);
+    return group->addRow(RowSpec{label, help, tip, placement, QString()}, control);
 }
 
 /// 开关行：勾选框自己画成 40×22 的开关，标签在左。
@@ -166,7 +180,6 @@ QWidget *hbox(QWidget *parent, const QList<QWidget *> &items, int spacing = 8) {
 QPushButton *textButton(const QString &text, QWidget *parent) {
     auto *button = new QPushButton(text, parent);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
-    button->setCursor(Qt::PointingHandCursor);
     QFont font = QApplication::font();  // 按钮用系统字（手写体只留品牌 / 主页大标题 / 页标题 / 空状态）
     font.setPixelSize(Theme::textSize(Theme::TextRole::Body));
     font.setWeight(QFont::Medium);
@@ -181,7 +194,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     pageLayout->setContentsMargins(0, 0, Theme::pageInsetRight(), 0);  // 滑条外缘 → 窗口右缘
     pageLayout->setSpacing(0);
 
-    // ---- 页头：标题「设置」 + 4 个分段页签 + 右侧搜索（最宽 720，和表单同宽、同样居中） ----
+    // ---- 页头：标题「设置」 + 5 个分段页签 + 右侧搜索（最宽 720，和表单同宽、同样居中） ----
     auto *header = new QWidget(page);
     header->setObjectName(pageHeaderName(QStringLiteral("settings")));
     auto *headerOuter = new QHBoxLayout(header);
@@ -210,14 +223,11 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     headLayout->addWidget(settingsTabs);
     headLayout->addStretch(1);
 
-    auto *search = new QLineEdit(headInner);
-    search->setObjectName(settingsSearchEditName());
-    search->setPlaceholderText(QCoreApplication::translate("MainWindowSettingsPage", "搜索设置"));
-    search->setClearButtonEnabled(true);
+    auto *search = makeSearchEdit(headInner, settingsSearchEditName(),
+                                  QCoreApplication::translate("MainWindowSettingsPage", "搜索设置"));
     search->setMinimumWidth(120);
     search->setMaximumWidth(240);
     search->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    addSearchIcon(search);
     headLayout->addWidget(search);
     pageLayout->addWidget(header);
 
@@ -227,9 +237,9 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     pageLayout->addWidget(settingsCategoryStack, 1);
     // 加页顺序 = settingsCategoryKeys() 的顺序 = 页签顺序（ui_check 逐页核）。
     setupSettingsLaunchPanel(settingsCategoryStack);
-    setupSettingsWarnPanel(settingsCategoryStack);
     setupSettingsLookPanel(settingsCategoryStack);
     setupSettingsDownloadPanel(settingsCategoryStack);
+    setupSettingsAboutPanel(settingsCategoryStack);
 
     QObject::connect(settingsTabs, &SettingsParts::SlidingTabs::currentChanged, settingsCategoryStack,
                      [this](int index) {
@@ -237,7 +247,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页里的折叠行（「高级」和高级配色那一行）：整行 44 高（靠左由应用级规则管）。
+    // 设置页的折叠行高 44，标题对齐由应用级样式控制。
     for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
         if (!fold->property("wtfmlFoldRow").toBool()) continue;
         fold->setStyleSheet(QStringLiteral(
@@ -291,7 +301,7 @@ bool MainWindowUI::showSettingsCategory(const QString &key, const QString &rowLa
                           label->property(Theme::textRolePropertyName().toUtf8().constData()).toString() ==
                               Theme::sectionTitleTextRoleValue();
         if (!name || label->text() != rowLabel) continue;
-        // 行在「高级」里：先展开。
+        // 定位到折叠分组内的设置时先打开这一组。
         for (QWidget *w = label->parentWidget(); w != nullptr; w = w->parentWidget()) {
             if (auto *section = qobject_cast<ExpandSection *>(w)) section->setExpanded(true, false);
         }
@@ -323,11 +333,10 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     javaPathLabel->setProperty("wtfmlFieldLabel", true);
-    javaPathLabel->setCursor(Qt::PointingHandCursor);
     javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
     javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
-    // 要不要改用匹配的（开关在「提示」页）。
+    // 要不要改用匹配的（开关在「启动前」分组）。
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaPathLabel, Placement::Wide, QString(),
            QCoreApplication::translate("MainWindowSettingsPage", "自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。"));
 
@@ -446,6 +455,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "进程优先级"), processPriorityCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "提高进程优先级可能影响其他程序。"));
 
+    // ---------- 启动前 ----------
+    SettingsGroup *beforeLaunch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
+    javaWarnMismatchCheck = new QCheckBox(javaWarnMismatchRowText(), form);
+    javaWarnMismatchCheck->setObjectName(javaWarnMismatchCheckName());
+    addSwitch(beforeLaunch, javaWarnMismatchCheck, javaWarnMismatchRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "停用提醒后，Java 与游戏版本不兼容时仍可能启动失败。"));
+    warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
+    warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
+    addSwitch(beforeLaunch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
+    warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
+    warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
+    addSwitch(beforeLaunch, warnWorldLossCheck, warnWorldLossRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "同时运行可能损坏存档。"));
+
     // ---------- 高级：JVM 参数 ----------
     auto *advanced = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "高级"), form);
     advanced->setObjectName(QStringLiteral("settingsAdvanced-launch"));
@@ -467,6 +491,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "全局额外参数"), extraJvmArgsEdit, Placement::Wide,
            QCoreApplication::translate("MainWindowSettingsPage", "实例参数优先于全局。"));
 
+    // 「启动包装器」：在 java 前面插一条命令与它的参数（BepInEx / 性能采样器 / 启动脚本
+    // 那一类）。空着 = 不插，启动命令与从前逐字一致。
+    //
+    // 和上面那一格同一个提交时机（失焦 / Ctrl+Enter）：包装参数是**直接拼进命令行**的东西，
+    // 半截输进去的一次启动会拿一个拆不开的包装器去起进程。
+    launchWrapperEdit = new QLineEdit(form);
+    launchWrapperEdit->setObjectName(launchWrapperEditName());
+    launchWrapperEdit->setPlaceholderText(QStringLiteral("\"D:/tools/wrapper.exe\" --flag"));
+    InputSizing::longValue(launchWrapperEdit, "启动包装器：程序与参数，长度不定");  // i18n-ignore
+    launchWrapperCommit = new SettingsParts::CommitOnFocusOut(launchWrapperEdit);
+    addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "启动包装器"), launchWrapperEdit,
+           Placement::Wide,
+           QCoreApplication::translate("MainWindowSettingsPage",
+                                       "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
+
     SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
@@ -476,32 +515,6 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     firstRunTestButton->setObjectName(QStringLiteral("firstRunTestButton"));
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "首次使用测试"), firstRunTestButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "在独立窗口中使用空白设置、账号和游戏目录。"));
-    panel.layout->addStretch(1);
-}
-
-void MainWindowUI::setupSettingsWarnPanel(QStackedWidget *stack) {
-    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("warn"));
-    QWidget *form = panel.form;
-
-    // 前三条都挡在「点启动之后、游戏起来之前」：挡的是同一份存档被两个进程同时打开，事后无法补救，
-    // 所以默认都开。勾选状态由 MainWindow 从盘上灌。
-    SettingsGroup *launch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
-    javaWarnMismatchCheck = new QCheckBox(javaWarnMismatchRowText(), form);
-    javaWarnMismatchCheck->setObjectName(javaWarnMismatchCheckName());
-    addSwitch(launch, javaWarnMismatchCheck, javaWarnMismatchRowText(), QCoreApplication::translate("MainWindowSettingsPage", "停用提醒后，Java 与游戏版本不兼容时仍可能启动失败。"));
-    warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
-    warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
-    addSwitch(launch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
-    warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
-    warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
-    addSwitch(launch, warnWorldLossCheck, warnWorldLossRowText(), QCoreApplication::translate("MainWindowSettingsPage", "同时运行可能损坏存档。"));
-
-    SettingsGroup *download = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
-    warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
-    warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
-    addSwitch(download, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "关闭依赖检查后，安装的模组可能因缺少依赖而无法运行。"));
     panel.layout->addStretch(1);
 }
 
@@ -646,19 +659,19 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         widgets.state = new ElidedLabel(form);
         widgets.state->setText(themeImageNoneText());
         widgets.state->setObjectName(themeImageStateName(key));
-        widgets.state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        // 状态那一句和两颗按钮一起站到行的右边：长度封顶，长文件名在这一格里省略号收尾，
+        // 全文在悬停提示里（`ThemeSettingsController::refreshImages()` 灌的那一条）。
+        widgets.state->setMaximumWidth(themeImageStateWidth());
         auto *imageBox = new QWidget(form);
-        auto *imageLayout = new QVBoxLayout(imageBox);
+        auto *imageLayout = new QHBoxLayout(imageBox);
         imageLayout->setContentsMargins(0, 0, 0, 0);
-        imageLayout->setSpacing(6);
-        auto *buttons = hbox(imageBox, {widgets.choose, widgets.clear}, themeImageRowSpacing());
-        static_cast<QHBoxLayout *>(buttons->layout())->addStretch(1);
-        imageLayout->addWidget(buttons);
-        imageLayout->addWidget(widgets.state);
-        widgets.state->setParent(imageBox);
+        imageLayout->setSpacing(themeImageRowSpacing());
+        imageLayout->addWidget(widgets.state, 0, Qt::AlignVCenter);
+        imageLayout->addWidget(widgets.choose, 0, Qt::AlignVCenter);
+        imageLayout->addWidget(widgets.clear, 0, Qt::AlignVCenter);
         // 「图片」这一行不给 ⓘ（UI 问题 #21）：原来那颗 i 的悬停内容是「哪几页铺这张图」，
         // 删掉之后那一句也不再传进来（`scope` 参数随之取消）。
-        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "图片"), imageBox, Placement::Wide,
+        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "图片"), imageBox, Placement::Natural,
                QCoreApplication::translate("MainWindowSettingsPage", "会复制到启动器数据目录。"));
 
         widgets.fit = new QComboBox(form);
@@ -691,6 +704,13 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
            QCoreApplication::translate("MainWindowSettingsPage", "启动时按上次关闭时的大小打开。"),
            QCoreApplication::translate("MainWindowSettingsPage", "默认 %1×%2，最小 %3×%4。")
                .arg(kMainWindowDefaultWidth).arg(kMainWindowDefaultHeight).arg(kMainWindowMinWidth).arg(kMainWindowMinHeight));
+    // 「启动时打开」（#432 §2.4）：itemData 是 `Launcher/StartupView` 存的记号 full / hud，选中与落盘在 MainWindow。
+    startupViewCombo = new QComboBox(form);
+    startupViewCombo->setObjectName(startupViewComboName());
+    startupViewCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "完整界面"), QStringLiteral("full"));
+    startupViewCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "HUD"), QStringLiteral("hud"));
+    WheelGuard::install(startupViewCombo);
+    addRow(look, QCoreApplication::translate("MainWindowSettingsPage", "启动时打开"), startupViewCombo, Placement::Column);
     {
         // 切换界面语言后，重启以重建界面控件。
         languageCombo = new QComboBox(form);
@@ -878,7 +898,207 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     downloadAutoIntoInstanceCheck->setObjectName(downloadAutoIntoInstanceCheckName());
     addSwitch(files, downloadAutoIntoInstanceCheck, downloadAutoIntoInstanceRowText(),
               QCoreApplication::translate("MainWindowSettingsPage", "下载或拖入资源时选择目标实例；关闭后改用系统文件夹选择。"));
+
+    auto *fileFormat = new QComboBox(form);
+    fileFormat->setObjectName(QStringLiteral("modFileNameFormatCombo"));
+    fileFormat->addItem(QStringLiteral("create-1.21.1-6.0.4.jar"), QStringLiteral("original"));
+    fileFormat->addItem(QStringLiteral("【机械动力】 create-1.21.1-6.0.4.jar"), QStringLiteral("corner-brackets")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("[机械动力] create-1.21.1-6.0.4.jar"), QStringLiteral("square-brackets")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("机械动力-create-1.21.1-6.0.4.jar"), QStringLiteral("prefix")); // i18n-ignore
+    fileFormat->addItem(QStringLiteral("create-1.21.1-6.0.4-机械动力.jar"), QStringLiteral("suffix")); // i18n-ignore
+    const QString fileFormatKey = QStringLiteral("Resource/ModFileNameFormat");
+    fileFormat->setCurrentIndex(qMax(0, fileFormat->findData(QSettings().value(fileFormatKey))));
+    WheelGuard::install(fileFormat);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组文件名格式"), fileFormat, Placement::Wide,
+           QCoreApplication::translate("MainWindowSettingsPage", "下载所选模组时使用。找不到中文名时沿用原文件名。"));
+    QObject::connect(fileFormat, &QComboBox::currentIndexChanged, fileFormat, [fileFormat, fileFormatKey] {
+        QSettings().setValue(fileFormatKey, fileFormat->currentData());
+    });
+
+    auto *mode = new QComboBox(form);
+    mode->setObjectName(QStringLiteral("modNameModeCombo"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "默认"), QStringLiteral("default"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "模组原名"), QStringLiteral("original"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名"), QStringLiteral("chinese"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名（原名）"), QStringLiteral("both"));
+    const QString nameModeKey = QStringLiteral("Resource/ModNameMode");
+    mode->setCurrentIndex(qMax(0, mode->findData(QSettings().value(nameModeKey))));
+    WheelGuard::install(mode);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"), mode, Placement::Column);
+    QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [mode, nameModeKey] {
+        QSettings().setValue(nameModeKey, mode->currentData());
+    });
+
+    SettingsGroup *onDownload = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
+    warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
+    warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
+    addSwitch(onDownload, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "关闭依赖检查后，安装的模组可能因缺少依赖而无法运行。"));
     panel.layout->addStretch(1);
+}
+
+QString MainWindowUI::aboutQtVersionText() {
+    return QString::fromLatin1(qVersion());
+}
+
+void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
+    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("about"));
+    QWidget *form = panel.form;
+
+    SettingsGroup *app = addGroup(panel, QStringLiteral("WTFML"));
+    m_aboutCheckUpdate = textButton(QCoreApplication::translate("MainWindowSettingsPage", "检查更新"), form);
+    m_aboutCheckUpdate->setObjectName(QStringLiteral("aboutCheckUpdate"));
+    Theme::markButton(m_aboutCheckUpdate, Theme::ButtonKind::Primary);
+    m_aboutReleaseLink = textButton(QCoreApplication::translate("MainWindowSettingsPage", "版本记录"), form);
+    m_aboutReleaseLink->setObjectName(QStringLiteral("aboutReleaseLink"));
+    QObject::connect(m_aboutReleaseLink, &QPushButton::clicked, m_aboutReleaseLink, [link = m_aboutReleaseLink] {
+        QDesktopServices::openUrl(QUrl(link->toolTip()));
+    });
+    app->setHeaderAction(hbox(form, {m_aboutReleaseLink, m_aboutCheckUpdate}));
+
+    // main.cpp 将构建时的项目版本写入 QApplication。
+    auto *version = new QLabel(form);
+    version->setObjectName(aboutVersionLabelName());
+    const QString applicationVersion = QCoreApplication::applicationVersion().trimmed();
+    version->setText(applicationVersion.isEmpty() ? QStringLiteral("—") : applicationVersion);
+    version->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QFont versionFont = version->font();
+    versionFont.setPixelSize(24);
+    versionFont.setWeight(QFont::DemiBold);
+    version->setFont(versionFont);
+    addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "版本"), version, Placement::Natural);
+    m_aboutUpdateStatus = new QLabel(form);
+    m_aboutUpdateStatus->setObjectName(QStringLiteral("aboutUpdateStatus"));
+    m_aboutUpdateStatus->setWordWrap(true);
+    m_aboutUpdateStatus->setTextFormat(Qt::PlainText);
+    addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "更新状态"), m_aboutUpdateStatus,
+           Placement::Wide);
+    setAboutUpdateState(false, QCoreApplication::translate("MainWindowSettingsPage", "尚未检查更新。"));
+
+    const auto linkButton = [&](const QString &text, const QString &name, const QString &address) {
+        auto *button = textButton(text, form);
+        button->setObjectName(name);
+        button->setToolTip(address);
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [address] { QDesktopServices::openUrl(QUrl(address)); });
+        return button;
+    };
+    SettingsGroup *project = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "项目"));
+    auto *source = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "打开仓库"),
+                              aboutSourceButtonName(), aboutSourceUrl());
+    auto *issues = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "反馈问题"),
+                              QStringLiteral("aboutIssuesButton"), aboutSourceUrl() + QStringLiteral("/issues"));
+    addRow(project, QStringLiteral("GitHub"), hbox(form, {source, issues}), Placement::Natural);
+
+    SettingsGroup *runtime = addFoldedGroup(panel,
+        QCoreApplication::translate("MainWindowSettingsPage", "运行环境与许可"), QStringLiteral("about-runtime"));
+    auto *qtVersion = new QLabel(aboutQtVersionText(), form);
+    qtVersion->setObjectName(aboutQtVersionLabelName());
+    qtVersion->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 版本"), qtVersion,
+           Placement::Natural);
+    const QString viewLicense = QCoreApplication::translate("MainWindowSettingsPage", "查看许可证");
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 许可"),
+           linkButton(viewLicense, aboutQtLicenseButtonName(), aboutQtLicenseUrl()), Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "Qt 6 以 LGPLv3 / GPLv3 提供。"));
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "许可证"),
+           linkButton(viewLicense, aboutLicenseButtonName(), aboutLicenseUrl()), Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
+    auto *encyclopedia = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "MC 百科"),
+        QStringLiteral("aboutModNameSource"), QStringLiteral("https://www.mcmod.cn/"));
+    auto *nameLicense = linkButton(QStringLiteral("CC BY-NC-SA 3.0"),
+        QStringLiteral("aboutModNameLicense"), QStringLiteral("https://creativecommons.org/licenses/by-nc-sa/3.0/"));
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "模组名称"),
+           hbox(form, {encyclopedia, nameLicense}), Placement::Natural);
+
+    auto *people = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "作者与鸣谢"), form);
+    people->setObjectName(QStringLiteral("settingsGroup-about-people"));
+    panel.layout->addWidget(people);
+    const auto personCard = [](QWidget *parent, const QString &account, const QString &help = QString()) {
+        const bool author = help.isEmpty();
+        auto *card = new QWidget(parent);
+        QBoxLayout *layout = author ? static_cast<QBoxLayout *>(new QVBoxLayout(card)) : new QHBoxLayout(card);
+        layout->setContentsMargins(0, 2, 0, 2);
+        layout->setSpacing(author ? 6 : 12);
+
+        constexpr int side = 36;
+        auto *avatar = new QLabel(card);
+        avatar->setObjectName(QStringLiteral("aboutAvatar-") + account);
+        avatar->setFixedSize(side, side);
+        const QPixmap image(QStringLiteral(":/assets/about/%1.png").arg(account));
+        const qreal scale = avatar->devicePixelRatioF();
+        const int pixels = qRound(side * scale);
+        QPixmap circle(pixels, pixels);
+        circle.fill(Qt::transparent);
+        {
+            QPainter painter(&circle);
+            painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            QPainterPath mask;
+            mask.addEllipse(QRectF(circle.rect()));
+            painter.setClipPath(mask);
+            painter.drawPixmap(circle.rect(), image);
+        }
+        circle.setDevicePixelRatio(scale);
+        avatar->setPixmap(circle);
+        layout->addWidget(avatar, 0, author ? Qt::AlignHCenter : Qt::AlignVCenter);
+
+        auto *text = new QWidget(card);
+        auto *textLayout = new QVBoxLayout(text);
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(2);
+        const QString url = aboutPersonUrl(account);
+        auto *name = new QLabel(QStringLiteral("<a href=\"%1\">%2</a>")
+                                    .arg(url.toHtmlEscaped(), account.toHtmlEscaped()), text);
+        name->setObjectName(aboutPersonLabelName(account));
+        name->setProperty("settingsItemLabel", true);
+        name->setTextFormat(Qt::RichText);
+        name->setOpenExternalLinks(true);
+        name->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        name->setFocusPolicy(Qt::StrongFocus);
+        name->setAccessibleName(account);
+        name->setToolTip(url);
+        textLayout->addWidget(name, 0, author ? Qt::AlignHCenter : Qt::AlignLeft);
+        if (!author) {
+            auto *detail = new QLabel(help, text);
+            detail->setWordWrap(true);
+            detail->setFont(Theme::textFont(detail->font(), Theme::TextRole::Caption));
+            markTextRole(detail, Theme::secondaryTextRoleValue());
+            textLayout->addWidget(detail);
+        }
+        layout->addWidget(text, author ? 0 : 1);
+        return card;
+    };
+
+    auto *authors = new SettingsGroup(QCoreApplication::translate("MainWindowSettingsPage", "作者"), people);
+    people->bodyLayout()->addWidget(authors);
+    auto *authorCards = new QWidget(authors);
+    authorCards->setObjectName(QStringLiteral("aboutAuthorCards"));
+    auto *authorRow = new QHBoxLayout(authorCards);
+    authorRow->setContentsMargins(0, 0, 0, 0);
+    authorRow->setSpacing(8);
+    for (const QString &account : {QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),
+                                   QStringLiteral("LoserKugua"), QStringLiteral("awa108")}) {
+        authorRow->addWidget(personCard(authorCards, account), 1);
+    }
+    addRow(authors, QString(), authorCards, Placement::Wide);
+
+    auto *thanks = new SettingsGroup(QCoreApplication::translate("MainWindowSettingsPage", "鸣谢"), people);
+    people->bodyLayout()->addWidget(thanks);
+    addRow(thanks, QString(), personCard(thanks, QStringLiteral("bangbang93"),
+              QCoreApplication::translate("MainWindowSettingsPage", "BMCLAPI 主要维护者")), Placement::Wide);
+    addRow(thanks, QString(), personCard(thanks, QStringLiteral("z0z0r4"),
+              QCoreApplication::translate("MainWindowSettingsPage", "MCIM 主要维护者")), Placement::Wide);
+    panel.layout->addStretch(1);
+}
+
+void MainWindowUI::setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag) {
+    m_aboutCheckUpdate->setEnabled(!checking);
+    m_aboutUpdateStatus->setText(message);
+    const bool newer = !releaseTag.isEmpty();
+    m_aboutReleaseLink->setText(newer ? QCoreApplication::translate("MainWindowSettingsPage", "查看新版本")
+                                     : QCoreApplication::translate("MainWindowSettingsPage", "版本记录"));
+    const QString releases = aboutSourceUrl() + QStringLiteral("/releases");
+    m_aboutReleaseLink->setToolTip(newer ? releases + QStringLiteral("/tag/") + releaseTag : releases);
 }
 
 QPushButton *MainWindowUI::getThemeSemanticButton(int index) const {

@@ -89,12 +89,12 @@ int UiUpgradePageChecks(QApplication &app) {
 
     // UG6：每一类的文件数/字节数、以及"没有"这一档。
     page.setCategoryAmounts({{QStringLiteral("saves"), {3, 2048}},
-                             {QStringLiteral("mods"), {0, 0}}});
+                             {QStringLiteral("mods"), {0, 0}}}, 1);
     auto *savesNote = page.findChild<QLabel *>(
         InstanceUpgradePage::categoryNoteName(QStringLiteral("saves")));
-    check(savesNote != nullptr && savesNote->text().contains(QStringLiteral("3 个"))
+    check(savesNote != nullptr && savesNote->text().contains(QStringLiteral("1 个世界"))
               && savesNote->text().contains(QStringLiteral("2.0 KB")),
-          "UG6 存档那一行显示「3 个 · 2.0 KB」", savesNote != nullptr ? savesNote->text() : QString());
+          "UG6 存档那一行显示「1 个世界 · 2.0 KB」", savesNote != nullptr ? savesNote->text() : QString());
     auto *modsNote = page.findChild<QLabel *>(
         InstanceUpgradePage::categoryNoteName(QStringLiteral("mods")));
     check(modsNote != nullptr && modsNote->text().contains(QStringLiteral("无")),
@@ -135,10 +135,6 @@ int UiUpgradePageChecks(QApplication &app) {
     bool apiTag = false;
     for (QLabel *label : page.findChildren<QLabel *>())
         apiTag |= label->text() == QStringLiteral("Fabric API");
-    check(api != nullptr && loaderVersionBox != nullptr && api->parentWidget() == loaderVersionBox->parentWidget()
-              && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
-              && api->accessibleName() == QStringLiteral("Fabric API"),
-          "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
     if (api != nullptr) {
         int chosen = -2;
         int chosenCount = 0;
@@ -149,7 +145,21 @@ int UiUpgradePageChecks(QApplication &app) {
         const QStringList labels{
             QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
+        stale.target.loaderKey = QStringLiteral("fabric");
+        stale.target.loaderVersion = QStringLiteral("0.16.0");
+        page.setState(stale);
+        page.setLoaderVersions({{stale.target.loaderVersion, stale.target.loaderVersion}},
+                               stale.target.loaderVersion);
         page.setFabricApiChoices(true, labels, 1, QString());
+        page.resize(1024, 680);
+        page.show();
+        QApplication::processEvents();
+        // 加载状态用包装行承载。按实际左边缘检查布局。
+        check(loaderVersionBox != nullptr && loaderVersionBox->isVisibleTo(&page)
+                  && api->mapTo(&page, QPoint()).x() == loaderVersionBox->mapTo(&page, QPoint()).x()
+                  && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
+                  && api->accessibleName() == QStringLiteral("Fabric API"),
+              "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
         check(api->isVisibleTo(&page) && api->isEnabled() && api->count() == 4 && api->currentIndex() == 1
                   && api->itemText(0) == QStringLiteral("Fabric API 0.120.0-beta.1 ")
                                              + MainWindowUI::loaderVersionBetaSubText()
@@ -181,6 +191,25 @@ int UiUpgradePageChecks(QApplication &app) {
               "UG12 列表回来以后照常可选");
         page.setFabricApiChoices(false, {}, 0, QString());
         check(!api->isVisibleTo(&page), "UG12 目标不是 Fabric（或实例里已有）：收起来");
+    }
+
+    // UG13（#251）：加载器版本回填到目标框；纯原版时收起整行。
+    if (loaderVersionBox != nullptr) {
+        state.target.loaderKey = QStringLiteral("fabric");
+        state.target.loaderVersion = QStringLiteral("0.16.0");
+        page.setState(state);
+        page.setLoaderVersions({{QStringLiteral("0.16.0"), QStringLiteral("0.16.0")},
+                                {QStringLiteral("0.17.0"), QStringLiteral("0.17.0")}},
+                               state.target.loaderVersion);
+        check(loaderVersionBox->count() == 2 &&
+                  loaderVersionBox->currentText() == state.target.loaderVersion &&
+                  loaderVersionBox->isVisibleTo(&page),
+              "UG13 加载器版本列表回填到目标框并保留选中项");
+        state.target.loaderKey.clear();
+        state.target.loaderVersion.clear();
+        page.setState(state);
+        check(!loaderVersionBox->isVisibleTo(&page) && !loaderVersionBox->isEnabled(),
+              "UG13 纯原版时加载器版本框收起且不可点");
     }
 
     return g_fail == 0 ? 0 : 1;

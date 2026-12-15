@@ -8,7 +8,8 @@
  */
 #include "ModpackImport.hpp"
 #include <QCoreApplication>
-
+#include <QDir>
+#include <QFile>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -141,6 +142,17 @@ QStringList preferredUrlOrder(const QStringList &urls) {
         }
     }
     return ordered;
+}
+
+int readRecommendedMemoryMb(const QString &instanceDir) {
+    if (instanceDir.isEmpty()) return 0;
+    QFile file(QDir(instanceDir).filePath(QStringLiteral("wtfml.import-report.json")));
+    if (!file.open(QIODevice::ReadOnly)) return 0;
+    const QJsonObject root = QJsonDocument::fromJson(file.read(256 * 1024)).object();
+    const int value = root.value(QStringLiteral("recommendedMemoryMb")).toInt();
+    // 报告是盘上的文件（能手改），荒唐的值当没有：调用方拿它去比大小，别让一个 0 或
+    // 一个天文数字变成一句提示。
+    return value > 0 && value <= 1024 * 1024 ? value : 0;
 }
 
 QString suggestInstanceName(const QString &packName) {
@@ -640,10 +652,17 @@ ArchiveLayout detectArchiveLayout(const QStringList &entries) {
     layout.mmcPackEntry = findRelativeEntry(entries, prefix, QStringLiteral("mmc-pack.json"));
     layout.instanceCfgEntry = findRelativeEntry(entries, prefix, QStringLiteral("instance.cfg"));
     const bool hasDotMinecraft = hasRelativeDir(entries, prefix, QStringLiteral(".minecraft"));
-    if (!layout.mmcPackEntry.isEmpty() && (!layout.instanceCfgEntry.isEmpty() || hasDotMinecraft)) {
+    const bool hasLegacyMinecraft = !layout.mmcPackEntry.isEmpty() && !hasDotMinecraft
+        && hasRelativeDir(entries, prefix, QStringLiteral("minecraft"));
+    if (!layout.mmcPackEntry.isEmpty() &&
+        (!layout.instanceCfgEntry.isEmpty() || hasDotMinecraft || hasLegacyMinecraft)) {
         layout.format = Format::MultiMC;
-        layout.gameDirPrefix =
-            hasDotMinecraft ? prefix + QStringLiteral(".minecraft/") : prefix;
+        layout.gameDirPrefix = prefix;
+        if (hasDotMinecraft) {
+            layout.gameDirPrefix += QStringLiteral(".minecraft/");
+        } else if (hasLegacyMinecraft) {
+            layout.gameDirPrefix += QStringLiteral("minecraft/");
+        }
         layout.detail = QObject::tr("此为 MultiMC / Prism 导出的实例");
         return layout;
     }
@@ -736,8 +755,21 @@ ArchiveLayout detectArchiveLayout(const QStringList &entries) {
         }
     }
 
-    // ⑤ 世界存档：`level.dat` 就在这一层。
-    if (!findRelativeEntry(entries, prefix, QStringLiteral("level.dat")).isEmpty()) {
+    // ⑤ 世界存档：根目录或一层目录。根目录的说明文件不应盖过唯一的世界目录。
+    layout.worldLevelEntry = findRelativeEntry(entries, prefix, QStringLiteral("level.dat"));
+    if (layout.worldLevelEntry.isEmpty() && prefix.isEmpty()) {
+        for (const QString &entry : entries) {
+            const QString name = slashedEntry(entry);
+            if (name.count(QLatin1Char('/')) != 1 ||
+                !name.endsWith(QLatin1String("/level.dat"), Qt::CaseInsensitive)) continue;
+            if (!layout.worldLevelEntry.isEmpty()) {
+                layout.worldLevelEntry.clear();
+                break;
+            }
+            layout.worldLevelEntry = name;
+        }
+    }
+    if (!layout.worldLevelEntry.isEmpty()) {
         layout.worldSave = true;
         layout.gameDirPrefix = prefix;
         layout.detail = QObject::tr("此为世界存档（含 level.dat）");
@@ -831,6 +863,26 @@ bool archiveHasEntryPrefix(const QStringList &entries, const QString &prefix) {
         }
     }
     return false;
+}
+
+QString multiMCIconEntry(const QStringList &entries, const QString &rootPrefix,
+                         const QByteArray &instanceCfg) {
+    const QString key = instanceCfgValue(instanceCfg, QStringLiteral("iconKey"));
+    if (key.isEmpty() || !InstanceFiles::validateFileName(key).isEmpty()) return {};
+
+    const QStringList extensions{QStringLiteral("png"), QStringLiteral("svg"),
+        QStringLiteral("ico"), QStringLiteral("gif"), QStringLiteral("jpg"),
+        QStringLiteral("jpeg"), QStringLiteral("webp")};
+    if (key.contains(QLatin1Char('.')) &&
+        extensions.contains(key.section(QLatin1Char('.'), -1).toLower())) {
+        const QString exact = findRelativeEntry(entries, rootPrefix, key);
+        if (!exact.isEmpty()) return exact;
+    }
+    for (const QString &ext : extensions) {
+        const QString entry = findRelativeEntry(entries, rootPrefix, key + QLatin1Char('.') + ext);
+        if (!entry.isEmpty()) return entry;
+    }
+    return {};
 }
 
 Result parseMultiMCInstance(const QByteArray &mmcPackJson, const QByteArray &instanceCfg,
@@ -1075,6 +1127,14 @@ Result parseGameFolderInstance(const QStringList &entries, const QByteArray &ver
     pack.clientOverridesDir.clear();
     pack.declaredFileCount = 0;
     pack.extractExcludes = gameFolderExtractExcludes();
+    if (pack.overridesDir.section(QLatin1Char('/'), -2, -2)
+            .compare(QLatin1String("versions"), Qt::CaseInsensitive) == 0) {
+        // 剥去「versions/<实例>/」后，随包的客户端和清单会直接落到目标目录。
+        // 同名导入会覆盖刚安装的核心文件，旧清单可能记录同一索引号的旧 SHA-1（#197）。
+        const QString sourceId = pack.overridesDir.section(QLatin1Char('/'), -1);
+        pack.extractExcludes.append(sourceId + QStringLiteral(".json"));
+        pack.extractExcludes.append(sourceId + QStringLiteral(".jar"));
+    }
 
     pack.name = fallbackName.trimmed();
     if (pack.name.isEmpty()) {
@@ -1407,6 +1467,12 @@ Result parseCurseForgeManifest(const QByteArray &json, bool allowEmptyFiles) {
         pack.name = root.value(QStringLiteral("version")).toString().trimmed();
     }
     pack.version = root.value(QStringLiteral("version")).toString().trimmed();
+
+    // 作者建议的内存（`minecraft.recommendedRam`，单位 MB）。ATM10 写的是 8196。
+    // 只读数据：装完之后拿它跟实例生效的最大内存比一句，**不据此改任何设置** ——
+    // 本机内存紧，替人调大是另一件事（#6）。
+    const int recommendedRam = minecraft.value(QStringLiteral("recommendedRam")).toInt();
+    if (recommendedRam > 0 && recommendedRam <= 1024 * 1024) pack.recommendedMemoryMb = recommendedRam;
 
     // 加载器：`modLoaders` 里挑 `primary` 那一条。CurseForge 允许多条（真有包写了不止一条），
     // 挑不出来时取**第一条**；一条都没有 = 纯原版整合包，不是错误。

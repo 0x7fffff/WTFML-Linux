@@ -27,6 +27,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QTimer>
@@ -48,6 +49,26 @@ QPixmap snapshot(QWidget *widget) {
     widget->render(&painter, QPoint(), QRegion(), QWidget::DrawChildren);
     return pixmap;
 }
+
+void paintPromptSurface(QPainter &painter, const QRectF &rect) {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    QColor face = Theme::tokens().card;
+    face.setAlphaF(0.96);
+    painter.setBrush(face);
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16);
+}
+
+class PromptSurface : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        paintPromptSurface(painter, QRectF(rect()));
+    }
+};
 
 /// 提示开着时盖在整个窗口上的那层薄纱，只画「宿主那块以外」（宿主自己会压暗）。
 class ScrimVeil : public QWidget {
@@ -243,13 +264,13 @@ QRect OverlayHost::contentRect() const {
     // 内容区 = 锚点里**当前那一页**占的那块。取页控件自己的几何是公开 API ——
     // 不去掏 QTabWidget 内部那个堆叠控件的名字（`qt_tabwidget_stackedwidget` 是实现
     // 细节，抄它等于把 Qt 升级的风险引进界面布局）。
+    QWidget *source = m_anchor;
     if (auto *tabs = qobject_cast<QTabWidget *>(m_anchor)) {
-        if (QWidget *page = tabs->currentWidget()) {
-            return QRect(page->mapTo(host, QPoint(0, 0)), page->size());
-        }
-        // 一页都还没加（构造中途）：先按整个锚点算，第一次 relayout 就纠回来了。
+        if (QWidget *page = tabs->currentWidget()) source = page;
     }
-    return QRect(m_anchor->mapTo(host, QPoint(0, 0)), m_anchor->size());
+    const QPoint origin = host->isAncestorOf(source)
+        ? source->mapTo(host, QPoint()) : host->mapFromGlobal(source->mapToGlobal(QPoint()));
+    return QRect(origin, source->size());
 }
 
 OverlayHost *OverlayHost::forWidget(QWidget *widget) {
@@ -369,7 +390,7 @@ void OverlayHost::placeVeil() {
         return;
     }
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
-    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
+    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize && !m_barePrompts;
     if (!on) {
         Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
@@ -563,6 +584,7 @@ QWidget *OverlayHost::openPage(const QString &title, int ownerTab) {
         // 照样是 nullptr —— 那一位没被释放，收起来的页面只是看不见而已。
         return nullptr;
     }
+    emit aboutToOpen();
     m_mode = Mode::Page;
     // 整页要摆上来了：浮在页上的弹层（实例切换、账号、活动）先让位收掉，不然会盖在新页上。
     GlassPopover::closeAllIn(window());
@@ -588,6 +610,7 @@ QWidget *OverlayHost::openPrompt(bool dismissOnOutsideClick, bool fullSize) {
         // 这一条在外面会被 InlineMessage::ask() 当成"没问成"（返回 -1）。
         return nullptr;
     }
+    emit aboutToOpen();
     const bool overPage = (m_mode == Mode::Page);
     m_overPage = overPage;
     m_dismissOnOutsideClick = dismissOnOutsideClick;
@@ -647,6 +670,7 @@ void OverlayHost::closeOverlay() {
             }
             // 提示收掉了、底下那一页还在：排着的那几条纯报信提示照样该出来。
             scheduleNotificationDrain();
+            emit promptClosed();
             return;
         }
         m_mode = Mode::None;
@@ -655,6 +679,7 @@ void OverlayHost::closeOverlay() {
         scheduleNotificationDrain();
         // 这一层整个空出来了：后台等着的那几页也轮到它们了。
         schedulePageDrain();
+        emit promptClosed();
         return;
     }
     if (m_mode == Mode::Page) {
@@ -717,6 +742,7 @@ bool OverlayHost::queueNotification(std::function<void()> show) {
     if (!promptOpen()) {
         return false;
     }
+    emit aboutToOpen();
     m_queuedNotifications.append(std::move(show));
     return true;
 }
@@ -850,14 +876,14 @@ void OverlayHost::relayout() {
     // 窄一点就成了另一种弹窗，矮一点只是内容滚。显式设了比例属性的弹窗随窗口缩放并留出边距。
     int preferredWidth = promptWidth();
     int wanted = -1;
-    int margin = promptMargin();
+    int margin = m_barePrompts ? 0 : promptMargin();
     if (m_promptContentLayout && m_promptContentLayout->count() > 0) {
         if (QWidget *content = m_promptContentLayout->itemAt(0)->widget()) {
             const double widthRatio = content->property("wtfmlPromptWidthRatio").toDouble();
             const double heightRatio = content->property("wtfmlPromptHeightRatio").toDouble();
             if (widthRatio > 0.0 || heightRatio > 0.0) {
                 const int customMargin = content->property("wtfmlPromptMargin").toInt();
-                if (customMargin > 0) margin = qMax(promptMargin(), customMargin);
+                if (customMargin > 0 && !m_barePrompts) margin = qMax(promptMargin(), customMargin);
                 const int availW = qMax(0, this->width() - 2 * margin);
                 const int availH = qMax(0, height() - 2 * margin);
                 if (widthRatio > 0.0) {
@@ -878,7 +904,12 @@ void OverlayHost::relayout() {
     const int width = qMin(preferredWidth, qMax(0, this->width() - 2 * margin));
     const int available = qMax(0, height() - 2 * margin);
     if (wanted < 0) {
-        wanted = qMin(m_promptCard->sizeHint().height(), available);
+        // 卡片里带 wordWrap 的 QLabel 在 sizeHint() 里按默认窄宽折行，比实际卡宽下高出一大截；
+        // 按最终卡宽问 heightForWidth() 才能算出不留多余空白的真实高度。
+        const int hfw = (width > 0 && m_promptCard->hasHeightForWidth())
+                            ? m_promptCard->heightForWidth(width)
+                            : -1;
+        wanted = qMin(hfw >= 0 ? hfw : m_promptCard->sizeHint().height(), available);
     }
     // 一样就不动：这一条是**防循环**的 —— 改尺寸会让卡片里那套布局重算，而重算又会
     // 以 LayoutRequest 的形状回到上面 eventFilter 里（那边还会再叫一次 relayout）。
@@ -989,9 +1020,15 @@ int OverlayHost::execPromptOverTaskCenter(QDialog *dialog) {
     auto *layout = new QVBoxLayout(layer);
     layout->setContentsMargins(24, 24, 24, 24);
     layout->addStretch(1);
+    auto *surface = new PromptSurface(layer);
+    surface->setObjectName(QStringLiteral("taskCenterPromptSurface"));
+    auto *surfaceLayout = new QVBoxLayout(surface);
+    const int padding = promptPadding();
+    surfaceLayout->setContentsMargins(padding, padding, padding, padding);
     dialog->hide();
-    dialog->setParent(layer, Qt::Widget);
-    layout->addWidget(dialog, 0, Qt::AlignCenter);
+    dialog->setParent(surface, Qt::Widget);
+    surfaceLayout->addWidget(dialog);
+    layout->addWidget(surface, 0, Qt::AlignCenter);
     layout->addStretch(1);
     layer->show();
     layer->raise();
@@ -1221,6 +1258,14 @@ bool OverlayHost::eventFilter(QObject *watched, QEvent *event) {
         // NOTE：`openPrompt()` 返回之后内容才进去）。`relayout()` 只在尺寸真的变了的时候
         // 才动控件，所以这一条不会自己叫自己。
         switch (event->type()) {
+        case QEvent::Resize:
+            if (watched == m_promptCard) {
+                if (auto *layer = m_promptCard->findChild<QWidget *>(
+                        QStringLiteral("taskCenterPromptLayer"), Qt::FindDirectChildrenOnly)) {
+                    layer->setGeometry(QRect(QPoint(), static_cast<QResizeEvent *>(event)->size()));
+                }
+            }
+            break;
         case QEvent::ChildAdded:
         case QEvent::ChildRemoved:
         case QEvent::LayoutRequest:
@@ -1249,8 +1294,8 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
         paintBase();
         return;
     }
-    if (m_mode != Mode::Prompt) {
-        return;
+    if (m_mode != Mode::Prompt || m_barePrompts) {
+        return;  // 素提示：面由宿主画
     }
     // 提示：先铺底图（开之前拍下来的那一层），再压一层半透明黑。用户要的是"四周变暗"，
     // 不是"四周消失"。
@@ -1271,13 +1316,7 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
         return;
     }
     // 对话框（tokens-extra §6）：玻璃面、圆角 16；不描亮边，靠卡面压在遮罩上分出来。
-    const QRectF card = QRectF(m_promptCard->geometry()).adjusted(0.5, 0.5, -0.5, -0.5);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(Qt::NoPen);
-    QColor face = Theme::tokens().card;
-    face.setAlphaF(0.96);
-    painter.setBrush(face);
-    painter.drawRoundedRect(card, 16, 16);
+    paintPromptSurface(painter, QRectF(m_promptCard->geometry()));
 }
 
 void OverlayHost::mousePressEvent(QMouseEvent *event) {

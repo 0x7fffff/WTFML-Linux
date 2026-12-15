@@ -12,6 +12,7 @@
 #include <QHash>
 
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -54,6 +55,11 @@ QList<Source> logSources(const QString &instanceId) {
             sources.append({QStringLiteral("instance"), latest,
                             versionPrefix(instanceId) + QStringLiteral("/logs/latest.log")});
         }
+        const QString debug = AppPaths::versionDir(instanceId) + QStringLiteral("/logs/debug.log");
+        if (QFileInfo(debug).isFile()) {
+            sources.append({QStringLiteral("instance-debug"), debug,
+                            versionPrefix(instanceId) + QStringLiteral("/logs/debug.log")});
+        }
     }
     const QString sharedLatest = AppPaths::minecraftDir() + QStringLiteral("/logs/latest.log");
     if (QFileInfo(sharedLatest).isFile()) {
@@ -92,6 +98,27 @@ QList<CrashReportFile> collectCrashReports(const QString &instanceId, int limit)
     });
     if (limit > 0 && files.size() > limit) files = files.mid(0, limit);
     return files;
+}
+
+QString pickCrashReportForRun(const QList<CrashReportFile> &reports, const QDateTime &startedAt,
+                              const QDateTime &exitedAt, int graceSecs) {
+    if (!startedAt.isValid()) return QString();
+    const qint64 minMs = startedAt.toMSecsSinceEpoch();
+    const qint64 maxMs = exitedAt.isValid()
+                             ? exitedAt.toMSecsSinceEpoch() + qint64(qMax(0, graceSecs)) * 1000
+                             : std::numeric_limits<qint64>::max();
+    QString bestName;
+    qint64 bestMs = std::numeric_limits<qint64>::min();
+    for (const CrashReportFile &file : reports) {
+        if (!file.modifiedAt.isValid()) continue;
+        const qint64 ms = file.modifiedAt.toMSecsSinceEpoch();
+        if (ms < minMs || ms > maxMs) continue;
+        if (bestName.isEmpty() || ms > bestMs) {
+            bestName = file.fileName;
+            bestMs = ms;
+        }
+    }
+    return bestName;
 }
 
 }  // namespace AgentInstancePaths

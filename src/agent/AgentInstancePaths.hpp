@@ -20,7 +20,7 @@
 namespace AgentInstancePaths {
 
 struct Source {
-    QString key;     ///< `instance` / `shared` / `launcher`（日志源）；崩溃报告目录只用前两个
+    QString key;     ///< `instance` / `instance-debug` / `shared` / `launcher`（日志源）；崩溃报告目录只用前两个
     QString path;    ///< 绝对路径（只在本地用）
     QString label;   ///< 相对标签：`versions/<id>/crash-reports` / `crash-reports`
 };
@@ -28,8 +28,8 @@ struct Source {
 /// 崩溃报告目录：实例目录优先，其次是数据根。只回**存在**的目录。
 QList<Source> crashReportDirs(const QString &instanceId);
 
-/// 日志候选（按优先级）：实例 `logs/latest.log` → 数据根 `logs/latest.log` →
-/// 数据根 `logs/wtfml.log`。只回**存在**的文件。
+/// 日志候选（按优先级）：实例 `logs/latest.log` → 实例 `logs/debug.log` →
+/// 数据根 `logs/latest.log` → 数据根 `logs/wtfml.log`。只回**存在**的文件。
 QList<Source> logSources(const QString &instanceId);
 
 struct CrashReportFile {
@@ -43,5 +43,9 @@ struct CrashReportFile {
 
 /// 两处目录里的 `crash-*.txt` 合并，同名只留实例目录那一份，按修改时间新到旧，最多 @p limit 条。
 QList<CrashReportFile> collectCrashReports(const QString &instanceId, int limit = 20);
+
+/// 从报告清单里挑属于本次启动的那一份：修改时间落在 `[startedAt, exitedAt + graceSecs]` 内的最新一份。
+QString pickCrashReportForRun(const QList<CrashReportFile> &reports, const QDateTime &startedAt,
+                              const QDateTime &exitedAt, int graceSecs = 5);
 
 }  // namespace AgentInstancePaths

@@ -19,6 +19,8 @@ enum class MessageStatus { Complete, Streaming, Interrupted, Error, ToolPending,
 struct Message {
     QString id;
     bool user = false;
+    /// 本地说明行（压缩提示这类），居中淡字显示，不发给模型。
+    bool system = false;
     QString content;
     QString reasoning;
     MessageStatus status = MessageStatus::Complete;
@@ -34,13 +36,6 @@ struct SessionMeta {
     bool corrupt = false;
 
     bool isValid() const { return !id.isEmpty(); }
-};
-
-/// 模式卡片（技能）一行。
-struct SkillOption {
-    QString id;
-    QString name;
-    QString description;
 };
 
 /// MCP 服务器列表一行（阶段 2A）。
@@ -70,6 +65,17 @@ struct McpServerDraft {
 struct InstanceOption {
     QString id;
     QString name;
+    QString searchText = {};
+    bool server = false;
+};
+
+/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的上限（0 = 没给）。
+struct ModelInfo {
+    QString id;
+    /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。
+    int contextWindow = 0;
+    /// 单次输出上限（token）；0 = 服务端没给。
+    int maxOutput = 0;
 };
 
 /// 设置页收集的 provider 字段（非密）。密钥永远单独走 AgentSecretEdit。
@@ -80,9 +86,10 @@ struct ProviderDraft {
     QString model;
     int contextWindow = 32768;
     int maxOutput = 4096;
+    bool modelLimitsManual = false;
+    bool modelLimitsFromInterface = false;
     double temperature = 0.7;
     int timeoutSec = 120;
-    QString deployment = QStringLiteral("cloud");
     /// 内置厂商目录里的 id（空 = 自定义）。
     QString providerId;
     /// 思考强度：off / low / medium / high；空 = 不发。
@@ -94,17 +101,40 @@ struct ProviderDraft {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
-    bool localHttpAllowed = false;
 };
 
-enum class ToolCardStatus { Pending, Running, Done, Error };
+/// Cancelled：用户在确认卡上点了「取消」，没执行、不算失败。
+enum class ToolCardStatus { Pending, Running, Done, Error, Cancelled };
 
 struct ToolCard {
     QString id;
     QString title;
     QString summary;
+    /// 给人看的摘要（`AgentToolDetailText::format`）。
     QString detail;
+    /// 原始 JSON：界面那一层要展开看全时用。
+    QString rawDetail;
     ToolCardStatus status = ToolCardStatus::Pending;
+    /// 该工具风险是否可能改动状态（不是 ReadOnly / NetworkRead，含 ExternalMcp）。
+    bool mutating = false;
+    /// 重绘会话时插在哪条可见消息之后；空 = 追加到流末尾（兼容旧数据）。
+    QString afterMessageId;
+};
+
+/// 完全访问档自动执行后的只读通知卡（#317 E5）：工具显示名、摘要、可选还原按钮与状态。
+struct AutoExecutedCard {
+    QString id;
+    QString toolName;
+    QString displayName;
+    QString summary;
+    /// 还原按钮文案（「还原」/「撤销安装」/「删除此实例」）；不可还原时为空。
+    QString undoLabel;
+    bool canUndo = false;
+    bool undone = false;
+    /// 还原失败时显示在卡片上的原因；空则隐藏。
+    QString errorText;
+    /// 重绘会话时插在哪条可见消息之后（若有同 id 工具卡则优先紧跟该工具卡后）。
+    QString afterMessageId;
 };
 
 }  // namespace AgentView

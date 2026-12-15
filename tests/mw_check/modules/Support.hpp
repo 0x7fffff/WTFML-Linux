@@ -155,7 +155,6 @@ public:
         // 没弹过"，而下面那些断言会红在"页没打开"上，方向正好反了。
         // 这一加等于说：从这一刻起，排发那套一律作废（它们自己认代数）。
         ++g_modalHandlerGeneration;
-        m_clock.start();
         m_timer.start();
     }
     void stop() { m_timer.stop(); }
@@ -168,16 +167,14 @@ public:
         QString checkBoxText;
         bool hasCheckBox = false;
         QStringList buttons;
+        int defaultButton = -1;
     };
     QList<Answered> answered;
 
 private:
     void tick() {
-        if (m_clock.elapsed() > 20000) {
-            // 兜底：不让测试挂在"等一个永远不来的框"上（正常情况下一拍就答完了）。
-            m_timer.stop();
-            return;
-        }
+        // Java 扫描等准备步骤可能耗时较长。答题器跟随调用方的操作持续运行，
+        // 同步操作真正卡住时由 CTest 的测试超时收尾。
         InlineMessageBox *box = currentPrompt();
         if (box == nullptr) {
             return;  // 这会儿没有框开着：下一拍再看
@@ -200,6 +197,7 @@ private:
                 break;
             }
             one.buttons.append(button->text());
+            if (button->isDefault()) one.defaultButton = i;
         }
         answered.append(one);
         const int nth = answered.size();  // 这是第几条（1 起）
@@ -212,7 +210,6 @@ private:
         clickPromptButton(index);
     }
     QTimer m_timer;
-    QElapsedTimer m_clock;
     QList<int> m_script;
     QList<bool> m_checkScript;
 };
@@ -1097,6 +1094,12 @@ int MwHighSpeedDownloadCheck(QApplication &app);
 int MwDownloadRetryCheck();
 int MwActivitySelectionCheck();
 int MwWorkspaceCheck(QApplication &app);
+/// HUD 的非交互安装入口（#444）：`InstallPageController::enqueueInstall()` /
+/// `resolveInstallerJava()` / `ResourceInstallController::installModpackConfirmed()`。
+///
+/// 判据只有两条：该查的一条不少（名字、未完成的导入、重名、Fabric API、安装器 Java、label、
+/// 入队），以及**一个框都不弹** —— 出问题只写进 `problem`，由调用方决定怎么给用户看。
+int MwNonInteractiveInstallCheck(QApplication &app);
 int MwPlayerSkinChecks(MainWindow &window);
 int MwHomeQuickCollapseChecks(MainWindow &window);
 int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushButton * &javaManageButton, QLabel * &javaLabel, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider);
@@ -1113,7 +1116,7 @@ int MwIntegrityActionsChecks(const QDir &root);
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir);
 int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, const QDir &versionsDir, QSpinBox * &maxSpin, MemorySlider * &maxSlider);
 int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir);
-int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava);
+int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet);
 int MwDownloadNavigationChecks(MainWindow &window);
 int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
 int MwRapidRowActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
@@ -1127,3 +1130,4 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
 
 /// 智能体页 + 假模型客户端的真主窗口检查（专门模块 mw_check_agent）。
 int MwAgentChecks(QApplication &app);
+int MwHudChecks(QApplication &app);

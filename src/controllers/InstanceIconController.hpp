@@ -91,9 +91,15 @@ public:
     /// 现在摊着的那一页是不是**这个实例**的 —— 也就是"这个实例的 files 到底认过没有"。
     bool recognizedInstanceIs(const QString &instanceId) const;
 
+    /// 验证用：把一个实例直接标成"已认过 mods/"（不读盘、不发网络请求）。
+    /// 无界面安装的依赖检查在没认过时按 `dependency_unverified` 失败，夹具需要这个入口
+    /// 才能走到正常下载那一段。产品代码不要调。
+    void markInstanceRecognizedForTest(const QString &instanceId);
+
     /// 这一条文件是哪个资源（`Hit::iconCacheId()`）。没认出来 = 返回 false，@p iconKey
     /// 不动。
     bool fileResourceIconKey(const QString &path, QString *iconKey) const;
+    ResourceCatalog::Hit pairedModProject(const QString &iconKey) const;
 
     /// 关窗那一刻正卡在等响应上是最平常的一件事，而这一趟的线程父对象是**这一层** ——
     /// 不等它跑完就析构的话，`QThread` 会带着一个还在跑的线程被删掉。主窗口析构里那张
@@ -193,4 +199,6 @@ private:
     /// NOTE: 键是**路径的钥匙**而不是路径，所以文件删掉之后这一条留着也不会有人读到它
     /// （pushInstanceFileIcons() 只走 `m_instanceIcons.paths` 里那些还在的路径）。
     QHash<QString, ResourceCatalog::Hit> m_fileResources;
+    QHash<QString, ResourceCatalog::Hit> m_pairedModProjects;
+    QSet<QString> m_conflictingModProjects;
 };

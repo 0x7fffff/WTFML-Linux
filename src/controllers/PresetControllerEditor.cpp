@@ -14,7 +14,6 @@
 #include "manage/VersionManager.hpp"
 #include "presets/GenericFiles.hpp"
 #include "presets/InstalledModInventory.hpp"
-#include "presets/ModSourceResolution.hpp"
 #include "presets/PresetCapture.hpp"
 #include "presets/PresetCompatibility.hpp"
 #include "presets/PresetModTargets.hpp"
@@ -22,7 +21,11 @@
 #include "util/AppPaths.hpp"
 #include "util/ImageDecode.hpp"
 #include "util/ZipUtil.hpp"
+#include "util/WriteDirectoryGuard.hpp"
 #include <QCryptographicHash>
+#include <QCache>
+#include <QDataStream>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -31,7 +34,7 @@
 #include <QPromise>
 #include <QJsonArray>
 #include <QLayout>
-#include <QPushButton>
+#include <QMutex>
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -40,6 +43,32 @@
 #include <memory>
 
 namespace {
+
+QHash<QString, QImage> packIcons(const QStringList &paths) {
+    QHash<QString, QImage> icons;
+    QStringList archives;
+    const auto storeIcon = [&icons](const QString &path, const QByteArray &data) {
+        const auto image = ImageDecode::decode(data);
+        if (!image.isNull())
+            icons.insert(path, image.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    };
+    for (const auto &path : paths) {
+        if (!DownloadCheckpoint::safePath(path)) continue;
+        const QFileInfo info(path);
+        if (info.isFile()) {
+            archives.append(path);
+        } else if (info.isDir()) {
+            const auto iconPath = QDir(path).filePath(QStringLiteral("pack.png"));
+            QFile icon(iconPath);
+            if (DownloadCheckpoint::safePath(iconPath) && icon.open(QIODevice::ReadOnly) && icon.size() <= 1024 * 1024)
+                storeIcon(path, icon.read(1024 * 1024 + 1));
+        }
+    }
+    const auto metadata = ZipUtil::readMetadataBatch(archives, {QStringLiteral("pack.png")});
+    for (auto it = metadata.cbegin(); it != metadata.cend(); ++it)
+        storeIcon(it.key(), it.value().entries.value(QStringLiteral("pack.png")));
+    return icons;
+}
 
 bool chooseFromInstance(PresetInstancePicker &picker, QWidget *owner) {
     auto *overlay = OverlayHost::forWidget(owner);
@@ -152,14 +181,43 @@ void identifyModChoice(PresetInstancePicker::Item &item, const QString &platform
     item.data = QVariant::fromValue(PresetModEditor::Entry{platform, id, item.name, {}, {}, true});
 }
 
+struct CachedModChoices {
+    QList<PresetInstancePicker::Item> items;
+    QDeadlineTimer expiry{10 * 60 * 1000};
+};
+
+struct ModChoiceCache {
+    QMutex mutex;
+    QCache<QByteArray, CachedModChoices> entries{4096};
+};
+
+ModChoiceCache &modChoiceCache() {
+    static ModChoiceCache cache;
+    return cache;
+}
+
 void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
                     const QString &root, const QString &modrinthBase,
-                    const VersionManager::CurseForgeResolveSettings &curseForge) {
+                    const VersionManager::CurseForgeResolveSettings &curseForge, bool loadIcons) {
     const auto inventory = Presets::scanInstalledMods(root, nullptr);
     if (promise.isCanceled()) return;
     if (!inventory.problem.isEmpty()) {
         promise.addResult(PresetInstancePicker::LoadResult{{}, inventory.problem});
         return;
+    }
+
+    QByteArray inputs;
+    QDataStream stream(&inputs, QIODevice::WriteOnly);
+    stream << root << modrinthBase << curseForge.apiBaseOverride << !curseForge.apiKey.isEmpty();
+    for (const auto &file : inventory.files) stream << file.path << file.sha1 << file.projectKey;
+    const auto cacheKey = QCryptographicHash::hash(inputs, QCryptographicHash::Sha256);
+    auto &cache = modChoiceCache();
+    {
+        const QMutexLocker lock(&cache.mutex);
+        if (const auto *cached = cache.entries.object(cacheKey); cached && !cached->expiry.hasExpired()) {
+            promise.addResult(PresetInstancePicker::LoadResult{cached->items, {}});
+            return;
+        }
     }
 
     QList<PresetInstancePicker::Item> items;
@@ -183,7 +241,7 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
 
     // 每批先读取包内图标，候选和占位图已经可用，平台反查排在本地图标之后。
     constexpr int batchSize = 16;
-    for (int offset = 0; offset < paths.size() && !promise.isCanceled(); offset += batchSize) {
+    for (int offset = 0; loadIcons && offset < paths.size() && !promise.isCanceled(); offset += batchSize) {
         const auto batch = paths.mid(offset, batchSize);
         const auto icons = ZipUtil::readIconsBatch(batch, [&promise] { return promise.isCanceled(); });
         if (promise.isCanceled()) return;
@@ -203,7 +261,16 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
         promise.addResult(PresetInstancePicker::LoadResult{items.mid(offset, batch.size()), {}, offset});
     }
 
-    if (unknownHashes.isEmpty() || promise.isCanceled()) return;
+    const auto cacheResult = [&] {
+        if (!loadIcons || promise.isCanceled() || items.isEmpty()) return;
+        const QMutexLocker lock(&cache.mutex);
+        cache.entries.insert(cacheKey, new CachedModChoices{items}, items.size());
+    };
+    if (unknownHashes.isEmpty()) {
+        cacheResult();
+        return;
+    }
+    if (promise.isCanceled()) return;
     VersionManager worker;
     worker.setModrinthApiBaseOverride(modrinthBase);
     worker.setCurseForgeApiKey(curseForge.apiKey);
@@ -256,7 +323,9 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
             item.subtitle = QCoreApplication::translate("PresetController", "未识别来源");
         }
     }
-    promise.addResult(PresetInstancePicker::LoadResult{std::move(items), {}, 0});
+    if (modrinthProblem.isEmpty() && curseForgeProblem.isEmpty()) cacheResult();
+    const auto problem = loadIcons ? QString() : QStringList{modrinthProblem, curseForgeProblem}.join(QLatin1Char('\n')).trimmed();
+    promise.addResult(PresetInstancePicker::LoadResult{std::move(items), problem, 0});
 }
 
 PresetInstancePicker::LoadResult loadPackChoices(const QString &root, const QString &part) {
@@ -309,16 +378,7 @@ PresetInstancePicker::LoadResult loadPackChoices(const QString &root, const QStr
 }  // namespace
 
 QList<PresetInstancePicker::Instance> PresetController::editorPickerInstances(const QString &part) const {
-    auto instances = instanceItems();
-    const auto priorities = m_host.pickerPriorities ? m_host.pickerPriorities()
-                                                   : QHash<QString, QPair<bool, int>>();
-    std::stable_sort(instances.begin(), instances.end(), [&priorities](const auto &a, const auto &b) {
-        const auto left = priorities.value(a.id, {false, -1});
-        const auto right = priorities.value(b.id, {false, -1});
-        if (left.first != right.first) return left.first;
-        if (left.second < 0) return false;
-        return right.second < 0 || left.second < right.second;
-    });
+    const auto instances = instanceItems();
 
     QList<PresetInstancePicker::Instance> result;
     for (const auto &instance : instances) {
@@ -359,8 +419,7 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         const auto section = v.toObject();
         const auto kind = section.value("kind").toString();
         QString key;
-        if (kind=="vanillaOptions" || kind=="vanillaKeys") key=kind;
-        else if (kind=="genericFiles" && !section.value("items").toArray().isEmpty()) key=kind+"/"+section.value("items").toArray().first().toObject().value("path").toString().section('/',0,0);
+        if (kind=="genericFiles" && !section.value("items").toArray().isEmpty()) key=kind+"/"+section.value("items").toArray().first().toObject().value("path").toString().section('/',0,0);
         if (key.isEmpty()) continue;
         if (editableSections.contains(key)) {
             m_page->showStatus(tr("此旧预设含多段同类内容，暂不能在统一编辑器中合并编辑。原内容保留，可从实例重新提取草稿。"));
@@ -376,6 +435,7 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
     auto *editor = new PresetEditorPage(state, embedded ? m_page.data() : nullptr,
         embedded ? PresetEditorPage::Presentation::Embedded : PresetEditorPage::Presentation::FullPage,
         embedded && section == 0);
+    editor->setPackIconProvider([](const QStringList &paths) { return QtConcurrent::run(packIcons, paths); });
     if (m_page) {
         editor->setInstalledModProvider([this, editor](QList<PresetModEditor::Entry> &out) {
             const QString modrinthBase = m_versions ? m_versions->modrinthApiRoot() : QString();
@@ -384,7 +444,7 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
             PresetInstancePicker picker(
                 editorPickerInstances(QStringLiteral("mods")),
                 [this, modrinthBase, curseForge](const QString &instanceId) {
-                    return QtConcurrent::run(loadModChoices, instanceRoot(instanceId), modrinthBase, curseForge);
+                    return QtConcurrent::run(loadModChoices, instanceRoot(instanceId), modrinthBase, curseForge, true);
                 },
                 tr("从实例选择模组"), tr("搜索模组名称"), m_page.data());
             if (!chooseFromInstance(picker, editor)) return false;
@@ -417,6 +477,16 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return m_editorPrompt &&
                m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}, 0) == 0;
     };
+    if (id.isEmpty() && !embedded) {
+        auto *panel = new PresetCapturePanel(true, editor);
+        panel->setAvailability(kSupportedEditorCapture);
+        panel->setInstances(instanceItems());
+        editor->addCapturePage(panel);
+        connect(panel, &PresetCapturePanel::captureRequested, this,
+                [this, editor](const QString &instanceId, const PresetManagePage::CaptureChoice &choice) {
+                    captureForEditor(instanceId, editor, toSelection(choice), choice.mods);
+                });
+    }
     m_editor = editor;
     if (embedded) {
         editor->selectSection(section);
@@ -461,7 +531,7 @@ void PresetController::closeEditor() {
     editor->accept();
 }
 void PresetController::saveEditor(bool draft, const std::function<void(bool)> &done) {
-    if (!m_editor || m_editorSaving) {
+    if (!m_editor || m_editorSaving || m_captureRunning) {
         if (done)
             done(false);
         return;
@@ -481,13 +551,14 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
                 if (editor) {
                     editor->setEnabled(true);
                     if (result.ok) {
+                        if (!draft) editor->removeCapturePage();
                         editor->markSaved(result.document);
                         editor->showProblem(draft ? tr("草稿已保存") : tr("预设已保存"));
                         m_currentId = draft ? QStringLiteral("draft:")+result.manifest.id : result.manifest.id;
                         // 详情左栏正在编辑时，等离开再重读列表，保留当前标签和编辑文档。
                         if (!m_page || !m_page->hasEmbeddedEditor()) refreshList(m_currentId);
                     } else
-                        editor->showProblem(result.problem);
+                        editor->showSaveError(result.problem, result.missingName);
                 }
                 if (done)
                     done(result.ok);
@@ -498,7 +569,7 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
 bool PresetController::leaveEditor() {
     if (!m_editor)
         return true;
-    if (m_editorSaving || m_editorPrompting)
+    if (m_editorSaving || m_editorPrompting || m_captureRunning)
         return false;
     if (!m_editor->isDirty()) {
         closeEditor();
@@ -541,181 +612,208 @@ struct CapturedMod {
 };
 struct EditorCapture {
     Presets::CaptureReport report;
-    QList<CapturedMod> mods;
+    QJsonArray mods;
     /// 来源问询自己出的问题（没连上、接口回的东西读不懂）。只作提示，不影响"认出来几个"。
     QStringList lookupProblems;
+    Presets::EditorSaveResult saved;
+    int unresolved = 0;
 };
 } // namespace
+QJsonArray PresetController::resolveCapturedMods(const QString &root, const QString &modrinthBase,
+                                                const QString &curseForgeKey, const QString &curseForgeBase,
+                                                QString *problem) {
+    QPromise<PresetInstancePicker::LoadResult> promise;
+    promise.start();
+    loadModChoices(promise, root, modrinthBase, {curseForgeKey, curseForgeBase}, false);
+    promise.finish();
+    const auto future = promise.future();
+    if (future.resultCount() == 0) return {};
+    const auto result = future.resultAt(future.resultCount() - 1);
+    if (problem) *problem = result.problem;
+    QJsonArray references;
+    for (const auto &item : result.items) {
+        const auto mod = item.data.value<PresetModEditor::Entry>();
+        references.append(QJsonObject{{"platform", mod.platform}, {"projectId", mod.projectId},
+                                     {"name", QFileInfo(item.name).completeBaseName()}, {"required", true}});
+    }
+    return references;
+}
+
 void PresetController::captureForEditor(const QString &instanceId) {
-    if (instanceId.isEmpty() || !leaveEditor())
+    Presets::CaptureSelection selection;
+    selection.config = false;
+    selection.defaultConfigs = false;
+    selection.malilib = false;
+    selection.resourcePacks = true;
+    selection.shaderPacks = true;
+    selection.dataPacks = true;
+    captureForEditor(instanceId, nullptr, selection, true);
+}
+
+void PresetController::captureForEditor(const QString &instanceId, PresetEditorPage *creationEditor,
+                                        Presets::CaptureSelection selection, bool captureMods) {
+    if (instanceId.isEmpty() || m_captureRunning || m_editorSaving ||
+        (creationEditor && m_editor != creationEditor))
         return;
     if ((m_host.isRunning && m_host.isRunning(instanceId)) ||
         (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId))) {
-        if (m_page)
+        if (m_editor)
+            m_editor->showProblem(tr("请先停止实例及其文件操作。"));
+        else if (m_page)
             m_page->showStatus(tr("请先停止实例及其文件操作。"));
         return;
     }
-    const auto id = Presets::newPresetId();
-    const auto root = presetsRoot() + "/drafts";
+    if (!creationEditor && !leaveEditor()) return;
+    const QPointer<PresetEditorPage> editor(creationEditor);
+    const auto previous = editor ? editor->document() : QJsonObject{};
+    const auto id = editor ? previous.value("id").toString() : Presets::newPresetId();
+    const auto root = presetsRoot();
     Presets::CaptureRequest request;
     request.instanceId = instanceId;
     request.instanceRoot = instanceRoot(instanceId);
-    request.presetFilesRoot = Presets::filesDir(root, id);
-    request.selection.config = false;
-    request.selection.defaultConfigs = false;
-    request.selection.malilib = false;
-    request.selection.resourcePacks = true;
-    request.selection.shaderPacks = true;
-    request.selection.dataPacks = true;
+    request.presetFilesRoot = Presets::filesDir(root + QStringLiteral("/drafts"), id);
+    request.selection = selection;
     // 两个来源的设置在这儿就抄成值：工人里现建一台 `VersionManager`，不去碰控制器、
     // 页面和它们手上那些对象（和导出那条路同一个理由，见 ModpackExportController）。
-    // NOTE: 两句"问询失败"的话也在主线程翻好带进去 —— 工人里调不到页面的 `tr()`
-    // （那是个成员函数，lambda 没捕获 `this`）。
     const QString modrinthBase = m_versions ? m_versions->modrinthApiRoot() : QString();
     const QString curseForgeKey = m_presetApiKey;
     const QString curseForgeBase =
         m_versions ? m_versions->curseForgeResolveSettings().apiBaseOverride : QString();
-    const QString modrinthFailedText = tr("查询 Modrinth 失败：%1");
-    const QString curseForgeFailedText = tr("查询 CurseForge 失败：%1");
     auto *watcher = new QFutureWatcher<EditorCapture>(this);
+    m_captureRunning = true;
+    updatePageBusy();
+    const auto status = captureMods ? tr("正在提取实例内容并识别模组来源…") : tr("正在提取实例内容…");
+    if (editor) {
+        editor->setEnabled(false);
+        editor->showProblem(status);
+    }
     if (m_page) {
-        m_page->setBusy(true);
-        m_page->showStatus(tr("正在提取实例内容并识别模组来源…"));
+        m_page->showStatus(status);
     }
     connect(
         watcher, &QFutureWatcher<EditorCapture>::finished, this,
-        [this, watcher, id, root, instanceId] {
+        [this, watcher, editor, inCreation = creationEditor != nullptr, id, root] {
             auto capture = watcher->result();
             watcher->deleteLater();
-            if (m_page)
-                m_page->setBusy(false);
-            if (!capture.report.ok && capture.mods.isEmpty()) {
-                if (m_page)
-                    m_page->showStatus(capture.report.problems.join('\n'));
+            m_captureRunning = false;
+            updatePageBusy();
+            if (editor) editor->setEnabled(true);
+            if (root != presetsRoot() || (inCreation && (!editor || m_editor != editor))) return;
+            if (!capture.saved.ok) {
+                if (editor) editor->showSaveError(capture.saved.problem, false);
+                else if (m_page) m_page->showError(capture.saved.problem);
                 return;
             }
-            Presets::PresetManifest draft;
-            draft.id = id;
-            draft.name = displayName(instanceId);
-            draft.sections = capture.report.sections;
-            draft.sourceInstanceId = instanceId;
-            draft.createdAt = QDateTime::currentDateTime();
-            draft.updatedAt = draft.createdAt;
-            auto document = Presets::editorDocument(draft);
-            QJsonArray refs;
-            int unresolved = 0;
-            for (const CapturedMod &mod : capture.mods) {
-                if (mod.projectId.isEmpty())
-                    ++unresolved;
-                refs.append(QJsonObject{
-                    {"platform", mod.platform},
-                    {"projectId", mod.projectId},
-                    {"name", mod.name},
-                    {"required", true}});
+            if (m_page) m_page->showStatus({});
+            if (editor) {
+                editor->markSaved(capture.saved.document);
+                m_currentId = QStringLiteral("draft:") + id;
+            } else {
+                openEditor(id, true);
             }
-            document["modReferences"] = refs;
-            draft.editorState = document;
-            if (!Presets::saveManifest(root, draft)) {
-                if (m_page)
-                    m_page->showStatus(tr("无法保存提取的草稿。"));
-                return;
-            }
-            openEditor(id, true);
             if (m_editor) {
                 QStringList notes = capture.report.problems;
-                if (unresolved)
+                if (capture.unresolved)
                     notes.prepend(
                         tr("Modrinth 和 CurseForge 均未识别 %1 个模组。可在模组页筛选来源未知的项目，补充或移除这些项目，也可在概览中停用模组部分。")
-                            .arg(unresolved));
+                            .arg(capture.unresolved));
                 notes.append(capture.lookupProblems);
-                m_editor->showProblem(notes.join('\n'));
+                m_editor->showProblem(notes.isEmpty() ? tr("草稿已保存") : notes.join('\n'));
             }
         });
-    watcher->setFuture(QtConcurrent::run(
-        [request, modrinthBase, curseForgeKey, curseForgeBase, modrinthFailedText,
-         curseForgeFailedText] {
-            EditorCapture result;
-            result.report = Presets::captureFromInstance(request);
-
-            // ---- 一个 jar 一条：sha1 和 CurseForge 指纹（`hashFile` 两趟读一次算齐） ----
-            //
-            // 读不动的那一份留成"没认出来"，不让整趟提取失败：一个锁着的 jar 不该把
-            // 其它几十个已经认出来的模组一起拖下水。
-            struct LocalMod {
-                QString sha1;
-                QString name;
-                quint32 fingerprint = 0;
-                bool fingerprintOk = false;
-            };
-            QList<LocalMod> mods;
-            const auto entries =
-                QDir(request.instanceRoot + "/mods")
-                    .entryInfoList({"*.jar"}, QDir::Files | QDir::NoSymLinks, QDir::Name);
-            mods.reserve(entries.size());
-            for (const auto &entry : entries) {
-                ModpackExport::FileHashes hashes;
-                QString why;
-                if (!ModpackExport::hashFile(entry.filePath(), true, &hashes, &why))
-                    continue;
-                mods.append({hashes.sha1, entry.completeBaseName(), hashes.fingerprint,
-                             hashes.fingerprintOk});
-            }
-            if (mods.isEmpty())
-                return result;
-
-            // ---- 两个来源各问一次（都是批量；失败就整条停，见两个 lookup 的注释） ----
-            VersionManager worker;
-            worker.setModrinthApiBaseOverride(modrinthBase);
-            worker.setCurseForgeApiKey(curseForgeKey);
-            worker.setCurseForgeApiBaseOverride(curseForgeBase);
-            QStringList sha1s;
-            sha1s.reserve(mods.size());
-            for (const LocalMod &mod : mods)
-                sha1s.append(mod.sha1);
-            QHash<QString, ModpackExport::ModrinthHit> modrinthHits;
-            const QString modrinthProblem = worker.lookupModrinthVersionFiles(sha1s, &modrinthHits);
-            if (!modrinthProblem.isEmpty())
-                result.lookupProblems.append(modrinthFailedText.arg(modrinthProblem));
-
-            // CurseForge 只问 Modrinth 没认出来的那几条：两个平台都有的模组跟 Modrinth 走
-            // （判断在 `Presets::resolveModSources()` 一处）。同一个指纹只问一次 ——
-            // 内容相同的两个 jar 在接口那边也是同一条。
-            QHash<quint32, QString> curseForgeProjects;
-            QList<quint32> fingerprints;
-            QSet<quint32> asked;
-            for (const LocalMod &mod : mods) {
-                if (!mod.fingerprintOk || modrinthHits.contains(mod.sha1) ||
-                    asked.contains(mod.fingerprint))
-                    continue;
-                asked.insert(mod.fingerprint);
-                fingerprints.append(mod.fingerprint);
-            }
-            if (!fingerprints.isEmpty()) {
-                QHash<quint32, ModpackExport::CurseForgeHit> hits;
-                const QString curseForgeProblem =
-                    worker.lookupCurseForgeFingerprints(fingerprints, &hits);
-                if (!curseForgeProblem.isEmpty())
-                    result.lookupProblems.append(curseForgeFailedText.arg(curseForgeProblem));
-                for (auto it = hits.constBegin(); it != hits.constEnd(); ++it) {
-                    // 接口的 `modId` 是 int：0 及以下说明这一条少了项目身份，别拿它当号。
-                    if (it.value().projectId > 0)
-                        curseForgeProjects.insert(it.key(), QString::number(it.value().projectId));
-                }
-            }
-
-            QHash<QString, QString> modrinthProjects;
-            for (auto it = modrinthHits.constBegin(); it != modrinthHits.constEnd(); ++it)
-                modrinthProjects.insert(it.key(), it.value().projectId);
-            QList<Presets::LocalModIdentity> identities;
-            identities.reserve(mods.size());
-            for (const LocalMod &mod : mods)
-                identities.append({mod.sha1, mod.fingerprint, mod.fingerprintOk});
-            const QList<Presets::ResolvedModSource> resolved =
-                Presets::resolveModSources(identities, modrinthProjects, curseForgeProjects);
-            result.mods.reserve(mods.size());
-            for (qsizetype i = 0; i < mods.size(); ++i)
-                result.mods.append({resolved.at(i).platform, resolved.at(i).projectId,
-                                    mods.at(i).name});
+    const auto readInstance = [captureMods, modrinthBase, curseForgeKey, curseForgeBase](const Presets::CaptureRequest &request) {
+        EditorCapture result;
+        if (!request.selection.isEmpty()) result.report = Presets::captureFromInstance(request);
+        if (captureMods) {
+            QString problem;
+            result.mods = resolveCapturedMods(request.instanceRoot, modrinthBase, curseForgeKey, curseForgeBase, &problem);
+            if (!problem.isEmpty()) result.lookupProblems.append(problem);
+        }
+        return result;
+    };
+    watcher->setFuture(QtConcurrent::run([readInstance, previous, root, id, request,
+                                        instanceName = displayName(instanceId)] {
+        EditorCapture result;
+        const auto draftRoot = root + QStringLiteral("/drafts");
+        if (!DownloadCheckpoint::safePath(draftRoot) ||
+            !WriteDirectoryGuard::acquire(root, &result.saved.problem) ||
+            !QDir().mkpath(draftRoot)) {
+            if (result.saved.problem.isEmpty()) result.saved.problem = tr("无法保存提取的草稿。");
             return result;
-        }));
+        }
+        QTemporaryDir staging(QDir(draftRoot).filePath(QStringLiteral(".WTFML-preset-capture-XXXXXX")));
+        if (!staging.isValid()) {
+            result.saved.problem = tr("提取失败：%1").arg(staging.errorString());
+            return result;
+        }
+        auto stagedRequest = request;
+        stagedRequest.presetFilesRoot = staging.path();
+        result = readInstance(stagedRequest);
+        if (result.report.sections.isEmpty() && result.mods.isEmpty()) {
+            result.saved.problem = result.report.problem.isEmpty()
+                ? tr("未收到任何内容。") : result.report.problem;
+            return result;
+        }
+
+        auto document = previous;
+        document["id"] = id;
+        if (Presets::cleanDisplayName(document.value("name").toString()).isEmpty())
+            document["name"] = instanceName;
+        if (document.value("_filesRoot").toString().isEmpty())
+            document["_filesRoot"] = request.presetFilesRoot;
+        QList<Presets::PresetSection> sections;
+        const auto priorSections = document.value("sections").toArray();
+        for (const auto &section : priorSections) sections.append(Presets::sectionFromJson(section.toObject()));
+        const auto hasGameSettings = [](const Presets::PresetSection &section) {
+            return Presets::editorSectionPart(section) == QLatin1String("gameSettings");
+        };
+        if (std::none_of(sections.cbegin(), sections.cend(), hasGameSettings) &&
+            std::any_of(result.report.sections.cbegin(), result.report.sections.cend(), hasGameSettings)) {
+            auto enabled = document.value("enabledParts").toObject();
+            enabled["gameSettings"] = true;
+            document["enabledParts"] = enabled;
+        }
+        for (auto &section : result.report.sections) {
+            QJsonArray items;
+            for (const auto &value : section.items) {
+                auto item = value.toObject();
+                const auto path = item.value("path").toString();
+                if (!path.isEmpty()) item["_source"] = staging.filePath(path);
+                items.append(item);
+            }
+            section.items = items;
+        }
+        QJsonArray updatedSections;
+        for (const auto &section : Presets::mergeCapturedSections(sections, result.report.sections))
+            updatedSections.append(Presets::sectionToJson(section));
+        document["sections"] = updatedSections;
+
+        auto refs = document.value("modReferences").toArray();
+        QSet<QString> existing;
+        QSet<QString> unknown;
+        for (const auto &ref : std::as_const(refs)) {
+            const auto mod = Presets::modReferenceFromJson(ref.toObject());
+            const auto key = mod.key();
+            if (key.isEmpty()) unknown.insert(mod.name);
+            else existing.insert(key);
+        }
+        for (const auto &value : std::as_const(result.mods)) {
+            const auto mod = Presets::modReferenceFromJson(value.toObject());
+            if (mod.projectId.isEmpty()) {
+                if (unknown.contains(mod.name)) continue;
+                unknown.insert(mod.name);
+                ++result.unresolved;
+            } else {
+                const auto key = mod.platform + QLatin1Char(':') + mod.projectId;
+                if (existing.contains(key)) continue;
+                existing.insert(key);
+            }
+            refs.append(QJsonObject{
+                {"platform", mod.platform}, {"projectId", mod.projectId},
+                {"name", mod.name}, {"required", true}});
+        }
+        document["modReferences"] = refs;
+        result.saved = Presets::saveEditorDocument(root, document, true, request.instanceId);
+        return result;
+    }));
 }

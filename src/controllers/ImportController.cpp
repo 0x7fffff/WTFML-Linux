@@ -11,6 +11,8 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/HudInstanceOrder.hpp"
+#include "controllers/InstanceTransferController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -23,6 +25,7 @@
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/WorldFiles.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
@@ -48,6 +51,7 @@
 #include <QScopedValueRollback>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -391,7 +395,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
         QByteArray instanceCfg;
         if (!out->layout.instanceCfgEntry.isEmpty()) {
             QString cfgError;
-            // 读不到 instance.cfg **不算失败**：它只提供实例名，名字还有压缩包文件名兜底。
+            // 实例名和图标可选，缺少 instance.cfg 时仍可导入。
             ZipUtil::readEntry(out->sourceZip, out->layout.instanceCfgEntry, &instanceCfg,
                                &cfgError, tr("读取整合包的 instance.cfg"), 1024 * 1024);
         }
@@ -450,6 +454,8 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
                 mmcJson, instanceCfg, out->layout.gameDirPrefix,
                 QFileInfo(out->effectiveZip).completeBaseName());
         }
+        result.pack.instanceIconEntry =
+            ModpackImport::multiMCIconEntry(entries, out->layout.rootPrefix, instanceCfg);
     } else if (out->layout.format == ModpackImport::Format::GameFolder) {
         QByteArray versionJson;
         if (!out->layout.versionJsonEntry.isEmpty()) {
@@ -643,11 +649,123 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
     }
 }
 
+bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskId taskId,
+                                             QString *installerJavaOut, bool *cancelledOut,
+                                             QString *reasonOut) {
+    if (cancelledOut != nullptr) *cancelledOut = false;
+    GlobalJavaSettings *javaStore = m_owner->m_javaSettings;
+    QString found;
+    QString javaReason;
+    // 再核一遍本机：进来之前调的人核过，但这一段中间可能已经有人把 Java 装好了。
+    if (javaStore->installerJavaFor(requiredJavaMajor, javaStore->javaPath(), &found, &javaReason)) {
+        if (installerJavaOut != nullptr) *installerJavaOut = found;
+        return true;
+    }
+
+    const QString prepareNote = tr("正在准备 Java %1…").arg(requiredJavaMajor);
+    m_owner->appendLog(tr("正在下载 Java %1…").arg(requiredJavaMajor));
+    // 写进这条安装任务**当前那一步**的小字：任务中心看得到，装完自动启动那边读的也是它
+    // （`PlayAfterInstall::installProgress`）。本地导入还没有任务，`taskId` 无效时什么也不写。
+    Tasks::TaskManager *tasks =
+        m_owner->m_activityCenter != nullptr ? m_owner->m_activityCenter->tasks() : nullptr;
+    const auto setJavaNote = [tasks, taskId](const QString &text) {
+        if (tasks == nullptr || taskId == Tasks::invalidTaskId() || !tasks->has(taskId)) return;
+        const QList<Tasks::TaskStep> steps = tasks->snapshot(taskId).steps;
+        for (int i = 0; i < steps.size(); ++i) {
+            if (steps.at(i).state != Tasks::TaskStepState::Running) continue;
+            tasks->setStepState(taskId, i, Tasks::TaskStepState::Running, text);
+            return;
+        }
+    };
+    setJavaNote(prepareNote);
+
+    // 百分比也写进这句小字（R8）：这一段通常三分钟上下，只有不带数的说明时玩家以为卡住了
+    // （HUD 读的就是这句小字）。回调在下载线程上，回主线程再写账本
+    // —— 和启动那条路的写法一致（`LaunchController` 挑 Java 那一段）。
+    auto lastPercent = std::make_shared<std::atomic_int>(-1);
+    const auto noteAlive = std::make_shared<std::atomic_bool>(true);
+    const auto onJavaProgress = [this, setJavaNote, requiredJavaMajor, lastPercent,
+                                 noteAlive](qint64 done, qint64 total) {
+        if (!noteAlive->load()) return;
+        // `total <= 0` 是「刚开始下载或不知道总共多大」：从「正在准备」切到不带百分比的「正在下载」。
+        if (total <= 0) {
+            int expected = -1;
+            if (lastPercent->compare_exchange_strong(expected, -2)) {
+                QMetaObject::invokeMethod(
+                    this,
+                    [setJavaNote, requiredJavaMajor, noteAlive]() {
+                        if (!noteAlive->load()) return;
+                        setJavaNote(ImportController::tr("正在下载 Java %1…").arg(requiredJavaMajor));
+                    },
+                    Qt::QueuedConnection);
+            }
+            return;
+        }
+        const qint64 percent64 = done * 100 / total;
+        const int percent = int(qBound<qint64>(qint64(0), percent64, qint64(100)));
+        if (lastPercent->exchange(percent) == percent) return;
+        QMetaObject::invokeMethod(
+            this,
+            [setJavaNote, requiredJavaMajor, percent, noteAlive]() {
+                if (!noteAlive->load()) return;
+                setJavaNote(ImportController::tr("正在下载 Java %1… %2%")
+                                .arg(requiredJavaMajor)
+                                .arg(percent));
+            },
+            Qt::QueuedConnection);
+    };
+
+    // 用户在任务中心按了取消：这一趟要停下来。`ensureJavaForVersion()` 收的是一个合作式
+    // 取消位（启动那条路也用同一个口子），它在每个数据块 / 下一步之前看一眼 —— 不接的话
+    // 任务已经显示「已取消」，后台还在下几百 MB。
+    const auto userCancelled = std::make_shared<std::atomic_bool>(false);
+    QMetaObject::Connection cancelLink;
+    if (tasks != nullptr && taskId != Tasks::invalidTaskId()) {
+        cancelLink = connect(tasks, &Tasks::TaskManager::taskChanged, this,
+                             [tasks, taskId, userCancelled](Tasks::TaskId changed) {
+                                 if (changed != taskId) return;
+                                 if (Tasks::isTerminalState(tasks->snapshot(taskId).state)) {
+                                     userCancelled->store(true);
+                                 }
+                             });
+    }
+
+    EffectiveJavaSettings io = javaStore->effective();
+    bool ready = false;
+    QString downloadError;
+    m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
+    runOffUiThread([&] {
+        if (m_ensureJavaOverrideForTest) {
+            ready = m_ensureJavaOverrideForTest(requiredJavaMajor, &downloadError, onJavaProgress,
+                                                userCancelled.get());
+        } else {
+            ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
+                                                   &downloadError, false, true, onJavaProgress,
+                                                   userCancelled.get());
+        }
+    });
+    noteAlive->store(false);
+    m_owner->leaveSyncWait();
+    disconnect(cancelLink);
+
+    if (ready && javaStore->installerJavaFor(requiredJavaMajor, io.javaPath, &found, &javaReason)) {
+        // 下载完了就把这句小字清掉：不然它一直挂在这一步上，说的是一件已经做完的事。
+        setJavaNote(QString());
+        if (installerJavaOut != nullptr) *installerJavaOut = found;
+        return true;
+    }
+    setJavaNote(userCancelled->load() ? tr("Java 下载已取消") : tr("Java 下载未完成"));
+    if (cancelledOut != nullptr) *cancelledOut = userCancelled->load();
+    if (reasonOut != nullptr) *reasonOut = downloadError.isEmpty() ? javaReason : downloadError;
+    return false;
+}
+
 bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pack,
                                                    bool allowInteractivePrompt,
                                                    QString *installerJavaOut,
                                                    bool *cancelledOut,
-                                                   QString *reasonOut) {
+                                                   QString *reasonOut,
+                                                   Tasks::TaskId taskId) {
     // 判据说明见 applyResolvedModpackImport() 里安装器 Java 那段；
     // 这里额外支持一键安装路径在未自动找到 Java 时交互下载或手动选择 java.exe。
     if (cancelledOut != nullptr) {
@@ -667,7 +785,24 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
     }
 
     int requiredJavaMajor = 0;
-    const QJsonObject gameJson = m_owner->m_versionManager->getVersionJson(pack.gameVersion);
+    QJsonObject gameJson = m_owner->m_versionManager->getVersionJson(pack.gameVersion);
+    if (gameJson.isEmpty()) {
+        // 首次导入时原版还没落盘，缓存里也没有这份 json；先在安装前问一次远端，
+        // 否则 requiredJavaMajor 是 0，会把“随便哪份 Java”当成满足要求。
+        m_owner->enterSyncWait(tr("正在读取 Minecraft %1 的 Java 要求…").arg(pack.gameVersion));
+        QEventLoop loop;
+        // 15 秒上限：拿不到版本信息就按现有信息提示，不能把安装/导入挂在嵌套事件循环里。
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        bool completed = false;
+        m_owner->m_versionManager->inspectVersionDetails(
+            pack.gameVersion, &loop, [&](const QJsonObject &json) {
+                gameJson = json;
+                completed = true;
+                loop.quit();
+            });
+        if (!completed) loop.exec();
+        m_owner->leaveSyncWait();
+    }
     if (!gameJson.isEmpty()) {
         requiredJavaMajor = gameJson["javaVersion"].toObject()["majorVersion"].toInt();
     }
@@ -695,6 +830,21 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
         return false;
     }
 
+    // 自动档不问：Java 设置留在「自动」上，就是让我们自己补。这次实测里那一声询问把人
+    // 空了 8 分钟（#3）—— 提示框开在导入流程中间，人不点，整条安装就停在那儿，界面上
+    // 看不出是在等什么。手动档（用户明确选过 java.exe）仍然问一句：他要的就是那个路径。
+    // 版本号读不出来（`requiredJavaMajor <= 0`）时不下载：不知道该装哪一版，照旧交给用户。
+    if (m_owner->m_javaSettings->autoSelectJava() && requiredJavaMajor > 0) {
+        QString downloadReason;
+        if (downloadInstallerJava(requiredJavaMajor, taskId, installerJavaOut, cancelledOut,
+                                  &downloadReason)) {
+            return true;
+        }
+        if (reasonOut != nullptr) *reasonOut = downloadReason;
+        m_owner->appendLog(tr("自动下载 Java %1 未成功：%2").arg(requiredJavaMajor).arg(downloadReason));
+        return false;
+    }
+
     while (true) {
         auto *overlay = m_owner->m_ui->overlay();
         if (!overlay || overlay->promptOpen()) {
@@ -703,6 +853,11 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
             m_owner->appendLog(reason);
             InlineMessage::warning(overlay, tr("需要 Java 环境"), reason);
             return false;
+        }
+        // 主窗口隐藏（HUD 模式、收进托盘等）或最小化时，先走 HUD「完整界面」同一条路径切出来，
+        // 再弹询问，避免提示开在看不见的窗口上把导入流程停住。
+        if (!m_owner->isVisible() || m_owner->isMinimized()) {
+            m_owner->expandToFull();
         }
         const QString downloadText =
             requiredJavaMajor > 0 ? tr("自动下载 Java %1").arg(requiredJavaMajor) : QString();
@@ -718,25 +873,10 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
                 .arg(javaReason),
             buttons, 0, -1);
         if (!downloadText.isEmpty() && choice == 0) {
-            GlobalJavaSettings *javaStore = m_owner->m_javaSettings;
-            EffectiveJavaSettings io = javaStore->effective();
-            bool ready = false;
-            QString downloadError;
-            m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
-            runOffUiThread([&] {
-                ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
-                                                        &downloadError, false, true);
-            });
-            m_owner->leaveSyncWait();
-            if (ready && m_owner->m_javaSettings->installerJavaFor(
-                             requiredJavaMajor, io.javaPath, &installerJava, &javaReason)) {
-                if (installerJavaOut != nullptr) {
-                    *installerJavaOut = installerJava;
-                }
+            // 用户在这张框里主动选了「自动下载 Java N」：和自动档走同一段（含任务步骤上
+            // 那一句），失败就回到这张框再问一次。
+            if (downloadInstallerJava(requiredJavaMajor, taskId, installerJavaOut, nullptr, &javaReason)) {
                 return true;
-            }
-            if (!downloadError.isEmpty()) {
-                javaReason = downloadError;
             }
             continue;
         }
@@ -913,7 +1053,8 @@ void ImportController::continueOneClickImport(PreparedModpack &prepared,
     QString installerJava;
     bool javaCancelled = false;
     QString javaReason;
-    if (!resolveInstallerJavaForPack(prepared.pack, true, &installerJava, &javaCancelled, &javaReason)) {
+    if (!resolveInstallerJavaForPack(prepared.pack, true, &installerJava, &javaCancelled, &javaReason,
+                                     taskId)) {
         finishAbortedImportTask(taskId, javaCancelled,
                                 javaCancelled && javaReason.isEmpty() ? tr("Java 选择已取消") : javaReason);
         return;
@@ -1116,10 +1257,20 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
 
     // 交互（加载器检查、换地址、重名、挑安装器 Java）全在入队之前做完。
     QString installerJava;
+    bool javaCancelled = false;
+    QString javaReason;
+    if (!resolveInstallerJavaForPack(pack, true, &installerJava, &javaCancelled, &javaReason)) {
+        if (javaCancelled) {
+            m_owner->appendLog(tr("已取消导入 %1。").arg(pack.name));
+        } else {
+            m_owner->appendLog(tr("无法准备安装此整合包所需的 Java：%1").arg(javaReason));
+        }
+        return;
+    }
     bool resuming = false;
     ModpackImport::Pack queuedPack = pack;
-    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, QString(), &installerJava,
-                                      &resuming)) {
+    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, installerJava,
+                                      &installerJava, &resuming)) {
         return;
     }
     // 排进共享下载器队列（#355）。临时内包排到它时才交给 `m_tempArchives`：那张表在
@@ -1698,6 +1849,13 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
         return;
     }
 
+    for (const auto &result : results) {
+        if (!result.worldLevelEntry.isEmpty()) {
+            importWorldSource(result.path, result.worldLevelEntry, versionId, page);
+            return;
+        }
+    }
+
     // ---------- ② 其余几类：按类归堆，一类问一次 ----------
     //
     // 归堆是用户的体验问题：拖三个模组进来问三遍"是否继续"是骚扰，而"这一类装不装"
@@ -1848,6 +2006,12 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
             return;
         }
     }
+    for (const auto &result : results) {
+        if (!result.worldLevelEntry.isEmpty()) {
+            importWorldSource(result.path, result.worldLevelEntry);
+            return;
+        }
+    }
     const FlowGuard flow(m_importFlow);
 
     // 其余几类：**装到哪个实例**要问（这一档没有上下文可推，见文件头那段 ★）。
@@ -1943,6 +2107,117 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
     }
 }
 
+void ImportController::importWorldSource(const QString &path, const QString &archiveEntry,
+                                         const QString &instanceId, QWidget *page) {
+    if (importFlowActive()) return;
+    const FlowGuard flow(m_importFlow);
+    m_owner->beginFolderSwitchHold();
+    const auto folderHold = qScopeGuard([this] { m_owner->endFolderSwitchHold(); });
+    const auto pageGuard = QPointer(qobject_cast<InstanceSettingsDialog *>(page));
+    auto *overlay = m_owner->m_ui->overlay();
+    const QString title = tr("导入世界");
+    using Relation = WorldFiles::VersionRelation;
+
+    WorldFiles::LevelData level;
+    QString problem;
+    bool readable = false;
+    runOffUiThread([&] {
+        readable = archiveEntry.isEmpty()
+            ? WorldFiles::readLevelData(path, &level, &problem)
+            : WorldFiles::readArchivedLevelData(path, archiveEntry, &level, &problem);
+    });
+    if (!readable) {
+        InlineMessage::warning(overlay, title, problem);
+        return;
+    }
+
+    const QString sourceVersion = level.info.versionName.trimmed();
+    const QString knownFormat = level.info.hasDataVersion
+        ? tr("存档格式 %1").arg(level.info.dataVersion) : tr("未知");
+    const QString sourceLabel = sourceVersion.isEmpty() ? knownFormat : sourceVersion;
+    const auto versions = m_owner->m_versionManager->availableVersions();
+    const auto rowHint = [this](Relation relation) {
+        switch (relation) {
+        case Relation::Same: return tr("版本匹配");
+        case Relation::Upgrade: return tr("打开时将升级副本");
+        case Relation::Downgrade: return tr("较旧版本，可能损坏存档");
+        case Relation::Unknown: return tr("兼容性未知");
+        }
+        return QString();
+    };
+
+    QString targetId = instanceId;
+    if (!archiveEntry.isEmpty() || targetId.isEmpty()) {
+        const auto *combo = m_owner->m_ui->getInstalledVersionCombo();
+        const QString preferred = instanceId.isEmpty() && combo ? combo->currentData().toString() : instanceId;
+        auto rows = HudInstanceOrder::sorted(m_owner->currentFolderInstancePickerRows(preferred));
+        if (rows.isEmpty()) {
+            InlineMessage::information(overlay, title, tr("当前游戏目录没有可导入的实例。"));
+            return;
+        }
+        QHash<QString, int> ranks;
+        bool hasMatch = false;
+        for (auto &row : rows) {
+            const auto relation = WorldFiles::compareGameVersions(
+                sourceVersion, m_owner->m_versionManager->instanceDisplayGameVersion(row.id), versions);
+            const int rank = relation == Relation::Same ? 0 : relation == Relation::Upgrade ? 1
+                           : relation == Relation::Unknown ? 2 : 3;
+            ranks.insert(row.id, rank);
+            row.subtitle += QStringLiteral(" · ") + rowHint(relation);
+            row.current = !hasMatch && relation == Relation::Same;
+            hasMatch = hasMatch || row.current;
+        }
+        std::stable_sort(rows.begin(), rows.end(), [&ranks](const auto &a, const auto &b) {
+            return ranks.value(a.id) < ranks.value(b.id);
+        });
+        QString note = tr("存档版本：%1").arg(sourceLabel);
+        if (sourceVersion.isEmpty()) {
+            note += QLatin1Char('\n') + tr("未能识别 Minecraft 版本，请核对目标实例的兼容性。");
+        } else if (!hasMatch) {
+            note += QLatin1Char('\n') + tr("当前游戏目录没有版本匹配的实例。");
+        }
+        targetId = m_owner->m_ui->chooseWorldImportInstance(rows, note);
+    }
+    if (targetId.isEmpty()) return;
+    if (!QFileInfo(AppPaths::versionDir(targetId)).isDir()) {
+        InlineMessage::warning(overlay, title, tr("目标实例已移除，请重新选择。"));
+        return;
+    }
+
+    const QString targetVersion = m_owner->m_versionManager->instanceDisplayGameVersion(targetId);
+    const auto relation = WorldFiles::compareGameVersions(sourceVersion, targetVersion, versions);
+    if (relation != Relation::Same) {
+        const QString detail = relation == Relation::Downgrade
+            ? tr("较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。")
+            : relation == Relation::Upgrade
+                ? tr("新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。")
+                : tr("无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。");
+        const QString note = tr("存档版本：%1。目标实例版本：%2。")
+                                 .arg(sourceLabel, targetVersion.isEmpty() ? tr("未知") : targetVersion);
+        if (InlineMessage::ask(overlay, relation == Relation::Upgrade ? MessageKind::Information : MessageKind::Warning,
+                               title, note + QLatin1Char('\n') + detail, {tr("继续"), tr("取消")}, 1) != 0) return;
+    }
+
+    QString suggested = QFileInfo(path).fileName();
+    if (!archiveEntry.isEmpty()) {
+        QString entry = archiveEntry;
+        entry.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const int slash = entry.lastIndexOf(QLatin1Char('/'));
+        suggested = slash >= 0 ? QFileInfo(entry.left(slash)).fileName() : QFileInfo(path).completeBaseName();
+    }
+    bool accepted = false;
+    const QString name = InlineMessage::getText(overlay, title, tr("存档名称"), suggested, &accepted);
+    if (!accepted) return;
+
+    WorldFiles::ImportOptions options;
+    options.archiveLevelEntry = archiveEntry;
+    options.expectedLevelSha256 = level.sourceSha256;
+    m_owner->m_instanceTransferController->importWorldInBackground(
+        targetId, path, name, options, [pageGuard](bool success, const QString &) {
+            if (success && pageGuard) pageGuard->refreshFilePages();
+        });
+}
+
 void ImportController::preservePackSource(const QString &instanceId, const QString &zipPath) {
     const QString target = AppPaths::versionDir(instanceId) + QStringLiteral("/.wtfml/pack-source");
     if (!QDir().mkpath(target)) return;
@@ -1976,5 +2251,3 @@ void ImportController::preservePackSource(const QString &instanceId, const QStri
     }
     m_owner->appendLog(tr("已将原包的启动补丁保存到实例目录（导出时可原样带回）。"));
 }
-
-

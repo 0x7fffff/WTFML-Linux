@@ -13,7 +13,7 @@
 | S5.4 | 共用 `ModDeclarations`；`mods.analyzeCompatibility`/`mods.verifyFiles`/`mods.installFix`/`instance.repairCore`；平台只发 SHA-1 | AGENT §9.4.5 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.5 | 依赖感知二分 `mods.bisect`（纯状态机 + 工作区重置/恢复） | AGENT §9.4.6 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.6 | Prompt V2 与知识分层；自由对话显式白名单；提示词预算 | AGENT §11.4 | ACCEPTANCE_LOG 2026-11-24 |
-| S5.7 | Auto-safe 事务授权（D12）：一次批准有范围、有时效的事务，验证失败自动回滚，结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
+| S5.7 | Auto-safe 事务授权（D12）：同一事务工作区的写入与测试启动、开事务、建备份不再逐次确认，提交仍确认一次；验证失败自动回滚，事务结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
 
 ## 2. 代码在哪
 
@@ -65,7 +65,7 @@
 ./build/verification-mingw13/tests/verify_agent.exe                      # 核心：工具/提示词/事务/二分/Auto-safe
 ./build/verification-mingw13/tests/ui_check/ui_check_agent.exe           # 智能体页（offscreen）
 ./build/verification-mingw13/tests/mw_check/mw_check_agent.exe           # 真主窗口 + 假模型
-./tools/check-agent-release.ps1                                          # 提示词/知识文件/审批闸/预算
+./tools/check-agent-release.ps1                                          # 提示词/知识文件/审批闸/预算（CTest wtfml.agent-release，CI repo-rules 也跑）
 ```
 
 夹具在 `tests/meta/agent/`（崩溃报告与日志的结构样本）和 `tests/core_modules/Agent*Tests.cpp`（假宿主驱动）。最新计数见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)；验收流水见 [ACCEPTANCE_LOG](../archive/ACCEPTANCE_LOG.md)。100 MB 日志规模测量：`WTFML_AGENT_LOG_SCALE_MB=100 ./build/verification-mingw13/tests/verify_agent.exe`（只打印、不断言）。

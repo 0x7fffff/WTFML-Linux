@@ -96,7 +96,13 @@ void runPresetStoreTests() {
         QTemporaryDir dir;
         QJsonObject doc{{"id",Presets::newPresetId()},{"name",QStringLiteral("常用")}};
         auto empty=Presets::saveEditorDocument(dir.path(),doc,false);
-        check(!empty.ok,"Empty editor documents cannot be published");
+        check(!empty.ok && !empty.missingName && !empty.problem.isEmpty(),
+              "Empty editor documents report the content error");
+        auto nameless = doc;
+        nameless["name"] = QString();
+        const auto missing = Presets::saveEditorDocument(dir.path(), nameless, false);
+        check(!missing.ok && missing.missingName && !missing.problem.isEmpty(),
+              "Missing publish name reports a focusable validation error");
         auto draft=Presets::saveEditorDocument(dir.path(),doc,true);
         check(draft.ok&&Presets::list(dir.path()).isEmpty()&&Presets::list(dir.path()+"/drafts").size()==1,"Blank drafts are stored separately from installation candidates");
         doc["sections"]=QJsonArray{QJsonObject{{"id","vanillaOptions"},{"kind","vanillaOptions"},{"items",QJsonArray{QJsonObject{{"key","guiScale"},{"value","2"}}}}}};

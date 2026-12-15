@@ -113,9 +113,7 @@ enum class VerifyMode {
  * 同样**不进 total**：它没走网络，进度条上也不该占一格；收尾那句话单独报一个数。
  * 判据比 `skipped` 严：`SizeAndSha1` 那一档要求来源的字节数 + SHA-1 都对得上，
  * `Exists` 那一档和盘上资源对象一个信任级别（文件名就是 SHA-1，不重算哈希）。
- * · 资源索引（`assets/indexes/<id>.json`）**两边都不算**：它每次都要重取（是"清单"不是
- * "文件"，见 downloadAssets），让它占一格的话，一个什么都没缺的实例点补全也会报
- * "下载了 1 个"。
+ * · 资源索引是列出资源对象的清单。复用或下载成功均不计入文件数，失败时记入补全列表。
  */
 struct DownloadStats {
     int total = 0;    // 本批**真要下**的任务数（已存在而跳过的不算）
@@ -169,6 +167,10 @@ public:
     /// 镜像源（BMCLAPI）那个主机是不是正处在"太慢、先不用"的降级期里。
     /// 见 mirrorDemotedFor() —— 降级是**按主机**记的，这一条问的就是镜像源那个主机。
     bool isMirrorDemoted() const;
+
+    /// 清掉镜像主机的“太慢”降级期。安装器预取前用：一次安装器 jar 的慢速探测
+    /// 不该让后面几十个库在 5 分钟内全部绕开镜像、去撞一个已知连不上的官方 maven。
+    void clearMirrorDemotion();
 
     /// **某一个主机**正不正在降级期里。
     ///
@@ -500,7 +502,9 @@ public:
     QList<MinecraftVersion> getAvailableVersions() const;
 
     // 版本 JSON 文件操作
-    void fetchVersionJson(const QString &versionId);
+    /// 带回调的请求只返回给请求方，供安装前读取元数据。
+    void fetchVersionJson(const QString &versionId,
+                          std::function<void(const QJsonObject &)> inspection = {});
     QJsonObject getVersionJson() const;
 
     // 下载操作
@@ -561,7 +565,7 @@ public:
     ///
     /// 为什么需要它：体检（VersionIntegrity）和补全
     /// （VersionManager::repairVersionFiles）对**资源对象**用的判据不一样 —— 体检比字节数，
-    /// 补全只看在不在（ExistsOnly：那 3600 个对象全量哈希要几秒，见 parseAndDownloadAssets
+    /// 补全只看在不在（ExistsOnly：那 3600 个对象全量哈希要几秒，见 scheduleAssetObjects
     /// 里那段）。于是一个"大小不对"的对象会被体检报成「坏」，而补全**跳过它**，用户看到的
     /// 是"体检说要修 1 个、补全说一个都不用下"—— 两份界面互相打脸。
     /// 点名之后两边就对上了：体检说谁是坏的，这一批就把它当"要下"。
@@ -786,6 +790,7 @@ private:
         QString expectedId;
         /// 这一份该是什么字节（取自官方 URL 里的 sha1；镜像那条自拼的地址没有 → 空 = 不核）。
         QString expectedSha1;
+        std::function<void(const QJsonObject &)> inspection;
     };
     QMap<QNetworkReply *, MetadataJob> m_metadataReplies;
 
@@ -1230,14 +1235,9 @@ private:
     void emitBatchProgress(const QString &currentFile);
     bool fileAlreadyValid(const QString &path, const QString &expectedSha1, qint64 expectedSize,
                           VerifyMode mode);
-    /// 读索引、把里面每个对象排进下载队列。
-    /// 起**回 bool**：索引读不动 / 不是 JSON 是"这一趟安装没有资源可下"的
-    /// 真故障，只 `qWarning` 就 return 不行 —— 索引这条**故意不占** total/done 的格子，
-    /// 于是整批照样报成功（版本装好了，材质音效一个都没有）。调用方拿 false 走失败那条路
-    /// （`handleDownloadError` + 镜像退官方），用户至少能看见"索引解析失败"。
-    /// 另外两种"看着像、其实不是索引"的也回 false：`objects` 为空、以及对象全被
-    /// 40 位 hash 那道过滤剔掉（一个都没排上）。
-    bool parseAndDownloadAssets(const QString &indexPath, QString *problemOut);
+    void limitAssetIndexReply(QNetworkReply *reply);
+    static QJsonObject parseAssetIndex(const QByteArray &bytes, QString *problemOut);
+    void scheduleAssetObjects(const QJsonObject &objects);
 };
 
 Q_DECLARE_METATYPE(MinecraftVersion)

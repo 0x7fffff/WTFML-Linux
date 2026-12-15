@@ -17,8 +17,8 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         check(cell != nullptr && cell->isVisible() && cell->isEnabled(),
               "I2 中间那格是一颗**亮着的**、能点的按钮（不再整格藏起来）");
 
-        // 「正在启动 <显示名>…」这句话仍然只有**一个**出处：startGame() 之前那次
-        // enterSyncWait() 和进程起来之后的 updateBottomBar() 都用它，两处各写一遍
+        // 「正在启动 <显示名>…」这句话仍然只有**一个**出处：startGame() 之前底栏那一句
+        // 和进程起来之后的 updateBottomBar() 都用它，两处各写一遍
         // 就会出现"文字在启动的那一瞬间跳一下"（ui_shot 那张 02-launching.png 也引它）。
         check(MainWindowUI::launchingStatusText(QStringLiteral("26.2")) ==
                   QStringLiteral("正在启动 26.2…"),
@@ -218,12 +218,19 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                       "I2 有一件已完成 ⇒ 面板标题行里有那颗「清除已完成」");
                 auto *title = ui.overlay()->findChild<QLabel *>(OverlayHost::overlayTitleLabelName());
                 QWidget *crumb = title != nullptr ? title->parentWidget() : nullptr;
+                // 输入框外高 inputHeight、按钮外高 actionHeight，两者看得见的底（inputFillHeight）上下齐平。
+                int fillTop = -1;
                 for (const QString &name : {QStringLiteral("taskCenterFilter"), QStringLiteral("taskCenterSearch"),
                                             MainWindowUI::taskCenterPanelClearButtonName()}) {
                     auto *control = window.findChild<QWidget *>(name);
                     const int top = control != nullptr && crumb != nullptr ? control->mapTo(crumb, QPoint(0, 0)).y() : -1;
-                    check(top >= 0 && control->height() == 36 && top + control->height() <= crumb->height(),
-                          "I2 页头控件高 36 且完整落在面包屑行内", name);
+                    const int want = qobject_cast<QPushButton *>(control) != nullptr ? Theme::actionHeight()
+                                                                                     : Theme::inputHeight();
+                    const int controlFillTop = top + (want - Theme::inputFillHeight()) / 2;
+                    check(top >= 0 && control->height() == want && top + control->height() <= crumb->height() &&
+                              (fillTop < 0 || controlFillTop == fillTop),
+                          "I2 页头控件按各自那一档高、可见底上下齐平，且完整落在面包屑行内", name);
+                    fillTop = controlFillTop;
                 }
                 if (clear != nullptr) {
                     clear->click();

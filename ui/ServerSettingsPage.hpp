@@ -57,10 +57,12 @@
 #include <QString>
 #include <QStringList>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPixmap;
 class QLineEdit;
+class MemorySlider;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
@@ -98,14 +100,17 @@ public:
         QString javaPath;
         int memoryMb = 0;
         QString jvmArguments;
+        bool nativeConsole = false;
         bool operator==(const LaunchSettings &) const = default;
     };
 
     /// 页眉身份：和实例设置同一套图标 + 名称 + 一行元信息。
     void setServerIdentity(const QString &name, const QPixmap &icon, const QString &meta);
     void setOverview(const QList<QPair<QString, QString>> &facts);
-    void setRunButtons(bool running, bool stopping);
+    void setRunButtons(bool running, bool stopping, const QString &idleAction = {},
+                       const QString &idleToolTip = {});
     void setLaunchSettings(const LaunchSettings &settings);
+    void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
     bool launchSettingsChanged() const { return launchSettings() != m_savedLaunch; }
     void setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -115,12 +120,19 @@ public:
     WorldSettingsPage *worldEditor() const { return m_worldEditor; }
     void setContentCapabilities(bool mods, bool plugins);
     void setLogText(const QString &text);
+    enum class UpgradeField { Game, Loader, Installer, Build };
     QString upgradeVersion() const;
+    bool showsUpgradeSnapshots() const;
     QString upgradeLoader() const;
     QString upgradeInstaller() const;
     QString upgradeBuild() const;
     void setUpgradeFields(const QString &version, const QString &loader, const QString &installer,
                           const QString &build, bool available);
+    void setUpgradeFieldsVisible(bool loader, bool installer, bool build);
+    void setUpgradeGameVersions(const QStringList &values);
+    void setUpgradeChoices(UpgradeField field, const QStringList &values,
+                           bool automatic = false, bool selectFirst = false, bool keepValue = true);
+    void setUpgradeChoiceStatus(const QString &status);
 
     /// 一格表单摆成什么控件（和 `ServerPropertiesForm::Kind` 一一对应；**翻译在
     /// `MainWindow` 那一段**，这一层只认自己的这个枚举）。
@@ -293,6 +305,10 @@ public:
 signals:
     /// 用户点了左栏另一页（**切页之前**发；`MainWindow` 要借这一下把两边的编辑合起来）。
     void sectionChanged(int section);
+    void upgradeSectionOpened();
+    void upgradeVersionEdited();
+    void upgradeSnapshotVisibilityChanged();
+    void upgradeChoicesRetryRequested();
     /**
      * @brief 用户在**表单**或者**原始文本**里动了东西（每一下都发）。
      *
@@ -313,6 +329,7 @@ signals:
     void launchSaveRequested();
     void worldChanged();
     void activateWorldRequested();
+    void addWorldRequested();
     void refreshLogRequested();
     void migrationRequested();
     void migrationImportRequested();
@@ -384,22 +401,28 @@ private:
     QLineEdit *m_launchJava = nullptr;
     QPushButton *m_launchBrowse = nullptr;
     QSpinBox *m_launchMemory = nullptr;
+    MemorySlider *m_launchMemorySlider = nullptr;
+    int m_launchMemoryCapMb = 0;
     QLineEdit *m_launchJvm = nullptr;
+    QCheckBox *m_launchNativeConsole = nullptr;
     QPushButton *m_launchSave = nullptr;
     LaunchSettings m_savedLaunch;
     QComboBox *m_worldSelector = nullptr;
     WorldSettingsPage *m_worldEditor = nullptr;
     bool m_splitWorldBackup = false;
     QPushButton *m_activateWorld = nullptr;
+    QPushButton *m_addWorld = nullptr;
     QString m_startupWorld;
     QComboBox *m_playerSelector = nullptr;
     QPlainTextEdit *m_log = nullptr;
     QPushButton *m_migration = nullptr;
     QPushButton *m_migrationImport = nullptr;
-    QLineEdit *m_upgradeVersion = nullptr;
-    QLineEdit *m_upgradeLoader = nullptr;
-    QLineEdit *m_upgradeInstaller = nullptr;
-    QLineEdit *m_upgradeBuild = nullptr;
+    QComboBox *m_upgradeVersion = nullptr;
+    QCheckBox *m_upgradeShowSnapshots = nullptr;
+    QComboBox *m_upgradeLoader = nullptr;
+    QComboBox *m_upgradeInstaller = nullptr;
+    QComboBox *m_upgradeBuild = nullptr;
+    QLabel *m_upgradeChoiceStatus = nullptr;
     QPushButton *m_upgrade = nullptr;
     bool m_upgradeAvailable = false;
     bool m_running = false;
@@ -456,6 +479,8 @@ private:
     QPushButton *m_revertButton = nullptr;
     QPushButton *m_saveButton = nullptr;
     QPushButton *m_startButton = nullptr;
+    QString m_idleRunAction;
+    QString m_idleRunToolTip;
     QLabel *m_saveNote = nullptr;
 
     // ---------- 状态 ----------

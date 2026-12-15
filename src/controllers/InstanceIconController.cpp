@@ -2,6 +2,7 @@
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "download/ResourceStore.hpp"
+#include "download/ModNameIndex.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
@@ -12,6 +13,7 @@
 #include <QFileInfo>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
 
 namespace {
 
@@ -63,12 +65,8 @@ QString InstanceIconController::instanceIconCacheKey(const QString &path) {
 
 QStringList InstanceIconController::instanceIconCandidatePaths(const QString &versionId) const {
     const QHash<QString, QString> dirs = m_host.fileDirs(versionId);
-    // 五个目录：四个能下载的（模组 / 资源包 / 数据包 / 光影包）+ 原理图。**不含存档**
-    // （那一页全是目录，而一个存档不是一个能反查的资源）。原理图那一页大多是
-    // `.litematic`（`isLookupCandidate()` 会把它们筛掉），但用户往里放 `.zip` 也是常事。
     const QStringList keys = {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                              QStringLiteral("datapack"), QStringLiteral("shader"),
-                              QStringLiteral("schematic")};
+                              QStringLiteral("shader"), QStringLiteral("schematic")};
     QStringList paths;
     for (const QString &key : keys) {
         const QDir dir(dirs.value(key));
@@ -83,6 +81,11 @@ QStringList InstanceIconController::instanceIconCandidatePaths(const QString &ve
                 paths.append(info.absoluteFilePath());
             }
         }
+    }
+    for (const auto &pack : InstanceFilesPage::listDataPacks(
+             dirs.value(QStringLiteral("datapack")), dirs.value(QStringLiteral("save")))) {
+        const QString path = pack.info.absoluteFilePath();
+        if (pack.info.isFile() && InstanceIconLookup::isLookupCandidate(path)) paths.append(path);
     }
     return paths;
 }
@@ -199,6 +202,38 @@ void InstanceIconController::onInstanceIconLookupFinished(const InstanceIconLook
     m_instanceIconRunPaths.clear();
     m_instanceIconRunVersionId.clear();
 
+    // 指纹命中也要核对文件 SHA-1 和项目名，避免把重发的文件当成跨站同一项目。
+    QHash<QString, ResourceCatalog::Hit> modrinthByPath;
+    for (const auto &found : result.found) {
+        if (found.hit.source == ResourceCatalog::Source::Modrinth && !found.sha1.isEmpty()
+            && !found.hit.projectId.isEmpty() && !found.hit.title.isEmpty()
+            && InstanceFilesPage::identityPath(found.path).endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive))
+            modrinthByPath.insert(found.path, found.hit);
+    }
+    for (const auto &found : result.found) {
+        if (found.hit.source != ResourceCatalog::Source::CurseForge || found.hit.projectId.isEmpty()) continue;
+        const auto mr = modrinthByPath.constFind(found.path);
+        if (mr == modrinthByPath.cend() || found.sha1.isEmpty()
+            || mr->title.simplified().compare(found.hit.title.simplified(), Qt::CaseInsensitive) != 0
+            || std::none_of(found.currentVersion.files.cbegin(), found.currentVersion.files.cend(),
+                           [&found](const auto &file) { return file.sha1.compare(found.sha1, Qt::CaseInsensitive) == 0; }))
+            continue;
+        const QString firstKey = mr->iconCacheId();
+        const QString secondKey = found.hit.iconCacheId();
+        const auto add = [this](const QString &key, const ResourceCatalog::Hit &other) {
+            if (m_conflictingModProjects.contains(key)) return;
+            const auto prior = m_pairedModProjects.constFind(key);
+            if (prior != m_pairedModProjects.cend() && prior->projectId != other.projectId) {
+                m_pairedModProjects.remove(key);
+                m_conflictingModProjects.insert(key);
+            } else {
+                m_pairedModProjects.insert(key, other);
+            }
+        };
+        add(firstKey, found.hit);
+        add(secondKey, mr.value());
+    }
+
     // ---------- ① 认出来的：换成一个"资源身份"，交给 ResourceStore 去取那张图 ----------
     //
     // 到这里为止拿到的是"这个文件的哈希属于哪个项目"，**图还没有**。取图的活交给
@@ -206,27 +241,41 @@ void InstanceIconController::onInstanceIconLookupFinished(const InstanceIconLook
     // 这一层只是把身份递给它。
     QSet<QString> foundPaths;
     QList<ResourceCatalog::Hit> iconRequests;
-    for (const InstanceIconLookup::Found &found : result.found) {
+    // 同一个文件两家都认出来时**只留 Modrinth**那一条（`#353`：CurseForge 把 Litematica 的
+    // jar 挂到了 Mo (LimaticaAdd)，那个身份一摊开，图标 / 详情页标题 /
+    // `installedModKeys()` 全跟着错）。反查那一层仍然把两条都给出来（那一条 CurseForge 是
+    // 「检查更新」的兜底），所以这一层得自己按优先级收一遍。
+    for (const InstanceIconLookup::Found &found :
+         InstanceIconLookup::dedupeByPriority(result.found)) {
         const ResourceCatalog::Hit hit = found.hit;
         // 这一条文件属于哪一格（`<来源>-<项目号>`）—— 图标回来时按它找回**行**（见
         // rememberResourceIcon）。同一个资源被反查出来两次（同一个 jar 摆了两份）时
         // 两条路径都记上：两张图本来就该是同一张。
         const QString iconKey = hit.iconCacheId();
+        const QString fileKey = instanceIconCacheKey(found.path);
+        foundPaths.insert(found.path);
+        // 写会话缓存这一笔**不无条件覆盖**：已经有优先级更高的身份（Modrinth）就留着它。
+        // 理由同上 —— CurseForge 那条后到一步就把这一格的资源名换掉了。
+        const auto known = m_fileResources.constFind(fileKey);
+        if (known != m_fileResources.constEnd() &&
+            InstanceIconLookup::sourcePriority(known.value().source) >
+                InstanceIconLookup::sourcePriority(hit.source)) {
+            continue;
+        }
         QStringList &paths = m_instanceIcons.pathsByIconKey[iconKey];
         if (!paths.contains(found.path)) {
             paths.append(found.path);
         }
-        foundPaths.insert(found.path);
         // 这一条是哪个资源（会话缓存，按"路径 + 大小 + 修改时间"记 —— 同一个名字上换了
         // 一个文件就自然作废，见 instanceIconCacheKey）。整份 Hit 存进 m_fileResources：
         // 点名字开那一页走的就是**下载页点一行**那条路（openResourceDetailPage 按这把
         // 钥匙取标题 / 简介 / slug / 游戏版本；两处的分别只有"来路"那一位，见 DetailSource），
         // 而同一份 Hit 也交给主窗口那一份（下载页那份表才是那一条路的出处）。
-        m_fileResources.insert(instanceIconCacheKey(found.path), hit);
+        m_fileResources.insert(fileKey, hit);
         m_host.rememberHit(iconKey, hit);
         // 已经在问 / 已经在缓存里的话 requestIcon() 自己会处理（可能**同步**就把 iconReady
         // 发出来了 —— 那时候上面那一行必须先写完，见它那条 NOTE）。
-        if (!m_embeddedIconKeys.contains(instanceIconCacheKey(found.path))) iconRequests.append(hit);
+        if (!m_embeddedIconKeys.contains(fileKey)) iconRequests.append(hit);
     }
 
     // ---------- ② 没认出来的那一批 ----------
@@ -321,6 +370,7 @@ void InstanceIconController::flushInstanceFileIcons() {
     }
     QElapsedTimer budget;
     budget.start();
+    const QString naming = ModNameIndex::displayMode();
     while (!m_pendingFileIconPaths.isEmpty()) {
         const QString path = *m_pendingFileIconPaths.constBegin();
         m_pendingFileIconPaths.remove(path);
@@ -341,9 +391,22 @@ void InstanceIconController::flushInstanceFileIcons() {
         // （大小/时间变了）时键也换了，这一趟的负结果必须覆盖上一趟的正结果，不然
         // 那一行会顶着一个已经不对的资源名字、点进去是另一个东西。
         const auto identity = m_fileResources.constFind(key);
-        dialog->setFileResource(path, identity == m_fileResources.constEnd()
-                                          ? QString()
-                                          : identity.value().title);
+        if (identity == m_fileResources.constEnd()) {
+            dialog->setFileResource(path, {});
+        } else {
+            const auto &hit = identity.value();
+            QString modDisplayName;
+            if (naming != QLatin1String("default") &&
+                InstanceFilesPage::identityPath(path).endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive)) {
+                modDisplayName = hit.title;
+                if (naming == QLatin1String("chinese") || naming == QLatin1String("both")) {
+                    const auto match = ModNameIndex::local().match(hit.source, hit.projectId,
+                        ResourceCatalog::projectPageUrl(hit.source, ResourceCatalog::Kind::Mod, hit.slug), hit.title);
+                    modDisplayName = ModNameIndex::displayName(hit.title, match.entry, naming);
+                }
+            }
+            dialog->setFileResource(path, hit.title, modDisplayName);
+        }
         if (budget.elapsed() >= 6) break;
     }
     if (m_pendingFileIconPaths.isEmpty()) {
@@ -393,6 +456,11 @@ bool InstanceIconController::recognizedInstanceIs(const QString &instanceId) con
     return m_instanceIcons.dirsSignature == fileDirsSignature(m_host.fileDirs(instanceId));
 }
 
+void InstanceIconController::markInstanceRecognizedForTest(const QString &instanceId) {
+    m_instanceIcons.versionId = instanceId;
+    m_instanceIcons.dirsSignature = fileDirsSignature(m_host.fileDirs(instanceId));
+}
+
 bool InstanceIconController::fileResourceIconKey(const QString &path, QString *iconKey) const {
     const auto identity = m_fileResources.constFind(instanceIconCacheKey(path));
     if (identity == m_fileResources.constEnd()) {
@@ -402,6 +470,12 @@ bool InstanceIconController::fileResourceIconKey(const QString &path, QString *i
         *iconKey = identity.value().iconCacheId();
     }
     return true;
+}
+
+ResourceCatalog::Hit InstanceIconController::pairedModProject(const QString &iconKey) const {
+    const auto other = m_pairedModProjects.value(iconKey);
+    const auto reverse = m_pairedModProjects.constFind(other.iconCacheId());
+    return reverse != m_pairedModProjects.cend() && reverse->iconCacheId() == iconKey ? other : ResourceCatalog::Hit{};
 }
 
 void InstanceIconController::waitForLookup() {

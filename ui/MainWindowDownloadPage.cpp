@@ -8,6 +8,7 @@
 #include "MemorySlider.hpp"
 #include "OverlayHost.hpp"
 #include "PopupPlacement.hpp"
+#include "Popups.hpp"
 #include "SkinModel.hpp"
 #include "TaskProgressBar.hpp"
 #include "Theme.hpp"
@@ -19,6 +20,7 @@
 #include "WindowChrome.hpp"
 #include "RowActivation.hpp"
 #include "AutoHeight.hpp"
+#include <QAction>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QPointer>
@@ -82,12 +84,11 @@ QWidget *MainWindowUI::setupDownloadPage() {
         Theme::markRefreshButton(downloadHeaderRefreshButton);  // F5 认它
         Theme::markButton(downloadHeaderRefreshButton, Theme::ButtonKind::Ghost);
         Theme::markIconButton(downloadHeaderRefreshButton);
-        downloadHeaderRefreshButton->setFixedSize(28, 28);
+        downloadHeaderRefreshButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
         downloadHeaderRefreshButton->setProperty("wtfmlComboTrigger", true);
         downloadHeaderRefreshButton->setProperty("wtfmlIconOnly", true);
         downloadHeaderRefreshButton->setToolTip(downloadHeaderRefreshText());
         downloadHeaderRefreshButton->setAccessibleName(downloadHeaderRefreshText());
-        downloadHeaderRefreshButton->setCursor(Qt::PointingHandCursor);
         {
             const auto tint = [b = downloadHeaderRefreshButton] {
                 b->setIcon(VersionIcons::line(QStringLiteral("refresh"), 18, Theme::tokens().secondary));
@@ -103,7 +104,6 @@ QWidget *MainWindowUI::setupDownloadPage() {
             source->setObjectName(downloadSourceButtonName());
             source->setProperty("wtfmlComboTrigger", true);
             Theme::markButton(source, Theme::ButtonKind::Ghost);
-            source->setCursor(Qt::PointingHandCursor);
             const auto sync = [this, source] {
                 const QString name = downloadSourceCombo != nullptr ? downloadSourceCombo->currentText() : QString();
                 source->setText(name.isEmpty() ? QCoreApplication::translate("MainWindowUI", "下载源")
@@ -114,6 +114,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
             QObject::connect(source, &QPushButton::clicked, source, [this, source, sync] {
                 if (downloadSourceCombo == nullptr || downloadSourceCombo->count() == 0) return;
                 QMenu menu(source);
+                Popups::suppressAnchorReplay(&menu, source);
                 for (int i = 0; i < downloadSourceCombo->count(); ++i) {
                     QAction *action = menu.addAction(downloadSourceCombo->itemText(i));
                     action->setCheckable(true);
@@ -309,10 +310,8 @@ void MainWindowUI::setupDownloadGamePage() {
     auto *versionFilterLayout = new QHBoxLayout(versionFilterBar);
     versionFilterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     versionFilterLayout->setSpacing(10);
-    versionFilterEdit = new QLineEdit(versionFilterBar);
-    versionFilterEdit->setObjectName(versionFilterEditName());
-    versionFilterEdit->setPlaceholderText(versionFilterPlaceholderText());
-    addSearchIcon(versionFilterEdit);
+    // 不开清除小叉：理由同模组那一栏的搜索框（见 setupDownloadResourcePages() 里那段 NOTE）。
+    versionFilterEdit = makeSearchEdit(versionFilterBar, versionFilterEditName(), versionFilterPlaceholderText(), false);
     versionFilterLayout->addWidget(versionFilterEdit, 1);
     versionFilterHint = new QLabel(versionFilterBar);
     versionFilterHint->setObjectName(versionFilterHintName());
@@ -325,37 +324,6 @@ void MainWindowUI::setupDownloadGamePage() {
     // 设计稿 download：搜索框定宽靠左，不再横贯整行。
     versionFilterEdit->setMaximumWidth(360);
     fitSearchWidth(versionFilterEdit, 0, 360);
-    {
-        // 分段：全部 / 正式版 / 快照 / 远古版（设计稿 download）。只藏 / 露那几条分类，
-        // 和筛选框叠着生效（见 applyVersionFilter()）。各段的版本数在 tooltip 里。
-        auto *segment = new QWidget(versionFilterBar);
-        auto *segmentLayout = new QHBoxLayout(segment);
-        segmentLayout->setContentsMargins(3, 3, 3, 3);
-        segmentLayout->setSpacing(2);
-        const QList<QPair<QString, QString>> channels = {
-            {QString(), QCoreApplication::translate("MainWindowUI", "全部")},
-            {QStringLiteral("release"), QCoreApplication::translate("MainWindowUI", "正式版")},
-            {QStringLiteral("snapshot"), QCoreApplication::translate("MainWindowUI", "快照")},
-            {QStringLiteral("old"), QCoreApplication::translate("MainWindowUI", "远古版")}};
-        for (const auto &channel : channels) {
-            auto *button = new QPushButton(channel.second, segment);
-            button->setObjectName(versionChannelButtonName(channel.first));
-            button->setCheckable(true);
-            button->setChecked(channel.first.isEmpty());
-            button->setProperty("wtfmlChannelKey", channel.first);
-            segmentLayout->addWidget(button);
-            versionChannelButtons.append(button);
-            const QString key = channel.first;
-            QObject::connect(button, &QPushButton::clicked, versionFilterBar, [this, key] {
-                versionChannelFilter = key;
-                for (QPushButton *other : std::as_const(versionChannelButtons))
-                    other->setChecked(other->property("wtfmlChannelKey").toString() == key);
-                applyVersionFilter();
-            });
-        }
-        Theme::markSegmented(segment, versionChannelButtons);
-        versionFilterLayout->addWidget(segment);
-    }
     // 原来那段弹簧换成一个空标签：占的还是那块剩余空地（横向不报尺寸，不挤搜索框），
     // 刷新在线清单时上面挂一行加载态，版本树本身不动。
     versionRefreshStatus = new QLabel(versionFilterBar);
@@ -478,17 +446,8 @@ void MainWindowUI::setupDownloadGamePage() {
     installNameError->setVisible(false);
     installBodyLayout->addWidget(nameBox);
 
-    // ---- 实例预设（**不是一张独立的卡片**）----
-    //
-    // 形状是加载器列表里的**一行**（就放在 OptiFine 下面），点开是一张紧凑
-    // 弹窗 —— 四类各挑一份、看一眼它要动什么，**不跳页**。不用「实例预设」卡片
-    // （下拉框 + 查看内容 + 安装完成后应用）的原因：
-    // · 一份下拉框只能装一份预设，而产品要的是四类各选一份；
-    // · 「查看内容」和「安装完成后应用」两件本来就能并进那张弹窗（选择 + 计划）。
-    // 那一行本身在下面「顶层五条」之后插（见 `installPresetRowRole()`）。
-
     // 加载器：**一棵树**，和上一页的版本树同一个模式（要求见头文件里那段）：
-    // 界面上是四条加载器（+ 一条预设行）；「不安装（纯原版）」只留内部那条（默认值、
+    // 界面上是五条加载器；「不安装（纯原版）」只留内部那条（默认值、
     // 取消加载器后的落点），不摆成一个重复选项 —— 点一条展开它底下的版本号，
     // 点一个版本号就收起来、把选中的版本号写在那一行的第二行小字上。
     //
@@ -577,26 +536,6 @@ void MainWindowUI::setupDownloadGamePage() {
             // NOTE: 这一条**不是凑数**：它是"回到装纯原版"那条路，初始选中的就是它。
         }
     }
-    // 「预设」那一行（在 OptiFine 下面）—— **不是加载器**，是一条开弹窗的行。
-    // UserRole 是哨兵（`installPresetRowRole()`）：`loaderItem()` 按加载器下标找条目，
-    // 看见这个值就不能把它当成第几条加载器；点它开的是那张四类弹窗。
-    // 插在「不安装（纯原版）」**前面**（`modLoaderNoneIndex()` 那个位置）：加载器那五条
-    // 的 UserRole 一个都不动 —— 界面上多一行，数据层的身份不受影响。
-    {
-        auto *presetItem = new QTreeWidgetItem();
-        presetItem->setData(loaderTreeKeyColumn(), Qt::UserRole, installPresetRowRole());
-        presetItem->setText(loaderTreeKeyColumn(), installPresetRowText());
-        // 拼图：和文件页那边"这一份是资源"同一个意思（见 VersionIcons::puzzleMark 那段）。
-        presetItem->setIcon(
-            loaderTreeKeyColumn(),
-            QIcon(VersionIcons::puzzleMark(
-                versionTreeIconSize(),
-                QApplication::palette().color(QPalette::WindowText))));
-        // 第二行小字是摘要（「未选择」/「已选择 N 类」），由 MainWindow 按用户的选择刷。
-        presetItem->setData(loaderTreeKeyColumn(), rowSubTextRole(),
-                            installPresetSummaryText(0));
-        loaderTree->insertTopLevelItem(modLoaderNoneIndex(), presetItem);
-    }
     // 「Fabric API」那一行（#167）：紧贴 Fabric 行下方，图标就是 Fabric 那个织纹。
     // 建出来先藏着 —— 显隐、第二行小字、行尾 × 全由 InstallPageController::updateLoaderRows() 定。
     {
@@ -650,6 +589,17 @@ void MainWindowUI::setupDownloadGamePage() {
     // 版本号）一件都不在这里做 —— 那是 InstallPageController::updateLoaderRows() 的活，
     // 它按"选中了哪个加载器"一处重算。这里只把五条搭出来。
     fitLoaderTreeHeight();
+
+    auto *defaults = new QHBoxLayout;
+    auto *keys = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用自定义键位"), installBody);
+    keys->setObjectName(installDefaultKeysName());
+    auto *options = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用自定义选项"), installBody);
+    options->setObjectName(installDefaultOptionsName());
+    defaults->addWidget(keys);
+    defaults->addWidget(options);
+    defaults->addStretch(1);
+    installBodyLayout->addLayout(defaults);
+
     // 中间那层滚动区收尾：名称框和卡片都铺完了，内容容器交给它；
     // 底下那条 stretch 让内容**上对齐**（内容装不满时不会在滚动区里竖直居中）。
     installBodyLayout->addStretch(1);
@@ -668,7 +618,7 @@ void MainWindowUI::setupDownloadGamePage() {
     installFont = Theme::textFont(installFont, Theme::TextRole::Body);  // 按钮一律正文 14 系统字（tokens-r2 §1）
     installFont.setWeight(QFont::Medium);
     installButton->setFont(installFont);
-    installButton->setMinimumHeight(qMax(48, installButtonMinHeight()));
+    installButton->setMinimumHeight(installButtonMinHeight());
     auto *installFooter = new QFrame(installContent);
     installFooter->setObjectName(installFooterName());
     auto *footerLayout = new QHBoxLayout(installFooter);
@@ -833,10 +783,8 @@ void MainWindowUI::setupDownloadServerPage() {
     auto *filterLayout = new QHBoxLayout(filterBar);
     filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     filterLayout->setSpacing(10);
-    auto *search = new QLineEdit(filterBar);
-    search->setObjectName(QStringLiteral("serverVersionFilter"));
-    search->setPlaceholderText(versionFilterPlaceholderText());
-    addSearchIcon(search);
+    // 不开清除小叉：同游戏版本那一格。
+    auto *search = makeSearchEdit(filterBar, QStringLiteral("serverVersionFilter"), versionFilterPlaceholderText(), false);
     fitSearchWidth(search, 0, 360);
     filterLayout->addWidget(search, 1);
     auto *hint = new QLabel(filterBar);
@@ -1059,7 +1007,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 要占满剩下的宽度才好打字。
         QWidget *filterRow = new QWidget(page);
         auto *filterLayout = new QVBoxLayout(filterRow);
-        filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+        filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 6);  // 下沿多留一截，和列表分开
         filterLayout->setSpacing(kFilterRowSpacing);
         auto *filterTop = new QHBoxLayout;
         filterTop->setSpacing(kFilterRowSpacing);
@@ -1077,11 +1025,8 @@ void MainWindowUI::setupDownloadResourcePages() {
         // **共用的一颗**、摆在左栏顶上，见 setupUi 里那一句（那一颗有两件事
         // 只有那一层知道：左栏是共用的，而"从实例进来的"这件事本来就与哪一栏无关）。
 
-        auto *search = new QLineEdit(filterRow);
-        search->setObjectName(downloadSearchEditName(categoryKey));
-        search->setPlaceholderText(downloadSearchHint(i));
+        auto *search = makeSearchEdit(filterRow, downloadSearchEditName(categoryKey), downloadSearchHint(i), false);
         InputSizing::longValue(search, "搜索框：关键词长度不定，占满筛选行");  // i18n-ignore
-        addSearchIcon(search);
         filterTop->addWidget(search, 1);
 
         // 四个下拉框共用一套竖设置：宽度按**内容**算（`AdjustToContents`）—— 框里最长那一项
@@ -1094,6 +1039,8 @@ void MainWindowUI::setupDownloadResourcePages() {
             combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
             combo->setMinimumContentsLength(downloadFilterMinimumContentsLength());
             combo->setMaximumWidth(downloadFilterComboMaxWidth());
+            // 和上一行的搜索框 / 按钮同高（输入类控件统一的 inputHeight）：下拉框自己算出来会高出几像素。
+            combo->setMaximumHeight(Theme::inputHeight());
             WheelGuard::install(combo);
             return combo;
         };
@@ -1104,7 +1051,7 @@ void MainWindowUI::setupDownloadResourcePages() {
             group->setSpacing(4);
             auto *label = new QLabel(text, filterRow);
             label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-            group->addWidget(label);
+            group->addWidget(label, 0, Qt::AlignVCenter);
             row->addLayout(group);
             return group;
         };
@@ -1116,13 +1063,16 @@ void MainWindowUI::setupDownloadResourcePages() {
         auto *versionGroup = addFilterLabel(filterBottom, downloadFilterVersionLabel());
         QComboBox *versionCombo = makeFilterCombo(downloadFilterVersionComboName(categoryKey));
         versionCombo->setEditable(true);
+        versionCombo->setMinimumWidth(112);  // 行尾箭头占去一截，给手打版本号留足宽度
         // NOTE: 可输入的框上**必须**把"回车就把框里的字追进清单"这条关掉（Qt 的默认是
         // `InsertAtBottom`，而且 duplicatesEnabled 默认开着 ⇒ 连重复项都照追）。
         // 这一格存在的理由正是"手打一个清单里没有的版本号"（版本号是自由输入），
         // 于是每按一次回车就多一项：清单越用越脏，而追进去的那一项永远
         // 也搜不出东西来（它不在任何一家接口的版本表里）。
         versionCombo->setInsertPolicy(QComboBox::NoInsert);
-        versionCombo->setPlaceholderText(downloadFilterVersionPlaceholder());
+        // 样式表把下拉框的 drop-down 宽度设成 0（普通下拉框点框内任何位置都弹），可编辑的这一格点框内
+        // 是在输入，所以在行尾挂一颗共用的可旋转下拉箭头，点它展开/收起版本清单。
+        Popups::attachComboChevron(versionCombo, downloadFilterVersionLabel());
         versionGroup->addWidget(versionCombo);
 
         // 模组加载器：**只有模组那一页有**（模组加载器只在模组那一栏存在）。
@@ -1317,12 +1267,7 @@ void MainWindowUI::applyVersionFilter() {
                 matchedIds.insert(id);
             }
         }
-        if (!versionChannelFilter.isEmpty() && key != versionChannelFilter) {
-            top->setHidden(true);  // 分段只看一类：别的分类（含「最新版本」）整条收起
-        } else if (!versionChannelFilter.isEmpty()) {
-            top->setHidden(active && visibleChildren == 0);
-            top->setExpanded(true);
-        } else if (active) {
+        if (active) {
             // 有命中的分类自动撑开（不然"找到 2 个"却还藏在收着的分类里，等于没找到）；
             // 一个都不命中的分类整条收起来 —— 留一行空分类在结果里只是噪音。
             top->setHidden(visibleChildren == 0);
@@ -1338,21 +1283,6 @@ void MainWindowUI::applyVersionFilter() {
         versionFilterExpandedBefore.clear();
     }
     versionFilterActive = active;
-    // 分段上的计数（tooltip）：每类多少个版本；「全部」不算「最新版本」那几条重复的。
-    int total = 0;
-    QHash<QString, int> counts;
-    for (int i = 0; i < versionTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *top = versionTree->topLevelItem(i);
-        const QString key = top->data(column, Qt::UserRole).toString();
-        counts.insert(key, top->childCount());
-        if (key != QStringLiteral("latest")) total += top->childCount();
-    }
-    for (QPushButton *button : std::as_const(versionChannelButtons)) {
-        const QString key = button->property("wtfmlChannelKey").toString();
-        button->setToolTip(QCoreApplication::translate("MainWindowUI", "%1 个版本")
-                               .arg(key.isEmpty() ? total : counts.value(key)));
-    }
-
     if (versionFilterHint != nullptr) {
         versionFilterHint->setVisible(active);
         if (active) {

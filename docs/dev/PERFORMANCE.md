@@ -36,6 +36,7 @@
 | 1000 行文件列表首绘 / 重列 | 285.7 ms / 311.9 ms（先排后挂） | 10-31，offscreen | [LIST_PAINT.md](perf-notes/LIST_PAINT.md) |
 | 并发下载（loopback，400 × 256K） | 约 146 MiB/s，6–24 路无差别；48 路 105.7 MiB/s | 10-25 | 并发下载 |
 | 静态单文件发布体积 | 73,531,415 → 43,288,540 字节（去符号，−41.1%） | 11-01 | 发布体积 |
+| 智能体现场指纹（300 jar + 600 config + 20 崩溃报告） | 中位 6.1–9.7 ms | Release，20 次取中位，12-01 | 智能体现场指纹 |
 
 ## 环境
 
@@ -443,6 +444,46 @@ pwsh -File tools/perf-startup.ps1 -Probe -Runs 3 -Instances 40 -Exe build/perf-p
 
 证据：`build/perf-java-before-async-20261025/`、`build/perf-java-after-async-20261025/`（两份 `startup.json` 均 `registry.restoredVerbatim=true`）。功能验证 `20261025-195745-67ed6c08`：主窗口 2696/2696、Java 管理专项通过（合计 99.04 s），新增九条受控后台任务检查（即时返回、界面事件、去重、作废、析构回调）；`20261025-200518-3e90d6a3` 普通启动器构建成功，网络诊断自检通过（18.98 s）。
 
+### Program Files 兜底扫描：只枚举目录 + 根去重（2026-12-05）
+
+`ensureJavaForVersion()` 最后那道兜底扫的是整个 Program Files。原来按**文件**枚举，一条 20 s 预算里绝大多数条目与 Java 无关；`ProgramW6432` 在 64 位进程里恒等于 `ProgramFiles`，同一棵树被走两遍；每个候选还要冷启一次 `java -version` 认版本（单个超时 5 s）。
+
+改法：只枚举目录、每个目录探一次 `dir\java.exe`（Java 要么在运行时根下，要么在 `bin` 下，后者在被枚举到 `bin` 这个目录时命中，候选集不变）、根目录按 canonical path 去重、认版本先读运行时根下的 `release`（`probeJavaMajorVersion()` 的"路径 + 修改时间"缓存，失败也缓存），扫描那一趟的探测超时 1.5 s。
+
+量法：按同一套根目录与规则用 PowerShell 枚举（只读目录名与属性，不读文件内容），本机 NVMe、Defender 实时保护关闭，`C:\Program Files` + `C:\Program Files (x86)`：
+
+| 口径 | 条目数 | 候选 java.exe | 起进程次数 |
+| --- | ---: | ---: | ---: |
+| 改前（三根按代码顺序各走一遍、按文件枚举） | 168533（文件 + 目录） | 4 | 4 |
+| 改后（两棵去重、只枚举目录） | 5991（目录） | 4 | 0–2 |
+
+条目数降到 3.6%，候选集不变。改后还起进程的只有没有 `release` 的老布局（本机是 Oracle 那两个 `javapath` 转发桩），有 `release` 的（Eclipse Adoptium 17、HONOR 自带的 JRE 8）一次都不起。
+
+限制：没有应用内 A/B —— 这条路径要"本机没有匹配主版本"才走到，探针里造不出来；上表只当条目数和起进程次数的依据，不换算成扫描总耗时（同一份枚举在 PowerShell 里每条约 180 µs，比 `QDirIterator` 大一个量级）。放弃超时时那条 `qWarning` 现在带「目录数 / 遍历 ms / 验证 ms / 起进程次数」，用户机真超时能一眼看出慢在遍历还是慢在验版本。
+
+### 起进程认版本的两道时限，加 PE 头预检（2026-12-05）
+
+ci-core 在 2026-12-05 那次跑了 900 s 被 `exit 124` 杀掉，卡在 `=== N. Program Files 兜底扫描 ===` 之后：用例拿一份**文本文件**当假 `java.exe`，让产品去起进程问版本。同样这一趟，本机 `QProcess::start()` 立刻返回 `ERROR_EXE_MACHINE_TYPE_MISMATCH`（0 ms，`waitForFinished` 直接 false，实测见下表），CI 的 Windows Server 上再也没有出过一行输出，直到阶段被砍。那条路上能无限期等下去的就只有 `QProcess::start()` 里那条 `CreateProcess`（Qt 6 直接在同一条线程上调它，没有超时参数、没有工作线程），所以写在它**之后**的 `waitForFinished(1500)` 一次都没轮到。
+
+本机最小复现（`QProcess` 完全照 `runProcess()` 的形状，Windows 11 客户端 / MinGW 13.1 / Qt 6.10.1）：
+
+| 交给 `start()` 的文件 | `start()` 之后 state | `waitForFinished(1500)` | 耗时 |
+| --- | --- | --- | ---: |
+| 7 字节文本 `fixture` | NotRunning | false | 0 ms |
+| `MZ` + 200 字节垃圾 | NotRunning | false | 0 ms |
+| 空文件 | NotRunning | false | 0 ms |
+| 不存在的路径 | NotRunning | false | 0 ms |
+| 真 exe、`exit 3` | Running | true（exitCode 3） | 25 ms |
+| 真 exe、`ping -n 30`（挂住） | Running | false | 1513 ms |
+
+也就是说"起不来"这条路在本机根本不花时间，`waitForFinished` 那 1.5 s 只在进程真的起来了才起作用。
+
+改法两条，都落在 `probeJavaMajorVersion()` 起进程那一趟上：
+
+- **PE 头预检**（`looksLikeWindowsExecutableImage()`）：先读 64 字节 DOS 头，按 `e_lfanew` 读 24 字节 PE 头，机器类型只认 i386 / x86_64 / ARM64。不是这个形状的文件（文本、空文件、截断的、`e_lfanew` 离谱的）**一次进程都不起**，直接按"认不出主版本"算。真 java.exe 一定是 PE 映像，两小段文件读的代价可以忽略；玩家机器上坏掉的 java.exe 同样走这条，不会再让启动器去拉起一份坏映像。
+- **线程级 deadline**（`runVersionProbeWithDeadline()`）：起进程那一趟挪到一条临时线程上跑，调用线程最多等 `超时 + 收尸 2 s`，等不到就按"认不出来"返回、那条线程随进程退出一起收。扫描那一趟另外按候选收敛超时：单个候选的超时取「1.5 s」与「预算剩多少」里的小者，每个候选之前也看一眼预算，所以最坏是「20 s 预算 + 一个候选」，不是「20 s 预算 + 每个候选都满超时」。
+
+
 ### 任务列表局部复用（2026-10-25）
 
 测量构建增加固定视图负载：200 条任务（20 进行中、180 已完成），每条两步，按 150 ms 间隔更新 20 次，每次只变一条进行中任务的进度/说明。用真实 `TaskCenterPanel` 控件、内嵌三列布局和真实绘制；不创建下载器或游戏进程，所以只反映视图刷新成本，不含网络吞吐、下载线程争用或完整账本接线。窗口 900×620、40 个合成实例；同机同 Release 探针，前后各预热一次、计三次，测量时不并行编译。
@@ -713,6 +754,47 @@ pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一
 ## 发布体积
 
 2026-11-01：静态 Qt 的 `-O3` 单文件 73,531,415 字节，`strip --strip-unneeded` 后 43,288,540（−41.1%），导入 DLL 清单逐条相同；启动三跑 visible 原件 188 / 199 / 189 ms、去符号副本 171 / 185 / 190 ms，没有变慢。`-Os`（MinSizeRel）再去 4.9 MB，但启动中位 189 → 238 ms，不采用；`-flto=auto` 在这条工具链上链接不过（16 个自家符号被判未定义），不引入。工具是 `tools/prepare-release-copy.ps1`（只动副本、留 `.debug`、写 `release-copy.json`）。构建口径（必须用 `C:/mingw64` 编译器）、证据目录和未验项见 [RELEASE_SIZE.md](perf-notes/RELEASE_SIZE.md)。
+
+## 整合包推荐堆内存
+
+2026-12-01 采集了 13 份客户端整合包的模组数与推荐最大堆内存。FTB 使用版本接口的 `specs.recommended`，统计 `type == mod`、以 `.jar` 结尾、非纯服务端且非可选的文件。Enigmatica 统计对应仓库的 `MODLIST.md`，推荐值取维护者的内存指南。其余从本地版本或归档统计启用的 JAR。作者给出范围时取上界。依赖打包方式会影响统计口径。 [FTB 版本接口说明](https://website.staging.ftb.dev/blog/p/ftb-api) · [Enigmatica 内存指南](https://wiki.enigmatica.net/main/help-desk/guides/allocating-memory)
+
+| 客户端样本 | 模组数 | 推荐堆（MiB） | 样本来源 |
+| --- | ---: | ---: | --- |
+| Enigmatica 2 Light | 178 | 5120 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica2Light/blob/da46303f74489401f0f3dc69ed85444a8b58e22a/MODLIST.md) |
+| Enigmatica 4 | 199 | 4096 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica4/blob/22afcd414e8a3c664d2e266f7169f5a3b989d69a/MODLIST.md) |
+| Enigmatica 8 | 297 | 6144 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica8/blob/39eb372de87e181df41b5e53c9e3c50be5e821b0/MODLIST.md) |
+| Enigmatica 9 | 232 | 6656 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica9/blob/14d5ed857f787c38ff1a3a96b2b4ad07e79a4dc0/MODLIST.md) |
+| FTB StoneBlock 3 1.11.7 | 224 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/100/100638) |
+| FTB Direwolf20 1.20 1.17.1 | 317 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/119/100646) |
+| FTB Skies 1.9.2 | 327 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/103/100645) |
+| FTB StoneBlock 4 1.24.2 | 410 | 8192 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/130/100647) |
+| FTB Evolution 1.49.0 | 530 | 8092 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/125/100653) |
+| RLCraft | 180 | 4096 | 本地实例 · [作者推荐值](https://www.curseforge.com/minecraft/modpacks/rlcraft) |
+| GT New Horizons 2.9.2 | 243 | 6144 | 导入归档 · [单人客户端推荐值](https://gtnh.huijiwiki.com/wiki/%E5%AE%89%E8%A3%85%E6%B8%B8%E6%88%8F) |
+| Better MC [FORGE] BMC4 | 352 | 6000 | 本地实例的 `memorysettings.json`，16000 MiB 物理内存档 |
+| All the Mods 10 - ATM10-2 | 494 | 8000 | 本地实例的 `memorysettings.json`，16000 MiB 物理内存档 |
+
+对上表执行最小二乘回归，得到 `3219 + 9.82 × 模组数` MiB，样本内 R² 为 0.728。启动器使用偏高的兜底式 `3840 + 10 × 模组数` MiB，向上取整到 256 MiB，达到 13 份样本中 12 份的推荐值。Enigmatica 9 低 256 MiB。实例策略从 128 个模组起使用此式，同时保留按机器总量算出的基础目标。包内声明优先。
+
+限制：样本的目标是作者推荐的最大堆，尚未收集这些整合包进入世界后的实测占用。
+
+## 智能体现场指纹
+
+`AgentRepairState::fingerprintOfInstance()` 每次调用都要扫一遍 `mods/`、`config/`、`crash-reports/`
+和两份文件（版本 json、`logs/latest.log`），再对清单做一次 SHA-256。它原来按目录修改时间缓存一层
+（#221 第 15 项），2026-12-01 拿下面的数字把这层缓存删了。
+
+量法：`verification` 预设（Release），临时用例造一个实例——`mods/` 300 个 jar（1–42 KB）、
+`config/` 600 个文件、`crash-reports/` 20 份、`logs/latest.log` 200 KB、版本 json 正常大小——
+连调 20 次取中位数，每次都让缓存落空（等价于不缓存）。用例量完即删，不在仓库里。
+
+| 轮次 | 中位数 | 分布 |
+| --- | ---: | --- |
+| 第 1 轮 | 9.7 ms | 6.5–11.6 ms |
+| 第 2 轮 | 6.1 ms | 5.4–8.3 ms |
+
+限制：只量了这一种体量；真实实例通常只有几十个模组。
 
 ## 未覆盖
 

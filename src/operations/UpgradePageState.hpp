@@ -38,6 +38,7 @@ struct State {
     QString sourceLoaderVersion;
     /// 来源实例现有的名字集合之外的重名判断由调用方给（见 `nameTaken`）
     Target target;
+    bool targetOlder = false;
     UpgradeSelection::Plan selection;
     /// 来源实例此刻是不是"正被占用"（在跑 / 有别的作业压着）。占用时不允许开始迁移。
     bool instanceBusy = false;
@@ -51,6 +52,7 @@ struct State {
 enum class Blocker {
     None,
     TargetIncomplete,  ///< 目标版本 / 加载器组合没填全
+    TargetOlder,       ///< 目标游戏版本早于来源
     InstanceBusy,      ///< 来源实例正在运行或被别的作业占用
     NameEmpty,
     NameTaken,
@@ -68,6 +70,10 @@ QString planFingerprint(const State &state);
 /// @return 是否发生了变化。
 bool setTargetVersion(State &state, const QString &gameVersion);
 bool setTargetLoader(State &state, const QString &loaderKey, const QString &loaderVersion);
+
+/// 正式版按版本号比较，快照和旧版使用版本清单由新到旧的顺序。
+bool isOlderVersion(const QString &sourceVersion, const QString &targetVersion,
+                    const QStringList &newestFirst);
 
 /// 改新实例名；空名照收（由 `firstBlocker()` 拦住并说明），重名交给 @p nameTaken 判。
 /// @return 名字是否合法（非空且不重名）。

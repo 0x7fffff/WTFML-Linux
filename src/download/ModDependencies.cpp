@@ -12,6 +12,10 @@
 namespace ModDependencies {
 
 namespace {
+bool isRelease(const ResourceCatalog::VersionEntry &version) {
+    return version.versionType == QStringLiteral("release");
+}
+
 bool knownDependencyType(const QString &type) {
     return type == QStringLiteral("required") || type == QStringLiteral("optional") ||
            type == QStringLiteral("incompatible") || type == QStringLiteral("embedded");
@@ -339,10 +343,12 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
         lookup.dependency = dependency;
         // 地址和钥匙都走 ResourceCatalog 那两个唯一出处（两个来源的参数名不一样，
         // 而且 CurseForge 那边加载器要的是**数字**，见 versionsUrl 里那段）。
+        const QString consumer = target.requestConsumer.isEmpty()
+            ? dependencyConsumerName() : target.requestConsumer;
         lookup.url = ResourceCatalog::versionsUrl(dependency.projectId, target.gameVersion,
                                                  target.loader, target.source, target.apiBase);
-        lookup.requestKey = versionsKeyFor(dependencyConsumerName(), dependency.projectId,
-                                           target.gameVersion, target.loader, target.source);
+        lookup.requestKey = versionsKeyFor(consumer, dependency.projectId, target.gameVersion,
+                                           target.loader, target.source);
         out.append(lookup);
     }
     return out;
@@ -421,6 +427,96 @@ bool resolveDependency(const ResourceCatalog::Dependency &dependency,
     return true;
 }
 
+QList<ResourceCatalog::VersionEntry> compatibleVersions(
+    const QList<ResourceCatalog::VersionEntry> &versions, const Target &target) {
+    const QString loader = ResourceCatalog::loaderRequestValue(target.loader, target.source);
+    QList<ResourceCatalog::VersionEntry> out = versions;
+    out.removeIf([&](const ResourceCatalog::VersionEntry &entry) {
+        if (!target.gameVersion.isEmpty() && !entry.gameVersions.isEmpty() &&
+            !entry.gameVersions.contains(target.gameVersion)) {
+            return true;
+        }
+        return !loader.isEmpty() && !entry.loaders.isEmpty() &&
+               std::none_of(entry.loaders.cbegin(), entry.loaders.cend(),
+                            [&](const QString &name) {
+                                return ResourceCatalog::loaderRequestValue(name, target.source) == loader;
+                            });
+    });
+    return out;
+}
+
+bool versionSupportsTarget(const ResourceCatalog::VersionEntry &version,
+                           const QString &gameVersion, const QString &loader,
+                           ResourceCatalog::Source source, bool loaderApplies) {
+    const QString wantedGameVersion = gameVersion.trimmed();
+    if (wantedGameVersion.isEmpty() || !version.gameVersions.contains(wantedGameVersion)) {
+        return false;
+    }
+    if (!loaderApplies) {
+        return true;
+    }
+    const QString wantedLoader = ResourceCatalog::loaderRequestValue(loader, source);
+    if (wantedLoader.isEmpty()) {
+        return false;
+    }
+    return std::any_of(version.loaders.cbegin(), version.loaders.cend(),
+                       [&](const QString &name) {
+                           return ResourceCatalog::loaderRequestValue(name, source) == wantedLoader;
+                       });
+}
+
+bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
+                 const QString &versionId, ResourceCatalog::VersionEntry *out, QString *why) {
+    const auto fail = [why](const QString &reason) {
+        if (why != nullptr) *why = reason;
+        return false;
+    };
+    if (versions.isEmpty()) {
+        return fail(QCoreApplication::translate(
+            "ModDependencies", "所选实例的游戏版本和加载器没有兼容的版本。"));
+    }
+
+    const ResourceCatalog::VersionEntry *picked = nullptr;
+    const QList<ResourceCatalog::VersionEntry> ordered = ResourceCatalog::versionsNewestFirst(versions);
+    if (!versionId.isEmpty()) {
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
+            if (version.id == versionId) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) {
+            return fail(QCoreApplication::translate(
+                            "ModDependencies", "指定版本（%1）不在目标实例的兼容版本列表中。")
+                            .arg(versionId));
+        }
+    } else {
+        // 先取日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
+            if (isRelease(version)) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) picked = &ordered.first();
+    }
+
+    const ResourceCatalog::FileEntry *file = picked->primaryFile();
+    if (file == nullptr) {
+        return fail(QCoreApplication::translate("ModDependencies", "所选版本（%1）未提供文件。")
+                        .arg(picked->versionNumber));
+    }
+    if (file->url.isEmpty()) {
+        return fail(file->unavailableNote.isEmpty()
+                        ? QCoreApplication::translate(
+                              "ModDependencies", "所选版本（%1）未提供可下载文件。")
+                              .arg(picked->versionNumber)
+                        : file->unavailableNote);
+    }
+    if (out != nullptr) *out = *picked;
+    return true;
+}
+
 Plan buildPlan(const QList<Lookup> &lookups,
                const QHash<QString, QList<ResourceCatalog::VersionEntry>> &answers,
                const QHash<QString, QString> &titlesByProjectId) {
@@ -428,7 +524,12 @@ Plan buildPlan(const QList<Lookup> &lookups,
     for (const Lookup &lookup : lookups) {
         const QString projectId = lookup.dependency.projectId;
         // 名字取不到就退成项目号（`nvQzSEkH` 这种用户认不出，但比"有一个前置没找到"强）。
+        // Fabric API 例外：每个 Fabric 模组都挂着它，卡上写项目号等于没写名字。无界面安装
+        // 走 `buildPlan()` 时没有标题表，这一格是它唯一能拿到名字的地方。
         QString label = titlesByProjectId.value(projectId);
+        if (label.isEmpty() && isObviousPrerequisite(projectId)) {
+            label = FabricApi::title();
+        }
         if (label.isEmpty()) {
             label = projectId;
         }
@@ -445,9 +546,18 @@ Plan buildPlan(const QList<Lookup> &lookups,
         QString why;
         const auto &versions = answersIt.value();
         if (lookup.dependency.versionId.isEmpty()) {
-            for (const auto &version : versions) {
+            const QList<ResourceCatalog::VersionEntry> ordered = ResourceCatalog::versionsNewestFirst(versions);
+            const auto appendChoice = [&](const ResourceCatalog::VersionEntry &version) {
                 const auto *file = version.primaryFile();
-                if (file && !file->url.isEmpty()) choices.append({lookup.dependency, version, *file, label});
+                if (file == nullptr || file->url.isEmpty()) return;
+                choices.append({lookup.dependency, version, *file, label});
+            };
+            // 默认那一版给日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+            for (const auto &version : ordered) {
+                if (isRelease(version)) appendChoice(version);
+            }
+            for (const auto &version : ordered) {
+                if (!isRelease(version)) appendChoice(version);
             }
         }
         if (choices.isEmpty()) {
@@ -467,9 +577,11 @@ Plan buildPlan(const QList<Lookup> &lookups,
     return plan;
 }
 
-UpdateVerdict judgeUpdate(const InstalledItem &item,
-                          const QList<ResourceCatalog::VersionEntry> &versions,
-                          const QString &problem) {
+namespace {
+
+UpdateVerdict judgeUpdateImpl(const InstalledItem &item,
+                              const QList<ResourceCatalog::VersionEntry> &versions,
+                              const QString &problem, const Target *target) {
     UpdateVerdict verdict;
     verdict.item = item;
     verdict.state = UpdateState::Unknown;
@@ -479,14 +591,40 @@ UpdateVerdict judgeUpdate(const InstalledItem &item,
         verdict.reason = QCoreApplication::translate("ModDependencies", "无法识别本地文件版本。");
         return verdict;
     }
+    if (target != nullptr) {
+        // 空目标不再是"不筛"（#349）：没有筛的接口回的是项目全局最新版，和这个实例
+        // 没有关系。这一档必须说成"说不清"，而且理由要写清是游戏版本还是加载器缺。
+        const QString targetProblem = updateTargetProblem(*target, item.source, item.loaderApplies);
+        if (!targetProblem.isEmpty()) {
+            verdict.reason = targetProblem;
+            return verdict;
+        }
+    }
     if (versions.isEmpty()) {
         verdict.reason = problem.isEmpty() ? QCoreApplication::translate("ModDependencies", "无法获取版本列表。") : problem;
         return verdict;
     }
 
+    // 接口顺序不是契约：先按发布日期稳定降序排一次（`parseVersions()` 已经排过，
+    // 这里再排一次是给别处拼出来的列表兜底）。排完再看"第一条"才是最新的那一条。
+    QList<ResourceCatalog::VersionEntry> candidates =
+        ResourceCatalog::versionsNewestFirst(versions);
+    if (target != nullptr) {
+        // 只拿**声明支持目标实例**的条目录判：接口没有按筛条件返回时（或者筛条件被
+        // 忽略时）不能把另一个游戏版本 / 加载器的版本当成"这个实例的最新版"。
+        candidates.removeIf([&](const ResourceCatalog::VersionEntry &version) {
+            return !versionSupportsTarget(version, target->gameVersion, target->loader,
+                                          item.source, item.loaderApplies);
+        });
+        if (candidates.isEmpty()) {
+            verdict.reason = updateVersionTargetMismatchText();
+            return verdict;
+        }
+    }
+
     int found = -1;
-    for (int i = 0; i < versions.size(); ++i) {
-        for (const ResourceCatalog::FileEntry &file : versions.at(i).files) {
+    for (int i = 0; i < candidates.size(); ++i) {
+        for (const ResourceCatalog::FileEntry &file : candidates.at(i).files) {
             if (!file.sha1.isEmpty() && file.sha1.compare(item.sha1, Qt::CaseInsensitive) == 0) {
                 found = i;
                 break;
@@ -503,27 +641,34 @@ UpdateVerdict judgeUpdate(const InstalledItem &item,
         return verdict;
     }
 
-    verdict.latestVersionId = versions.first().id;
-    verdict.currentVersion = versions.at(found);
-    verdict.latestVersionNumber = versions.first().versionNumber;
-    const ResourceCatalog::FileEntry *latestFile = versions.first().primaryFile();
+    verdict.latestVersionId = candidates.first().id;
+    verdict.currentVersion = candidates.at(found);
+    verdict.latestVersionNumber = candidates.first().versionNumber;
+    const ResourceCatalog::FileEntry *latestFile = candidates.first().primaryFile();
     verdict.latestFileName = latestFile == nullptr ? QString() : latestFile->filename;
     verdict.newerCount = found;
     verdict.state = found == 0 ? UpdateState::UpToDate : UpdateState::Outdated;
     return verdict;
 }
 
-UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
-                                       const ResourceCatalog::VersionEntry &latest,
-                                       const QString &problem) {
+UpdateVerdict judgeUpdateAgainstLatestImpl(const InstalledItem &item,
+                                           const ResourceCatalog::VersionEntry &latest,
+                                           const QString &problem, const Target *target) {
     UpdateVerdict verdict;
     verdict.item = item;
     verdict.state = UpdateState::Unknown;
 
     if (item.sha1.isEmpty()) {
-        // 和上面那条**逐字同一句话**：认不出来是哪一版，就谈不上"是不是最新的"。
+        // 和 `judgeUpdate()` 那一条**逐字同一句话**：认不出来是哪一版，就谈不上"是不是最新的"。
         verdict.reason = QCoreApplication::translate("ModDependencies", "无法识别本地文件版本。");
         return verdict;
+    }
+    if (target != nullptr) {
+        const QString targetProblem = updateTargetProblem(*target, item.source, item.loaderApplies);
+        if (!targetProblem.isEmpty()) {
+            verdict.reason = targetProblem;
+            return verdict;
+        }
     }
     if (latest.id.isEmpty()) {
         // 接口对这个哈希**什么都没给**。三种可能分不开（这一层手上没有分得开的东西）：
@@ -534,6 +679,14 @@ UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
             problem.isEmpty()
                 ? QCoreApplication::translate("ModDependencies", "未找到支持目标游戏版本及加载器的版本。")
                 : problem;
+        return verdict;
+    }
+    if (target != nullptr &&
+        !versionSupportsTarget(latest, target->gameVersion, target->loader, item.source,
+                               item.loaderApplies)) {
+        // 接口说这一条是"这个哈希的最新版"，可它自己声明的游戏版本 / 加载器不是
+        // 这个实例的 —— 那不是"有新版本"，是"这一条用不了"。
+        verdict.reason = updateVersionTargetMismatchText();
         return verdict;
     }
 
@@ -556,6 +709,32 @@ UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
     verdict.newerCount = sameFile ? 0 : 1;
     verdict.state = sameFile ? UpdateState::UpToDate : UpdateState::Outdated;
     return verdict;
+}
+
+}  // namespace
+
+UpdateVerdict judgeUpdate(const InstalledItem &item,
+                          const QList<ResourceCatalog::VersionEntry> &versions,
+                          const QString &problem) {
+    return judgeUpdateImpl(item, versions, problem, nullptr);
+}
+
+UpdateVerdict judgeUpdate(const InstalledItem &item,
+                          const QList<ResourceCatalog::VersionEntry> &versions,
+                          const Target &target, const QString &problem) {
+    return judgeUpdateImpl(item, versions, problem, &target);
+}
+
+UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
+                                       const ResourceCatalog::VersionEntry &latest,
+                                       const QString &problem) {
+    return judgeUpdateAgainstLatestImpl(item, latest, problem, nullptr);
+}
+
+UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
+                                       const ResourceCatalog::VersionEntry &latest,
+                                       const Target &target, const QString &problem) {
+    return judgeUpdateAgainstLatestImpl(item, latest, problem, &target);
 }
 
 QString latestVersionsKeyFor(const QString &consumer, const QString &gameVersion,
@@ -630,8 +809,7 @@ QString dependencyPromptUnknownText(ResourceCatalog::Kind kind, const QStringLis
 
 QString dependencyPromptNoteText() {
     // 那一行灰字。**唯一出处**：界面（InlineMessage::ask 的 note）和验证工程都读它。
-    // 写法照「提示」栏里那两条（重复启动 / 进度提醒）—— 都是"提醒本身 + 去哪儿关"。
-    return QCoreApplication::translate("ModDependencies", "可以在设置中关闭此提示（设置 → 提示 →「检查前置模组」）。");
+    return QCoreApplication::translate("ModDependencies", "可以在设置中关闭此提示（设置 → 下载 → 下载时 →「检查前置模组」）。");
 }
 
 QString dependencyAllButtonText() { return QCoreApplication::translate("ModDependencies", "全部下载"); }
@@ -668,6 +846,36 @@ QString detailPrerequisiteCountText(int count) {
     return QCoreApplication::translate("ModDependencies", "此版本需要 %1 个前置模组（未获取到名称）。").arg(count);
 }
 
+QString updateTargetProblem(const Target &target, ResourceCatalog::Source source,
+                            bool loaderApplies) {
+    const bool gameKnown = !target.gameVersion.trimmed().isEmpty();
+    const bool loaderKnown =
+        !loaderApplies ||
+        !ResourceCatalog::loaderRequestValue(target.loader, source).isEmpty();
+    if (gameKnown && loaderKnown) {
+        return QString();
+    }
+    return updateTargetUnknownText(gameKnown, loaderKnown);
+}
+
+QString updateTargetUnknownText(bool gameVersionKnown, bool loaderKnown) {
+    if (!gameVersionKnown && !loaderKnown) {
+        return QCoreApplication::translate(
+            "ModDependencies", "无法确定实例的游戏版本和加载器，未检查更新。");
+    }
+    if (!gameVersionKnown) {
+        return QCoreApplication::translate(
+            "ModDependencies", "无法确定实例的游戏版本，未检查更新。");
+    }
+    return QCoreApplication::translate(
+        "ModDependencies", "无法确定实例的加载器，未检查更新。");
+}
+
+QString updateVersionTargetMismatchText() {
+    return QCoreApplication::translate(
+        "ModDependencies", "接口返回的版本不支持实例的游戏版本或加载器，未采用。");
+}
+
 QString updateUpToDateText() { return QCoreApplication::translate("ModDependencies", "已是最新"); }
 
 QString updateOutdatedText() { return QCoreApplication::translate("ModDependencies", "有新版本"); }
@@ -675,7 +883,7 @@ QString updateOutdatedText() { return QCoreApplication::translate("ModDependenci
 QString updateUnknownText() { return QCoreApplication::translate("ModDependencies", "无法确认"); }
 
 QString updateSummaryText(int checked, int outdated) {
-    return QCoreApplication::translate("ModDependencies", "已检查 %1 个资源，%2 "
+    return QCoreApplication::translate("ModDependencies", "已检查 %1 个模组，%2 "
                                                           "个有新版本。").arg(checked).arg(outdated);
 }
 

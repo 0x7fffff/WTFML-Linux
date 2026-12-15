@@ -7,6 +7,7 @@
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "TaskCenterPanel.hpp"
@@ -136,7 +137,7 @@ void ConnectionsController::setup() {
             &MainWindow::onImportModpackClicked);
     // ---------- 实例页顶部的模式切换 + 服务端那一页 ----------
     //
-    // 三颗模式按钮互斥（点一颗就把另外两颗的勾摘掉）—— `m_owner->setInstanceMode()` 是"停在哪一页 +
+    // 客户端与服务端模式按钮互斥—— `m_owner->setInstanceMode()` 是"停在哪一页 +
     // 谁勾着"的唯一出处，所以这里只把"用户点了哪一颗"交给它，不自己动 setChecked。
     {
         const int modeCount = 3;
@@ -149,6 +150,11 @@ void ConnectionsController::setup() {
             connect(button, &QPushButton::clicked, m_owner,
                     [this, mode] { m_owner->setInstanceMode(mode); });
         }
+        connect(m_owner->m_ui->getNewClientButton(), &QPushButton::clicked, m_owner, [this] {
+            m_owner->backToVersionTree();
+            m_owner->openDownloadCategory(
+                MainWindowUI::downloadCategoryKeys().value(MainWindowUI::downloadCategoryGameIndex()), {});
+        });
         if (QPushButton *newServer = m_owner->m_ui->getNewServerButton()) {
             connect(newServer, &QPushButton::clicked, m_owner, &MainWindow::openNewServerPage);
         }
@@ -193,8 +199,10 @@ void ConnectionsController::setup() {
                     } else {
                         const QRect more = ListRowDelegate::actionRect(serverList->visualRect(index),
                                                                        ListRowDelegate::Action::More);
+                        const QRect moreGlobal(serverList->viewport()->mapToGlobal(more.topLeft()), more.size());
                         m_owner->m_serverMenu->showFor(
-                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()));
+                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()),
+                            moreGlobal, serverList->viewport());
                     }
                 });
             }
@@ -245,9 +253,6 @@ void ConnectionsController::setup() {
         // 分组**不需要**在这里重置或重读：InstanceGroupStore 每个访问器都会比一下
         // "这次问的是哪一份 .minecraft"，不一样就自己重读（见它的文件头）。
         m_owner->refreshInstalledVersions();
-        // 预设跟着游戏文件夹走（`Presets::presetsRoot()` = 当前文件夹下的 `presets/`），
-        // 换了一整份 .minecraft 就是换了一整套预设：页面这会儿正开着的话当场重灌。
-        m_owner->m_presetController->refreshList();
         // 换游戏文件夹也算"点击左边栏、右边栏跟着变"（用户 ：「除了切换页面，
         // 点击左边栏导致右边栏发生变化的时候也要加动画」）。
         // 挂在这儿、而不是挂在左栏那一次点击上：这一发**就是**"右边那一列真的换了一整份"
@@ -391,6 +396,8 @@ void ConnectionsController::setup() {
             menu->addAction(MainWindowUI::rowDeleteInstanceTipText(), m_owner,
                             [this, id] { m_owner->confirmDeleteInstance(id); });
             const QRect more = ListRowDelegate::actionRect(tree->visualRect(index), ListRowDelegate::Action::More);
+            const QRect moreGlobal(tree->viewport()->mapToGlobal(more.topLeft()), more.size());
+            Popups::suppressAnchorReplay(menu, moreGlobal, tree->viewport());
             menu->popup(tree->viewport()->mapToGlobal(more.bottomLeft()));
         });
     }
@@ -532,12 +539,6 @@ void ConnectionsController::setup() {
         if (item->parent() == nullptr) {
             const int index =
                 item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
-            // 「预设」那一行：不是加载器（UserRole 是哨兵），点它开弹窗、**不展开**。
-            // 这一段必须在「不安装（纯原版）」那条判断之前 —— 否则它会被当成某个加载器。
-            if (index == MainWindowUI::installPresetRowRole()) {
-                m_owner->openInstallPresetPicker();
-                return;
-            }
             // 「Fabric API」那一行：和加载器行一样只展开 / 收起；列表没到或没有时底下没有
             // 子条目，点了什么都不做。
             if (index == MainWindowUI::installFabricApiRowRole()) {
@@ -593,10 +594,6 @@ void ConnectionsController::setup() {
                 return false;
             }
             const int role = item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
-            // 哨兵那一行（「预设」）是**做事**（开弹窗），不是开关：双击不能补第二发。
-            if (role == MainWindowUI::installPresetRowRole()) {
-                return false;
-            }
             // 「Fabric API」那一行没有子条目时点了什么都不做，不算开关。
             if (role == MainWindowUI::installFabricApiRowRole()) {
                 return item->childCount() > 0;
@@ -970,6 +967,9 @@ void ConnectionsController::setup() {
     // 而它是直接塞进命令行的东西，半条参数会让游戏起不来。改为失焦（或 Ctrl+Enter）即存。
     connect(m_owner->m_ui->getExtraJvmArgsCommit(), &SettingsParts::CommitOnFocusOut::committed, m_owner,
             &MainWindow::onApplyExtraJvmArgsClicked);
+    // 「启动包装器」同一个提交时机、同一个理由：它也是直接拼进命令行的东西。
+    connect(m_owner->m_ui->getLaunchWrapperCommit(), &SettingsParts::CommitOnFocusOut::committed,
+            m_owner, &MainWindow::onApplyLaunchWrapper);
     // 「背景图」那一节（主页左栏 / 页面背景）。四颗控件**每改一下都立刻生效、也立刻落盘**
     // —— 改的是"界面长什么样"，改完看不见效果等于没改。
     // NOTE: 下标只用来取这一行，**认它是哪一块靠 `partKey`**（见 MainWindowUI::ThemeImageRow）。
@@ -1096,6 +1096,7 @@ void ConnectionsController::setup() {
         DownloadRate estimate;
         Tasks::TaskId task = Tasks::invalidTaskId();
         qint64 received = 0;
+        qint64 sampled = 0;
     };
     const auto rate = std::make_shared<LiveRate>();
     rate->clock.start();
@@ -1107,6 +1108,7 @@ void ConnectionsController::setup() {
         if (rate->task == id) return;
         rate->task = id;
         rate->received = 0;
+        rate->sampled = 0;
         rate->estimate.reset(rate->clock.elapsed());
     };
     connect(m_owner->m_versionManager->downloads(), &DownloadManager::transferBytes, this,
@@ -1119,13 +1121,16 @@ void ConnectionsController::setup() {
     connect(rateTimer, &QTimer::timeout, this, [this, rate, ownerTask, switchTask] {
         const auto id = ownerTask();
         switchTask(id);
-        if (!m_owner->m_versionManager->downloads()->isBusy()) {
+        const qint64 now = rate->clock.elapsed();
+        const qint64 delta = rate->received - rate->sampled;
+        rate->sampled = rate->received;
+        if (!m_owner->m_versionManager->downloads()->isBusy() || delta <= 0) {
+            // 没有实际传输时不要把上一次的估算继续挂在任务中心上。准备文件、
+            // 校验缓存、等待队列都会让 isBusy() 为真，但磁盘并没有在收字节。
             m_owner->m_activityCenter->setTransferSpeed(id, -1);
-            rate->received = 0;
-            rate->estimate.reset(rate->clock.elapsed());
+            rate->estimate.reset(now, rate->received);
             return;
         }
-        const qint64 now = rate->clock.elapsed();
         rate->estimate.sample(now, rate->received);
         m_owner->m_activityCenter->setTransferSpeed(id, rate->estimate.bytesPerSecond(now));
     });
@@ -1284,7 +1289,7 @@ void ConnectionsController::setup() {
                     // 「错误既进入日志，也在用户当前流程中可见」。日志那一半在
                     // `message` 那条路上（控制器 `fail()` 里已经发过），这里补弹窗那一半 ——
                     // 用户常常是点了「创建」就去干别的了，不弹一下他看不见。
-                    InlineMessage::critical(m_owner->m_ui->overlay(), m_owner->tr("无法安装这个服务端"), errorSummary);
+                    InlineMessage::critical(m_owner->m_ui->overlay(), ConnectionsController::tr("无法安装这个服务端"), errorSummary);
                     break;
                 }
             });

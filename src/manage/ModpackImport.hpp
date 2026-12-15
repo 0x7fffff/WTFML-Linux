@@ -129,6 +129,15 @@ struct Pack {
     QString clientOverridesDir = QStringLiteral("client-overrides");
     /// 下载页已知的项目封面缓存键，按来源隔离。
     QString coverCacheId;
+    /// 包作者建议的内存（MB）。只有 CurseForge 的 `minecraft.recommendedRam` 有这个字段，
+    /// ATM10 写的是 8196；其余格式（Modrinth / MultiMC / 懒人包）是 0 = 没有建议值。
+    ///
+    /// 它是**只读数据**：装完那一刻拿去跟实例生效的最大内存比一句，不据此改任何设置
+    /// （见 `docs/features/MODPACK_IMPORT.md` 里那条）。MultiMC 的 `instance.cfg`
+    /// 里那个 `MaxMemAlloc` 不读 —— 那是包作者自己机器上的设置，不是建议值。
+    int recommendedMemoryMb = 0;
+    /// 包内与 instance.cfg 同级的 MultiMC / Prism 图标条目。
+    QString instanceIconEntry;
     /// 清单里点了名的文件总数（**不管下不下得成**）。确认框上那句"要下载的文件：N 个"
     /// 用它：CurseForge 的 N 条在这一步还只是号，但用户要知道的正是"这个包有多大"。
     int fileCount() const { return files.size() + pendingRefs.size(); }
@@ -171,6 +180,7 @@ struct ArchiveLayout {
     bool serverPack = false;
     /// 世界存档（`level.dat` 就在游戏目录那一层）。
     bool worldSave = false;
+    QString worldLevelEntry;  ///< 世界存档的 level.dat 条目原名。
     /// 有 `.minecraft` 游戏目录的迹象（`mods/` / `config/` / `options.txt` 这些）。
     /// 用于"这份 manifest.json 读不懂、但里面确实是个游戏目录"的退路。
     bool gameFolderMarkers = false;
@@ -200,6 +210,10 @@ struct ArchiveLayout {
  * 否则 Mac 上打的包永远判不出根前缀。
  */
 ArchiveLayout detectArchiveLayout(const QStringList &entries);
+
+/// 在 MultiMC / Prism 实例根目录中按 instance.cfg 的 iconKey 找图标条目。
+QString multiMCIconEntry(const QStringList &entries, const QString &rootPrefix,
+                         const QByteArray &instanceCfg);
 
 /// 条目表里有没有这个**相对路径前缀**（目录以 `/` 结尾也行）。大小写不敏感、
 /// `\` 当 `/`。给"空清单的包到底有没有 overrides/"这一问用。
@@ -547,6 +561,18 @@ OneClickInstanceName suggestOneClickInstanceName(
     const QString &packName,
     const std::function<bool(const QString &)> &isUnfinished = {},
     const std::function<bool(const QString &)> &isAvailable = {});
+
+/**
+ * @brief 这个实例的整合包作者建议了多少内存（MB）；没有建议值（或者没装过整合包）返回 0。
+ * @param instanceDir 实例目录（`AppPaths::versionDir(id)`）。
+ *
+ * 读的是导入时写下的 `wtfml.import-report.json` 里那一格（见 `Pack::recommendedMemoryMb`）。
+ * 只读：拿它跟实例生效值比一句，**不据此改任何设置**。
+ *
+ * NOTE: 这是本文件里唯一读盘的一个函数。放在这儿是因为调用方（装完之后那一段）只需要
+ * "这个实例建议多少"这一件事，不该为了它认识导入报告的格式。
+ */
+int readRecommendedMemoryMb(const QString &instanceDir);
 
 /**
  * @brief 清单里给的那几条地址，按"先试哪条"重排一遍：`cdn.modrinth.com` 排最前。

@@ -1,7 +1,19 @@
 {
   "schema": 1,
-  "version": "2026-11-24.1",
+  "version": "2026-12-15.1",
   "rules": [
+    {
+      "id": "MANUAL_DEBUG_CRASH",
+      "priority": 95,
+      "phase": "runtime",
+      "match": ["Manually triggered debug crash"],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.9,
+      "confidenceBasis": "Java stack trace says the crash was triggered manually (F3+C)",
+      "recommendedTests": ["inspect_crash_trigger"],
+      "suggestedActions": ["no_action_needed"]
+    },
     {
       "id": "MIXIN_APPLY_FAILED",
       "priority": 90,
@@ -37,6 +49,21 @@
       "suggestedActions": ["check_mod_compatibility"]
     },
     {
+      "id": "LOADER_LIBRARIES_MISSING",
+      "priority": 84,
+      "phase": "startup",
+      "match": [
+        "Invalid paths argument, contained no existing paths",
+        "contained no existing paths:"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.8,
+      "confidenceBasis": "Forge MinecraftLocator reported missing classpath jars",
+      "recommendedTests": ["inspect_loader_libraries"],
+      "suggestedActions": ["repair_core", "install_loader"]
+    },
+    {
       "id": "JAVA_VERSION_MISMATCH",
       "priority": 88,
       "phase": "startup",
@@ -52,6 +79,23 @@
       "confidenceBasis": "UnsupportedClassVersionError",
       "recommendedTests": ["check_java_version"],
       "suggestedActions": ["set_java_runtime"]
+    },
+    {
+      "id": "JVM_INVALID_ARGS",
+      "priority": 82,
+      "phase": "startup",
+      "match": [
+        "Unrecognized VM option",
+        "Could not create the Java Virtual Machine",
+        "Invalid maximum heap size",
+        "Could not reserve enough space for"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.78,
+      "confidenceBasis": "JVM rejected its command line options at startup",
+      "recommendedTests": ["inspect_jvm_args"],
+      "suggestedActions": ["check_jvm_args"]
     },
     {
       "id": "HEAP_OOM",
@@ -106,7 +150,7 @@
       "confidence": 0.68,
       "confidenceBasis": "unable to create native thread",
       "recommendedTests": ["reduce_mod_count_and_retest"],
-      "suggestedActions": ["raise_memory"]
+      "suggestedActions": ["check_system_resources"]
     },
     {
       "id": "MISSING_DEPENDENCY",
@@ -137,13 +181,32 @@
       "suggestedActions": ["disable_duplicate_mod"]
     },
     {
+      "id": "OPENGL_CONTEXT_FAILED",
+      "priority": 75,
+      "phase": "startup",
+      "match": [
+        "GLFW error 65542",
+        "GLFW error 65543",
+        "WGL: The driver does not appear to support OpenGL",
+        "Pixel format not accelerated"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.72,
+      "confidenceBasis": "GLFW/WGL could not create an OpenGL context",
+      "recommendedTests": ["inspect_graphics_driver"],
+      "suggestedActions": ["check_graphics_settings"]
+    },
+    {
       "id": "CORRUPT_MOD_FILE",
       "priority": 74,
       "phase": "mod_initialization",
       "match": [
         "java.util.zip.ZipException",
         "invalid LOC header",
-        "invalid CEN header"
+        "invalid CEN header",
+        "Unexpected end of ZLIB input stream",
+        "java.util.zip.ZipError"
       ],
       "requires": [],
       "suspects": [],
@@ -160,7 +223,8 @@
         "com.google.gson.JsonSyntaxException",
         "JsonParseException",
         "Failed to parse config",
-        "Could not parse config"
+        "Could not parse config",
+        "nightconfig.core.io.ParsingException"
       ],
       "requires": [],
       "suspects": [],
@@ -186,6 +250,39 @@
       "suggestedActions": ["check_graphics_settings"]
     },
     {
+      "id": "MOD_BINARY_INCOMPATIBLE",
+      "priority": 68,
+      "phase": "mod_initialization",
+      "match": [
+        "java.lang.NoSuchMethodError",
+        "java.lang.NoSuchFieldError",
+        "java.lang.IncompatibleClassChangeError",
+        "java.lang.AbstractMethodError"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.64,
+      "confidenceBasis": "Compiled mod code does not match the runtime API it links against",
+      "recommendedTests": ["inspect_mod_declarations", "bisect_mod_pair"],
+      "suggestedActions": ["check_mod_compatibility"]
+    },
+    {
+      "id": "WORLD_LOCK_CONFLICT",
+      "priority": 67,
+      "phase": "world_load",
+      "match": [
+        "SessionLockException",
+        "already locked (possibly by other Minecraft instance?)",
+        "Failed to check session lock"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.66,
+      "confidenceBasis": "The save session.lock is held by another process",
+      "recommendedTests": ["inspect_world_lock"],
+      "suggestedActions": ["close_other_instance"]
+    },
+    {
       "id": "WORLD_LOAD_FAILURE",
       "priority": 66,
       "phase": "world_load",
@@ -201,6 +298,18 @@
       "confidenceBasis": "World load exception",
       "recommendedTests": ["verify_world_copy"],
       "suggestedActions": ["restore_world_backup"]
+    },
+    {
+      "id": "DATAPACK_LOAD_FAILED",
+      "priority": 65,
+      "phase": "world_load",
+      "match": ["Errors in currently selected datapacks", "Failed to load datapacks"],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.62,
+      "confidenceBasis": "Datapack validation stopped the world from loading",
+      "recommendedTests": ["inspect_datapacks"],
+      "suggestedActions": ["check_datapacks"]
     },
     {
       "id": "ENTITY_TICK_CRASH",
@@ -223,13 +332,147 @@
       "id": "MOD_LOADING_FAILED",
       "priority": 50,
       "phase": "mod_initialization",
-      "match": ["Mod loading has failed", "Loading errors encountered", "Failed to create mod"],
+      "match": [
+        "Mod loading error has occurred",
+        "Mod loading failures have occurred",
+        "Failed to complete lifecycle event",
+        "Mod loading has failed",
+        "Loading errors encountered",
+        "Failed to create mod"
+      ],
       "requires": [],
       "suspects": [],
       "confidence": 0.4,
       "confidenceBasis": "Mod loading failure reported by loader",
       "recommendedTests": ["inspect_mod_declarations"],
       "suggestedActions": ["check_mod_compatibility"]
+    },
+    {
+      "id": "FABRIC_DEPENDENCY_CONFLICT",
+      "priority": 77,
+      "phase": "mod_initialization",
+      "match": [
+        "is incompatible with",
+        "conflicts with",
+        "but only the wrong version is present"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.68,
+      "confidenceBasis": "Fabric dependency resolution rejected the current mod set",
+      "recommendedTests": ["inspect_mod_declarations", "resolve_mod_dependencies"],
+      "suggestedActions": ["resolve_dependency_conflict"]
+    },
+    {
+      "id": "LOADER_VERSION_TOO_OLD",
+      "priority": 79,
+      "phase": "startup",
+      "match": [
+        "requires fabricloader",
+        "requires loader version",
+        "loader version is too old",
+        "loader version is not compatible",
+        "or later of fabricloader"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.7,
+      "confidenceBasis": "Loader metadata requires a newer loader version",
+      "recommendedTests": ["inspect_loader_version"],
+      "suggestedActions": ["upgrade_loader"]
+    },
+    {
+      "id": "LOADER_INSTALL_FAILED",
+      "priority": 69,
+      "phase": "startup",
+      "match": [
+        "There was an error during installation",
+        "安装器退出码为",
+        "installer failed (exit code"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.66,
+      "confidenceBasis": "External loader installer reported failure",
+      "recommendedTests": ["inspect_loader_install"],
+      "suggestedActions": ["reinstall_loader"]
+    },
+    {
+      "id": "MODPACK_INSTALL_INTERRUPTED",
+      "priority": 68,
+      "phase": "startup",
+      "match": [
+        "整合包安装尚未完成",
+        "Modpack install incomplete"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.64,
+      "confidenceBasis": "Modpack import left an incomplete instance",
+      "recommendedTests": ["inspect_import_report"],
+      "suggestedActions": ["resume_modpack_import"]
+    },
+    {
+      "id": "DOWNLOAD_HASH_MISMATCH",
+      "priority": 67,
+      "phase": "startup",
+      "match": [
+        "SHA1 verification failed",
+        "SHA-1 verification failed",
+        "SHA-1 校验失败",
+        "SHA-1 mismatch"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.63,
+      "confidenceBasis": "Downloaded file did not match its declared hash",
+      "recommendedTests": ["recheck_download"],
+      "suggestedActions": ["redownload_file"]
+    },
+    {
+      "id": "SHARED_LIBRARY_CONFLICT",
+      "priority": 66,
+      "phase": "startup",
+      "match": [
+        "export package",
+        "reads more than one module named",
+        "Two versions of module"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.61,
+      "confidenceBasis": "Two loader/library versions occupy the same classpath slot",
+      "recommendedTests": ["inspect_library_versions"],
+      "suggestedActions": ["remove_duplicate_library"]
+    },
+    {
+      "id": "JAVA_RUNTIME_MISSING",
+      "priority": 65,
+      "phase": "startup",
+      "match": [
+        "无法获取所需的 Java 运行时",
+        "Could not obtain the required Java runtime"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.62,
+      "confidenceBasis": "Launcher could not locate a usable Java runtime",
+      "recommendedTests": ["check_java_version"],
+      "suggestedActions": ["set_java_runtime"]
+    },
+    {
+      "id": "TRANSACTION_ROLLBACK",
+      "priority": 63,
+      "phase": "startup",
+      "match": [
+        "事务已回滚"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.58,
+      "confidenceBasis": "Repair transaction was rolled back or interrupted",
+      "recommendedTests": ["inspect_transaction"],
+      "suggestedActions": ["retry_transaction"]
     }
   ]
 }

@@ -70,6 +70,7 @@
 #include <utility>
 
 class QPainter;
+class QAbstractButton;
 class QAbstractScrollArea;
 class QAbstractSpinBox;
 class QCheckBox;
@@ -155,6 +156,7 @@ struct Tokens {
     qreal groundGlint;                                      // 落地影下沿反光（白）浓度
     // 当小字用的强调 / 语义色（tokens-extra §21）：浅色主题是加深版；深色预设把强调字提亮一档
     // （选中 chip / 分段 / 徽章 ≥ 4.5:1）；没设的预设用 textTone() 回落到填充色。调色板 `Link` 取 accentInk。
+    // 例外：dangerInk 各主题都等于 danger（每个主题只留一种危险红）。
     QColor accentInk, okInk, warnInk, dangerInk;
 };
 /// 小字该用的语义色：有加深版用加深版，没有（深色主题）用填充色本身。
@@ -493,6 +495,12 @@ QColor disabledFillColor();
  */
 QColor focusRingColor(const QPalette &palette);
 
+/// 键盘焦点框的线宽（全应用统一 1.5px）。画在控件最外 1.5px 里（贴着控件可见外框），颜色走 `focusRingColor()`；
+/// 输入框 / 下拉框 / 按钮的那 3px（1px）透明边只当槽位留着、不再染色。
+constexpr qreal focusRingWidth() { return 1.5; }
+/// 笔心离控件外沿的距离（线宽的一半）：环的外沿正好贴着控件外沿。
+constexpr qreal focusRingInset() { return focusRingWidth() / 2; }
+
 /**
  * @brief 条目视图此刻带着**键盘焦点**（Tab / 方向键到达，不是鼠标点进来的）。
  *
@@ -574,17 +582,22 @@ QString secondaryTextRoleValue();
 // **样式表自己也要用**的数（动作高度两档 + 圆角），不然同一个数会在 QSS 字符串里再写
 // 一遍（写了就会漂，而漂了只在屏幕上差几像素，谁都看不出来）。
 //
-// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框**仍然是 24**（那是
-// 另一条线，见 `widgetStyleSheet()` 里那段）—— 动作按钮
-// 32、输入控件 24，这是两件事。
+// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框走 `inputHeight()`；
+// 两者的外高不同，**看得见的那块底一样高**（见 `actionHeight()` 那条）。
 //
-// 两处**故意不跟令牌**的（写在这儿免得以后被"顺手统一"掉）：
-// * 主页那颗「启动游戏」是 76（`kStartButtonMinHeight`）—— 它是这一页唯一的主角；
-// * 下载页的「安装」是 40（`MainWindowUI::installButtonMinHeight()`）—— 它是浮在内容区
-// 底部的主操作，字号和别处按钮一样是正文 14。
+// 几颗**故意不跟 actionHeight() 那一档**的大号按钮，高度也在这里起名字，页面不写字面量：
+// `startActionHeight()`、`footerActionHeight()`、`railSummaryHeight()`（见各自那一条）。
+// 页面里出现别的高度数字、或输入框 / 筛选片不在本档，`wtfml.surface-sweep` 会红
+// （判据与例外登记见 tests/ui_check/modules/SurfaceScan.hpp 的 scanControlHeights()）。
 
-/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的最小高度。
-constexpr int actionHeight() { return 36; }
+/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
+constexpr int inputHeight() { return 36; }
+/// 输入框看得见的那块底有多高：四边常驻 3px 透明边，QSS 画圆角底时沿边框中线走
+/// （Qt `QRenderRule::borderClip()` 四边各收进半个边宽），所以是外高减 3。
+constexpr int inputFillHeight() { return inputHeight() - 3; }
+/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的外高。按钮只有 1px 透明边、底收进半格，
+/// 外高 = 输入框可见底 + 1：并排摆着（竖直居中）时按钮和输入框的底上下边齐平。
+constexpr int actionHeight() { return inputFillHeight() + 1; }
 /// "页面上唯一最重要的动作"那一档（`ButtonKind::Primary`），比普通动作略高一档。
 constexpr int primaryActionHeight() { return 36; }
 /// 主按钮（`ButtonKind::Primary`，强调色实心）左右内边距与最小总宽。**唯一出处**：
@@ -592,6 +605,12 @@ constexpr int primaryActionHeight() { return 36; }
 /// 所以「计算」「启动实例」这种两三个字的主按钮不再窄成一条。图标档按钮不吃这一条。
 constexpr int primaryButtonPadX() { return 20; }
 constexpr int primaryButtonMinWidth() { return 88; }
+/// 主页「启动游戏」：两行字（"启动游戏" + 实例名），是这一页唯一的主角。
+constexpr int startActionHeight() { return 76; }
+/// 浮在内容区底部的那颗主操作（下载页「安装」、新建服务端「创建」）。
+constexpr int footerActionHeight() { return 48; }
+/// 导航轨底部「任务摘要」那一格：两行字（标题 + 进度）。
+constexpr int railSummaryHeight() { return 44; }
 
 /// 整页的左右边距（第 3 档，#136）—— 覆盖层与主标签页（管理 / 下载 / 设置 / 智能体 / 工具箱）
 /// 的**唯一出处**，换页时内容不跳。右边这一个是「滑条外缘 → 窗口右缘」；不滚动的控件
@@ -604,6 +623,9 @@ constexpr int pageTitleInsetTop() { return 22; }
 /// 这一位是**图标按钮**（齿轮 / 底栏面板上那几颗 / 详情页顶上的 chip）：它按自己钉死的
 /// 边长来，不跟 `actionHeight()` 那一档。
 QString iconButtonSizeValue();
+/// 普通方形图标钮（只有一个 16px 图标：刷新、复制、删除、关闭）的边长。别的边长要在
+/// SurfaceScan.hpp 的 heightException() 登记理由。
+constexpr int iconButtonSide() { return 28; }
 /// 给一颗按钮钉成"图标按钮"（**只改尺寸那一档**，不动颜色）。和 `markButton()` 一样是
 /// 挂一个动态属性，下一趟按钮样式重算时生效。
 void markIconButton(QWidget *button);
@@ -611,19 +633,6 @@ void markIconButton(QWidget *button);
 // ---------------------------------------------------------------------------
 // chip（可勾选的小按钮）
 // ---------------------------------------------------------------------------
-
-/**
- * @brief 一排 chip 的高度（px）—— **唯一出处**。
- *
- * 24 而不是 `actionHeight()`（32）：chip 是**筛选条件**，不是"按下去会发生一件事"的主
- * 行动按钮。和它并排的搜索框带 `wtfmlChipHeight`，压到同高，两者并排摆着才是"一行控件"。
- *
- * NOTE: 它同时是**资源详情页那排游戏版本 chip** 的高度，两处必须是同一个数。
- */
-constexpr int chipHeight() { return 30; }
-
-/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
-constexpr int inputHeight() { return 36; }
 
 /**
  * @brief chip 那颗按钮长什么样（QSS 字符串）。
@@ -640,11 +649,20 @@ constexpr int inputHeight() { return 36; }
  */
 QString chipStyleSheet(const QPalette &palette);
 
+/// chip 的盒子（边、圆角、内边距、高度）那半截 QSS 声明，不带选择器、不带颜色。
+/// `chipStyleSheet()` 和自己配色的筛选片（游戏日志窗按级别上色的五档）共用这一份。
+/// 外高 = `actionHeight()`：和同排的普通按钮一样高，看得见的底和输入框上下齐平。
+QString chipBoxQss();
+
+/// 摆成 chip 的那几件**和颜色无关**的事：固定高 `actionHeight()`、焦点环圆角、横竖不拉伸、
+/// 图标档（让全局 `min-height` 别顶它）、属性 `wtfmlChip`（巡检认它）。颜色由调用方挂。
+void markChipShape(QAbstractButton *button);
+
 /**
  * @brief 把一颗按钮摆成 chip（高度 + 圆角外观 + 换主题重挂），**勾选状态自己摆**。
  *
  * 三件事一起做，因为少任何一件都会留下一个"看着像 chip、其实不是"的按钮：
- * ① `setFixedHeight(chipHeight())`；
+ * ① `markChipShape()`（高度 = `actionHeight()`）；
  * ② `markIconButton()` —— 报一句"我按自己钉的那一档高度来"，否则全局那条
  * `min-height` 会把它顶到 32（口径见 `markIconButton()` 那段）；
  * ③ 挂 chip 样式，并接一条 `Theme::follow()`：QSS 里嵌的是**色名**，主题一换得重算一遍
@@ -658,8 +676,11 @@ void markBadge(QLabel *label, BadgeTone tone);
 
 /// 分段（设计稿 .seg）：容器 fill-hover 底、圆角 12、内边距 3；段是可勾选的 QPushButton，
 /// 30 高、圆角 9、霞鹜文楷 14；勾上 = accent-soft 底 + accent 字。样式在 `widgetStyleSheet()`
-/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里只打属性、定高、互斥。
+/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里打属性、互斥，并在容器里垫一块选中滑块
+/// （objectName `wtfmlSegmentSlider`）：换段时滑过去，动效与设置页 `SlidingTabs` 一致。
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments);
+/// 分段条选中滑块的滑动时长（毫秒）。`markSegmented()` 里的滑块和设置页的 `SlidingTabs` 共用这一个数。
+constexpr int segmentSlideMs() { return 200; }
 /// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮。控件仍是那个 QCheckBox
 /// （objectName、toggled、text 都不变，text 只当无障碍名，不画）；行名由设置行左侧那一格写。
 void markSwitch(QCheckBox *box);
@@ -893,7 +914,7 @@ QStyle *createStyle();
  * @brief 界面的样子。
  *
  * 语义色（危险 / 警告 / 正常 / 报错）**默认是空的** —— 空的意思不是"没有颜色"，而是
- * "按当前这一档深浅现推"（见 `dangerColor()`），于是深色主题下那处红自动变成浅红。
+ * "用当前主题的出厂值"（危险 = 令牌 danger，见 `dangerColor()`）。
  * 只有用户在预设之外点名要一个色时才写进来。
  */
 struct Spec {
@@ -1026,13 +1047,14 @@ QImage cachedImage(const QString &path);
 /// `OverlayHost::scrimColor()` 用这个名字。
 QColor scrimColor();
 
-/// 语义色。**参数的调色板决定没覆盖时是哪一档**（深底上用亮的、浅底上用深的），
-/// 覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 语义色。覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 危险色没覆盖时 = 当前主题的令牌 `tokens().danger`（覆盖过时令牌也已换成覆盖色，两者恒等）；
+/// 参数的调色板只在窗口底被改成和预设相反深浅时起作用（取那一档预设的令牌）。
 QColor dangerColor(const QPalette &palette);
 QColor warningColor(const QPalette &palette);
 QColor okColor(const QPalette &palette);
-/// 表单报错那处红（`installNameErrorColor()`）。和 `dangerColor()` **不是同一个色**：
-/// 浅底那一档 #c0392b 和 #c02828 差一点点，各有各的对比度来历，别顺手合并。
+/// 表单报错那处红（`installNameErrorColor()`）。单独设过「报错」色时用它，否则就是
+/// `dangerColor()`：每个主题全应用只留一个危险红。
 QColor errorTextColor(const QPalette &palette);
 
 // ---------------------------------------------------------------------------

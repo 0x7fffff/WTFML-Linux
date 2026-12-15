@@ -15,7 +15,11 @@
 #include "AgentBackupIndex.hpp"
 #include "AgentDiagnosticProjection.hpp"
 
+#include "../util/SystemMemory.hpp"
+
 #include <QDateTime>
+#include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
@@ -76,6 +80,83 @@ struct AgentHostSettings {
     QStringList writableKeys;  ///< 允许 `settings.set` 写的键
 };
 
+// ---------- 资源搜索与安装（#283 D2-3）----------
+
+/// `resources.search` 的一条结果。不含下载地址。
+struct AgentHostResourceHit {
+    QString source;      ///< modrinth / curseforge
+    QString projectId;
+    QString title;
+    QString summary;
+    qint64 downloads = 0;
+    /// 只有模组填：`installed` 取自 D1 的已装模组清单；`known` 为假表示认不出，调用方省略这一格。
+    bool installedKnown = false;
+    bool installed = false;
+};
+
+struct AgentHostResourceSearchRequest {
+    QString kind;    ///< mod / resourcepack / shader
+    QString query;
+    QString source;  ///< 空 = modrinth
+    int limit = 5;
+};
+
+struct AgentHostResourceSearchResult {
+    bool ok = false;
+    QList<AgentHostResourceHit> hits;
+    QString errorCode;
+    QString error;
+};
+
+struct AgentHostResourceInstallRequest {
+    QString kind;    ///< mod / resourcepack / shader
+    QString projectId;
+    QString source;  ///< 空 = modrinth
+    QString versionId;
+    bool installDependencies = true;
+};
+
+/// 预览交回的一行前置（名称 + 版本号）。
+struct AgentHostResourceDependency {
+    QString title;
+    QString versionNumber;
+};
+
+/// `previewResourceInstall` 的结果。审批卡只读这一份；`token` 换回宿主里的 plan。
+struct AgentHostResourcePreviewResult {
+    bool ok = false;
+    QString token;
+    QString title;
+    QString versionNumber;
+    QString kind;
+    QString source;
+    QList<AgentHostResourceDependency> dependencies;
+    qint64 totalSize = 0;
+    int skippedFileCount = 0;
+    QString errorCode;
+    QString error;
+    /// `already_installed` 时盘上那一份的文件名。
+    QString installedFile;
+};
+
+/// `installResource` 的结果。`files` / `skippedFiles` 相对实例目录。
+struct AgentHostResourceInstallResult {
+    bool ok = false;
+    bool cancelled = false;
+    QString errorCode;
+    QString error;
+    QString title;
+    QString versionNumber;
+    QString backupId;
+    /// 撤销备份没写成的原因（文件已经装好，不回滚）。
+    QString backupError;
+    QStringList files;
+    QList<AgentHostResourceDependency> dependencies;
+    QStringList skippedFiles;
+    /// 安装完成时实例正在运行：结果行末尾要提示重新启动游戏。
+    bool needsRestart = false;
+};
+
 class AgentLauncherHost {
 public:
     virtual ~AgentLauncherHost() = default;
@@ -109,32 +190,66 @@ public:
     virtual bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
                       QString *problem) = 0;
     /// 只改扩展名（`.jar` ↔ `.jar.disabled`），可原路改回；`previous` 回到原文件名。
+    /// @param noopOut 可选：文件已经是目标状态（什么都没动）时置 true，调用方据此区分
+    ///        “做成了”与“本来就是这样”，不再把重复启用/禁用当错误。
     virtual bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                               QString *previous, QString *problem) = 0;
+                               QString *previous, QString *problem, bool *noopOut = nullptr) = 0;
 
     // ---------- 设置 / Java ----------
     virtual bool settings(AgentHostSettings *settings, QString *problem) = 0;
     virtual bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                               QString *problem) = 0;
     virtual bool javaVersions(QList<int> *majors, QString *problem) = 0;
+    /// `java.list` 的逐项详情：`[{major, available, autoSelected}]`。默认按 majors 拼一份。
+    virtual bool javaListDetails(QJsonArray *details, QString *problem) {
+        if (details == nullptr) return false;
+        *details = QJsonArray{};
+        QList<int> majors;
+        if (!javaVersions(&majors, problem)) return false;
+        for (int major : majors) {
+            details->append(QJsonObject{{QStringLiteral("major"), major},
+                                        {QStringLiteral("available"), true},
+                                        {QStringLiteral("autoSelected"), false}});
+        }
+        return true;
+    }
+    /// `java.select({major})`：只接受本机已发现的主版本，成功后写入设置。
+    virtual bool selectJava(int major, QString *problem) {
+        Q_UNUSED(major);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "当前宿主不支持选择 Java。");
+        }
+        return false;
+    }
+    /// 本机系统内存（`memory.suggest` 用）。默认实现就是 `SystemMemory::read()`；评测夹具覆盖它
+    /// 给固定值，否则同一份用例换一台机器就换一个建议值。读到 0 也算读到了，按真实值回。
+    virtual SystemMemory::Usage systemMemory() const { return SystemMemory::read(); }
 
     // ---------- 备份 ----------
     virtual bool backups(QList<AgentHostBackupRef> *items, QString *problem) = 0;
     virtual bool planBackup(const QString &instanceId, const QStringList &scopes,
                             AgentHostBackupPlan *plan, QString *problem) = 0;
+    /// @param skipped 读不到、没进备份的文件（相对路径）；以前是静默跳过。
     virtual bool createBackup(const QString &sessionId, const QString &instanceId,
                               const AgentHostBackupPlan &plan, QString *backupId,
-                              QString *problem) = 0;
+                              QString *problem, QStringList *skipped = nullptr) = 0;
+    /// @param skippedSettings 修复备份里「修复后被改过、未还原」的设置键。
+    /// @param keptModified 安装/修复后被改过或无法确认、因此留着没删的新增文件（相对路径）。
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
-                               QString *preRestoreBackupId, QString *problem) = 0;
+                               QString *preRestoreBackupId, QString *problem,
+                               QStringList *skippedSettings = nullptr,
+                               QStringList *keptModified = nullptr) = 0;
 
     // ---------- 加载器 ----------
     /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。
     /// @param loader 加载器键（fabric / forge / neoforge / quilt）；空 = 用实例当前那个。
     /// @param versionsOut 载器版本号，新到旧；@p stableOut 同一顺序的稳定档标。
+    /// @param errorCode 可选：`invalid_arguments` / `missing_required_context` /
+    ///        `not_found` / `timeout` / `network_error` / `unsupported_operation`。
     virtual bool loaderVersions(const QString &instanceId, const QString &loader,
                                 const QString &minecraftVersion, QStringList *versionsOut,
-                                QList<bool> *stableOut, QString *problem) = 0;
+                                QList<bool> *stableOut, QString *problem,
+                                QString *errorCode = nullptr) = 0;
 
     /// 装一个**独立的**加载器版本目录（`versions/<loaderId>/`），不碰任何实例的 json。
     /// @param loaderVersion 钉死的加载器版本号（不是频道键）。
@@ -147,6 +262,64 @@ public:
     virtual bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                                       const QString &loaderVersion,
                                       const LoaderInstallCompletion &done, QString *problem) = 0;
+
+    /// 盘上的 `versions/<instanceId>/` 被智能体直接改过（`loader.attach` / `loader.rollback`）之后，
+    /// 让宿主丢掉那一个版本的 json / meta 缓存。不实现就是“什么都不用做”（测试夹具与
+    /// 不带缓存的宿主）；产品实现必须实现，否则切完加载器界面与启动参数还按旧 json 算。
+    virtual void invalidateVersionCache(const QString &instanceId) { Q_UNUSED(instanceId); }
+
+    // ---------- 资源搜索与安装 ----------
+    // 三个方法都不收实例 id：只认 @p sessionId 锁定的那个实例（没锁回 `no_instance`）。
+    // plan 含下载地址，留在宿主里，用 `token` 取回；审批请求与模型结果里都没有地址。
+
+    using ResourceSearchCompletion =
+        std::function<void(const AgentHostResourceSearchResult &result)>;
+    virtual bool searchResources(const QString &sessionId,
+                                 const AgentHostResourceSearchRequest &request,
+                                 const ResourceSearchCompletion &done, QString *problem,
+                                 QString *errorCode = nullptr) {
+        Q_UNUSED(sessionId);
+        Q_UNUSED(request);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源搜索还没接好。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
+
+    using ResourcePreviewCompletion =
+        std::function<void(const AgentHostResourcePreviewResult &result)>;
+    virtual bool previewResourceInstall(const QString &sessionId,
+                                        const AgentHostResourceInstallRequest &request,
+                                        const ResourcePreviewCompletion &done, QString *problem,
+                                        QString *errorCode = nullptr) {
+        Q_UNUSED(sessionId);
+        Q_UNUSED(request);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装还没接好。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
+
+    using ResourceInstallCompletion =
+        std::function<void(const AgentHostResourceInstallResult &result)>;
+    virtual bool installResource(const QString &sessionId, const QString &token,
+                                 const ResourceInstallCompletion &done, QString *problem,
+                                 QString *errorCode = nullptr) {
+        Q_UNUSED(sessionId);
+        Q_UNUSED(token);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装还没接好。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
+    /// 拒绝、卡片失效、会话结束：丢掉这一份 plan。同 token 再来就不认了。
+    virtual void discardResourcePreview(const QString &token) { Q_UNUSED(token); }
 
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,

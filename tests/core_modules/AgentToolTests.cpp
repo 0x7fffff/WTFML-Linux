@@ -8,10 +8,22 @@
 
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentCommandTools.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRedaction.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
+#include "agent/AgentSkillToolEngine.hpp"
+#include "agent/AgentTestLaunchToolEngine.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentWebTools.hpp"
+#include "agent/AgentWorkflowEngine.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "manage/BackupFiles.hpp"
 #include "util/AppPaths.hpp"
@@ -23,6 +35,8 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTranslator>
+
+#include <functional>
 
 namespace {
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments) {
@@ -89,6 +103,10 @@ void runAgentToolTests() {
                           {QStringLiteral("unknown"), 1}},
               &problem),
           "工具：schema 拒绝未知字段");
+    check(problem.contains(QStringLiteral("Allowed fields")) &&
+              problem.contains(QStringLiteral("content")) &&
+              problem.contains(QStringLiteral("workspaceId")),
+          "工具：未知字段报错列出这个工具收哪些字段", problem);
     check(!AgentToolRegistry::validateArguments(
               writeSpec.schema,
               QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}},
@@ -106,6 +124,267 @@ void runAgentToolTests() {
           "工具：fs.list 不返回文件名", QString::fromUtf8(listJson));
     check(list.data.value(QStringLiteral("files")).toInt() >= 0, "工具：fs.list 返回数量");
 
+    // #290 模型常把路径写成启动器视角的 `versions/<实例名>/…`，而这些工具的根就是实例目录
+    // 本身：照原样拼会得到两层 `versions/<实例名>`。只剥根目录自己那一层。
+    {
+        const AgentFileReadResult direct = files.read(root, QStringLiteral("config/a.toml"), 0);
+        const AgentFileReadResult prefixed =
+            files.read(root, QStringLiteral("versions/instance/config/a.toml"), 0);
+        check(direct.ok && prefixed.ok && prefixed.sha256 == direct.sha256,
+              "#290 fs.read：versions/<实例名>/ 前缀剥掉，读到同一份文件",
+              prefixed.error.message);
+        const AgentFileReadResult other =
+            files.read(root, QStringLiteral("versions/other-instance/config/a.toml"), 0);
+        check(!other.ok, "#290 fs.read：别的实例名的 versions/ 前缀不剥，照旧读不到");
+        const AgentDirMetadata prefixedRoot = files.list(root, QStringLiteral("versions/instance"));
+        check(prefixedRoot.exists && prefixedRoot.fileCount == 1 && prefixedRoot.directoryCount == 1,
+              "#290 fs.list：versions/<实例名> 本身按实例根处理", prefixedRoot.summary);
+        check(AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("versions/instance")) ==
+                  QString() &&
+                  AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("mods/a.jar")) ==
+                      QStringLiteral("mods/a.jar"),
+              "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
+        // #294-5：根目录带尾斜杠（启动器拼路径时常这么写）、Windows 上大小写不同，都要剥得掉。
+        const QString rootWithSlash = root + QStringLiteral("/");
+        check(AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：根带尾斜杠时照旧剥前缀",
+              AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：Windows 上大小写不同也剥得掉",
+              AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root + QStringLiteral("\\"),
+                                                     QStringLiteral("versions/instance")) == QString(),
+              "#294-5 路径归一：根带反斜杠尾分隔符时同样认");
+    }
+
+    // #303：fs.listNames / fs.list / fs.read 共用一套解析。以前 listNames 自己走一条，
+    // 同一个 `versions` 在 fs.list 里成功、在 fs.listNames 里报 not_found。
+    {
+        AgentWinPath::Info info;
+        QString resolved;
+        QString problem;
+        QString errorCode;
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("versions/instance"), true,
+                                                  &info, &resolved, &problem, &errorCode) &&
+                  resolved.isEmpty() && info.isDirectory,
+              "★ #303 解析：versions/<实例名> 在四个工具里都当实例根",
+              problem);
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("./config"), true, &info,
+                                                  &resolved, &problem, &errorCode) &&
+                  (resolved == QStringLiteral("config") ||
+                   resolved == QStringLiteral("./config")) &&
+                  info.isDirectory,
+              "★ #303 解析：前导 ./ 的写法照旧能解析（交回实际解析到的相对路径）",
+              resolved);
+        check(!AgentFileTools::resolveInstancePath(root, QStringLiteral("versions"), true, &info,
+                                                   &resolved, &problem, &errorCode) &&
+                  errorCode == QStringLiteral("not_found"),
+              "★ #303 解析：游戏目录那一层 versions/ 不在实例根下，回 not_found",
+              errorCode);
+
+        // 报错里写清解析到哪个相对路径、相对哪个根。
+        const AgentToolResult viaNames = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaNames.status == AgentToolResult::Status::Error &&
+                  viaNames.summary.contains(QStringLiteral("versions")) &&
+                  viaNames.summary.contains(QStringLiteral("锁定实例")) &&
+                  viaNames.summary.contains(QStringLiteral("不是游戏目录")),
+              "★ #303 fs.listNames：报错写明解析到的相对路径与根",
+              viaNames.summary);
+        const AgentToolResult viaList = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaList.status == AgentToolResult::Status::Error &&
+                  viaList.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  viaNames.data.value(QStringLiteral("errorCode")).toString() ==
+                      viaList.data.value(QStringLiteral("errorCode")).toString(),
+              "★ #303 fs.list 与 fs.listNames：同一个路径给同一个码",
+              viaList.summary);
+
+        // 实例目录里真有一份时，列目录与读文件走的是同一个根。
+        QDir().mkpath(root + QStringLiteral("/versions/instance"));
+        QFile versionJson(root + QStringLiteral("/versions/instance/hyperlands.json"));
+        if (versionJson.open(QIODevice::WriteOnly)) {
+            versionJson.write("{\"id\":\"hyperlands\"}");
+            versionJson.close();
+        }
+        const AgentToolResult listOk = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions/instance")}}));
+        check(listOk.status == AgentToolResult::Status::Ok &&
+                  listOk.data.value(QStringLiteral("entries")).toInt() >= 1,
+              "★ #303 fs.list：实例里的 versions/<实例名> 目录列得出来",
+              listOk.summary);
+    }
+
+    // #290 进了 schema 的工具都得有引擎认：注册表里登记了、却没有任何引擎 handles() 的名字，
+    // 模型看得见却调不动（调用只拿到一句「工具未实现」）。
+    {
+        const auto context = [](QString *) { return AgentToolContext{}; };
+        AgentFileTools files;
+        AgentArtifactStore artifacts;
+        AgentFileToolEngine fileEngine(&files, &artifacts, context);
+        AgentLauncherTools launcherTools(nullptr, context);
+        AgentModToolEngine modTools(nullptr, nullptr, context);
+        AgentRepairToolEngine repairTools(nullptr, nullptr, context);
+        AgentTestLaunchToolEngine testLaunch(nullptr, context);
+        AgentWorkflowEngine workflowEngine(nullptr);
+        AgentSkillToolEngine skillEngine;
+        AgentPlayToolEngine playTools(nullptr);
+        AgentWebTools webTools(nullptr);
+        AgentCommandTools commandTools;
+        const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
+                                              &testLaunch, &workflowEngine, &skillEngine, &playTools,
+                                              &webTools, &commandTools};
+        QStringList unhandled;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            bool handled = false;
+            for (const AgentToolEngine *engine : engines) {
+                if (engine->handles(spec.name)) {
+                    handled = true;
+                    break;
+                }
+            }
+            if (!handled) unhandled.append(spec.name);
+        }
+        check(unhandled.isEmpty(), "#290 注册表里的每个工具都有引擎认（未实现的不进 schema）",
+              unhandled.join(QStringLiteral(", ")));
+
+        // #317 工具定义压缩：发给模型的那一份去掉纯校验用的长度/下限约束，本地校验照旧用完整
+        // schema。逐条查：建模模型视图里没有 maxLength / minLength，也没有 0/1 的 minimum。
+        QStringList leaked;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            const QJsonObject full = spec.schema;
+            const QJsonObject model = AgentToolRegistry::modelSchema(full);
+            const auto walk = [](const QJsonValue &value, const auto &self) -> QStringList {
+                QStringList names;
+                if (value.isObject()) {
+                    const QJsonObject object = value.toObject();
+                    for (auto it = object.begin(); it != object.end(); ++it) {
+                        const QString key = it.key();
+                        const bool number = it.value().isDouble() &&
+                                            (it.value().toDouble() == 0.0 ||
+                                             it.value().toDouble() == 1.0);
+                        if (key == QStringLiteral("maxLength") ||
+                            key == QStringLiteral("minLength") ||
+                            (number && (key == QStringLiteral("minimum") ||
+                                        key == QStringLiteral("minItems")))) {
+                            names.append(key);
+                        }
+                        names.append(self(it.value(), self));
+                    }
+                } else if (value.isArray()) {
+                    for (const QJsonValue &item : value.toArray()) {
+                        names.append(self(item, self));
+                    }
+                }
+                return names;
+            };
+            const QStringList left = walk(model, walk);
+            if (!left.isEmpty()) {
+                leaked.append(spec.name + QLatin1Char(':') + left.join(QLatin1Char(',')));
+            }
+            // 去掉约束不改变模型视图里真正决定怎么填的东西：required 与 enum 原样保留。
+            if (model.value(QStringLiteral("required")) != full.value(QStringLiteral("required"))) {
+                leaked.append(spec.name + QStringLiteral(":required"));
+            }
+        }
+        check(leaked.isEmpty(), "#317 模型视图的 schema 不含纯校验约束（maxLength / 0/1 minimum）",
+              leaked.join(QStringLiteral(", ")));
+
+        // 参数超长时本地校验仍然拒绝 —— 长度上限只是不发给模型，不是取消校验。
+        const AgentToolSpec fsReadSpec = AgentToolRegistry::find(QStringLiteral("fs.read"));
+        QString tooLongProblem;
+        check(fsReadSpec.schema.value(QStringLiteral("properties"))
+                  .toObject()
+                  .value(QStringLiteral("path"))
+                  .toObject()
+                  .contains(QStringLiteral("maxLength")),
+              "#317 fs.read 完整 schema 里仍有 path 的 maxLength");
+        check(!AgentToolRegistry::validateArguments(
+                  fsReadSpec.schema,
+                  QJsonObject{{QStringLiteral("path"), QString(2000, QLatin1Char('a'))}},
+                  &tooLongProblem),
+              "#317 参数超长时本地校验仍拒绝（模型视图删了 maxLength 不代表不校验）",
+              tooLongProblem);
+        check(tooLongProblem.contains(QStringLiteral("maxLength")),
+              "#317 超长的拒绝理由点名 maxLength", tooLongProblem);
+        // 阶段 C：只说「超了」模型不知道要缩到多少，报错里带上实际长度与上限。
+        check(tooLongProblem.contains(QStringLiteral("2000 > 1024")),
+              "超长的拒绝理由带实际长度与上限", tooLongProblem);
+        // 模型视图不发关键字，但上限数字要说给模型听：写进该字段的 description。
+        const QJsonObject modelPath = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                          .value(QStringLiteral("properties"))
+                                          .toObject()
+                                          .value(QStringLiteral("path"))
+                                          .toObject();
+        check(modelPath.value(QStringLiteral("description")).toString().contains(
+                  QStringLiteral("1024")),
+              "模型视图的 description 写明长度上限",
+              modelPath.value(QStringLiteral("description")).toString());
+        // 本来就填不满的大上限不写进 description，免得白占上下文。
+        const QJsonObject modelContent = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                             .value(QStringLiteral("properties"))
+                                             .toObject()
+                                             .value(QStringLiteral("maxBytes"))
+                                             .toObject();
+        check(!modelContent.contains(QStringLiteral("description")),
+              "大上限（1 MB 这类）不写进 description");
+
+        // 复合引擎 `schemas()` 是实际发给模型的那一路：它也必须过滤，且只过滤内置工具
+        // （MCP 工具的 schema 由第三方服务器声明，原样下发）。
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&fileEngine);
+        composite.addEngine(&workflowEngine);
+        composite.addEngine(&skillEngine);
+        int compositeTools = 0;
+        QStringList compositeLeaked;
+        for (const QJsonValue &value : composite.schemas()) {
+            ++compositeTools;
+            const QJsonObject parameters = value.toObject()
+                                               .value(QStringLiteral("function"))
+                                               .toObject()
+                                               .value(QStringLiteral("parameters"))
+                                               .toObject();
+            const std::function<QStringList(const QJsonValue &)> scan =
+                [&scan](const QJsonValue &node) -> QStringList {
+                QStringList names;
+                if (node.isObject()) {
+                    const QJsonObject object = node.toObject();
+                    for (auto it = object.begin(); it != object.end(); ++it) {
+                        if (it.key() == QStringLiteral("maxLength") ||
+                            it.key() == QStringLiteral("minLength")) {
+                            names.append(it.key());
+                        }
+                        names.append(scan(it.value()));
+                    }
+                } else if (node.isArray()) {
+                    for (const QJsonValue &item : node.toArray()) names.append(scan(item));
+                }
+                return names;
+            };
+            const QStringList left = scan(parameters);
+            if (!left.isEmpty()) {
+                compositeLeaked.append(value.toObject()
+                                           .value(QStringLiteral("function"))
+                                           .toObject()
+                                           .value(QStringLiteral("name"))
+                                           .toString() +
+                                       QLatin1Char(':') + left.join(QLatin1Char(',')));
+            }
+        }
+        check(compositeTools > 0 && compositeLeaked.isEmpty(),
+              "#317 复合引擎下发的 schema 同样不含 maxLength", compositeLeaked.join(QStringLiteral(", ")));
+    }
+
     const AgentToolResult names = engine.invoke(callFor(
         QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
     check(names.status == AgentToolResult::Status::ApprovalRequired,
@@ -122,6 +401,48 @@ void runAgentToolTests() {
     check(namesAllowed.ok() &&
               namesAllowed.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
           "工具：允许后返回脱敏文件名清单");
+
+    // 逐次确认时卡上要写明原因（原先 reason 为空，用户切了档也不知道为什么还要确认）。
+    {
+        const AgentToolResult asked = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired &&
+                  !asked.approval.value(QStringLiteral("autoSafeReason")).toString().isEmpty(),
+              "工具：逐次确认的卡带拦截原因");
+        engine.cancelPending();
+    }
+    // 自动审批 / 完全访问档（非严格模式）：完整文件名清单直接返回，不再弹卡。
+    {
+        AgentToolContext fullContext = context;
+        fullContext.permissionMode = AgentPermissionMode::Full;
+        AgentFileToolEngine fullEngine(&files, &artifacts,
+                                       [fullContext](QString *) { return fullContext; });
+        const AgentToolResult names = fullEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(names.status == AgentToolResult::Status::Ok &&
+                  names.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
+              "工具：完全访问档完整文件名清单直接返回", names.summary);
+        const AgentToolResult configRead = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(configRead.status == AgentToolResult::Status::Ok &&
+                  configRead.data.value(QStringLiteral("content")).toString().contains("4096"),
+              "工具：完全访问档配置文件读取直接返回", configRead.summary);
+        // 严格外发开着时仍逐次确认，并且卡上写明是严格模式。
+        AgentToolContext strictContext = fullContext;
+        strictContext.strictEgress = true;
+        AgentFileToolEngine strictEngine(&files, &artifacts,
+                                         [strictContext](QString *) { return strictContext; });
+        const AgentToolResult strictNames = strictEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(strictNames.status == AgentToolResult::Status::ApprovalRequired &&
+                  strictNames.approval.value(QStringLiteral("autoSafeReason"))
+                      .toString()
+                      .contains(QStringLiteral("严格")),
+              "工具：严格外发压过完全访问档，且卡上写明原因",
+              strictNames.approval.value(QStringLiteral("autoSafeReason")).toString());
+        strictEngine.cancelPending();
+    }
 
     const AgentToolResult readConfig = engine.invoke(callFor(
         QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
@@ -174,10 +495,148 @@ void runAgentToolTests() {
     check(readCredential.status == AgentToolResult::Status::Blocked,
           "工具：凭据文件硬阻断");
 
+    // fs.list / fs.listNames 的 path 可省略；`.`、`./`、`./config` 都按同一路径处理。
+    // 早先只认 "" 和 "."，模型传 `./mods` 就会撞「路径不能包含 . 或 .. 段」。
+    {
+        const QJsonObject variants[] = {QJsonObject{},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral("./")}},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral("./config")}}};
+        bool allOk = true;
+        QStringList seen;
+        for (const QJsonObject &arguments : variants) {
+            const AgentToolResult result =
+                engine.invoke(callFor(QStringLiteral("fs.list"), arguments));
+            allOk = allOk && result.ok();
+            seen.append(result.summary);
+        }
+        check(allOk, "工具：fs.list 省略 path、`.`、`./`、`./config` 都成功",
+              seen.join(QStringLiteral(" | ")));
+    }
+    {
+        const AgentToolResult missing = engine.invoke(callFor(
+            QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}}));
+        const QJsonObject missingData = missing.data;
+        const QString missingText =
+            QString::fromUtf8(QJsonDocument(missingData).toJson(QJsonDocument::Compact));
+        check(!missing.ok() && missing.error.kind == Agent::ErrorKind::ToolError &&
+                  missingData.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  missing.summary.contains(QStringLiteral("不存在")),
+              "工具：目录不存在时报 not_found", missing.summary);
+        // 报错里不许出现盘符和主机绝对路径：路径泄露等于把本机目录写进模型上下文。
+        check(!missingText.contains(QStringLiteral(":/")) && !missingText.contains(root) &&
+                  !missing.summary.contains(root),
+              "工具：目录不存在的报错不含盘符或主机绝对路径", missingText);
+    }
+    {
+        const AgentToolResult missingRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("nope.txt")}}));
+        check(!missingRead.ok() &&
+                  missingRead.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  !missingRead.summary.contains(root),
+              "工具：文件不存在时报 not_found 且不含绝对路径", missingRead.summary);
+    }
+    {
+        const AgentToolResult dotted = engine.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("./config/a.toml")}}));
+        check(dotted.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：fs.read 接受前导 ./ 的相对路径", dotted.summary);
+        engine.cancelPending();
+    }
+
+    // M2：fs.read 的 offset / tailBytes 边界与互斥校验。
+    {
+        QFile slice(root + QStringLiteral("/slice.txt"));
+        check(slice.open(QIODevice::WriteOnly), "工具：造一个分片读取夹具", slice.fileName());
+        slice.write("0123456789");
+        slice.close();
+
+        const AgentFileReadResult byOffset = files.read(root, QStringLiteral("slice.txt"), 0, 4, 0);
+        check(byOffset.ok && byOffset.offset == 4 && byOffset.bytesRead == 6 &&
+                  byOffset.nextOffset == -1 && byOffset.raw == QByteArray("456789"),
+              "fs.read：offset 从字节偏移起读到末尾，nextOffset=null",
+              QStringLiteral("offset=%1 bytes=%2 next=%3")
+                  .arg(byOffset.offset).arg(byOffset.bytesRead).arg(byOffset.nextOffset));
+        const AgentFileReadResult byTail = files.read(root, QStringLiteral("slice.txt"), 0, 0, 4);
+        check(byTail.ok && byTail.offset == 6 && byTail.bytesRead == 4 &&
+                  byTail.nextOffset == -1 && byTail.raw == QByteArray("6789"),
+              "fs.read：tailBytes 读文件末尾 N 字节",
+              QStringLiteral("offset=%1 bytes=%2").arg(byTail.offset).arg(byTail.bytesRead));
+        const AgentFileReadResult tailLarger =
+            files.read(root, QStringLiteral("slice.txt"), 0, 0, 100);
+        check(tailLarger.ok && tailLarger.offset == 0 && tailLarger.bytesRead == 10 &&
+                  tailLarger.nextOffset == -1 && tailLarger.raw == QByteArray("0123456789"),
+              "fs.read：tailBytes 大于文件时读整份");
+        const AgentFileReadResult chunk = files.read(root, QStringLiteral("slice.txt"), 4, 2, 0);
+        check(chunk.ok && chunk.offset == 2 && chunk.bytesRead == 4 && chunk.nextOffset == 6 &&
+                  chunk.raw == QByteArray("2345") && chunk.truncated,
+              "fs.read：按 maxBytes 切片并给出 nextOffset 续读",
+              QStringLiteral("offset=%1 bytes=%2 next=%3")
+                  .arg(chunk.offset).arg(chunk.bytesRead).arg(chunk.nextOffset));
+        const AgentFileReadResult beyond =
+            files.read(root, QStringLiteral("slice.txt"), 4, 20, 0);
+        check(beyond.ok && beyond.bytesRead == 0 && beyond.nextOffset == -1 &&
+                  beyond.raw.isEmpty(),
+              "fs.read：offset 越界读到空内容且 nextOffset=null");
+        const AgentFileReadResult both = files.read(root, QStringLiteral("slice.txt"), 0, 4, 4);
+        check(!both.ok && both.errorCode == QStringLiteral("invalid_arguments"),
+              "fs.read：offset 与 tailBytes 互斥报 invalid_arguments");
+
+        AgentToolContext fullContext = context;
+        fullContext.permissionMode = AgentPermissionMode::Full;
+        AgentFileToolEngine fullEngine(&files, &artifacts,
+                                       [fullContext](QString *) { return fullContext; });
+        const AgentToolResult mutual = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), 2},
+                        {QStringLiteral("tailBytes"), 3}}));
+        check(mutual.status == AgentToolResult::Status::Error &&
+                  mutual.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "fs.read 工具：offset/tailBytes 同时给出报 invalid_arguments", mutual.summary);
+        const AgentToolResult toolTail = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("tailBytes"), 3}}));
+        check(toolTail.status == AgentToolResult::Status::Ok &&
+                  toolTail.data.value(QStringLiteral("content")).toString() ==
+                      QStringLiteral("789") &&
+                  toolTail.data.value(QStringLiteral("offset")).toInt() == 7 &&
+                  toolTail.data.value(QStringLiteral("bytesRead")).toInt() == 3 &&
+                  toolTail.data.value(QStringLiteral("nextOffset")).isNull(),
+              "fs.read 工具：tailBytes 返回 offset/bytesRead/nextOffset",
+              toolTail.summary);
+        const AgentToolResult toolOffset = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), 2},
+                        {QStringLiteral("maxBytes"), 4}}));
+        check(toolOffset.status == AgentToolResult::Status::Ok &&
+                  toolOffset.data.value(QStringLiteral("content")).toString() ==
+                      QStringLiteral("2345") &&
+                  toolOffset.data.value(QStringLiteral("nextOffset")).toInt() == 6,
+              "fs.read 工具：offset+maxBytes 返回续读偏移", toolOffset.summary);
+        const AgentToolResult negativeOffset = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("slice.txt")},
+                        {QStringLiteral("offset"), -1}}));
+        check(negativeOffset.status == AgentToolResult::Status::Error &&
+                  negativeOffset.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "fs.read 工具：负 offset 被 schema 拒");
+    }
+
     const AgentToolResult traversal = engine.invoke(callFor(
         QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("../")}}));
     check(!traversal.ok() && traversal.error.kind == Agent::ErrorKind::ToolError,
           "工具：路径穿越被拒绝");
+    check(traversal.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("invalid_arguments"),
+          "工具：路径写法的错按 invalid_arguments 回，不按不可重试封口",
+          traversal.data.value(QStringLiteral("errorCode")).toString());
 
     // 写：先读拿到 token/hash，再请求审批；拒绝时一个字节不变。
     const AgentFileReadResult before = files.read(root, QStringLiteral("config/a.toml"), 4096);
@@ -192,6 +651,12 @@ void runAgentToolTests() {
           "工具：写操作需要审批");
     check(writeApproval.approval.value(QStringLiteral("diff")).toString().contains("8192"),
           "工具：写审批带 diff");
+    // 写入不发出本机（结果只回哈希、字节数、备份号）：kind 记 local，审批卡不显示外发行。
+    check(writeApproval.approval.value(QStringLiteral("egress"))
+                  .toObject()
+                  .value(QStringLiteral("kind"))
+                  .toString() == QStringLiteral("local"),
+          "工具：写审批的 egress kind 为 local");
     check(engine.resolveApproval(
               writeApproval.approval.value(QStringLiteral("approvalId")).toString(), false)
               .status == AgentToolResult::Status::Error,
@@ -223,10 +688,17 @@ void runAgentToolTests() {
                   AgentBackups::readFiles(listed.constFirst(), nullptr, &payload) &&
                   payload.size() == 1 &&
                   payload.constFirst().path == QStringLiteral("config/a.toml") &&
-                  payload.constFirst().data == QByteArray("maxMemory = 4096\n"),
-              "工具：写前备份可列出，内容是写入前的原文");
+                  payload.constFirst().data.isEmpty() &&
+                  !payload.constFirst().sourcePath.isEmpty() &&
+                  payload.constFirst().size == 17,
+              "工具：写前备份可列出（内容走 sourcePath，不整读进内存）");
+        if (!payload.isEmpty()) {
+            QFile backed(payload.constFirst().sourcePath);
+            check(backed.open(QIODevice::ReadOnly) && backed.size() == 17 &&
+                      backed.read(17).startsWith("maxMemory ="),
+                  "工具：写前备份的文件内容是写入前的原文");
+        }
     }
-
     // 写进修复工作区：不备份（那是副本，备份记原实例 id 会让「恢复」写回原实例）。
     {
         AgentWorkspaceStore workspaces;
@@ -261,6 +733,44 @@ void runAgentToolTests() {
         QDir(workspace.rootPath).removeRecursively();
     }
 
+    // D2-1：新建文件的那份备份要记下写入内容的 sha1 —— 还原时只删内容没变的，
+    // 玩家后来又改过的留着。
+    {
+        const AgentToolResult askNew = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/new.toml")},
+                        {QStringLiteral("content"), QStringLiteral("fresh = 1\n")}}));
+        check(askNew.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：新建文件也要审批");
+        const AgentToolResult wroteNew = engine.resolveApproval(
+            askNew.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(wroteNew.ok(), "工具：新建文件写入成功", wroteNew.summary);
+        const QString newSha1 = QString::fromLatin1(QCryptographicHash::hash(
+            QByteArray("fresh = 1\n"), QCryptographicHash::Sha1).toHex());
+        AgentBackups::Item item;
+        for (const AgentBackups::Item &candidate : AgentBackups::list(QStringLiteral("inst-1"), nullptr)) {
+            if (candidate.backupId == wroteNew.data.value(QStringLiteral("backupId")).toString()) {
+                item = candidate;
+            }
+        }
+        check(item.added == QStringList{QStringLiteral("config/new.toml")} &&
+                  item.addedHashes.value(QStringLiteral("config/new.toml")) == newSha1,
+              "★★ D2-1 新建文件的备份记下了写入内容的 sha1", item.addedHashes.keys().join(','));
+        QFile playerEdit(root + QStringLiteral("/config/new.toml"));
+        check(playerEdit.open(QIODevice::WriteOnly | QIODevice::Truncate),
+              "D2-1 玩家后来又改了新建的文件", playerEdit.fileName());
+        playerEdit.write("fresh = 2\n");
+        playerEdit.close();
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = QStringLiteral("inst-1");
+        safety.sourceInstanceId = QStringLiteral("inst-1");
+        const BackupFiles::RestoreResult kept = BackupFiles::restoreFiles(
+            root, {}, safety, item.added, item.addedHashes);
+        check(kept.ok && kept.keptModified == QStringList{QStringLiteral("config/new.toml")} &&
+                  QFileInfo(root + QStringLiteral("/config/new.toml")).isFile(),
+              "★★ D2-1 撤销这次写入时保留被玩家改过的新建文件", kept.problem);
+    }
     // prepare 之后对象被替换：提交拒绝，不假装成功。
     const AgentFileReadResult snapshot = files.read(root, QStringLiteral("config/a.toml"), 4096);
     const AgentToolResult pending = engine.invoke(callFor(
@@ -302,7 +812,8 @@ void runAgentToolTests() {
               artifactRead.status == AgentToolResult::Status::Error,
           "工具：artifact.read 读不到本地原始存档");
     QString modelId;
-    artifacts.putModelReadable(QStringLiteral("s1"), QStringLiteral("password=abc123456\nok"),
+    const QString modelText = QStringLiteral("password=abc123456\nok");
+    artifacts.putModelReadable(QStringLiteral("s1"), modelText,
                                &modelId, nullptr);
     const AgentToolResult modelRead = engine.invoke(callFor(
         QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
@@ -310,6 +821,123 @@ void runAgentToolTests() {
               !modelRead.data.value(QStringLiteral("content")).toString().contains(
                   QStringLiteral("abc123456")),
           "工具：artifact.read 每次重新脱敏");
+    engine.setStrictEgress(true);
+    const int firstPageLength = int(AgentRedaction::redact(modelText).text.indexOf(QLatin1Char('\n'))) + 1;
+    const AgentToolResult strictArtifact = engine.invoke(callFor(
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("length"), firstPageLength}}));
+    check(strictArtifact.status == AgentToolResult::Status::ApprovalRequired &&
+              strictArtifact.approval.value(QStringLiteral("target")).toString() == modelId,
+          "工具：严格外发模式下 artifact.read 需确认");
+    const AgentToolResult strictArtifactApproved = engine.resolveApproval(
+        strictArtifact.approval.value(QStringLiteral("approvalId")).toString(), true);
+    check(strictArtifactApproved.ok() &&
+              strictArtifactApproved.data.value(QStringLiteral("artifactId")).toString() == modelId &&
+              strictArtifactApproved.data.value(QStringLiteral("nextOffset")).toInt() == firstPageLength &&
+              !strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
+                  QStringLiteral("abc123456")),
+          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容及存档偏移");
+    engine.setStrictEgress(false);
+    const AgentToolResult lastPage = engine.invoke(callFor(
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("offset"), strictArtifactApproved.data.value(QStringLiteral("nextOffset"))}}));
+    check(lastPage.ok() && lastPage.data.value(QStringLiteral("content")).toString() == QStringLiteral("ok") &&
+              lastPage.data.value(QStringLiteral("nextOffset")).isNull(),
+          "工具：按存档偏移续读，末页没有下一页");
+
+    // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = context.instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString copyRoot =
+            workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+        QDir().mkpath(copyRoot + QStringLiteral("/config"));
+        QFile copy(copyRoot + QStringLiteral("/config/a.toml"));
+        check(copy.open(QIODevice::WriteOnly), "工具：造事务工作区里的配置", copy.fileName());
+        copy.write("maxMemory = 4096\n");
+        copy.close();
+        QString workspaceProblem;
+        check(workspaces.create(workspace, &workspaceProblem), "工具：建事务工作区",
+              workspaceProblem);
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = context.instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = {QStringLiteral("config")};
+        check(transactions.create(record, &workspaceProblem), "工具：建事务登记",
+              workspaceProblem);
+
+        const AgentToolResult askCopyRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(askCopyRead.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：读工作区副本的配置仍需确认", askCopyRead.summary);
+        const AgentToolResult copyRead = engine.resolveApproval(
+            askCopyRead.approval.value(QStringLiteral("approvalId")).toString(), true);
+        const AgentFileReadResult instanceFile =
+            files.read(root, QStringLiteral("config/a.toml"), 4096);
+        check(copyRead.ok() &&
+                  copyRead.data.value(QStringLiteral("workspaceId")).toString() == workspace.id &&
+                  copyRead.data.value(QStringLiteral("fileIdentityToken")).toString() !=
+                      instanceFile.identityToken,
+              "工具：fs.read 带 workspaceId 读工作区副本，token 属于副本",
+              copyRead.data.value(QStringLiteral("fileIdentityToken")).toString());
+
+        // 用副本自己的 token 写工作区：成功。
+        const AgentToolResult askCopyWrite = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("maxMemory = 6144\n")},
+                        {QStringLiteral("expectedSha256"),
+                         copyRead.data.value(QStringLiteral("sha256")).toString()},
+                        {QStringLiteral("fileIdentityToken"),
+                         copyRead.data.value(QStringLiteral("fileIdentityToken")).toString()},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        const AgentToolResult copyWritten = engine.resolveApproval(
+            askCopyWrite.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(copyWritten.ok(), "工具：用副本 token 写工作区成功", copyWritten.summary);
+
+        // 拿原实例的 token 写工作区：仍是 integrity_failure，并提示带 workspaceId 重读。
+        const AgentFileReadResult otherInstance =
+            files.read(root, QStringLiteral("config/a.toml"), 4096);
+        const AgentToolResult staleWrite = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("maxMemory = 2048\n")},
+                        {QStringLiteral("expectedSha256"), otherInstance.sha256},
+                        {QStringLiteral("fileIdentityToken"), otherInstance.identityToken},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(staleWrite.status == AgentToolResult::Status::Error &&
+                  staleWrite.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("integrity_failure") &&
+                  staleWrite.summary.contains(QStringLiteral("workspaceId")),
+              "工具：原实例的 token 写工作区仍是 integrity_failure，提示带 workspaceId 重读",
+              staleWrite.summary);
+
+        // 事务收尾之后那份工作区不再可读。
+        check(transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(),
+                                       &workspaceProblem),
+              "工具：事务收尾夹具", workspaceProblem);
+        const AgentToolResult endedRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(endedRead.status == AgentToolResult::Status::Error &&
+                  endedRead.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "工具：不是活动事务的工作区读不到", endedRead.summary);
+        QDir(workspace.rootPath).removeRecursively();
+    }
 
     // ---------- 语言策略：工具显示名跟着界面语言，面向模型的说明不翻 ----------
     {

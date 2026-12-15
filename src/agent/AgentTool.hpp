@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "AgentSettings.hpp"
 #include "AgentTypes.hpp"
 
 #include <QJsonArray>
@@ -29,7 +30,16 @@ struct AgentToolContext {
     QString rootPath;
     QString providerHost;
     bool strictEgress = false;
+    /// 当前权限档；缺省 Ask（未传上下文的独立单测走最保守档）。控制器填 `AgentSettings::permissionMode()`。
+    AgentPermissionMode permissionMode = AgentPermissionMode::Ask;
+    /// 当前会话定义是否只读（`AgentSkill::readOnly`）。只读会话里写类工具会被工作流闸拦掉，
+    /// 读类工具据此如实回答"装不了"，不再让模型去撞那面墙。
+    bool readOnly = false;
     QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
+    /// 服务端工作区上下文（放在末尾以不改变既有聚合初始化）：询问服务端退出原因时
+    /// 没有客户端实例可锁，但日志工具仍要能读到 `<serverPath>/logs/latest.log`。
+    QString serverId;
+    QString serverPath;
 };
 
 struct AgentToolSpec {
@@ -51,6 +61,10 @@ struct AgentToolResult {
     QJsonObject data;
     QJsonObject approval;
     Agent::Error error;
+    /// 附在模型可见正文末尾的 skill 正文（`AgentSkillLibrary::attachSkillsToToolResult`）。
+    /// 不进 `data`，所以不算进工具结果的大小上限；`AgentLoop` 在截断/落 artifact 之后才把它
+    /// 拼进正文，附上的内容不会被截掉。
+    QString attachedSkills;
 
     bool ok() const { return status == Status::Ok; }
 };
@@ -65,6 +79,8 @@ public:
     virtual QJsonArray schemas() const = 0;
     virtual AgentToolResult invoke(const Agent::ToolCall &call) = 0;
     virtual AgentToolResult resolveApproval(const QString &approvalId, bool approved) = 0;
+    /// Auto-safe 拒绝时清掉子引擎已建立的待审批项；默认按“拒绝本次”消费，保证 id 一次性。
+    virtual void discardApproval(const QString &approvalId) { resolveApproval(approvalId, false); }
     /// 用户点“本会话允许”：这一次照常执行，同一个来源在本会话里不再逐次确认。
     /// 只有 `AgentApprovalPolicy::allowsSessionApproval()` 的工具会让 UI 给出这个按钮；
     /// 默认实现等同于“允许本次”，不改变其它工具的行为。
@@ -76,9 +92,21 @@ public:
     virtual bool committing() const { return false; }
     /// 这个引擎认不认这个内部工具名（复合引擎按它分派，不用试错）。
     virtual bool handles(const QString &internalName) const = 0;
+    /// 复合引擎的技能/阶段闸要不要先于这个引擎判。只回固定「不提供」的引擎可以关掉：
+    /// 否则同一个工具名会先被阶段闸改写成 `missing_required_context`，模型看到两种答复。
+    virtual bool passesWorkflowGate() const { return true; }
     /// 只有会回 `Pending` 的引擎需要接这条线；同步引擎忽略。
     virtual void setCompletionSink(AgentToolSink sink) { Q_UNUSED(sink); }
     virtual bool allowsResultReuse(const Agent::ToolCall &) const { return true; }
+    /// 一轮工具调用开始（模型刚回完一条带 `tool_calls` 的 assistant）。
+    /// 「同一批里同参只执行一次」那种去重只能在本批内有效，下一批必须重新执行。
+    virtual void beginToolBatch() {}
+    /// 会话内的 skill 记账（#317 E5）：已经附上或加载过的 id，以及会话是否压缩过。
+    /// `skill.load` 据此在重复请求时只回摘要；执行控制器每次派发前推一份，其余引擎忽略。
+    virtual void setSkillLoadState(const QStringList &loadedIds, bool compacted) {
+        Q_UNUSED(loadedIds);
+        Q_UNUSED(compacted);
+    }
 };
 
 class AgentToolRegistry {
@@ -95,4 +123,11 @@ public:
     /// JSON Schema 子集：type/required/properties/enum/maxLength/maximum/additionalProperties。
     static bool validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                   QString *problem);
+
+    /// 发给模型的那一份 schema（#317 工具定义压缩）：去掉只用于本地校验的长度与下限约束
+    /// （`maxLength` / `minLength`、值为 0 或 1 的 `minimum`、值为 1 的 `minItems`）。
+    /// 长度上限的数字改写进该字段的 `description`（≤ 2000 的才写）：本地校验照旧按完整 schema
+    /// 拒收，模型看不到上限就只能盲撞，撞上才知道。
+    /// 本地校验一律用完整 schema（`validateArguments`），不受这里影响。
+    static QJsonObject modelSchema(const QJsonObject &schema);
 };

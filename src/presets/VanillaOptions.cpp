@@ -169,7 +169,8 @@ struct PlannedChange {
 
 /// 「覆盖」档要删的目标键（去重后的）。
 QSet<QString> removedKeysFor(SectionKind kind, const OptionsFile &target,
-                             const QList<PlannedChange> &applied) {
+                             const QList<PlannedChange> &applied,
+                             const QSet<QString> *keyBindingAllowlist) {
     QSet<QString> appliedKeys;
     for (const PlannedChange &change : applied) {
         appliedKeys.insert(change.key);
@@ -177,6 +178,7 @@ QSet<QString> removedKeysFor(SectionKind kind, const OptionsFile &target,
     QSet<QString> removed;
     for (const OptionsLine &line : target.lines) {
         if (line.hasKey() && removableInReplace(kind, line.key) &&
+            (!keyBindingAllowlist || keyBindingAllowlist->contains(line.key)) &&
             !appliedKeys.contains(line.key)) {
             removed.insert(line.key);
         }
@@ -534,7 +536,8 @@ bool optionsHandlesSection(SectionKind kind) {
 
 OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
                                 const OptionsFile &source, const QSet<QString> &selected,
-                                ApplyMode mode, bool replaceConfirmed) {
+                                ApplyMode mode, bool replaceConfirmed,
+                                const std::optional<QSet<QString>> &keyBindingAllowlist) {
     OptionsApplyResult result;
     if (!optionsHandlesSection(kind)) {
         result.bytes = target.toBytes();
@@ -544,6 +547,7 @@ OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
     }
 
     // ---- ① 这一趟要写进去的键值（保源顺序；同一个键只算最后一条的值）----
+    const auto *allowed = kind == SectionKind::VanillaKeys && keyBindingAllowlist ? &*keyBindingAllowlist : nullptr;
     QList<PlannedChange> applied;
     QSet<QString> done;
     int skipped = 0;
@@ -554,7 +558,7 @@ OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
         }
         done.insert(line.key);
         ++domainKeys;
-        if (mode == ApplyMode::Skip || !selected.contains(line.key)) {
+        if (mode == ApplyMode::Skip || !selected.contains(line.key) || (allowed && !allowed->contains(line.key))) {
             ++skipped;
             continue;
         }
@@ -571,7 +575,7 @@ OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
 
     // ---- ② 覆盖档要删的目标键 ----
     const QSet<QString> removed =
-        mode == ApplyMode::Replace ? removedKeysFor(kind, target, applied) : QSet<QString>();
+        mode == ApplyMode::Replace ? removedKeysFor(kind, target, applied, allowed) : QSet<QString>();
 
     int written = 0;
     int added = 0;
@@ -596,7 +600,9 @@ OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
     // 设置那一段管不着 `key_*`（`inFillDomain` 把它们挡在外面），在这儿报等于把别的段的
     // 账记到它头上。
     if (kind == SectionKind::VanillaKeys) {
-        result.report.conflicts = optionsConflicts(source, target, selected);
+        auto activeKeys = selected;
+        if (allowed) activeKeys.intersect(*allowed);
+        result.report.conflicts = optionsConflicts(source, target, activeKeys);
     }
 
     // ---- ④ 「覆盖」要用户明确确认过才动手 ----
@@ -634,8 +640,9 @@ OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
 
 OptionsApplyReport planOptionsApply(SectionKind kind, const OptionsFile &source,
                                     const OptionsFile &target, const QSet<QString> &selected,
-                                    ApplyMode mode, bool replaceConfirmed) {
-    return applyOptions(kind, target, source, selected, mode, replaceConfirmed).report;
+                                    ApplyMode mode, bool replaceConfirmed,
+                                    const std::optional<QSet<QString>> &keyBindingAllowlist) {
+    return applyOptions(kind, target, source, selected, mode, replaceConfirmed, keyBindingAllowlist).report;
 }
 
 }  // namespace Presets

@@ -7,6 +7,7 @@
  */
 
 #include "LauncherManager.hpp"
+#include "download/AssetNames.hpp"
 #include "launcher/RunningProcesses.hpp"
 
 #include <QCoreApplication>
@@ -504,7 +505,8 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
                                                   const GameWindowSettings &window,
                                                   const ScreenWorkArea &screen,
                                                   const QuickPlay::Target &quickPlay,
-                                                  const LaunchRoots *roots) const {
+                                                  const LaunchRoots *roots,
+                                                  const QStringList &agentJvmArgs) const {
     if (!offlineMode) SecretRedactor::remember(token);
 
     // 普通启动（roots == nullptr）逐字节沿用 AppPaths 的当前数据根；测试启动把
@@ -516,6 +518,11 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const auto assetsDir = [&]() {
         return roots != nullptr ? roots->assetsDir : AppPaths::assetsDir();
     };
+    const auto index = versionJson.value(QStringLiteral("assetIndex")).toObject();
+    const auto indexSha1 = index.value(QStringLiteral("id")).toString() == assetIndexId
+        ? index.value(QStringLiteral("sha1")).toString() : QString();
+    const auto resolvedIndexId = AssetNames::localIndexId(assetsDir(), assetIndexId, indexSha1,
+        index.value(QStringLiteral("size")).toVariant().toLongLong());
     const auto librariesDirFor = [&]() {
         return roots != nullptr ? roots->librariesDir : AppPaths::libraryDir();
     };
@@ -562,6 +569,13 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     if (!versionJvmArgs.isEmpty()) {
         qDebug() << "Per-version JVM args:" << versionJvmArgs;
         args << versionJvmArgs;
+    }
+
+    // 只属于这一趟的 JVM 参数（第三方认证的 `-javaagent:`）。放在所有 -D 参数边上就行：
+    // Java Agent 必须在主类之前启动，而主类是下面才追加的。
+    if (!agentJvmArgs.isEmpty()) {
+        qDebug() << "Per-launch JVM args:" << agentJvmArgs;
+        args << agentJvmArgs;
     }
 
     args << QStringLiteral("-Dlog4j2.formatMsgNoLookups=true");
@@ -985,7 +999,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << QStringLiteral("--username") << username << QStringLiteral("--version")
              << versionId << QStringLiteral("--gameDir") << gameDirForJava
              << QStringLiteral("--assetsDir") << assetsDir()
-             << QStringLiteral("--assetIndex") << assetIndexId << QStringLiteral("--uuid")
+             << QStringLiteral("--assetIndex") << resolvedIndexId << QStringLiteral("--uuid")
              << fakeUuid << QStringLiteral("--accessToken")
              << QStringLiteral("0")  // 离线模式使用的虚假令牌
              << QStringLiteral("--userType") << QStringLiteral("legacy");
@@ -1007,7 +1021,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << QStringLiteral("--username") << username << QStringLiteral("--version")
              << versionId << QStringLiteral("--gameDir") << gameDirForJava
              << QStringLiteral("--assetsDir") << assetsDir()
-             << QStringLiteral("--assetIndex") << assetIndexId
+             << QStringLiteral("--assetIndex") << resolvedIndexId
              << QStringLiteral("--uuid") << uuid << QStringLiteral("--accessToken") << token
              << QStringLiteral("--userType") << QStringLiteral("msa");
     }
@@ -1054,7 +1068,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         QDir::toNativeSeparators(versionDir());
     gamePlaceholders[QStringLiteral("assets_root")] =
         QDir::toNativeSeparators(assetsDir());
-    gamePlaceholders[QStringLiteral("assets_index_name")] = assetIndexId;
+    gamePlaceholders[QStringLiteral("assets_index_name")] = resolvedIndexId;
     gamePlaceholders[QStringLiteral("auth_uuid")] = argUuid;
     gamePlaceholders[QStringLiteral("auth_access_token")] = argToken;
     gamePlaceholders[QStringLiteral("auth_session")] = argToken;
@@ -1144,7 +1158,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
 int LauncherManager::startGame(const QStringList &arguments, const EffectiveJavaSettings &settings,
                                const QString &versionId, const QString &displayName,
                                const QString &accountName, const QString &accountUuid,
-                               ProcessPriority priority) {
+                               ProcessPriority priority, const LaunchWrapper::Command &wrapper) {
     // 返回值 = 这次会话的 id（> 0 就等于"进程真的起来了"）。三条早退路径都必须 return 0：
     // 调用方拿非零当"这次算不算启动成功"的判据（据此记住上次启动的版本），任何一条漏掉
     // 都会把失败当成功记下来。这个函数里**每一条 return 都要想一遍返回值**。
@@ -1259,11 +1273,32 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
         }
     }
 
+    // 包装器：在 java 前面再插一条命令。它**不改** Java 那一段的任何东西（下面的存在性
+    // 预检、编码判据、工作目录全都还是按 java / 游戏参数算）—— 只改最终交给 QProcess 的
+    // 程序与参数。
+    //
+    // NOTE: 报错要在这里再判一遍，而不是只信调用方那次 `LaunchWrapper::resolve()`：
+    // `startGame()` 是公开入口，别的调用点（智能体那条测试启动）也会进来。判据只有一份
+    // （在 LaunchWrapper 里），这里付的只是一次 QFileInfo 的代价。
+    QString wrapperError;
+    const LaunchWrapper::Invocation invocation =
+        LaunchWrapper::resolve(wrapper, program, arguments, &wrapperError);
+    if (!wrapperError.isEmpty()) {
+        // 这一句和 java 找不到那两条同一个形状：带号发出去，界面照常弹窗、任务照常收尾。
+        qWarning() << "Launch wrapper cannot be used:" << wrapperError;
+        emit processError(sessionId, wrapperError);
+        discardSession(sessionId, /*abandoned=*/true);
+        return 0;
+    }
+    if (!wrapper.isEmpty()) {
+        qDebug() << "Launch wrapper:" << invocation.program << invocation.arguments.mid(0, wrapper.args.size());
+    }
+
     // 每份会话一个 QProcess。父对象是 this，所以本类析构时它们会被一起收掉
     // （那条链正是 detachRunningGame() 要绕开的，见那边的说明）。
     auto *process = new QProcess(this);
-    process->setProgram(program);
-    process->setArguments(arguments);
+    process->setProgram(invocation.program);
+    process->setArguments(invocation.arguments);
 
     // 相对配置和模组资源必须在 --gameDir 下解析，不能让 FancyMenu/MCEF 读共享根中的文件。
     const int gameDirIndex = arguments.indexOf(QStringLiteral("--gameDir"));
@@ -1303,15 +1338,17 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
         // 「Process failed to start: %1 …」里 —— 用户看到的会是一个像程序坏了才有的 %1。
         // 把 %1 换成那个可执行文件（系统那句话里的"主体"就是它），再去掉 Qt 那句英文
         // 前缀，剩下的就是系统自己一句完整的话。
+        // 主语是**这一次真的拿去起的那个程序**：配了包装器时它是包装器，不是 java。
+        const QString attempted = invocation.program;
         QString startReason = process->errorString();
-        startReason.replace(QLatin1String("%1"), QDir::toNativeSeparators(program));
+        startReason.replace(QLatin1String("%1"), QDir::toNativeSeparators(attempted));
         const QString englishPrefix = QStringLiteral("Process failed to start: ");
         if (startReason.startsWith(englishPrefix)) {
             startReason.remove(0, englishPrefix.size());
         }
         emit processError(sessionId,
                           tr("无法启动游戏进程：%1").arg(startReason) +
-                              ProcessPathLimit::tooLongHint({program, isolatedPath}));
+                              ProcessPathLimit::tooLongHint({attempted, isolatedPath}));
         discardSession(sessionId, /*abandoned=*/true);
         return 0;
     }

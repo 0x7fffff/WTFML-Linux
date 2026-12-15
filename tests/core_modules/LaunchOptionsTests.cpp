@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include "download/AssetNames.hpp"
+#include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
 
 #include <QElapsedTimer>
@@ -20,12 +22,64 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 合计 24 GB、可用 64 GB 时不提醒");
     check(MemoryBudget::lowMemoryFor(4096, -100, 32768) == false,
           "MB2 已开合计为负时按 0 处理，不误报");
+    check(MemoryBudget::lowPackLaunchMb(8448, 0, 10752) == 8448,
+          "MB2 低内存选项采用当前自动堆预算");
+    check(MemoryBudget::lowPackLaunchMb(8448, 4096, 10752) == 4352,
+          "MB2 低内存选项给已启动实例留预算");
+    const int remaining = MemoryBudget::remainingHeapMb(8192, 7168);
+    check(remaining == 1024 && MemoryBudget::packHeapLimitMb(13056, remaining) >= 8960 &&
+              MemoryBudget::remainingHeapMb(8192, -1) == 8192 &&
+              MemoryBudget::remainingHeapMb(8192, 9216) == 0,
+          "MB2 已驻留内存计入系统读数，超出上限或无法读取时保守处理");
+    check(MemoryBudget::lowMemory(2048, 0) && MemoryBudget::packHeapLimitMb(0, 1024) == 0,
+          "MB2 可用量读到零时给出内存警告");
+#ifdef Q_OS_WIN
+    check(SystemMemory::processResidentMb(QCoreApplication::applicationPid()) >= 0 &&
+              SystemMemory::processResidentMb(0) == -1,
+          "MB2 系统可以读取当前进程的物理内存占用");
+#endif
+    const int lowMb = MemoryBudget::lowPackLaunchMb(768, 0, 1536);
+    check(lowMb == 2048 && MemoryBudget::lowMemory(lowMb, 1536),
+          "MB2 低内存选项最低 2 GiB，内存不足时仍触发警告");
+    const QString pack = sandbox + QStringLiteral("/launch-memory-pack");
+    const QString config = pack + QStringLiteral("/config/memorysettings.json");
+    const QString mod = pack + QStringLiteral("/mods/memorysettings-1.21-6.0.jar");
+    const QByteArray memoryConfig = R"json({
+        // Cupboard 写出的客户端阈值
+        "minimumClient":{"minimumClient":6000}, /* 单位 MB */
+        "maximumClient":{"maximumClient":13000},
+        "recommendedMemory":{"memory values":["32000:12000","16000:8000","64000:16000","bad"]},
+        "howtolink":{"howtolink":"https://example.invalid/a//b"},
+        "disableWarnings":{"disableWarnings":false}
+    })json";
+    writeFileAt(config, memoryConfig);
+    writeFileAt(mod + QStringLiteral(".disabled"), "fixture");
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 模组已禁用时忽略遗留的内存配置");
+    writeFileAt(mod, "fixture");
+    check(MemoryBudget::modpackMinimumMb(pack) == 6000,
+          "MB3 读取 Cupboard 带注释配置中的客户端阈值");
+    check(MemoryBudget::modpackHints(pack, 8000).recommendedMb == 8000 &&
+              MemoryBudget::modpackHints(pack, 24000).recommendedMb == 10000 &&
+              MemoryBudget::modpackHints(pack, 32000).recommendedMb == 12000 &&
+              MemoryBudget::modpackHints(pack, 96000).recommendedMb == 13000,
+          "MB3 推荐堆按物理内存档插值，并遵守最高客户端堆");
+    writeFileAt(config, QByteArray(memoryConfig).replace("false", "true"));
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 关闭模组警告时也跳过启动前提醒");
+    writeFileAt(config, QByteArray(memoryConfig).replace("6000", "6000.5"));
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 畸形阈值不触发启动前提醒");
     QDir(settingsDir).removeRecursively();
     QDir().mkpath(settingsDir);
 
+    // 这一节把 QSettings 搬进 settingsDir 验"真落盘"。收尾靠守卫还原成**进来之前的**
+    // 默认格式和路径（入口那一套），不再回到 NativeFormat —— 那样后面那些节读写的
+    // 就是用户真实设置（#552）。
+    const SettingsScopeGuard settingsScope;
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
-    const QString iniPath = settingsDir + QStringLiteral("/WTFML/WTFML.ini");
+    const QString iniPath = settingsDir + QLatin1Char('/') + sandboxIniRelativePath();
 
     section("ZD1. 三项设置的默认值（全新沙盒）");
     {
@@ -198,6 +252,33 @@ void runLaunchOptionsTests(const QString &sandbox) {
 
         const QJsonObject modern = loadJson(metaDir + "/1.19.json");
         check(!modern.isEmpty(), "ZD4 前提：读到了 1.19 那份夹具");
+
+        {
+            const QString indexId = QStringLiteral("34");
+            const QByteArray legacy("legacy index fixture");
+            const QByteArray updated("updated index fixture");
+            const QString legacySha1 = synth::sha1Of(legacy);
+            const QString updatedSha1 = synth::sha1Of(updated);
+            const QString storedId = AssetNames::storedIndexId(indexId, updatedSha1);
+            const QString root = sandbox + QStringLiteral("/launch-shared-index");
+            const LaunchRoots roots{root, root, root, root, root, root, root};
+            writeFileAt(AssetNames::indexPath(root, indexId), legacy);
+            writeFileAt(AssetNames::indexPath(root, storedId), updated);
+            const auto launchIndex = [&](const QString &sha1, qsizetype size) {
+                QJsonObject json = modern;
+                json[QStringLiteral("assetIndex")] = QJsonObject{
+                    {QStringLiteral("id"), indexId}, {QStringLiteral("sha1"), sha1},
+                    {QStringLiteral("size"), size}};
+                const auto args = launcher.generateJvmArguments(
+                    {}, QStringLiteral("1.19"), indexId, json, jvm, true, 17,
+                    {}, {}, {}, {}, {}, {}, &roots);
+                return valueOfFlag(args, QStringLiteral("--assetIndex"));
+            };
+            check(launchIndex(legacySha1, legacy.size()) == indexId &&
+                      launchIndex(updatedSha1, updated.size()) == storedId &&
+                      launchIndex({}, 0) == indexId,
+                  "ZD4 共用资源索引编号的实例按摘要选择实际文件，无摘要时沿用原编号");
+        }
 
         // ---- (a) 真夹具（那条规则挂在 has_custom_resolution 上，我们传空 feature）----
         {
@@ -659,7 +740,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
     }
     {
         const QString blocked = settingsDir + QStringLiteral("/blocked");
-        QDir().mkpath(blocked + QStringLiteral("/WTFML/WTFML.ini"));
+        QDir().mkpath(blocked + QLatin1Char('/') + sandboxIniRelativePath());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, blocked);
         LauncherSettings settings;
         check(!settings.setServerFavorite(QStringLiteral("write-failure.example.com"), true) &&
@@ -682,13 +763,15 @@ void runLaunchOptionsTests(const QString &sandbox) {
     section("ZD7. 落盘瞬时失败会重试：一次 save() 就能把这次改动写进去");
     {
         const QString transient = settingsDir + QStringLiteral("/transient");
-        QDir().mkpath(transient + QStringLiteral("/WTFML/WTFML.ini"));
+        const QString transientIni = transient + QLatin1Char('/') + sandboxIniRelativePath();
+        QDir().mkpath(transientIni);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, transient);
 
         // 非 Qt 线程里碰 QtCore 会留下转储（见 CopyInstanceAndWorldTests 里那条），用 QThread。
-        QThread *release = QThread::create([transient] {
+        // 路径在起线程之前算好，别在那个线程里读 QCoreApplication。
+        QThread *release = QThread::create([transientIni] {
             QThread::msleep(10);
-            QDir(transient + QStringLiteral("/WTFML/WTFML.ini")).removeRecursively();
+            QDir(transientIni).removeRecursively();
         });
         release->start();
 
@@ -712,7 +795,8 @@ void runLaunchOptionsTests(const QString &sandbox) {
     section("ZD8. 写盘一直失败：不推进基线，下一次改动能把上次的值补进去");
     {
         const QString dead = settingsDir + QStringLiteral("/dead");
-        QDir().mkpath(dead + QStringLiteral("/WTFML/WTFML.ini"));
+        const QString deadIni = dead + QLatin1Char('/') + sandboxIniRelativePath();
+        QDir().mkpath(deadIni);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dead);
 
         LauncherSettings settings;
@@ -728,7 +812,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
               QStringLiteral("%1 ms").arg(elapsed));
 
         // 松手之后改另一项：上一次没写进去的那一项跟着这一发一起落盘。
-        QDir(dead + QStringLiteral("/WTFML/WTFML.ini")).removeRecursively();
+        QDir(deadIni).removeRecursively();
         settings.setShowGameLog(true);
         LauncherSettings reopened;
         check(reopened.lastLaunchedVersion() == QStringLiteral("ZD8-没落盘") &&
@@ -738,8 +822,8 @@ void runLaunchOptionsTests(const QString &sandbox) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     }
 
-    // 收摊：换回原生形态并把沙盒删掉 —— 后面那些节读的还是真实注册表。
-    QSettings::setDefaultFormat(QSettings::NativeFormat);
+    // 收摊：把沙盒删掉，默认格式和路径由 settingsScope 还原成入口那一套 ——
+    // 后面那些节仍在本进程的沙盒里，不再切回真实注册表。
     QDir(settingsDir).removeRecursively();
 }
 

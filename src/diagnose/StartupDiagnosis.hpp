@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -52,6 +53,7 @@ struct Finding {
     QString title;   ///< 一句话说是什么
     QString detail;  ///< 证据（盘上原文 / 具体数字）
     QString hint;    ///< 怎么办（没得说就空着）
+    QString code;    ///< 稳定发现码（如 startup-profile）；空 = 按序号生成
 };
 
 struct Inputs {
@@ -76,6 +78,10 @@ struct Inputs {
     QString modsDir;   ///< 空 = 这个实例没有 mods 目录
     QString logPath;   ///< `<数据目录>/logs/wtfml.log`
     QString crashDir;  ///< `<数据目录>/crash-reports`
+    // ---- 加载器 profile 检查（纯函数 VersionIntegrity::checkLoaderProfile 的输入）----
+    QString versionDir;    ///< `versions/<id>`
+    QString librariesDir;  ///< 共享 `libraries/`
+    QJsonObject runtimeVersionJson;  ///< 合并后的运行版版本 json；空 = 不检查
 };
 
 struct Report {

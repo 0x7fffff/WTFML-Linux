@@ -50,6 +50,8 @@ set(HEADER_FILES
     ${REPO_ROOT}/src/controllers/ServerSettingsController.hpp
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.hpp
     ${REPO_ROOT}/src/controllers/AgentController.hpp
+    ${REPO_ROOT}/src/controllers/AgentControllerInternals.hpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.hpp
     ${REPO_ROOT}/src/controllers/PlayerSkinController.hpp
     # 「上一次启动」那本账的驱动层：MainWindow.hpp 里
     # 那三个给验证工程摆现场的 inline 入口直接调它的静态函数和成员函数，少了这个头就编不过。
@@ -127,6 +129,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/util/FileAssociations.cpp
     ${REPO_ROOT}/src/MainWindowUpdateCenter.cpp
     ${REPO_ROOT}/src/MainWindowBottomBar.cpp
+    ${REPO_ROOT}/src/MainWindowHud.cpp
     ${REPO_ROOT}/src/MainWindowEventFilter.cpp
     ${REPO_ROOT}/src/MainWindowLifecycle.cpp
     ${REPO_ROOT}/src/MainWindowResourceDependency.cpp
@@ -172,13 +175,27 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/DownloadCompletionController.cpp
     ${REPO_ROOT}/src/controllers/DownloadTaskLedgerController.cpp
     ${REPO_ROOT}/src/controllers/ResourceInstallController.cpp
+    ${REPO_ROOT}/src/controllers/ResourceInstallHeadless.cpp
     ${REPO_ROOT}/src/controllers/InstallPageController.cpp
     ${REPO_ROOT}/src/controllers/ServerRunController.cpp
     ${REPO_ROOT}/src/controllers/ServerMenuController.cpp
     ${REPO_ROOT}/src/controllers/ServerManagementActions.cpp
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.cpp
     ${REPO_ROOT}/src/controllers/AgentController.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerSessions.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerInstances.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerSend.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerSkills.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerMcp.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerModel.cpp
+    # 工具卡详情摘要（#14）：AgentController 调它，少了这一个文件链接期会报
+    # `undefined reference to AgentToolDetailText::format`。
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/AgentLauncherHostResources.cpp
+    # 「启动游戏」（HUD 的 play 技能）的宿主与「装完就启动」：主窗口在这里建它们。
+    ${REPO_ROOT}/src/controllers/AgentPlayHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
     ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.hpp
@@ -213,6 +230,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AccountStore.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp
     ${REPO_ROOT}/src/net/HttpClient.cpp
@@ -390,7 +408,6 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceFilesSelection.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageFilter.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageScroll.cpp
-    ${REPO_ROOT}/ui/InstanceFilesPageInfoPanel.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageStructures.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageCapabilities.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageDirectoryStats.cpp
@@ -433,6 +450,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceGroupDelegate.cpp
     ${REPO_ROOT}/ui/OverlayHost.cpp
     ${REPO_ROOT}/ui/InlineMessage.cpp
+    ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
     ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
     ${REPO_ROOT}/ui/SkinViewer.cpp
     # 顶上那条自己画的标题栏 + 外框挂件：
@@ -579,6 +597,8 @@ target_link_libraries(wtfml_mw_fixture PUBLIC wtfml_mw_runtime)
 file(GLOB _cases CONFIGURE_DEPENDS modules/*.cpp)
 list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/Support.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/ModuleMain.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/PromptProbe.cpp")
 list(FILTER _cases EXCLUDE REGEX "/Mw[^/]*Check\\.cpp$")
+# HUD 那一套自己立主窗口（要从「启动时打开 HUD」那一刻量起），单独成一个模块。
+list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/MwHudChecks.cpp")
 add_library(mw_legacy_cases STATIC ${_cases})
 target_link_libraries(mw_legacy_cases PUBLIC wtfml_mw_fixture)
 add_executable(mw_check main.cpp modules/LiveProbes.cpp)
@@ -612,6 +632,7 @@ function(add_mw_module target source)
  add_dependencies(wtfml_specialist_modules ${target})
 endfunction()
 add_mw_module(mw_check_agent modules/MwAgentCheck.cpp MwAgentChecks)
+add_mw_module(mw_check_hud modules/MwHudChecks.cpp MwHudChecks)
 add_mw_module(mw_check_high_speed_download modules/MwHighSpeedDownloadCheck.cpp MwHighSpeedDownloadCheck)
 target_sources(mw_check_high_speed_download_case PRIVATE DownloadBatchChecks.cpp)
 add_mw_module(mw_check_download_retry modules/MwDownloadRetryCheck.cpp MwDownloadRetryCheck)
@@ -629,8 +650,12 @@ add_mw_module(mw_check_tool_features ToolFeatureChecks.cpp runToolFeatureChecks)
 add_mw_module(mw_check_preset_install PresetInstallChecks.cpp runPresetInstallChecks)
 target_sources(mw_check_preset_install_case PRIVATE PresetManifestChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetPreviewChecks.cpp)
+target_sources(mw_check_preset_install_case PRIVATE PresetNavigationChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetDependencyChecks.cpp)
 add_mw_module(mw_check_instance_upgrade InstanceUpgradeChecks.cpp runInstanceUpgradeChecks)
+# HUD 的非交互安装入口（#444）：enqueueInstall / resolveInstallerJava / installModpackConfirmed。
+# 判据是「该查的一条不少 + 一个框都不弹」，要真 MainWindow 才摆得出那个现场。
+add_mw_module(mw_check_non_interactive_install modules/MwNonInteractiveInstallCheck.cpp MwNonInteractiveInstallCheck)
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_mw_fixture mw_legacy_cases mw_check)
@@ -641,6 +666,12 @@ endif()
 wtfml_add_test(NAME wtfml.main-window-agent COMMAND mw_check_agent)
 set_tests_properties(wtfml.main-window-agent PROPERTIES
     LABELS "ui;agent;integration"
+    TIMEOUT 90
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+wtfml_add_test(NAME wtfml.hud-window COMMAND mw_check_hud)
+set_tests_properties(wtfml.hud-window PROPERTIES
+    LABELS "ui;integration"
     TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
@@ -678,6 +709,10 @@ set_tests_properties(wtfml.tool-features PROPERTIES
 wtfml_add_test(NAME wtfml.preset-install COMMAND mw_check_preset_install)
 set_tests_properties(wtfml.preset-install PROPERTIES TIMEOUT 90
     LABELS "presets;network;integration"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}")
+wtfml_add_test(NAME wtfml.non-interactive-install COMMAND mw_check_non_interactive_install)
+set_tests_properties(wtfml.non-interactive-install PROPERTIES TIMEOUT 90
+    LABELS "ui;install;queue;integration"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}")
 set_tests_properties(wtfml.segmented-download PROPERTIES
     LABELS "network;integration;resume"

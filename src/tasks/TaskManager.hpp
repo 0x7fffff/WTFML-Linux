@@ -188,6 +188,12 @@ private:
     /// 用户看到的是"昨天那件失败的任务今天找不到了"，却没有任何一处说过会这样。
     /// 剪的时机是 `finish()`（刚多出一条终态时），活动中的任务一条都不动。
     void pruneFinished();
+    /// 同一个实例的模组更新检查只留 @p keepId 这一条已结束的记录（正在跑的和别的实例一条都不动）。
+    ///
+    /// `finish()` 新收一条时和老账本迁移（`loadHistory()`）共用这一把尺子：#525 之前留下的
+    /// `Other` 记录迁成 `UpdateCheck` 之后，要按同一条规则收成一条，不然盘上那份账本迁完的
+    /// 形状和新记下的形状会不一样。
+    void dropOtherFinishedUpdateChecks(TaskId keepId, const QString &targetId);
     /// 变了之后该干的事：落盘（需要的话）再发 `taskChanged`。
     void touch(TaskId id, bool persist);
 

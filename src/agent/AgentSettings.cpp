@@ -18,6 +18,8 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("model"), model},
         {QStringLiteral("contextWindow"), contextWindow},
         {QStringLiteral("maxOutput"), maxOutput},
+        {QStringLiteral("modelLimitsManual"), modelLimitsManual},
+        {QStringLiteral("modelLimitsFromInterface"), modelLimitsFromInterface},
         {QStringLiteral("temperature"), temperature},
         {QStringLiteral("timeoutSec"), timeoutSec},
         {QStringLiteral("deployment"), deployment},
@@ -31,6 +33,7 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("sendTemperature"), sendTemperature},
         {QStringLiteral("sendToolChoice"), sendToolChoice},
         {QStringLiteral("localHttpAllowed"), localHttpAllowed},
+        {QStringLiteral("streamUsageUnsupported"), streamUsageUnsupported},
         {QStringLiteral("egressAcknowledged"), egressAcknowledged},
         {QStringLiteral("egressPolicyVersion"), egressPolicyVersion},
         {QStringLiteral("storageBackend"), storageBackend},
@@ -45,6 +48,13 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
     profile.model = object.value(QStringLiteral("model")).toString();
     profile.contextWindow = object.value(QStringLiteral("contextWindow")).toInt(32768);
     profile.maxOutput = object.value(QStringLiteral("maxOutput")).toInt(4096);
+    // 老配置没有来源，只有已知的旧默认组合参与自动迁移，其他值按手动配置保留。
+    const bool legacyDefaults =
+        (profile.contextWindow == 32768 && profile.maxOutput == 4096) ||
+        (profile.contextWindow == 65536 && profile.maxOutput == 4098);
+    profile.modelLimitsManual =
+        object.value(QStringLiteral("modelLimitsManual")).toBool(!legacyDefaults);
+    profile.modelLimitsFromInterface = object.value(QStringLiteral("modelLimitsFromInterface")).toBool();
     profile.temperature = object.value(QStringLiteral("temperature")).toDouble(0.7);
     profile.timeoutSec = object.value(QStringLiteral("timeoutSec")).toInt(120);
     profile.deployment = object.value(QStringLiteral("deployment")).toString(QStringLiteral("cloud"));
@@ -61,6 +71,8 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
     profile.sendTemperature = object.value(QStringLiteral("sendTemperature")).toBool(true);
     profile.sendToolChoice = object.value(QStringLiteral("sendToolChoice")).toBool(true);
     profile.localHttpAllowed = object.value(QStringLiteral("localHttpAllowed")).toBool(false);
+    profile.streamUsageUnsupported =
+        object.value(QStringLiteral("streamUsageUnsupported")).toBool(false);
     profile.egressAcknowledged = object.value(QStringLiteral("egressAcknowledged")).toBool(false);
     profile.egressPolicyVersion = object.value(QStringLiteral("egressPolicyVersion")).toInt(0);
     profile.storageBackend =
@@ -209,6 +221,34 @@ bool AgentSettings::strictEgress() {
 void AgentSettings::setStrictEgress(bool strict) {
     QSettings settings;
     settings.setValue(strictEgressKey(), strict);
+    settings.sync();
+}
+
+QString AgentSettings::permissionModeKey(AgentPermissionMode mode) {
+    switch (mode) {
+    case AgentPermissionMode::Ask: return QStringLiteral("ask");
+    case AgentPermissionMode::Auto: return QStringLiteral("auto");
+    case AgentPermissionMode::Full: return QStringLiteral("full");
+    }
+    return QStringLiteral("auto");
+}
+
+AgentPermissionMode AgentSettings::permissionModeFromKey(const QString &key) {
+    const QString normalized = key.trimmed().toLower();
+    if (normalized == QLatin1String("ask")) return AgentPermissionMode::Ask;
+    if (normalized == QLatin1String("full")) return AgentPermissionMode::Full;
+    return AgentPermissionMode::Auto;
+}
+
+AgentPermissionMode AgentSettings::permissionMode() {
+    QSettings settings;
+    return permissionModeFromKey(
+        settings.value(permissionModeSettingKey(), QStringLiteral("auto")).toString());
+}
+
+void AgentSettings::setPermissionMode(AgentPermissionMode mode) {
+    QSettings settings;
+    settings.setValue(permissionModeSettingKey(), permissionModeKey(mode));
     settings.sync();
 }
 

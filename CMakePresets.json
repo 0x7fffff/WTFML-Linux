@@ -33,6 +33,17 @@
       }
     },
     {
+      "name": "msvc-release",
+      "displayName": "Windows x64 release build with MSVC",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release-msvc",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_BUILD_TYPE": "Release",
+        "WTFML_BUILD_TESTS": "OFF"
+      }
+    },
+    {
       "name": "verification",
       "displayName": "Release build with regression tests",
       "generator": "MinGW Makefiles",
@@ -72,6 +83,11 @@
       "name": "release",
       "configurePreset": "release",
       "jobs": 2
+    },
+    {
+      "name": "msvc-release",
+      "configurePreset": "msvc-release",
+      "targets": ["WTFMinecraftLauncherDeploy"]
     },
     {
       "name": "verification",

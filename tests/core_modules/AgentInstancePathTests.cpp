@@ -71,6 +71,21 @@ void runAgentInstancePathTests() {
     }
     check(sawLauncherKey, "实例路径：启动器日志的 key 是 launcher");
 
+    // 实例 debug.log 在 instance 之后、shared/launcher 之前，标签仍是相对路径。
+    writeFile(instanceDir + QStringLiteral("/logs/debug.log"),
+              QByteArrayLiteral("[12:00:00] [main/DEBUG]: debug log\n"));
+    const QList<AgentInstancePaths::Source> withDebug =
+        AgentInstancePaths::logSources(instanceId);
+    check(withDebug.size() == 3, "实例路径：instance-debug 源存在时列出来",
+          QString::number(withDebug.size()));
+    check(withDebug.at(0).key == QStringLiteral("instance") &&
+              withDebug.at(1).key == QStringLiteral("instance-debug") &&
+              withDebug.at(2).key == QStringLiteral("launcher"),
+          "实例路径：日志源顺序为 instance → instance-debug → launcher");
+    check(withDebug.at(1).label ==
+              QStringLiteral("versions/") + instanceId + QStringLiteral("/logs/debug.log"),
+          "实例路径：instance-debug 标签是相对路径", withDebug.at(1).label);
+
     const QList<AgentInstancePaths::Source> dirs =
         AgentInstancePaths::crashReportDirs(instanceId);
     check(dirs.size() == 2, "实例路径：实例目录与数据根两处崩溃报告目录都列出来",
@@ -119,4 +134,45 @@ void runAgentInstancePathTests() {
     }
     check(AgentInstancePaths::collectCrashReports(instanceId, 3).size() == 3,
           "实例路径：按上限截断");
+
+    // ---------------------------------------------------------------- C1-3 R2：按启动与退出区间挑崩溃报告
+    {
+        const QDateTime run1Start =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:00:00Z"), Qt::ISODate);
+        const QDateTime run1Exit =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:05:00Z"), Qt::ISODate);
+        const QDateTime run2Start =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:10:00Z"), Qt::ISODate);
+        const QDateTime run2Exit =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:15:00Z"), Qt::ISODate);
+
+        AgentInstancePaths::CrashReportFile report1;
+        report1.fileName = QStringLiteral("crash-run1.txt");
+        report1.modifiedAt =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:04:58Z"), Qt::ISODate);
+        AgentInstancePaths::CrashReportFile report2;
+        report2.fileName = QStringLiteral("crash-run2.txt");
+        report2.modifiedAt =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:14:55Z"), Qt::ISODate);
+        // 两次启动各有一份报告，按时间新到旧排列：旧卡片不能挑到第二次崩溃的报告。
+        const QList<AgentInstancePaths::CrashReportFile> both{report2, report1};
+        check(AgentInstancePaths::pickCrashReportForRun(both, run1Start, run1Exit) ==
+                  QStringLiteral("crash-run1.txt"),
+              "C1-3 R2：两次启动各有报告时，旧卡片取到的是自己那份",
+              AgentInstancePaths::pickCrashReportForRun(both, run1Start, run1Exit));
+        check(AgentInstancePaths::pickCrashReportForRun(both, run2Start, run2Exit) ==
+                  QStringLiteral("crash-run2.txt"),
+              "C1-3 R2：新卡片取到新崩溃那份");
+
+        // 退出后几秒余量内写完的报告照样能挑中；超出余量不挑。
+        AgentInstancePaths::CrashReportFile slightlyLate;
+        slightlyLate.fileName = QStringLiteral("crash-grace.txt");
+        slightlyLate.modifiedAt = run1Exit.addSecs(3);
+        check(AgentInstancePaths::pickCrashReportForRun({slightlyLate}, run1Start, run1Exit, 5) ==
+                  QStringLiteral("crash-grace.txt"),
+              "C1-3 R2：退出后余量内的报告仍匹配");
+        check(AgentInstancePaths::pickCrashReportForRun({report2}, run1Start, run1Exit, 5)
+                  .isEmpty(),
+              "C1-3 R2：远晚于本次退出的报告不匹配");
+    }
 }

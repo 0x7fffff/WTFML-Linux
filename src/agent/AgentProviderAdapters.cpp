@@ -4,18 +4,43 @@
  */
 
 #include "AgentProviderAdapters.hpp"
+#include "AgentWebPolicy.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QUrl>
 
 namespace AgentProviderAdapters {
 namespace {
 
-bool isLoopbackHost(const QString &host) {
-    const QString lower = host.toLower();
-    return lower == QLatin1String("127.0.0.1") || lower == QLatin1String("localhost") ||
-           lower == QLatin1String("::1") || lower == QLatin1String("[::1]");
+bool isLocalOrLanHost(const QString &host) {
+    QString clean = host.trimmed().toLower();
+    if (clean.startsWith(QLatin1Char('[')) && clean.endsWith(QLatin1Char(']'))) {
+        clean = clean.mid(1, clean.size() - 2);
+    }
+    if (clean.isEmpty()) return false;
+
+    QHostAddress address;
+    if (address.setAddress(clean)) {
+        const AgentWebPolicy::IpClass cls = AgentWebPolicy::classify(address);
+        return cls == AgentWebPolicy::IpClass::Loopback ||
+               cls == AgentWebPolicy::IpClass::Private ||
+               cls == AgentWebPolicy::IpClass::LinkLocal;
+    }
+
+    if (clean.contains(QLatin1Char(':'))) return false;
+    if (clean.endsWith(QLatin1Char('.'))) clean.chop(1);
+    if (clean.isEmpty() || clean.startsWith(QLatin1Char('.')) || clean.contains(QLatin1String(".."))) {
+        return false;
+    }
+    if (!clean.contains(QLatin1Char('.'))) return true;  // 单段主机名（如 localhost、nas）
+    return clean.endsWith(QLatin1String(".local")) ||
+           clean.endsWith(QLatin1String(".lan")) ||
+           clean.endsWith(QLatin1String(".home.arpa")) ||
+           clean.endsWith(QLatin1String(".internal")) ||
+           clean.endsWith(QLatin1String(".ts.net"));
 }
 
 QString withoutTrailingSlash(QString url) {
@@ -27,68 +52,58 @@ QString withoutTrailingSlash(QString url) {
 
 }  // namespace
 
-bool validateBaseUrl(const QString &baseUrl, bool localHttpAllowed, bool *isLoopback,
-                     QString *problem) {
-    if (isLoopback != nullptr) *isLoopback = false;
+bool validateBaseUrl(const QString &baseUrl, bool *isLocalOrLan, QString *problem) {
+    if (isLocalOrLan != nullptr) *isLocalOrLan = false;
     const auto reject = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
         return false;
     };
     if (baseUrl.trimmed().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能为空。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能为空。"));
     }
     QUrl url(baseUrl.trimmed(), QUrl::StrictMode);
     if (!url.isValid() || url.host().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 格式无效。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址格式无效。"));
     }
     if (!url.userInfo().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含用户名或密码。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含用户名或密码。"));
     }
     if (url.hasFragment()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含 # 片段。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含 # 片段。"));
     }
     if (!url.query().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含查询串。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含查询参数。"));
     }
-    const bool loopback = isLoopbackHost(url.host());
-    if (isLoopback != nullptr) *isLoopback = loopback;
+    const bool localOrLan = isLocalOrLanHost(url.host());
+    if (isLocalOrLan != nullptr) *isLocalOrLan = localOrLan;
     if (url.scheme() == QLatin1String("https")) {
         return true;
     }
     if (url.scheme() == QLatin1String("http")) {
-        if (!loopback) {
-            return reject(QCoreApplication::translate("AgentProviderAdapters", "远程服务必须使用 https://，http:// 仅允许本机回环地址。"));
-        }
-        if (!localHttpAllowed) {
-            return reject(QCoreApplication::translate("AgentProviderAdapters", "本机 http:// 地址需先在「连接」中启用「允许本机 HTTP」。"));
+        if (!localOrLan) {
+            return reject(QCoreApplication::translate("AgentProviderAdapters", "公网服务必须使用 https://；本机和局域网服务可以使用 http://。"));
         }
         return true;
     }
-    return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 仅支持 https://（本机回环地址可显式启用 http://）。"));
+    return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址必须以 https:// 开头；本机和局域网地址也可以使用 http://。"));
 }
 
 bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
     if (!profile.validateEnumFields(problem)) {
         return false;
     }
-    bool loopback = false;
-    if (!validateBaseUrl(profile.baseUrl, profile.localHttpAllowed, &loopback, problem)) {
+    bool localOrLan = false;
+    if (!validateBaseUrl(profile.baseUrl, &localOrLan, problem)) {
         return false;
     }
-    if (profile.deployment == QLatin1String("local") && !loopback) {
+    if (profile.authMode == QLatin1String("none") && !localOrLan) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentProviderAdapters", "部署类型为本地，但 Base URL 不是回环地址。");
-        }
-        return false;
-    }
-    if (profile.authMode == QLatin1String("none") && !loopback) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentProviderAdapters", "无认证模式仅限本机回环服务。");
+            *problem = QCoreApplication::translate("AgentProviderAdapters", "不认证模式仅适用于本机或局域网服务。");
         }
         return false;
     }
     if (profile.model.trimmed().isEmpty()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentProviderAdapters", "模型 ID 不能为空。");
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentProviderAdapters", "请选择模型，或手动填写模型 ID。");
         return false;
     }
     return true;
@@ -109,7 +124,8 @@ QByteArray authHeaderName(const AgentProviderProfile &profile) {
 }
 
 QByteArray authHeaderValue(const AgentProviderProfile &profile, const QString &apiKey) {
-    if (profile.authMode == QLatin1String("none")) return {};
+    // 没有密钥就不带认证头：发一个空的「Bearer 」会被不少网关当成坏密钥直接回 401。
+    if (profile.authMode == QLatin1String("none") || apiKey.isEmpty()) return {};
     if (profile.authMode == QLatin1String("api-key-header")) return apiKey.toUtf8();
     return QByteArrayLiteral("Bearer ") + apiKey.toUtf8();
 }
@@ -124,7 +140,7 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
     for (const Agent::Message &message : messages) {
         switch (message.role) {
         case Agent::Role::System:
-            break;  // 系统提示由上面的 systemPrompt 统一给，避免重复。
+            break;  // 本地 system 说明不发给模型
         case Agent::Role::User: {
             QString content = message.content;
             if (!message.modelContext.isEmpty()) {
@@ -178,9 +194,8 @@ QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent:
         {QStringLiteral("stream"), profile.stream},
         {profile.maxTokensField, profile.maxOutput},
     };
-    const QUrl endpoint(profile.baseUrl.trimmed());
-    if (profile.stream && endpoint.scheme() == QLatin1String("https") &&
-        endpoint.host() == QLatin1String("api.openai.com")) {
+    // 端点拒绝过这个选项就不再发：否则每次启动都要先撞一次 400 才能继续。
+    if (profile.stream && !profile.streamUsageUnsupported) {
         payload.insert(QStringLiteral("stream_options"),
                        QJsonObject{{QStringLiteral("include_usage"), true}});
     }
@@ -198,6 +213,77 @@ QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent:
         }
     }
     return payload;
+}
+
+PrefixSnapshot snapshotPrefix(const QJsonObject &payload, qsizetype commonPromptLength,
+                              bool hasSystemPrompt) {
+    const auto hash = [](const QJsonArray &array) {
+        return QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(array).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+    };
+    const QJsonArray messages = payload.value(QStringLiteral("messages")).toArray();
+    QJsonArray system;
+    QJsonArray skill;
+    qsizetype start = 0;
+    if (hasSystemPrompt && !messages.isEmpty()) {
+        QJsonObject first = messages.first().toObject();
+        const QString role = first.value(QStringLiteral("role")).toString();
+        if (role == QLatin1String("system") || role == QLatin1String("developer")) {
+            const QString content = first.value(QStringLiteral("content")).toString();
+            const qsizetype split = commonPromptLength > 0 ? qMin(commonPromptLength, content.size()) : content.size();
+            first.insert(QStringLiteral("content"), content.left(split));
+            system.append(first);
+            if (split < content.size()) skill.append(content.mid(split));
+            start = 1;
+        }
+    }
+    qsizetype dynamicStart = messages.size();
+    for (qsizetype i = start; i < messages.size(); ++i) {
+        if (messages.at(i).toObject().value(QStringLiteral("role")) == QLatin1String("user")) {
+            dynamicStart = i;
+        }
+    }
+    QJsonArray history;
+    QJsonArray dynamic;
+    PrefixSnapshot result;
+    result.historyCount = dynamicStart - start;
+    for (qsizetype i = start; i < messages.size(); ++i) {
+        const auto message = messages.at(i);
+        (i < dynamicStart ? history : dynamic).append(message);
+        result.messageHashes.append(hash(QJsonArray{message}));
+    }
+    result.hashes = {
+        {QStringLiteral("system"), hash(system)},
+        {QStringLiteral("skill"), hash(skill)},
+        {QStringLiteral("tools"), hash(payload.value(QStringLiteral("tools")).toArray())},
+        {QStringLiteral("history"), hash(history)},
+        {QStringLiteral("dynamic"), hash(dynamic)},
+    };
+    return result;
+}
+
+QJsonObject comparePrefix(const PrefixSnapshot &before, const PrefixSnapshot &after) {
+    QString block;
+    qsizetype index = -1;
+    if (!before.hashes.isEmpty()) {
+        for (const auto key : {QLatin1String("system"), QLatin1String("skill"), QLatin1String("tools")}) {
+            if (before.hashes.value(key) == after.hashes.value(key)) continue;
+            block = key;
+            break;
+        }
+        if (block.isEmpty()) {
+            for (qsizetype i = 0; i < before.messageHashes.size(); ++i) {
+                if (i < after.messageHashes.size() && before.messageHashes.at(i) == after.messageHashes.at(i)) continue;
+                const bool history = i < before.historyCount || i < after.historyCount;
+                block = history ? QStringLiteral("history") : QStringLiteral("dynamic");
+                index = history ? i : i - after.historyCount;
+                break;
+            }
+        }
+    }
+    return QJsonObject{{QStringLiteral("hashes"), after.hashes},
+                       {QStringLiteral("firstChangedBlock"), block},
+                       {QStringLiteral("firstChangedIndex"), qint64(index)}};
 }
 
 }  // namespace AgentProviderAdapters

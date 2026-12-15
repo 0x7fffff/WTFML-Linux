@@ -149,9 +149,20 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     } else {
         return errorResult(Agent::ErrorKind::ToolError, tr("未知工具。"));
     }
-    // 本会话已经放行过同一个 host：不再弹审批，直接走同一段请求代码。
     const QString sessionHost = approval.url.host().toLower();
-    if (!sessionHost.isEmpty() && sessionAllowed(context, sessionHost)) {
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
+    policyContext.webHostSessionAllowed = sessionAllowed(context, sessionHost);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
+    // 本会话已经放行过同一个 host：不再弹审批，直接走同一段请求代码。
+    // 严格外发模式下不放行：那里连元数据都要逐次确认（D11）。
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
         return startApproved(approval);
     }
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -165,12 +176,14 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
         approval.kind == Approval::Kind::Search ? tr("联网搜索")
                                                 : tr("抓取网页"),
         target, summary, approval.url.toString(), QString(),
-        tr("仅连接公网地址，不跟随至内网；结果按不可信内容处理。"), webEgress(target));
+        tr("仅连接公网地址，不跟随至内网；结果按不可信内容处理。"), webEgress(target),
+        context.strictEgress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
     result.summary = summary;
     result.approval = request;
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     return result;
 }
 

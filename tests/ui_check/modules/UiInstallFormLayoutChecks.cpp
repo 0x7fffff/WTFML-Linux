@@ -49,16 +49,16 @@ int UiInstallFormLayoutChecks(MainWindowUI &ui, QLineEdit * &installNameEdit, QL
               "那棵树自己不画边框（四周已经是那张卡片，再套一圈就是框套框）",
               loaderTree != nullptr ? QString::number(int(loaderTree->frameShape()))
                                     : QStringLiteral("<null>"));
-        // 树的高度是**按现在展开了几条**算出来的（收着的时候 = 五条加载器 + 预设行，
-        // 共六行；「不装（纯原版）」只留内部状态、不画成重复选项）。
+        // 树的高度是**按现在展开了几条**算出来的（收着的时候是五条加载器，
+        // 「不装（纯原版）」只留内部状态、不画成重复选项）。
         // 写死成"铺满整页"的话，收着的时候底下空一大片、安装按钮还被顶到窗口最底下。
-        const int expectedRows = 6;  // 刚搭好时六行全收着（见上面那节）
+        const int expectedRows = MainWindowUI::modLoaderNoneIndex();
         check(!rTree.isNull() &&
                   rTree.height() >= expectedRows * MainWindowUI::versionTreeRowHeight() &&
                   rTree.height() <= expectedRows * MainWindowUI::versionTreeRowHeight() +
                                          2 * loaderTree->frameWidth() + 2,
-              "收着的时候那棵树正好六条那么高（不多不少，底下不留一大片空白）",
-              QString("tree.h=%1 6行+边框=%2")
+              "收着的时候那棵树正好五条那么高（不多不少，底下不留一大片空白）",
+              QString("tree.h=%1 五行+边框=%2")
                   .arg(rTree.height())
                   .arg(expectedRows * MainWindowUI::versionTreeRowHeight() +
                        2 * loaderTree->frameWidth()));
@@ -309,8 +309,8 @@ int UiInstallFormLayoutChecks(MainWindowUI &ui, QLineEdit * &installNameEdit, QL
             dark.setColor(QPalette::Window, QColor(0x20, 0x20, 0x20));
             const QColor lightError = MainWindowUI::installNameErrorColor(light);
             const QColor darkError = MainWindowUI::installNameErrorColor(dark);
-            check(lightError == QColor(0xc0, 0x39, 0x2b),
-                  "浅色主题下那行红字还是原来那个 #c0392b（没顺手把用户看过的那版改掉）",
+            check(lightError == Theme::dangerColor(light) && lightError == MainWindowUI::folderDangerColor(light),
+                  "浅底那行红字就是危险红（没单独设报错色时全应用只留一个红）",
                   lightError.name());
             check(darkError != lightError && darkError.lightness() > lightError.lightness(),
                   "★ 深色主题下换用亮一档的红（深红落到深底上只剩一团糊，等于没有）",
@@ -344,7 +344,7 @@ int UiInstallFormLayoutChecks(MainWindowUI &ui, QLineEdit * &installNameEdit, QL
             for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
                 for (int x = clipped.left(); x <= clipped.right(); ++x) {
                     const QColor c = shot.pixelColor(x, y);
-                    // 红字本体 #c0392b：抗锯齿之后是"往那个色靠"的一串，红明显压过绿蓝。
+                    // 红字本体是危险红：抗锯齿之后是"往那个色靠"的一串，红明显压过绿蓝。
                     // 灰字（PlaceholderText）三通道几乎相等，灰底也一样，都不会误判。
                     red += (c.red() > c.green() + 30 && c.red() > c.blue() + 30) ? 1 : 0;
                 }

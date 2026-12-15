@@ -33,6 +33,7 @@
 #include <QIODevice>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QList>
 #include <QPair>
 #include <QSaveFile>
@@ -422,20 +423,49 @@ bool loaderEvidenceFromJson(const QJsonObject &json, QString *keyOut, QString *v
 
 }  // namespace
 
+QString VersionManager::instanceClientVersion(const QString &instanceId) const {
+    if (instanceId.trimmed().isEmpty()) return QString();
+    // 沿 `inheritsFrom` 链往上找：合并型实例有时把 `clientVersion` 写在链中间某一层，
+    // 只看实例自己那一份会什么都没有（#294-2）。从末端往前找与 `resolveInstanceGameVersion()`
+    // 同一个方向：链越靠末越接近原版。
+    QSet<QString> seen;
+    QString current = instanceId.trimmed();
+    for (int depth = 0; depth < VersionInheritance::maxDepth() && !current.isEmpty(); ++depth) {
+        if (seen.contains(current)) break;
+        seen.insert(current);
+        const QJsonObject json = rawVersionJson(current);
+        const QString clientVersion = json.value(QStringLiteral("clientVersion")).toString().trimmed();
+        if (!clientVersion.isEmpty()) return clientVersion;
+        current = VersionInheritance::parentIdOf(json);
+    }
+    return QString();
+}
+
 QString VersionManager::instanceMinecraftVersion(const QString &instanceId) const {
     if (instanceId.isEmpty()) return QString();
     // ① 用户/导入流程写在 meta 里的真实版本优先（那是唯一一处人工确认过的答案）。
     const VersionDisplayParts parts = displayParts(instanceId);
     if (!parts.realVersion.isEmpty()) return parts.realVersion;
+    const QStringList known = availableVersions();
     // ② 顺着 inheritsFrom 链走到底（`InstanceFiles::minecraftVersionOf()` 做这件事，
     //    不碰网络、只看 json）。链底是原版那一层，它的 id 就是 Minecraft 版本。
     const QString fromChain = InstanceFiles::minecraftVersionOf(instanceId);
-    if (fromChain.isEmpty()) return QString();
     // ③ 在线清单在手就以它为准：`26.2hyperland` 这种"长得像但不存在的"会被挡掉。
     //    清单没取到（离线首启）时退回形状判据，那已经由 ② 做过一遍了。
-    const QStringList known = availableVersions();
-    if (!known.isEmpty() && !known.contains(fromChain)) return QString();
-    return fromChain;
+    //    清单在手但匹不上时**不提前返回**：往下还有 `clientVersion` 那一档，
+    //    这里返回空会让合并型实例明明读得到版本却报不知道（#294-2）。
+    if (!fromChain.isEmpty() && (known.isEmpty() || known.contains(fromChain))) {
+        return fromChain;
+    }
+    // ②b 合并过的实例（PCL / HMCL 那类）只有 `clientVersion` 这一格说得出口：id 是用户起的
+    //    名字、`inheritsFrom` 是空的，① ② 都走不动。判据与 ③ 同一套 —— 清单在手以清单为准，
+    //    清单没取到看长相（`isKnownGameVersion()` 的空清单那一支）。
+    const QString clientVersion = instanceClientVersion(instanceId);
+    if (!clientVersion.isEmpty() &&
+        (known.isEmpty() ? isKnownGameVersion(clientVersion, {}) : known.contains(clientVersion))) {
+        return clientVersion;
+    }
+    return QString();
 }
 
 bool VersionManager::isKnownGameVersion(const QString &id,
@@ -621,24 +651,35 @@ QString VersionManager::instanceLoaderInfo(const QString &instanceId, QString *k
 }
 
 QString VersionManager::instanceGameVersion(const QString &instanceId) {
+    return resolveInstanceGameVersion(instanceId, false);
+}
+
+QString VersionManager::instanceDisplayGameVersion(const QString &instanceId) const {
+    return resolveInstanceGameVersion(instanceId, true);
+}
+
+QString VersionManager::resolveInstanceGameVersion(const QString &instanceId, bool forDisplay) const {
     const QString start = instanceId.trimmed();
     if (start.isEmpty()) {
         return QString();
     }
     // 在线清单那一份（没取到就是空表）。判据里那一半"清单里真有这个 id"要用它。
-    const QList<MinecraftVersion> knownVersions = downloadManager->getAvailableVersions();
-    // `usable()` 在这个函数里至少被调 4 次（① ③ 的循环 ④ ⑤），而
-    // `isKnownGameVersion()` 对**非空**清单是线性扫整份（900+ 条）—— 先把 id 收进一个
-    // QSet，查一次是 O(1)。清单为空（离线第一趟）时照旧交给 `isKnownGameVersion()`，
-    // 那一支是"看长相"的放宽判据，不能省。
+    const QList<MinecraftVersion> knownVersions = forDisplay ? QList<MinecraftVersion>{}
+                                                              : downloadManager->getAvailableVersions();
+    // 导出时把在线 ID 收进 QSet，继承链上的候选可以反复查验。显示和离线导出按本地线索判定。
     QSet<QString> knownVersionIds;
     knownVersionIds.reserve(knownVersions.size());
     for (const MinecraftVersion &version : knownVersions) {
         knownVersionIds.insert(version.id);
     }
-    const auto usable = [&knownVersions, &knownVersionIds](const QString &text) {
-        return knownVersions.isEmpty() ? isKnownGameVersion(text, knownVersions)
-                                       : knownVersionIds.contains(text);
+    const auto usable = [&knownVersionIds, forDisplay](const QString &text) {
+        if (!knownVersionIds.isEmpty()) {
+            return knownVersionIds.contains(text);
+        }
+        // 管理列表离线也识别常见的远古版本 ID，例如 rd-132211 和 c0.30_01c。
+        static const QRegularExpression legacyId(
+            QStringLiteral(R"(\A(?:rd-[0-9]+|inf-[0-9]+|(?:[abc]|in)[0-9][0-9._a-z-]*)\z)"));
+        return looksLikeGameVersion(text) || (forDisplay && legacyId.match(text).hasMatch());
     };
 
     // ① 我们自己记的那一格。它是**最准的**：装的时候就是从清单里抄下来的，显示名用的也是它。
@@ -679,7 +720,7 @@ QString VersionManager::instanceGameVersion(const QString &instanceId) {
     for (auto it = chainJsons.crbegin(); it != chainJsons.crend(); ++it) {
         const QString clientVersion =
             it->value(QStringLiteral("clientVersion")).toString().trimmed();
-        if (usable(clientVersion)) {
+        if ((forDisplay && !clientVersion.isEmpty()) || usable(clientVersion)) {
             return clientVersion;
         }
     }

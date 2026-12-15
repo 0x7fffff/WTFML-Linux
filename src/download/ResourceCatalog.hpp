@@ -261,6 +261,7 @@ struct SearchRank {
 };
 
 SearchRank searchRank(const Hit &hit, QStringView query);
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms);
 
 struct SearchResult {
     bool ok = false;
@@ -269,7 +270,7 @@ struct SearchResult {
     int offset = 0;
     int limit = 0;
     QList<Hit> hits;
-    QString searchText; ///< 关键词排序使用的实际查询词（已处理版本前缀和别名）
+    QStringList searchTerms; ///< 关键词排序使用的实际查询词（已处理版本前缀和别名）
 };
 
 /// 搜索请求的地址。`limit` 由调用方定（界面上是一页 20 条，`offset` 用于"加载更多"）。
@@ -285,6 +286,17 @@ QString searchUrl(Kind kind, const QString &query, int offset, int limit,
                   const QString &gameVersion = QString(), const QString &loader = QString(),
                   Source source = Source::Modrinth, const QString &category = QString(),
                   const QString &apiBase = QString());
+
+/// 把用户输入的查询词换成平台认得的英文查询词（模组 / 整合包的**常用缩写**，issue #255）。
+///
+/// 只做「整串查询词**等于**已确认别名」时的替换，不做通用翻译 / 拼音转换 —— 远端搜索
+/// 平台不认拼音，本地也拿不到平台没返回的项目，所以这一层只覆盖经过确认的少量名称。
+/// 版本前缀处理在**调用方**（ResourceStore::search 里先拆版本再调这里），别在这里重复拆。
+///
+/// 别名按 `kind` 分表：模组别名不会带到整合包，反之亦然。命不中别名时**原样返回**，
+/// 空串也原样返回。别名字面量是搜词不是界面文案，一律标 `// i18n-ignore`。
+QString canonicalSearchText(Kind kind, const QString &query);
+QStringList interactiveSearchTerms(Kind kind, const QString &query);
 
 /// 解析 Modrinth 的搜索响应。**读不懂就如实报**（`problem` 里写清缺了什么），不半懂不懂地
 /// 返回空列表 —— 空列表在界面上就是"什么都没搜到"，那是另一句话。
@@ -630,7 +642,7 @@ QString hitMetaLine(const Hit &hit);
 ///
 /// 组的次序：游戏版本**新的在前**，同一个游戏版本里按加载器的固定次序
 /// （fabric / forge / neoforge / quilt），通用那一组排最后。组**里面**的顺序原样保留
-/// （接口给的是新的在前，见 parseVersions）。
+/// （`parseVersions()` 已经按发布日期排成新的在前）。
 ///
 /// `preferredLoader`（ 加，**小写**，空 = 没人在乎）：「把**这个**加载器的
 /// 那些组排在前面」。详情页从某个实例点进来时用实例自己的加载器 —— 要求「对应的
@@ -687,9 +699,12 @@ QString mcmodSearchUrl(const QString &name);
 /// （`Launcher/ModrinthApiBase` / `Launcher/CurseForgeApiBase`）。 之前这里只认
 /// CurseForge，Modrinth 那条写死了官方地址 —— 而那个口子**不生效时一声不响**，于是"全程
 /// 离线"的验证工程其实一直打到了真接口上（见 ResourceCatalog.cpp 里那段 ★）。
+/// `index` / `pageSize` 只对 CurseForge 有意义（`/mods/{id}/files` 的分页参数）；
+/// 负值 = 不带这一格。Modrinth 的版本接口一次返回全量，不用翻页。
 QString versionsUrl(const QString &projectId, const QString &gameVersion,
                     const QString &loader = QString(),
-                    Source source = Source::Modrinth, const QString &apiBase = QString());
+                    Source source = Source::Modrinth, const QString &apiBase = QString(),
+                    int index = -1, int pageSize = -1);
 
 /// 「这一串文件各自该换成哪一版」—— `POST {base}/version_files/update`。
 ///
@@ -741,12 +756,10 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
 /// "这一批名字永远填不上"，而屏幕上看不出任何异常。
 QString projectsRequestKey(const QStringList &projectIds, Source source = Source::Modrinth);
 
-/// 拿两份真响应逐条核过 `date_published`（各 12 条和 22 条，都严格递减），
-/// 所以界面直接从上往下画就是了，**不要再反向遍历一次**。这个坑值得写下来：一开始
-/// 按"接口大概是从旧到新"的直觉写了个反向，结果列表头条是最老的那个版本，而且不报错。
-///
-/// 这一层刻意不自己排 —— 写一个"1.9 和 1.10 谁新"的比较器，错了同样不会有任何东西报警，
-/// 而接口本来就是按发布时间排好的。
+/// 两份真响应的 `date_published` 各 12 条和 22 条、都严格递减，但接口顺序不是契约：
+/// 这一层出去之前按 `datePublished`（CurseForge 那边是 `fileDate`）稳定降序排一次，
+/// 更新检查由此拿得到"最新"的兜底。**不要按版本号自己比大小** —— "1.9 和 1.10 谁新"
+/// 写错了不会有任何东西报警。
 ///
 /// 【两个来源的形状：按根判，调用方不用管】
 /// 响应根是**数组** = Modrinth（`/project/{id}/version`）；是**对象里带 `data`** =
@@ -767,6 +780,12 @@ QList<VersionEntry> parseVersions(const QByteArray &json);
 /// 那一发没成的话形状根本不对（错误正文是个对象），`parseVersions` 就是把这一条当"这份不是
 /// 版本清单"处理的。单独有个函数是为了能拿真响应当夹具离线钉住那三处翻译（见 parseVersions）。
 QList<VersionEntry> parseCurseForgeVersions(const QByteArray &json);
+
+/// 按发布日期（`VersionEntry::datePublished`）稳定降序排一份版本列表。
+///
+/// 解析器出去之前已经排过一次；更新检查再调一次，是因为它手上的列表也可能来自别处
+/// （测试、将来的缓存）。时间读不出来的条目排在能读出来的后面，彼此保持原顺序。
+QList<VersionEntry> versionsNewestFirst(const QList<VersionEntry> &versions);
 
 // ---------- 前置模组（这一轮只留接口）----------
 

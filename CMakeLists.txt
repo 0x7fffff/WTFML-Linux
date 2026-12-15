@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.6.3 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.6.4 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -7,7 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
-    add_compile_options(/Zc:__cplusplus)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
+                        $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Core Gui Concurrent GuiPrivate)
@@ -186,10 +187,12 @@ set(HEADER_FILES
     src/launcher/LibraryRules.hpp
     # 「导出启动脚本」那份 .bat 的正文（纯值进、文本出，验证工程逐条钉住）。
     src/launcher/LaunchScriptExport.hpp
+    src/launcher/LaunchWrapper.hpp
     src/launcher/ProcessPriority.hpp
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
     src/auth/AccountStore.hpp
+    src/auth/AuthlibClient.hpp
     src/auth/SkinApi.hpp
     src/auth/TokenStore.hpp
     src/util/SecretProtector.hpp
@@ -199,6 +202,7 @@ set(HEADER_FILES
     src/agent/AgentRedaction.hpp
     src/agent/AgentSecretStore.hpp
     src/agent/AgentSessionCrypto.hpp
+    src/agent/AgentSessionLog.hpp
     src/agent/AgentSession.hpp
     src/agent/AgentSessionStore.hpp
     src/agent/AgentSseParser.hpp
@@ -206,11 +210,16 @@ set(HEADER_FILES
     src/agent/AgentModelClient.hpp
     src/agent/OpenAiCompatibleClient.hpp
     src/agent/AgentContextBuilder.hpp
+    src/agent/AgentContextCompactor.hpp
     src/agent/AgentLoop.hpp
     src/agent/AgentSkill.hpp
     src/agent/AgentPromptLibrary.hpp
+    src/agent/AgentSkillLibrary.hpp
+    src/agent/AgentSkillToolEngine.hpp
     src/agent/AgentWorkspaceStore.hpp
     src/agent/AgentLaunchHost.hpp
+    src/agent/AgentPlayHost.hpp
+    src/agent/AgentPlayToolEngine.hpp
     src/agent/AgentTestLaunch.hpp
     src/agent/AgentTestLaunchToolEngine.hpp
     src/agent/AgentRepairHost.hpp
@@ -219,10 +228,16 @@ set(HEADER_FILES
     src/agent/AgentRepairCases.hpp
     src/agent/AgentWinPath.hpp
     src/agent/AgentEgressPolicy.hpp
+    src/agent/AgentToolDetailText.hpp
     src/agent/AgentExecutionController.hpp
     src/agent/AgentFabricResolution.hpp
+    src/agent/AgentLoaderInstall.hpp
     src/agent/AgentLoaderTransaction.hpp
+    src/agent/AgentPlanArguments.hpp
     src/agent/AgentModGraph.hpp
+    src/agent/AgentModSolve.hpp
+    src/agent/AgentRepairState.hpp
+    src/agent/AgentSessionStateBlock.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
     src/agent/AgentInstanceLock.hpp
@@ -233,6 +248,7 @@ set(HEADER_FILES
     src/agent/AgentDiagnosticProjection.hpp
     src/agent/AgentLauncherHost.hpp
     src/agent/AgentLauncherTools.hpp
+    src/agent/AgentLauncherToolsInternals.hpp
     src/agent/AgentWorkflow.hpp
     src/agent/AgentWorkflowEngine.hpp
     src/agent/AgentCompositeToolEngine.hpp
@@ -252,12 +268,14 @@ set(HEADER_FILES
     src/agent/AgentModBisect.hpp
     src/agent/AgentModCompat.hpp
     src/agent/AgentModToolEngine.hpp
+    src/agent/AgentModToolEngineInternals.hpp
     src/agent/AgentWebPolicy.hpp
     src/agent/AgentWebTransport.hpp
     src/agent/QtAgentWebTransport.hpp
     src/agent/AgentWebTools.hpp
     src/agent/AgentCommandTools.hpp
     src/controllers/AgentController.hpp
+    src/controllers/AgentControllerInternals.hpp
     src/controllers/AgentTaskLedger.hpp
     src/controllers/AgentLauncherHostImpl.hpp
     src/controllers/AgentModPlatform.hpp
@@ -268,6 +286,7 @@ set(HEADER_FILES
     ui/AgentMessageView.hpp
     ui/AgentComposer.hpp
     ui/AgentPage.hpp
+    ui/AgentPageParts.hpp
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
     ui/AgentSettingsPage.hpp
@@ -290,6 +309,7 @@ set(HEADER_FILES
     src/manage/VersionManagerInternals.hpp
     src/manage/VersionDisplay.hpp
     src/manage/VersionIntegrity.hpp
+    src/manage/MissingFilesContext.hpp
     src/manage/UpdatePolicy.hpp
     src/manage/UpdateRollback.hpp
     src/manage/BackupFiles.hpp
@@ -427,6 +447,8 @@ set(HEADER_FILES
     src/util/DownloadDiagnostics.hpp
     # 几个完整句子接成一段：中文直接相接，英文那一个空格在译文里。
     src/util/SentenceJoin.hpp
+    # 本地搜索的拼音兼容：汉字 → 全拼 / 首字母（issue #255），见该文件头。
+    src/util/SearchText.hpp
     # 工具箱那五件：纯逻辑层，各自的"照什么规矩、不做什么"
     # 都写在头文件开头那一段里。
     src/tools/TextFormat.hpp
@@ -499,6 +521,7 @@ set(SOURCE_FILES
     src/MainWindowDropImport.cpp
     src/MainWindowUpdateCenter.cpp
     src/MainWindowBottomBar.cpp
+    src/MainWindowHud.cpp
     src/MainWindowEventFilter.cpp
     src/MainWindowLifecycle.cpp
     src/MainWindowResourceDependency.cpp
@@ -544,6 +567,7 @@ set(SOURCE_FILES
     src/controllers/DownloadCompletionController.cpp
     src/controllers/DownloadTaskLedgerController.cpp
     src/controllers/ResourceInstallController.cpp
+    src/controllers/ResourceInstallHeadless.cpp
     src/controllers/InstallPageController.cpp
     src/controllers/ServerRunController.cpp
     src/controllers/ServerMenuController.cpp
@@ -562,10 +586,12 @@ set(SOURCE_FILES
     src/controllers/ServerListController.cpp
     src/launcher/LauncherManager.cpp
     src/launcher/AsciiPathAlias.cpp
+    src/launcher/LaunchWrapper.cpp
     src/launcher/ProcessPathLimit.cpp
     src/launcher/VersionInheritance.cpp
     src/auth/AuthManager.cpp
     src/auth/AccountStore.cpp
+    src/auth/AuthlibClient.cpp
     src/auth/SkinApi.cpp
     src/auth/TokenStore.cpp
     src/util/SecretProtector.cpp
@@ -575,36 +601,57 @@ set(SOURCE_FILES
     src/agent/AgentRedaction.cpp
     src/agent/AgentSecretStore.cpp
     src/agent/AgentSessionCrypto.cpp
+    src/agent/AgentSessionLog.cpp
     src/agent/AgentSession.cpp
     src/agent/AgentSessionStore.cpp
     src/agent/AgentSseParser.cpp
     src/agent/AgentProviderAdapters.cpp
     src/agent/OpenAiCompatibleClient.cpp
     src/agent/AgentContextBuilder.cpp
+    src/agent/AgentContextCompactor.cpp
     src/agent/AgentLoop.cpp
     src/agent/AgentSkill.cpp
     src/agent/AgentPromptLibrary.cpp
+    src/agent/AgentSkillLibrary.cpp
+    src/agent/AgentSkillToolEngine.cpp
     src/agent/AgentWorkspaceStore.cpp
     src/agent/AgentTestLaunch.cpp
     src/agent/AgentTestLaunchToolEngine.cpp
+    src/agent/AgentPlayToolEngine.cpp
     src/agent/AgentRepairTransaction.cpp
     src/agent/AgentRepairToolEngine.cpp
     src/agent/AgentRepairCases.cpp
     src/agent/AgentWinPath.cpp
     src/agent/AgentEgressPolicy.cpp
+    src/agent/AgentToolDetailText.cpp
     src/agent/AgentExecutionController.cpp
+    # 证据、阶段、预算与跨重启状态另成一份，见 AgentExecutionControllerState.cpp 的文件头。
+    src/agent/AgentExecutionControllerState.cpp
     src/agent/AgentFabricResolution.cpp
+    src/agent/AgentLoaderInstall.cpp
     src/agent/AgentLoaderTransaction.cpp
+    src/agent/AgentPlanArguments.cpp
     src/agent/AgentModGraph.cpp
+    src/agent/AgentModSolve.cpp
+    src/agent/AgentRepairState.cpp
+    src/agent/AgentSessionStateBlock.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
     src/agent/AgentToolRegistry.cpp
+    src/agent/AgentToolError.cpp
+    src/agent/AgentToolError.hpp
     src/agent/AgentApprovalPolicy.cpp
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
+    # AgentLauncherTools 的六份实现：规格与审批、诊断与日志、只读查询、加载器、写工具、资源。
+    src/agent/AgentLauncherToolsDiagnostics.cpp
+    src/agent/AgentLauncherToolsQueries.cpp
+    src/agent/AgentLauncherToolsLoader.cpp
+    src/agent/AgentLauncherToolsResources.cpp
+    src/agent/AgentLauncherToolsWrites.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
     src/agent/AgentCompositeToolEngine.cpp
@@ -622,14 +669,29 @@ set(SOURCE_FILES
     src/agent/AgentAutoSafe.cpp
     src/agent/AgentModBisect.cpp
     src/agent/AgentModCompat.cpp
+    # AgentModToolEngine 的五份实现：工具定义与审批、扫描与兼容分析、安装修复、二分、版本与求解。
     src/agent/AgentModToolEngine.cpp
+    src/agent/AgentModToolEngineScan.cpp
+    src/agent/AgentModToolEngineInstall.cpp
+    src/agent/AgentModToolEngineBisect.cpp
+    src/agent/AgentModToolEngineVersion.cpp
     src/agent/AgentWebPolicy.cpp
     src/agent/QtAgentWebTransport.cpp
     src/agent/AgentWebTools.cpp
     src/agent/AgentCommandTools.cpp
     src/controllers/AgentController.cpp
+    # AgentController 的七份实现：接线与审批、会话、实例与崩溃、发送、技能、MCP、模型设置。
+    src/controllers/AgentControllerSessions.cpp
+    src/controllers/AgentControllerInstances.cpp
+    src/controllers/AgentControllerSend.cpp
+    src/controllers/AgentControllerSkills.cpp
+    src/controllers/AgentControllerMcp.cpp
+    src/controllers/AgentControllerModel.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
+    src/controllers/AgentLauncherHostResources.cpp
+    src/controllers/AgentPlayHostImpl.cpp
+    src/controllers/PlayAfterInstall.cpp
     src/controllers/AgentModPlatform.cpp
     src/controllers/AgentTestLaunchRunner.cpp
     src/controllers/AgentRepairRunner.cpp
@@ -659,6 +721,8 @@ set(SOURCE_FILES
     src/manage/VersionManagerExport.cpp
     src/manage/VersionDisplay.cpp
     src/manage/VersionIntegrity.cpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数）。
+    src/manage/MissingFilesContext.cpp
     src/manage/UpdatePolicy.cpp
     src/manage/UpdateRollback.cpp
     src/manage/BackupFiles.cpp
@@ -767,6 +831,8 @@ set(SOURCE_FILES
     src/util/ThemeImage.cpp
     src/util/SystemMemory.cpp
     src/util/StorageAvailability.cpp
+    # 写权限判据与「向 Windows 要一次管理员授权」（见 src/util/Elevation.hpp）。
+    src/util/Elevation.cpp
     src/util/FileAssociations.cpp
     src/util/SevenZip.cpp
     src/util/ZipUtil.cpp
@@ -775,6 +841,10 @@ set(SOURCE_FILES
     src/util/ServerPing.cpp
     src/util/ErrorReport.cpp
     src/util/DownloadDiagnostics.cpp
+    # 本地搜索的拼音兼容：见 src/util/SearchText.hpp。SearchTextData.cpp 是生成文件
+    # （数据源 Unicode Unihan kMandarin，Unicode License V3），别手改。
+    src/util/SearchText.cpp
+    src/util/SearchTextData.cpp
     src/tools/TextFormat.cpp
     src/tools/CoordConvert.cpp
     src/tools/FileHash.cpp
@@ -785,6 +855,7 @@ set(SOURCE_FILES
     src/tools/ArmorTrim.cpp
     src/controllers/ArmorTrimPreviewController.cpp
     ui/AccountSkinDialog.cpp
+    ui/AuthlibLoginPrompt.cpp
     ui/GameLogWindow.cpp
     # 运行输出共用模型：上面那一窗和 ServerConsolePage 都直接用它。
     ui/RuntimeOutputModel.cpp
@@ -792,7 +863,12 @@ set(SOURCE_FILES
     ui/AgentMarkdown.cpp
     ui/AgentMessageView.cpp
     ui/AgentComposer.cpp
+    # 智能体页按职责拆成五个文件：页头 / 对话流 / 会话抽屉 / 构造分段 / 内部小部件。
     ui/AgentPage.cpp
+    ui/AgentPageParts.cpp
+    ui/AgentPageSessions.cpp
+    ui/AgentPageStream.cpp
+    ui/AgentPageBuild.cpp
     ui/AgentSecretEdit.cpp
     ui/AgentSettingsPage.cpp
     ui/AgentProviderCatalog.cpp
@@ -831,7 +907,6 @@ set(SOURCE_FILES
     ui/InstanceFilesSelection.cpp
     ui/InstanceFilesPageFilter.cpp
     ui/InstanceFilesPageScroll.cpp
-    ui/InstanceFilesPageInfoPanel.cpp
     ui/InstanceFilesPageStructures.cpp
     ui/InstanceFilesPageCapabilities.cpp
     ui/InstanceFilesPageDirectoryStats.cpp
@@ -891,7 +966,7 @@ set(SOURCE_FILES
 
 qt_add_executable(WTFMinecraftLauncher
     ${SOURCE_FILES}
-    # 清单里只有一条：longPathAware（>260 字符的路径）。由 windres 编成 RT_MANIFEST 资源，
+    # 清单里只有一条：longPathAware（>260 字符的路径）。由资源编译器编成 RT_MANIFEST，
     # 见 res/wtfml.rc 与 res/wtfml.manifest 的注释。
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc>
 )
@@ -899,11 +974,9 @@ qt_add_executable(WTFMinecraftLauncher
 # 英文翻译编进 exe（资源路径 `:/i18n/wtfml_en.qm`，见 ui/UiLanguage.hpp）。
 wtfml_embed_translations(WTFMinecraftLauncher)
 
-# exe 图标（assets/app/wtfml.ico，由上面那份 .rc 编进去）。windres 只看 .rc、不看它引用的
-# .ico，所以换图标时**必须让这份 .rc 重编**：OBJECT_DEPENDS 是唯一能把这两条接上的地方
-# （AUTORCC / 依赖扫描都不管 .rc 里引用的文件）。漏了这一条的表现是换了图标、exe 里还是旧的。
+# .rc 引用的图标和 manifest 变化时需要重编资源。
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico")
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest")
 
 # 测量构建（-DWTFML_PERF_PROBE=ON）：只给真 Release 量界面耗时用。
 # 默认不加进来 —— 普通构建里连这个 .cpp 都不编，`PerfProbe::attach()` 是内联空函数。
@@ -939,7 +1012,24 @@ set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 # qt_no_entrypoint 是 Qt 自己认的那个开关（Qt6CoreTargets.cmake 里那段 genex 就是按它
 # 决定要不要链 EntryPointPrivate），链上 MinGW 自带的 WinMain 之后 `int main()` 照旧是
 # 入口，GUI 子系统这件事只由上面那条 WIN32_EXECUTABLE 决定。
-set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+if(MINGW)
+    set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+elseif(MSVC)
+    # Qt 提供 WinMain，应用清单由 wtfml.rc 提供。
+    target_link_options(WTFMinecraftLauncher PRIVATE /MANIFEST:NO)
+
+    # 每次构建预设都补齐本地运行库，包括 exe 无需重新链接的情况。
+    set(_wtfml_qt_bin "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+    add_custom_target(WTFMinecraftLauncherDeploy
+        COMMAND "${_wtfml_qt_bin}/windeployqt.exe"
+                --qtpaths "${_wtfml_qt_bin}/qtpaths.exe"
+                --release --no-translations --no-compiler-runtime --force
+                "$<TARGET_FILE:WTFMinecraftLauncher>"
+        DEPENDS WTFMinecraftLauncher
+        COMMENT "Deploying the configured MSVC Qt runtime"
+        VERBATIM
+    )
+endif()
 
 # 版本号**只有一个出处 = 上面 `project(... VERSION ...)` 那一位**，由这儿递给源码。
 #
@@ -1010,6 +1100,11 @@ target_link_libraries(WTFMinecraftLauncher PRIVATE
     # ui/WindowChrome.cpp：QNativeInterface::Private::QWindowsWindow::setCustomMargins（去掉系统标题栏）。
     Qt6::GuiPrivate
 )
+
+if(WIN32)
+    # src/util/Elevation.cpp：ShellExecuteExW(runas) 与 ACL 读写。
+    target_link_libraries(WTFMinecraftLauncher PRIVATE shell32 advapi32)
+endif()
 
 if(WTFML_STRICT_WARNINGS)
     if(MSVC)

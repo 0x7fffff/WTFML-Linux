@@ -5,33 +5,66 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 
 void runAgentProviderAdapterTests() {
     QString problem;
-    bool loopback = false;
-    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", false, &loopback,
-                                                  &problem),
+    bool localOrLan = false;
+    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", &localOrLan, &problem) &&
+              !localOrLan && problem.contains(QStringLiteral("公网服务必须使用 https://")),
           "URL：远程 http 被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", true, &loopback,
-                                                 &problem) &&
-              loopback,
-          "URL：显式允许的 loopback http 通过");
-    check(!AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", false, &loopback,
+    check(!AgentProviderAdapters::validateBaseUrl("ftp://127.0.0.1:11434/v1", &localOrLan, &problem) &&
+              problem.contains(QStringLiteral("接口地址必须以 https:// 开头")),
+          "URL：非 http/https 协议被拒绝");
+    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", &localOrLan, &problem) &&
+              localOrLan,
+          "URL：本机回环地址的 http 直接通过，不再另设开关");
+    check(AgentProviderAdapters::validateBaseUrl("http://localhost:1234/v1", &localOrLan, &problem) &&
+              localOrLan &&
+              AgentProviderAdapters::validateBaseUrl("http://[::1]:8080/v1", &localOrLan, &problem) &&
+              localOrLan,
+          "URL：localhost 与 ::1 也按本机处理");
+    for (const QString &lanUrl : {
+             QStringLiteral("http://10.0.0.2:8080/v1"),
+             QStringLiteral("http://172.16.5.1:8080/v1"),
+             QStringLiteral("http://192.168.1.5:3425/v1"),
+             QStringLiteral("http://100.98.117.121:3425/v1"),
+             QStringLiteral("http://169.254.1.1:8080/v1"),
+             QStringLiteral("http://[fd00::1]:8080/v1"),
+             QStringLiteral("http://[fe80::1]:8080/v1"),
+             QStringLiteral("http://nas:8080/v1"),
+             QStringLiteral("http://nas.local:8080/v1"),
+             QStringLiteral("http://router.lan:8080/v1"),
+             QStringLiteral("http://srv.home.arpa:8080/v1"),
+             QStringLiteral("http://host.internal:8080/v1"),
+             QStringLiteral("http://box.ts.net:8080/v1"),
+         }) {
+        check(AgentProviderAdapters::validateBaseUrl(lanUrl, &localOrLan, &problem) && localOrLan,
+              QStringLiteral("URL：局域网地址允许 http 并判为本机或局域网：%1").arg(lanUrl), problem);
+    }
+    for (const QString &publicHttpUrl : {
+             QStringLiteral("http://172.32.0.1:8080/v1"),
+             QStringLiteral("http://100.128.0.1:8080/v1"),
+             QStringLiteral("http://8.8.8.8/v1"),
+             QStringLiteral("http://[2606:4700::1111]:8080/v1"),
+             QStringLiteral("http://api.example.com/v1"),
+         }) {
+        check(!AgentProviderAdapters::validateBaseUrl(publicHttpUrl, &localOrLan, &problem) &&
+                  !localOrLan,
+              QStringLiteral("URL：公网地址的 http 仍被拒绝：%1").arg(publicHttpUrl));
+    }
+    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", &localOrLan,
                                                   &problem),
-          "URL：loopback 没勾选“允许本地明文 HTTP”也拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", false,
-                                                  &loopback, &problem),
           "URL：userinfo 被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", false,
-                                                  &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", &localOrLan, &problem),
           "URL：查询串被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", false,
-                                                  &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", &localOrLan, &problem),
           "URL：片段被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", false, &loopback,
-                                                 &problem),
-          "URL：https 通过");
+    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", &localOrLan, &problem) &&
+              !localOrLan,
+          "URL：https 通过，按云端处理");
 
     AgentProviderProfile profile;
     profile.id = QStringLiteral("p");
@@ -39,6 +72,20 @@ void runAgentProviderAdapterTests() {
     profile.model = QStringLiteral("m");
     check(AgentProviderAdapters::validateProfile(profile, &problem),
           "profile：基础字段有效", problem);
+    {
+        AgentProviderProfile lanNoAuth = profile;
+        lanNoAuth.baseUrl = QStringLiteral("http://100.98.117.121:3425/v1");
+        lanNoAuth.authMode = QStringLiteral("none");
+        check(AgentProviderAdapters::validateProfile(lanNoAuth, &problem),
+              "profile：局域网 + 不认证可通过", problem);
+
+        AgentProviderProfile publicNoAuth = profile;
+        publicNoAuth.baseUrl = QStringLiteral("https://api.example.com/v1");
+        publicNoAuth.authMode = QStringLiteral("none");
+        check(!AgentProviderAdapters::validateProfile(publicNoAuth, &problem) &&
+                  problem.contains(QStringLiteral("不认证模式仅适用于本机或局域网服务")),
+              "profile：公网 + 不认证仍被拒绝");
+    }
     profile.authMode = QStringLiteral("api-key-header");
     const QByteArray name = AgentProviderAdapters::authHeaderName(profile);
     const QByteArray value = AgentProviderAdapters::authHeaderValue(profile, QStringLiteral("secret-key"));
@@ -81,10 +128,89 @@ void runAgentProviderAdapterTests() {
     check(!request.contains(QStringLiteral("tool_choice")),
           "adapter：tool_choice 可以省略");
     const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+    {
+        const auto original = AgentProviderAdapters::snapshotPrefix(request, 6, true);
+        auto appendedMessages = messages;
+        appendedMessages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                           {QStringLiteral("content"), QStringLiteral("next turn")}});
+        auto next = request;
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto expanded = AgentProviderAdapters::snapshotPrefix(next, 6, true);
+        const auto appendDiff = AgentProviderAdapters::comparePrefix(original, expanded);
+        check(appendDiff.value(QStringLiteral("firstChangedBlock")).toString().isEmpty() &&
+                  original.hashes.value(QStringLiteral("dynamic")) != expanded.hashes.value(QStringLiteral("dynamic")),
+              "adapter：用户动态消息转为历史时，纯追加不改变旧请求前缀");
+
+        QJsonObject changedUser = appendedMessages.at(1).toObject();
+        changedUser.insert(QStringLiteral("content"), QStringLiteral("edited"));
+        appendedMessages.replace(1, changedUser);
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto historyDiff = AgentProviderAdapters::comparePrefix(expanded,
+            AgentProviderAdapters::snapshotPrefix(next, 6, true));
+        check(historyDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  historyDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0,
+              "adapter：定位首个改动历史消息，无原文输出");
+
+        const auto skillOnly = AgentProviderAdapters::buildRequest(
+            profile, {user, assistant}, QStringLiteral("system alternate"), tools);
+        const auto skillDiff = AgentProviderAdapters::comparePrefix(original,
+            AgentProviderAdapters::snapshotPrefix(skillOnly, 6, true));
+        check(skillDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("skill"),
+              "adapter：公共提示不变时先定位到模式提示");
+
+        // #212：压缩前后的两次正常请求，system / skill / tools 不变，首变区块为 history、索引为 0。
+        Agent::Message u0 = user;
+        u0.id = QStringLiteral("u0");
+        u0.content = QStringLiteral("first question");
+        Agent::Message a0 = assistant;
+        a0.id = QStringLiteral("a0");
+        a0.content = QStringLiteral("first answer");
+        Agent::Message u1 = user;
+        u1.id = QStringLiteral("u1");
+        u1.content = QStringLiteral("follow-up");
+        const QList<Agent::Message> beforeHistory{u0, a0, u1};
+        AgentContextCompactor::State compactedState;
+        compactedState.summary = QStringLiteral("compacted hand-off");
+        compactedState.coveredThroughId = QStringLiteral("a0");
+        const auto projected = AgentContextCompactor::project(beforeHistory, compactedState, 4000);
+        const auto preCompactReq = AgentProviderAdapters::buildRequest(
+            profile, beforeHistory, QStringLiteral("system prompt"), tools);
+        const auto postCompactReq = AgentProviderAdapters::buildRequest(
+            profile, projected.messages, QStringLiteral("system prompt"), tools);
+        const auto preSnap = AgentProviderAdapters::snapshotPrefix(preCompactReq, 6, true);
+        const auto postSnap = AgentProviderAdapters::snapshotPrefix(postCompactReq, 6, true);
+        const auto compactDiff = AgentProviderAdapters::comparePrefix(preSnap, postSnap);
+        check(projected.problem.isEmpty() &&
+                  compactDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  compactDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0 &&
+                  preSnap.hashes.value(QStringLiteral("system")) ==
+                      postSnap.hashes.value(QStringLiteral("system")) &&
+                  preSnap.hashes.value(QStringLiteral("skill")) ==
+                      postSnap.hashes.value(QStringLiteral("skill")) &&
+                  preSnap.hashes.value(QStringLiteral("tools")) ==
+                      postSnap.hashes.value(QStringLiteral("tools")),
+              "#212 adapter：压缩前后两次正常请求首变区块为 history[0]，system 与 tools 不变");
+    }
     check(messages.size() == 3, "adapter：system + user + assistant", QString::number(messages.size()));
     check(messages.at(0).toObject().value(QStringLiteral("role")).toString() ==
               QStringLiteral("developer"),
           "adapter：system role 可映射成 developer");
+    {
+        // 本地 system 说明（压缩提示这类）只在界面显示，不进消息数组。
+        Agent::Message local;
+        local.role = Agent::Role::System;
+        local.content = QStringLiteral("local-only");
+        const auto retained = AgentContextBuilder::build(
+            {user, assistant, local}, QStringLiteral("system prompt"), 1024, 256);
+        const auto sent = AgentProviderAdapters::buildMessages(profile, retained,
+                                                               QStringLiteral("system prompt"));
+        check(sent.size() == 3 &&
+                  sent.at(0).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
+                  sent.at(0).toObject().value(QStringLiteral("content")) ==
+                      QStringLiteral("system prompt") &&
+                  sent.at(1).toObject().value(QStringLiteral("role")) == QLatin1String("user"),
+              "adapter：本地 system 说明不进请求，系统提示用配置的系统角色");
+    }
     check(messages.at(2).toObject().value(QStringLiteral("reasoning_content")).toString() ==
               QStringLiteral("think"),
           "adapter：reasoning 按 send-back 回传");
@@ -96,7 +222,32 @@ void runAgentProviderAdapterTests() {
               .value(QStringLiteral("include_usage")).toBool(),
           "#163 OpenAI 流式请求要求返回用量");
     profile.baseUrl = QStringLiteral("https://api.example.com/v1");
-    check(!AgentProviderAdapters::buildRequest(profile, {user}, {}, {})
-              .contains(QStringLiteral("stream_options")),
-          "#163 兼容端点保留原有流式请求选项");
+    check(AgentProviderAdapters::buildRequest(profile, {user}, {}, {})
+              .value(QStringLiteral("stream_options")).toObject()
+              .value(QStringLiteral("include_usage")).toBool() &&
+              !request.contains(QStringLiteral("stream_options")),
+          "#207 兼容端点默认请求流式用量，非流式不发送选项");
+
+    // 配置上记住过「端点不支持」：不再发这个选项（否则每次启动都要先撞一次 400）。
+    profile.streamUsageUnsupported = true;
+    profile.stream = true;
+    const QJsonObject remembered =
+        AgentProviderAdapters::buildRequest(profile, {user}, {}, {});
+    check(!remembered.contains(QStringLiteral("stream_options")),
+          "#207 配置记住「不支持流式用量」后不再发送该选项");
+    profile.modelLimitsManual = true;
+    const AgentProviderProfile roundTrip =
+        AgentProviderProfile::fromJson(profile.toJson());
+    check(roundTrip.streamUsageUnsupported,
+          "#207 「不支持流式用量」随配置落盘并读回");
+    check(roundTrip.modelLimitsManual, "模型上限：手动配置标记随 profile 保存");
+    QJsonObject legacy = profile.toJson();
+    legacy.remove(QStringLiteral("modelLimitsManual"));
+    legacy.insert(QStringLiteral("contextWindow"), 65536);
+    legacy.insert(QStringLiteral("maxOutput"), 4098);
+    check(!AgentProviderProfile::fromJson(legacy).modelLimitsManual,
+          "模型上限：已知旧默认值可迁移");
+    legacy.insert(QStringLiteral("contextWindow"), 60000);
+    check(AgentProviderProfile::fromJson(legacy).modelLimitsManual,
+          "模型上限：无来源的旧自定义值按手动保留");
 }

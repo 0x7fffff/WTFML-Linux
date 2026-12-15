@@ -23,15 +23,20 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'core-toolbox' = @('core-toolbox')
         'core-agent' = @('core-agent')
         'ui-agent' = @('ui-agent')
+        'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
-        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
+        'hud-window' = @('hud-window')
+        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry', 'agent-release')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
                'ui-daily-quote', 'ui-long-instance-name', 'surface-sweep', 'fold-motion', 'loading-state',
-               'design-defaults', 'group-editor', 'window-motion', 'launch-card'); theme = @('theme')
+               'design-defaults', 'group-editor', 'window-motion', 'launch-card', 'upgrade-report'); theme = @('theme')
         popups = @('popups', 'popups-scale')
         'ui-history' = @('ui-bootstrap', 'ui-language')
         window = @('main-window', 'window-chrome'); workspace = @('workspace', 'activity-selection')
         java = @('java-manage'); mods = @('mod-action-panel'); upgrade = @('instance-upgrade')
+        # 非交互安装入口（#444）：装在安装页/资源安装那两块上，判据是"不弹窗"，跟同一条
+        # 下载队列走。
+        install = @('non-interactive-install')
         network = @('download-retry', 'high-speed-download', 'segmented-download', 'segment-install')
         presets = @('preset-install'); toolbox = @('tool-features', 'toolbox-polish', 'toolbox-layout', 'armor-trim', 'high-speed-download')
         resources = @('resource-packs'); app = @('network-diag')
@@ -42,8 +47,11 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/ui_check/modules/UiToolboxLayoutCheck.cpp' = 'toolbox'
         'tests/ui_check/modules/UiResourcePacksCheck.cpp' = 'resources'
         'tests/ui_check/modules/UiAgentCheck.cpp' = 'ui-agent'
+        'tests/ui_check/modules/UiHudChecks.cpp' = 'ui-hud'
         'tests/mw_check/modules/MwAgentCheck.cpp' = 'agent-window'
+        'tests/mw_check/modules/MwHudChecks.cpp' = 'hud-window'
         'tests/ui_check/modules/UiLifecycleCheck.cpp' = 'ui'
+        'tests/ui_check/modules/UiUpgradeReportChecks.cpp' = 'ui'
         'tests/ui_check/modules/UiWindowMotionCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiLanguageChecks.cpp' = 'ui-history'
         'tests/ui_check/modules/UiInputWidthCheck.cpp' = 'ui'
@@ -71,6 +79,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/mw_check/PresetPreviewChecks.cpp' = 'presets'
         'tests/mw_check/PresetDependencyChecks.cpp' = 'presets'
         'tests/mw_check/InstanceUpgradeChecks.cpp' = 'upgrade'
+        'tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp' = 'install'
         'tests/ui_check/ArmorTrimChecks.cpp' = 'toolbox'
         # 主页「每日一言」那一行：挨着主题/字号走，归 ui 那一组。
         'tests/ui_check/modules/UiDailyQuoteCheck.cpp' = 'ui'
@@ -83,6 +92,10 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     foreach ($raw in $Paths) {
         $path = $raw.Replace('\', '/') -replace '^\./', ''
         if ($path -match '^(docs/|build/|.*\.md$|LICENSE$|\.gitignore$)') { continue }
+        if ($path -match '^src/manage/InstanceFilter\.hpp$|^src/util/SearchText(?:Data)?\.(cpp|hpp)$|^tools/gen-search-text-data\.py$|^assets/pinyin/') {
+            foreach ($module in @('core-instances','ui','window')) { $null = $modules.Add($module) }
+            continue
+        }
         if ($path -match '^(CMakeLists\.txt|CMakePresets\.json|\.github/|tests/.*/CMakeLists\.txt|tests/CMakeLists\.txt|src/MainWindow\.(cpp|hpp)|src/main\.cpp|ui/MainWindowUI\.(cpp|hpp))$' -or
             $path -match '^(\.github/|src/(auth|settings|net|launcher|tasks|util)/|tests/main\.cpp$|tests/mw_check/main\.cpp$|tests/ui_check/main\.cpp$)') {
             $all = $true; $reasons.Add("shared: $path"); continue
@@ -101,7 +114,15 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         $selected = switch -Regex ($path) {
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
-            '^src/controllers/(ImportController|ResourceInstallController)\.(cpp|hpp)$' { @('core-resources','window','resources','network'); break }
+            '^src/controllers/(ImportController|ResourceInstallController|ResourceInstallHeadless)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }
+            # 前置的"最新 / 正式版"判据在 ModDependencies 里：只改 pickVersion 或
+            # compatibleVersions 也要跑到 T47.12–T47.14，不能漏掉 install。
+            '^src/download/ModDependencies\.(cpp|hpp)$' { @('core','network','presets','install'); break }
+            # HUD 小窗实例列表的次序：纯头，只有 core-launch 那一节钉它。
+            '^src/controllers/HudInstanceOrder\.hpp$' { @('core-launch'); break }
+            # 安装页那层：安装被抽成「问话留在界面、入队抽成 enqueueInstall」，两边都要验到
+            # （Fabric API 那一行在 T46，非交互入口在 T47）。
+            '^src/controllers/InstallPageController\.(cpp|hpp)$' { @('window','network','install'); break }
             '^src/manage/VersionManager\.(cpp|hpp)$' { @('core','window','network','presets'); break }
             '(?i)(InstanceUpdate|InstanceUpgrade|UpgradeAssessment|InstanceTransfer)' { @('upgrade','ui'); break }
             '(?i)(Preset|Modpack)' { @('core','presets','network','mods','ui'); break }
@@ -115,14 +136,23 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^assets/assetdirector/|^tools/assetdirector-knownset\.py$' { @('core-resources'); break }
             '^assets/agent/' { @('core-agent'); break }
             # 崩溃/日志夹具（tests/meta/agent/）：只有 core-agent 读它们。
-            '^tests/meta/agent/' { @('core-agent'); break }
+            '^tests/meta/agent/|^tests/core_modules/AgentLauncherTestHost\.hpp$' { @('core-agent'); break }
             '^assets/i18n/' { @('ui-history'); break }
             '^(src/download/|tools/network_diag/)|(?i:Download|RangeChecks|SegmentInstall)' { @('core','network','presets'); break }
             '^(tools/.*\.ps1|tests/test_runner/)' { @('runner'); break }
             # 截图与验收工具（EXCLUDE_FROM_ALL，不进 ctest）：只跑 runner 那几项自检，不落进 default ⇒ 整个 full。
             '^tests/acceptance/' { @('runner'); break }
+            # 确认卡也摆在 HUD 浮层里（#447 A3）。
+            '^ui/AgentApprovalCard' { @('ui-agent', 'ui-hud', 'hud-window'); break }
             '^ui/Agent' { @('ui-agent'); break }
+            '^ui/Hud' { @('ui-hud', 'hud-window'); break }
+            # HUD 与托盘的 MainWindow 接线：真主窗口那一套 + 完整界面回归。
+            '^src/MainWindowHud\.cpp$' { @('hud-window', 'window'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
+            # 修复事务的复制、预算与提交：跑 agent-window 与 window 两套（事务工具的夹具在这两边）。
+            '^src/controllers/AgentRepairRunner\.(cpp|hpp)$' { @('agent-window','window'); break }
+            # 「启动游戏」的宿主与「装完就启动」：只有 core-agent 那一套（假宿主）钉它。
+            '^src/controllers/(AgentPlayHostImpl|PlayAfterInstall)\.(cpp|hpp)$' { @('core-agent'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }
             '^ui/' { @('ui','theme','window'); break }
             default { @() }
@@ -137,8 +167,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     $suites = [Collections.Generic.List[string]]::new()
     if ($modules.Contains('app')) { $suites.Add('ci-app') }
     if (@($modules | Where-Object { $_ -eq 'core' -or $_ -like 'core-*' -or $_ -eq 'runner' }).Count) { $suites.Add('ci-core') }
-    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','popups') }).Count) { $suites.Add('ci-ui') }
-    if (@($modules | Where-Object { $_ -in @('window','agent-window','workspace','java','mods','upgrade','network','presets','toolbox') }).Count) { $suites.Add('ci-integration') }
+    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','ui-hud','popups') }).Count) { $suites.Add('ci-ui') }
+    if (@($modules | Where-Object { $_ -in @('window','agent-window','hud-window','workspace','java','mods','upgrade','network','presets','toolbox','install') }).Count) { $suites.Add('ci-integration') }
     [pscustomobject]@{ full = $all; modules = @($modules | Sort-Object); tests = $tests; suites = @($suites.ToArray());
         reasons = @($reasons.ToArray()); paths = @($Paths); testMap = $catalog }
 }

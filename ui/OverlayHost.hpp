@@ -404,7 +404,17 @@ QWidget *promptCardWidget() const { return m_promptCard; }
     /// 出厂值是 `rgba(0, 0, 0, 96)`。
     static QColor scrimColor() { return Theme::partBackground(Theme::Part::Scrim); }
 
+    /// 「素」提示：不压暗四周、不画卡面、不留四周的边距，卡片铺满这一层的宽、高随内容。
+    /// 给自己就是一块浮层面的宿主用（HUD 输入条下方那块浮层，面由它自己画）。默认关。
+    void setBarePrompts(bool bare) { m_barePrompts = bare; }
+    bool barePrompts() const { return m_barePrompts; }
+
 signals:
+    /// 这一层**马上要摆出**页面或提示（`openPage()` / `openPrompt()` 里、真的要开之前；
+    /// `showPage()` / `execPage()` / `execPrompt()` 都经过这两处，`execPrompt()` 在进嵌套循环之前）。
+    /// `queueNotification()` 排上队时也发一次。HUD 显示时 MainWindow 接它先展开完整界面（#432 §2.2）。
+    void aboutToOpen();
+
     /// 返回箭头被点了。`showPage()` / `execPage()` 把它接到 reject 上；自己搭页面的调用方直接接。
     void backPressed();
 
@@ -425,6 +435,10 @@ signals:
     /// 那类），改走 `showPage()` 之后就靠这一发。接的人自己认 `page == 我那一页`，
     /// 有别的页开着的时候不会误伤。
     void pageClosed(QWidget *page);
+
+    /// 提示那一层收掉了（`closeOverlay()` 里，所有收提示的路都汇到这里）。
+    /// 「切换到 HUD」提示开着时置灰，靠这一发恢复。
+    void promptClosed();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -545,6 +559,7 @@ private:
     QWidget *m_promptContent = nullptr;
     QVBoxLayout *m_promptContentLayout = nullptr;
     bool m_dismissOnOutsideClick = false;
+    bool m_barePrompts = false;
 
     /// 提示开着时铺在最底下那张"开之前拍下来的样子"：底下是内容页时拍那一页，底下是
     /// 整页覆盖层时拍那一层。见 openPrompt 里那段 NOTE（覆盖层和内容页是**兄弟**，

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 int runMemorySuggestionTests(const QString &sandbox) {
     Q_UNUSED(sandbox);
@@ -57,9 +58,7 @@ int runMemorySuggestionTests(const QString &sandbox) {
               QString::number(got));
     }
 
-    // ---- L1b: 「这个实例装了多少模组」那一档（见 docs/FEATURES.md 待办"自动档不认整合包规模"）----
-    // 规则加在**第 1 步**上：total/4 + 每 64 模组 512 MB（最多 +4096），之后照旧走
-    // 夹 [1024, 12288] → 受总量和可用量的一半限制 → 向下取整 256。
+    // ---- L1b: 按已启用的模组数和整合包建议计算启动堆 ----
     struct ModCase {
         qint64 total;
         qint64 available;
@@ -71,11 +70,11 @@ int runMemorySuggestionTests(const QString &sandbox) {
         {16384, 12288, 0, 4096, "一个模组都没有 → 和加这一档之前逐字节一样"},
         {16384, 12288, 63, 4096, "不满一档（64）不加"},
         {16384, 12288, 64, 4608, "一档 → 4096 + 512"},
-        {16384, 12288, 200, 5632, "三档 → 4096 + 3*512（「200 模组」正是待办里那个例子）"},
-        {16384, 12288, 1000, 6144, "加成封顶 +4096 → 8192，再被「可用/2」压回 6144"},
-        {32768, 32768, 1000, 12288, "机器够大时顶到自动档的上限 12288（加成封顶 +4096 正是它）"},
-        {32768, 6144, 200, 3072, "机器只有 6G 可用 → 可用/2 把加成整档吃掉（机器现实说了算）"},
-        {4096, 3000, 128, 1280, "小机器：加成照样透出来一点（1024 → 1280），但超不过总量的一半"},
+        {16384, 12288, 200, 5888, "按拟合估计后向上取整到 5888"},
+        {16384, 12288, 1000, 9728, "大型整合包使用实测可用量与系统余量"},
+        {32768, 32768, 1000, 12288, "机器够大时达到自动档上限"},
+        {32768, 6144, 200, 4096, "留出 2 GiB 可用内存"},
+        {4096, 3000, 128, 1280, "可用内存紧张时用半量限制并向下取整"},
         {0, 0, 256, 4096, "读不到系统内存 → 内置默认值，加成不加"},
         {16384, 12288, -5, 4096, "负数当「没有模组」（不拿它去算减法）"},
     };
@@ -90,13 +89,13 @@ int runMemorySuggestionTests(const QString &sandbox) {
               got == c.expect ? QString::fromUtf8(c.why)
                               : QStringLiteral("实际 %1（%2）").arg(got).arg(QString::fromUtf8(c.why)));
     }
-    // 同两条不变量，对有模组的那一档照样成立
+    // 原版、小型实例仍按物理内存的一半限制，大包依据实测余量。
     for (const ModCase &c : modCases) {
         const int got = GlobalJavaSettings::suggestXmxMb(c.total, c.available, c.mods);
         check(got % 256 == 0,
               QStringLiteral("L1b (%1, %2, mods=%3) 是 256 的整数倍").arg(c.total).arg(c.available).arg(c.mods),
               QString::number(got));
-        if (c.total > 0) {
+        if (c.total > 0 && c.mods < 128) {
             check(got <= c.total / 2 || got == 256,
                   QStringLiteral("L1b (%1, %2, mods=%3) 不会要超过一半物理内存")
                       .arg(c.total)
@@ -117,6 +116,28 @@ int runMemorySuggestionTests(const QString &sandbox) {
                   .arg(many),
               QStringLiteral("%1 / %2").arg(few).arg(many));
     }
+    check(GlobalJavaSettings::recommendedPackXmxMb(16384, 400) == 7936,
+          "L1b 大包推荐值来自拟合，向上取整到 256 MiB");
+    check(GlobalJavaSettings::recommendedPackXmxMb(32768, 494, 12000, 6000) == 12032 &&
+              GlobalJavaSettings::suggestXmxMb(32768, 10752, 494, 12000, 6000) == 8448 &&
+              GlobalJavaSettings::suggestXmxMb(32768, 24576, 494, 12000, 6000) == 12032,
+          "L1b 作者建议优先，内存紧张时分别计算预算内和推荐堆");
+    check(GlobalJavaSettings::recommendedPackXmxMb(16384, 400, 4096, 6000) == 6144,
+          "L1b 推荐堆至少达到作者声明的最低值");
+    check(GlobalJavaSettings::suggestXmxMb(16384, 13056, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(32768, 12288, 352, 8932, 3000) == 8960,
+          "L1b BMC4 级别的推荐值在实测余量足够时完整采用");
+    check(GlobalJavaSettings::suggestXmxMb(16384, 9500, 352, 8932, 3000) == 7424 &&
+              GlobalJavaSettings::suggestXmxMb(16384, 0, 352, 8932, 3000) == 256 &&
+              GlobalJavaSettings::suggestXmxMb(16384, -1, 352, 8932, 3000) == 8192,
+          "L1b 内存紧张时保留系统余量，区分可用量归零与无法读取");
+    check(GlobalJavaSettings::recommendedPackXmxMb(0, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, 13056, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, -1, 352, 8932, 3000) == 4096,
+          "L1b 无总量读数仍保留整合包推荐，已知可用量时按实际预算分配");
+    check(GlobalJavaSettings::suggestXmxMb(65536, 49152, 600, 16384, 8192) == 16384 &&
+              GlobalJavaSettings::recommendedPackXmxMb(65536, 1000) == 12288,
+          "L1b 12 GiB 上限用于估算，作者建议可更高");
 
     // ---- L2: Xms 真值表 ----
     struct XmsCase {
@@ -149,9 +170,10 @@ int runMemorySuggestionTests(const QString &sandbox) {
 
     // ---- L3: 自动档的重算与落盘 ----
     // 真值来源是 QSettings，所以照 I5 那套先把 QSettings 搬进沙盒（**必须在第一个
-    // QSettings 对象出现之前**），跑完再搬回去。这一节的键在真机器上写一遍没有意义，
-    // 还会给用户留下垃圾。
+    // QSettings 对象出现之前**）。收尾由守卫还原成**进来之前**的默认格式和路径（入口
+    // 那一套），不回到 NativeFormat —— 那等于把后面几节送回真注册表（#552）。
     {
+        const SettingsScopeGuard settingsScope;
         const QString settingsDir = sandbox + "/memory-settings";
         QDir(settingsDir).removeRecursively();
         QDir().mkpath(settingsDir);
@@ -355,8 +377,8 @@ int runMemorySuggestionTests(const QString &sandbox) {
             raw.sync();
         }
 
-        QSettings::setDefaultFormat(QSettings::NativeFormat);
         QDir(settingsDir).removeRecursively();
+        (void)settingsScope;  // 析构时还原成入口那一套
     }
 
     return 0;

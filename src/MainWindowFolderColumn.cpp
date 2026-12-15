@@ -20,6 +20,7 @@
 
 #include "..\ui\MainWindowUI.hpp"
 #include "controllers/DownloadQueueController.hpp"
+#include "controllers/ServerConsoleController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/BackupFiles.hpp"
@@ -136,6 +137,7 @@ void MainWindow::endFolderSwitchHold() {
 }
 
 void MainWindow::applyCurrentFolderToPaths() {
+    if (m_serverConsole) m_serverConsole->closeAll();
     // 全局路径的**唯一**切换点。此后 AppPaths 的每一个函数（versions / assets /
     // libraries / java）都对着这一份 .minecraft，直到下一次切换。
     const QString root = m_folderManager->currentFolder();

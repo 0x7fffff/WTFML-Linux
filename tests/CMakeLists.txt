@@ -98,6 +98,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/auth/AccountStore.hpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.hpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.hpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/SkinApi.hpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp
@@ -116,6 +118,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSecretStore.hpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.cpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.hpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.cpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.hpp
     ${REPO_ROOT}/src/agent/AgentSession.cpp
     ${REPO_ROOT}/src/agent/AgentSession.hpp
     ${REPO_ROOT}/src/agent/AgentSessionStore.cpp
@@ -128,13 +132,19 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/OpenAiCompatibleClient.cpp
     ${REPO_ROOT}/src/agent/OpenAiCompatibleClient.hpp
     ${REPO_ROOT}/src/agent/AgentContextBuilder.cpp
+    ${REPO_ROOT}/src/agent/AgentContextCompactor.cpp
     ${REPO_ROOT}/src/agent/AgentContextBuilder.hpp
+    ${REPO_ROOT}/src/agent/AgentContextCompactor.hpp
     ${REPO_ROOT}/src/agent/AgentLoop.cpp
     ${REPO_ROOT}/src/agent/AgentLoop.hpp
     ${REPO_ROOT}/src/agent/AgentSkill.cpp
     ${REPO_ROOT}/src/agent/AgentSkill.hpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.cpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.cpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.hpp
     ${REPO_ROOT}/src/agent/AgentLaunchHost.hpp
@@ -142,6 +152,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentTestLaunch.hpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayHost.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentRepairHost.hpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.hpp
@@ -154,14 +167,23 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentWinPath.hpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.hpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.cpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.hpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.cpp
+    ${REPO_ROOT}/src/agent/AgentExecutionControllerState.cpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.hpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.cpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.hpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.hpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.hpp
     ${REPO_ROOT}/src/agent/AgentModGraph.cpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.cpp
     ${REPO_ROOT}/src/agent/AgentModGraph.hpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.hpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.cpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
@@ -172,6 +194,12 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentFileTools.hpp
     ${REPO_ROOT}/src/agent/AgentTool.hpp
     ${REPO_ROOT}/src/agent/AgentToolRegistry.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.hpp
+    ${REPO_ROOT}/src/agent/AgentSessionStateBlock.cpp
+    ${REPO_ROOT}/src/agent/AgentSessionStateBlock.hpp
+    ${REPO_ROOT}/src/agent/AgentToolError.cpp
+    ${REPO_ROOT}/src/agent/AgentToolError.hpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.cpp
@@ -180,9 +208,19 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherHost.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsDiagnostics.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsQueries.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsLoader.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsResources.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsWrites.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
+    # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
+    # 它 include MainWindow，而这一套验证工程不链主窗口。
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.hpp
@@ -218,7 +256,12 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModCompat.hpp
     ${REPO_ROOT}/src/agent/AgentModHost.hpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineScan.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineBisect.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineVersion.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentWebTransport.hpp
@@ -310,6 +353,9 @@ set(PROJECT_SOURCES
     # 临时游戏文件夹跑。
     ${REPO_ROOT}/src/manage/VersionIntegrity.cpp
     ${REPO_ROOT}/src/manage/VersionIntegrity.hpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数，不读盘）。
+    ${REPO_ROOT}/src/manage/MissingFilesContext.cpp
+    ${REPO_ROOT}/src/manage/MissingFilesContext.hpp
     # 更新中心那两层：判据（忽略 / 固定那一档，纯值 + 一次文件读写）和
     # 回滚点（真拷文件、真还原）。都放进来 —— ZX / ZT 两节直接对着临时目录钉。
     ${REPO_ROOT}/src/manage/UpdatePolicy.cpp
@@ -457,6 +503,9 @@ set(PROJECT_SOURCES
     # 「这块盘还在不在」：启动点、启动前检查、下载入口都要问一句。
     ${REPO_ROOT}/src/util/StorageAvailability.cpp
     ${REPO_ROOT}/src/util/StorageAvailability.hpp
+    # 「这个文件夹要不要管理员才能写」：智能体的写类工具与下载落盘都要问一句。
+    ${REPO_ROOT}/src/util/Elevation.cpp
+    ${REPO_ROOT}/src/util/Elevation.hpp
     # ServerPing：服务器列表那个"连上去问一句"（状态协议）。ZH 节**真起一台假服务器**
     # 连一次 —— 纯函数那半只证明"我按我写的规则拆了包"，协议那头对不对得看那一趟。
     ${REPO_ROOT}/src/util/ServerPing.cpp
@@ -556,6 +605,13 @@ if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
                                 ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
 endif()
 
+# 启动包装器（wrapper）：LauncherManager / LaunchController / 导出脚本 / 设置页都要它。
+# 理由同上：存在才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
+endif()
+
 # LoaderMeta.hpp 是"Fabric 安装"那次改动引入的（纯头文件：地址怎么拼、回复怎么挑）。
 # 理由同上：别的分支上没有它，存在才加。
 if(EXISTS ${REPO_ROOT}/src/download/LoaderMeta.hpp)
@@ -613,6 +669,15 @@ endif()
 if(EXISTS ${REPO_ROOT}/src/util/ImageDecode.cpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/util/ImageDecode.cpp
                                 ${REPO_ROOT}/src/util/ImageDecode.hpp)
+endif()
+
+# SearchText 是「本地搜索的拼音兼容」那次改动引入的（实例搜索打拼音/首字母也能命中）。
+# SearchTextData.cpp 是生成文件（数据源 Unicode Unihan kMandarin，Unicode License V3）。
+# 理由同上：别的分支上没有它，存在才加。
+if(EXISTS ${REPO_ROOT}/src/util/SearchText.cpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/util/SearchText.cpp
+                                ${REPO_ROOT}/src/util/SearchText.hpp
+                                ${REPO_ROOT}/src/util/SearchTextData.cpp)
 endif()
 
 # 任务账本那一套。它**一个 QWidget 都不碰、一个网络都
@@ -745,6 +810,9 @@ set_tests_properties(wtfml.test-modules PROPERTIES LABELS "tooling" TIMEOUT 60)
 # 表面登记：新写的对话框 / showPage 页面没登记进 sweep 的表面清单就红（见 tools/check-surface-registry.ps1）。
 wtfml_add_test(NAME wtfml.surface-registry COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-surface-registry.ps1")
 set_tests_properties(wtfml.surface-registry PROPERTIES LABELS "tooling" TIMEOUT 120)
+# 智能体发布检查：提示词/知识文件预算、审批闸调用点、危险开关默认值（见 tools/check-agent-release.ps1）。
+wtfml_add_test(NAME wtfml.agent-release COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-agent-release.ps1")
+set_tests_properties(wtfml.agent-release PROPERTIES LABELS "tooling" TIMEOUT 120)
 if(NOT DEFINED WTFML_BUILD_NETWORK_DIAG OR WTFML_BUILD_NETWORK_DIAG)
     wtfml_add_test(NAME wtfml.ci-partitions COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-ci-partitions.ps1"
         -BuildDir "${CMAKE_BINARY_DIR}")
@@ -782,6 +850,11 @@ add_subdirectory(ui_check)
 add_executable(wtfml_modpack_boundary EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/acceptance/modpack_boundary/main.cpp)
 target_link_libraries(wtfml_modpack_boundary PRIVATE wtfml_core_runtime Qt6::Network)
 add_subdirectory(mw_check)
+
+add_executable(wtfml_agent_rescue_eval EXCLUDE_FROM_ALL
+    ${REPO_ROOT}/tests/acceptance/agent_rescue/main.cpp)
+target_link_libraries(wtfml_agent_rescue_eval PRIVATE wtfml_mw_runtime wtfml_core_runtime)
+target_compile_definitions(wtfml_agent_rescue_eval PRIVATE WTFML_EVAL_REPO_ROOT="${REPO_ROOT}")
 
 
 # Audited modules use independent settings, default/current data roots and temporary fixtures.

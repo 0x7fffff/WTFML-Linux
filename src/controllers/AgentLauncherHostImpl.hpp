@@ -16,7 +16,13 @@
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentRepairHost.hpp"
+#include "ResourceInstallController.hpp"
 
+#include <QDateTime>
+#include <QHash>
+#include <QJsonArray>
+#include <QSharedPointer>
+#include <atomic>
 #include <memory>
 
 class MainWindow;
@@ -52,26 +58,45 @@ public:
                    QString *problem) override;
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items, QString *problem) override;
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                       QString *previous, QString *problem) override;
+                       QString *previous, QString *problem, bool *noopOut = nullptr) override;
     bool settings(AgentHostSettings *settings, QString *problem) override;
     bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                       QString *problem) override;
     bool javaVersions(QList<int> *majors, QString *problem) override;
+    bool javaListDetails(QJsonArray *details, QString *problem) override;
+    bool selectJava(int major, QString *problem) override;
     bool backups(QList<AgentHostBackupRef> *items, QString *problem) override;
     bool planBackup(const QString &instanceId, const QStringList &scopes,
                     AgentHostBackupPlan *plan, QString *problem) override;
     bool createBackup(const QString &sessionId, const QString &instanceId,
-                      const AgentHostBackupPlan &plan, QString *backupId, QString *problem) override;
+                      const AgentHostBackupPlan &plan, QString *backupId, QString *problem,
+                      QStringList *skipped = nullptr) override;
     bool restoreBackup(const QString &sessionId, const QString &backupId,
-                       QString *preRestoreBackupId, QString *problem) override;
+                       QString *preRestoreBackupId, QString *problem,
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override;
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
-                        QList<bool> *stableOut, QString *problem) override;
+                        QList<bool> *stableOut, QString *problem,
+                        QString *errorCode = nullptr) override;
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                               const QString &loaderVersion,
                               const LoaderInstallCompletion &done, QString *problem) override;
+    void invalidateVersionCache(const QString &instanceId) override;
+    bool searchResources(const QString &sessionId,
+                         const AgentHostResourceSearchRequest &request,
+                         const ResourceSearchCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override;
+    bool previewResourceInstall(const QString &sessionId,
+                                const AgentHostResourceInstallRequest &request,
+                                const ResourcePreviewCompletion &done, QString *problem,
+                                QString *errorCode = nullptr) override;
+    bool installResource(const QString &sessionId, const QString &token,
+                         const ResourceInstallCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override;
+    void discardResourcePreview(const QString &token) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
 
     // ---------- 测试启动（异步） ----------
@@ -82,7 +107,10 @@ public:
 
     // ---------- 修复事务（异步） ----------
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override;
+    bool measureTransaction(const QString &instanceId, const QStringList &scopes,
+                            qint64 *scopeBytes, QString *problem) override;
     bool finishTransaction(const QString &transactionId, bool commit,
                            const FinishCompletion &done, QString *problem) override;
 
@@ -98,6 +126,7 @@ public:
                          const VersionListCompletion &done, QString *problem) override;
     bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                          const DownloadCompletion &done, QString *problem) override;
+    void cancelModDownload(const QString &stagingDir) override;
     bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,
                          const RepairCompletion &done, QString *problem) override;
 
@@ -107,8 +136,15 @@ private:
     QString instanceDir(const QString &instanceId) const;
 
     struct ModDownloadJob {
-        QString fileName;
+        QString stagedPath;
         DownloadCompletion done;
+        std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
+    };
+
+    /// 预览出来、还没批准的那一份安装计划（含下载地址）。token 换回它。
+    struct ResourcePreview {
+        QString sessionId;
+        ResourceInstallController::HeadlessInstallPlan plan;
     };
 
     MainWindow *m_owner = nullptr;
@@ -117,6 +153,23 @@ private:
     std::unique_ptr<AgentRepairRunner> m_repairRunner;
     bool m_modPlatformBusy = false;
     bool m_modResolveBusy = false;
-    DownloadManager *m_modDownloader = nullptr;
+    std::unique_ptr<DownloadManager> m_modDownloader;
     std::unique_ptr<ModDownloadJob> m_modDownloadJob;
+    QHash<QString, ResourcePreview> m_resourcePreviews;
+
+    struct LoaderVersionCacheEntry {
+        QDateTime fetchedAt;
+        QStringList versions;
+        QList<bool> stable;
+    };
+    struct LoaderVersionRequestState {
+        bool finished = false;
+        bool ok = false;
+        QStringList versions;
+        QList<bool> stable;
+        QString failure;
+        QString errorCode;
+    };
+    QHash<QString, LoaderVersionCacheEntry> m_loaderVersionCache;
+    QHash<QString, QSharedPointer<LoaderVersionRequestState>> m_loaderVersionRequests;
 };

@@ -2,6 +2,7 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include "download/ResourceCatalog.hpp"
@@ -28,10 +29,39 @@ public:
     QString lastFileCopyFailureReport() const { return m_lastFileCopyFailureReport; }
     void handleInstanceSettingsDrop(QWidget *page, const QString &versionId, const QStringList &paths);
     void importDroppedModpack(const QString &zipPath, const QString &namePrefill);
+    void importWorldSource(const QString &path, const QString &archiveEntry,
+                           const QString &instanceId = {}, QWidget *page = nullptr);
     void handleWindowDrop(const QStringList &paths);
     /// 导入流程（预览 / 问名字 / 提示排队）是否已起：下载队列判忙要问（`sharedDownloaderIdle()`）。
     bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }
     QString downloadBlockReason() const;
+
+    /// **给验证工程用**：注入假的 Java 下载动作，在不碰网络/盘上扫描的前提下验步骤说明与进度回调。
+    /// NOTE: 产品代码里**不要**调它。
+    using EnsureJavaForTest = std::function<bool(
+        int majorVersion, QString *errorOut,
+        const std::function<void(qint64 done, qint64 total)> &progress,
+        const std::atomic_bool *cancel)>;
+    void setEnsureJavaOverrideForTest(EnsureJavaForTest fn) {
+        m_ensureJavaOverrideForTest = std::move(fn);
+    }
+    /// **给验证工程用**：直接走 `downloadInstallerJava()`。NOTE: 产品代码里**不要**调它。
+    bool downloadInstallerJavaForTest(int requiredJavaMajor, Tasks::TaskId taskId,
+                                      QString *installerJavaOut = nullptr,
+                                      bool *cancelledOut = nullptr, QString *reasonOut = nullptr) {
+        return downloadInstallerJava(requiredJavaMajor, taskId, installerJavaOut, cancelledOut,
+                                     reasonOut);
+    }
+    /// **给验证工程用**：直接走 `resolveInstallerJavaForPack()`。NOTE: 产品代码里**不要**调它。
+    bool resolveInstallerJavaForPackForTest(const ModpackImport::Pack &pack,
+                                            bool allowInteractivePrompt,
+                                            QString *installerJavaOut = nullptr,
+                                            bool *cancelledOut = nullptr,
+                                            QString *reasonOut = nullptr,
+                                            Tasks::TaskId taskId = Tasks::invalidTaskId()) {
+        return resolveInstallerJavaForPack(pack, allowInteractivePrompt, installerJavaOut,
+                                           cancelledOut, reasonOut, taskId);
+    }
 private:
     friend class ResourceInstallController;
     bool queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume);
@@ -47,8 +77,15 @@ private:
     bool resolveCurseForgeManifestIfNeeded(ModpackImport::Pack *pack, ModpackImport::Format format,
                                            const QString &sourceName, QString *problemOut);
     bool promptCurseForgeFileIssuesIfNeeded(const ModpackImport::Pack &pack, const QString &instanceName);
+    /// 定下这次安装加载器要用的 Java。@p taskId 是这条安装任务（本地导入还没有任务时是
+    /// `invalidTaskId()`），下载 Java 的那一句要写进它当前那一步。
     bool resolveInstallerJavaForPack(const ModpackImport::Pack &pack, bool allowInteractivePrompt,
-                                     QString *installerJavaOut, bool *cancelledOut, QString *reasonOut);
+                                     QString *installerJavaOut, bool *cancelledOut, QString *reasonOut,
+                                     Tasks::TaskId taskId = Tasks::invalidTaskId());
+    /// 自动下载 @p requiredJavaMajor 运行时，并把进度写进 @p taskId 当前那一步。
+    /// 调用方已经确认过本机没有合适的 Java（本函数开头还会再核一次）。
+    bool downloadInstallerJava(int requiredJavaMajor, Tasks::TaskId taskId,
+                               QString *installerJavaOut, bool *cancelledOut, QString *reasonOut);
     void finishAbortedImportTask(Tasks::TaskId taskId, bool cancelled, const QString &reason);
     void repairFromReport(const QString &reportPath);
     /// 把 MultiMC 包的原启动补丁留在实例目录（导出时原样带回）。失败只写日志，不影响导入。
@@ -92,6 +129,7 @@ private:
     void preservePackSource(const QString &instanceId, const QString &zipPath);
     bool m_batchCancelled = false;
     QString m_lastFileCopyFailureReport;
+    EnsureJavaForTest m_ensureJavaOverrideForTest;
 };
 
 

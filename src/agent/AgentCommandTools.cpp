@@ -38,7 +38,7 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
 QJsonObject autoEgress() {
     return QJsonObject{{QStringLiteral("kind"), QStringLiteral("command")},
                        {QStringLiteral("decision"), QStringLiteral("confirm")},
-                       {QStringLiteral("reason"), QCoreApplication::translate("AgentCommandTools", "本机命令输出，按不可信内容处理。")}};
+                       {QStringLiteral("reason"), QCoreApplication::translate("AgentCommandTools", "命令输出会发送至当前模型服务。")}};
 }
 
 }  // namespace
@@ -146,9 +146,13 @@ AgentToolResult AgentCommandTools::invoke(const Agent::ToolCall &call) {
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
-    if (!AgentSettings::diagnoseCommandsEnabled()) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentCommandTools", "诊断命令默认关闭，需先在智能体设置中开启「允许诊断命令」。"));
+    Agent::ToolCall policyCall = call;
+    policyCall.name = QStringLiteral("command.diagnose");
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.diagnoseCommandsEnabled = AgentSettings::diagnoseCommandsEnabled();
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(policyCall, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     const QString commandId = call.arguments.value(QStringLiteral("command")).toString();
     const AgentCommandSpec spec = AgentCommandSpecs::find(commandId);

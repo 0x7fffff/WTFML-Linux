@@ -66,6 +66,7 @@ public:
         /// 现在按着哪一颗 chip（空 = 「全部」）。筛和分组都由 MainWindow 重算
         /// （`ResourceCatalog::groupVersions` 是那一份规则）。
         QString chip;
+        bool keepVersionFilter = false;
         /// 上方右侧那个「显示快照版」勾选框（**默认不勾**）。一位同时管三件事 ——
         /// 那一排 chip 摆哪几颗、chip 怎么筛、组头写什么（见 ResourceCatalog 那三个函数的
         /// 文件注释）；三处传的必须是**同一个值**，不然症状是「点了 26.2 少了几个版本」。
@@ -129,7 +130,7 @@ public:
     void onShowSnapshotsChanged(bool showSnapshots);
     void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem);
     /// 按当下这颗 chip 从**全量**那份清单里筛出来、分组、摆进页面（空的那一对也走它）。
-    void fillGroups();
+    void fillGroups(bool positionInitialVersion = false);
     /// 详情页那一发"前置叫什么"回来了。
     void onProjectsFinished(const QString &requestKey, const QList<ResourceCatalog::Hit> &hits,
                             const QString &problem);
@@ -146,11 +147,13 @@ public:
 
 private:
     void refreshVersions();
+    void selectVersionSource(const QString &key);
     void applyChips();
     /// 摆 chip 与版本列表中间那一行（"这一版要装的前置"）。
     void updateDependencies();
 
     MainWindow &m_owner;
     State m_state;
+    QList<ResourceCatalog::Hit> m_versionSources;
     ResourceDetailPage *m_page = nullptr;
 };

@@ -2,20 +2,31 @@
 // 页面对照截图（--page-shots）：设置、活动中心、任务详情三态、账号与外观、游戏日志、对话框。
 // 和 DesktopDesignShots 一样只截图：任务是写进活动中心的夹具，日志是灌进窗口的假文本，不启动游戏。
 #include "ActivityPopover.hpp"
+#include "AgentPage.hpp"
 #include "DesktopDesignShots.hpp"
 #include "AccountSkinDialog.hpp"
+#include "AgentSettingsPage.hpp"
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
+#include "InstanceFilesPage.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "JavaMismatchDialog.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "SkinModel.hpp"
+#include "util/AppPaths.hpp"
 #include "WorldSettingsPage.hpp"
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QAction>
+#include <QCursor>
+#include <QDir>
+#include <QFile>
+#include <QHelpEvent>
+#include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -187,6 +198,41 @@ inline QWidget *task(MainWindow &window, const QString &key) {
     return &window;
 }
 
+/// #456 智能体「API 与模型设置」：0 本机 http 已拉到列表，1 云端 https 已拉到列表，2 拉取失败。
+/// 不接控制器、不发网络请求：列表与失败原因是演示数据，直接灌给页面。
+inline QWidget *agentApi(MainWindow &w, int kind) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();  // 筛选后可能排第一张，开局 seed 的崩溃弹窗还开着
+    auto *page = new AgentSettingsPage;
+    page->setAttribute(Qt::WA_DeleteOnClose);
+    AgentView::ProviderDraft draft;
+    draft.id = QStringLiteral("default");
+    draft.name = QStringLiteral("默认模型服务");
+    draft.providerId = kind == 1 ? QStringLiteral("deepseek") : QStringLiteral("custom");
+    draft.baseUrl = kind == 0   ? QStringLiteral("http://127.0.0.1:3425/v1")
+                    : kind == 1 ? QStringLiteral("https://api.deepseek.com/v1")
+                                : QStringLiteral("https://api.example.com/v1");
+    draft.model = kind == 0 ? QStringLiteral("group/ds") : kind == 1 ? QStringLiteral("deepseek-chat") : QString();
+    page->setProfile(draft, kind != 0, QStringLiteral("credential-manager"));
+    if (kind == 0) {
+        page->setAvailableModels({AgentView::ModelInfo{QStringLiteral("group/claude")},
+                                  AgentView::ModelInfo{QStringLiteral("group/ds")},
+                                  AgentView::ModelInfo{QStringLiteral("group/gemini")},
+                                  AgentView::ModelInfo{QStringLiteral("gpt-4.1")},
+                                  AgentView::ModelInfo{QStringLiteral("qwen3-coder-plus")}});
+    } else if (kind == 1) {
+        page->setAvailableModels({AgentView::ModelInfo{QStringLiteral("deepseek-chat")},
+                                  AgentView::ModelInfo{QStringLiteral("deepseek-reasoner")}});
+    } else {
+        page->setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
+    }
+    // 提示的嵌套事件循环要先退出，下一拍再开页，否则页面会跟着被冲掉。
+    QTimer::singleShot(300, &w, [&w, page] {
+        w.ui()->overlay()->showPage(page, QStringLiteral("API 与模型设置"), MainWindowUI::agentTabIndex());
+    });
+    return &w;
+}
+
 /// 提示是同步的（嵌一层事件循环），所以下一拍再开，开着的时候截、截完 evict 收掉。
 inline QWidget *prompt(MainWindow &window, std::function<void(OverlayHost *)> ask) {
     window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
@@ -252,6 +298,116 @@ inline QWidget *worldPage(MainWindow &w, bool open, bool confirm) {
     return &w;
 }
 
+/// #352 更新箭头：模组页第一行是「两边都有来源」、第二行「只有 Modrinth」的可更新模组；@p rightClick 为真时
+/// 右键第一行的箭头（弹「查看更新日志」选站框），否则悬停它并弹出三行提示。
+inline void openModsPage(MainWindow &w) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    w.ui()->overlay()->evict();
+    DesignShots::seedHome(w);
+    const QString mods = AppPaths::versionDir(QStringLiteral("create")) + QStringLiteral("/mods/");
+    QDir().mkpath(mods);
+    for (const QString &name : {QStringLiteral("[钠] sodium-fabric-0.8.12+mc1.21.11.jar"),
+                                 QStringLiteral("[实体纹理特性] entity texture features 1.21.11-fabric-7.1.jar"),
+                                 QStringLiteral("[实体模型特性] entity model features-3.2.4-1.21.11-fabric-with-a-very-long-name-to-force-elision.jar")}) {
+        QFile file(mods + name);
+        if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
+    }
+    QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
+                              Q_ARG(QString, QStringLiteral("mod")));
+}
+
+inline QWidget *updateArrow(MainWindow &w, bool rightClick, bool hoverArrow = true, bool showTip = true) {
+    openModsPage(w);
+    QTimer::singleShot(500, &w, [&w, rightClick, hoverArrow, showTip] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        InstanceFilesPage *files = dialog != nullptr ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
+        if (files == nullptr || files->list()->count() < 2) return;
+        const auto pathAt = [files](int row) {
+            return files->list()->item(row)->data(InstanceFilesPage::pathRole()).toString();
+        };
+        const QString modrinth = QStringLiteral("https://modrinth.com/mod/LNytGWDc/changelog?g=1.20.1");
+        const QString curseforge = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/create/files");
+        QHash<QString, UpdateArrowInfo> info;
+        info.insert(pathAt(0), {QStringLiteral("0.5.1.f"), QStringLiteral("5 个月前"), QStringLiteral("0.5.1.j"),
+                                QStringLiteral("14 天前"), modrinth, curseforge});
+        info.insert(pathAt(1), {QStringLiteral("15.3.0.4"), QStringLiteral("8 个月前"), QStringLiteral("15.3.0.8"),
+                                QStringLiteral("2 小时前"), modrinth, QString()});
+        files->setUpdateResult({pathAt(0), pathAt(1)}, true, info);
+        QWidget *viewport = files->list()->viewport();
+        const QPoint center = files->rowActionRect(0, InstanceFilesPage::RowAction::Update).center();
+        const QPoint at = hoverArrow ? center : files->rowGeometry(0).name.topLeft() + QPoint(4, 4);
+        QCursor::setPos(viewport->mapToGlobal(at));  // 提示驱动按真光标位置判断要不要藏
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(viewport->mapToGlobal(at)),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+        if (rightClick) {
+            QTimer::singleShot(100, viewport, [viewport, center] {
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(center), QPointF(viewport->mapToGlobal(center)),
+                                  Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+                QApplication::sendEvent(viewport, &press);  // 问话框是嵌套事件循环，截图的定时器在里面照常跑
+            });
+        } else if (hoverArrow && showTip) {
+            QHelpEvent help(QEvent::ToolTip, center, viewport->mapToGlobal(center));
+            QApplication::sendEvent(viewport, &help);
+        }
+    });
+    return &w;
+}
+
+/// 智能体权限档胶囊箭头旋转样张：phase 0 = 展开中（~45ms，旋转中途），1 = 已展开（180°），2 = 收起后（0°）。
+inline QWidget *agentPermChevron(MainWindow &w, int phase) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();
+    auto *page = w.findChild<AgentPage *>();
+    if (page == nullptr) return &w;
+    auto *permBtn = page->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"));
+    if (permBtn == nullptr) return &w;
+    if (phase == 0) {
+        // --page-shots 默认关动效；拍旋转中途那一帧时临时开动效，905ms 点开，1000ms 截图时正好落在旋转中段。
+        const bool wasAnim = Anim::enabled();
+        QTimer::singleShot(905, &w, [permBtn] {
+            Anim::setEnabled(true);
+            permBtn->click();
+        });
+        QTimer::singleShot(1100, &w, [wasAnim] { Anim::setEnabled(wasAnim); });
+    } else if (phase == 1) {
+        QTimer::singleShot(550, &w, [permBtn] { permBtn->click(); });
+    } else {
+        QTimer::singleShot(450, &w, [permBtn] { permBtn->click(); });
+        QTimer::singleShot(720, &w, [permBtn] { permBtn->click(); });
+    }
+    return &w;
+}
+
+/// 行尾详情 / 开关 / 删除钮悬停：@p which 0 = 光标在第一行但不在任何一格上（对照），1 = 悬停开关，
+/// 2 = 悬停删除钮，3 = 悬停详情钮。
+inline QWidget *rowEndHover(MainWindow &w, int which) {
+    openModsPage(w);
+    QTimer::singleShot(500, &w, [&w, which] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        InstanceFilesPage *files = dialog != nullptr ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
+        if (files == nullptr || files->list()->count() < 1) return;
+        const QString path0 = files->list()->item(0)->data(InstanceFilesPage::pathRole()).toString();
+        files->setResourceForPath(path0, QStringLiteral("Sodium"));
+        using Action = InstanceFilesPage::RowAction;
+        QWidget *viewport = files->list()->viewport();
+        const QRect cell = which == 1   ? files->rowActionRect(0, Action::Toggle)
+                           : which == 2 ? files->rowActionRect(0, Action::Delete)
+                           : which == 3 ? files->rowActionRect(0, Action::Detail)
+                                        : files->rowGeometry(0).name;
+        const QPoint at = which == 0 ? cell.center() - QPoint(cell.width() / 4, 0) : cell.center();
+        QCursor::setPos(viewport->mapToGlobal(at));
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(viewport->mapToGlobal(at)), Qt::NoButton,
+                         Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
@@ -273,6 +429,9 @@ inline QList<Shot> shots() {
             list.append({"world-confirm-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return worldPage(w, true, true); }});
         }
         list.append({"task-crash-" + theme + ".png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.crash); }});
+        list.append({"agent-api-local-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 0); }});
+        list.append({"agent-api-cloud-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 1); }});
+        list.append({"agent-api-error-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 2); }});
         if (dark) {
             list.append({"settings-launch-dark.png", theme, [](MainWindow &w, const Fixture &) { return settings(w, 0); }});
             list.append({"task-running-dark.png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.running); }});
@@ -383,6 +542,24 @@ inline QList<Shot> shots() {
             }});
         }
     }
+    list.append({"update-arrow-hover.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, false); },
+                 true});
+    list.append({"update-arrow-choose-site.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, true); }});
+    list.append({"update-arrow-dark-none.png", "dark", [](MainWindow &w, const Fixture &) { return updateArrow(w, false, false, false); }});
+    list.append({"update-arrow-dark-hover.png", "dark", [](MainWindow &w, const Fixture &) { return updateArrow(w, false, true, false); }});
+    list.append({"agent-perm-dark-mid.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 0); }, true});
+    list.append({"agent-perm-dark-open.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 1); }, true});
+    list.append({"agent-perm-dark-closed.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 2); }, true});
+    for (const auto &[name, which] : {std::pair{"row-hover-none", 0}, std::pair{"row-hover-toggle", 1},
+                                      std::pair{"row-hover-delete", 2}}) {
+        list.append({QString::fromLatin1(name) + ".png", "emerald",
+                     [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
+    }
+    for (const auto &[name, which] : {std::pair{"row-hover-dark-none", 0}, std::pair{"row-hover-dark-detail", 3},
+                                      std::pair{"row-hover-dark-delete", 2}}) {
+        list.append({QString::fromLatin1(name) + ".png", "dark",
+                     [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
+    }
     return list;
 }
 
@@ -419,9 +596,17 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             QImage image = target ? target->grab().toImage() : QImage();
             if (shot.popups && !image.isNull()) {
                 QPainter painter(&image);
-                for (QWidget *top : QApplication::topLevelWidgets())
-                    if (auto *menu = qobject_cast<QMenu *>(top); menu && menu->isVisible())
-                        painter.drawPixmap(target->mapFromGlobal(menu->pos()), menu->grab());
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (top == nullptr || !top->isVisible()) continue;
+                    const bool isMenu = qobject_cast<QMenu *>(top) != nullptr ||
+                                        top->objectName() == QLatin1String("agentPermissionMenu");
+                    if (isMenu) painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
+                }
+                // 悬停提示也是独立的顶层窗口：按它的几何找出来合成进图。
+                if (Popups::tooltipVisible())
+                    for (QWidget *top : QApplication::topLevelWidgets())
+                        if (top->isVisible() && top->geometry() == Popups::tooltipGeometry())
+                            painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
             }
             const bool saved = !image.isNull() && image.save(root + QLatin1Char('/') + shot.file);
             report.append(QJsonObject{{"file", shot.file}, {"saved", saved}});

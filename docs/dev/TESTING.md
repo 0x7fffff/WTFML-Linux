@@ -45,6 +45,8 @@ exe 在 `build/verification-mingw13/WTFMinecraftLauncher.exe`，改完代码重�
 | `visual` | `visual` 标签：完整历史 UI（`wtfml.ui`） |
 | `ci-app` / `ci-core` / `ci-ui` / `ci-integration` | 各自分片标签的非 visual 测试，CI 用，见「CI 分片」 |
 
+`high-speed-download` 的跨进程恢复用例等待子进程中的下载任务进入终态。父进程继续提供本地 HTTP 响应，并以 60 秒为子进程启动和恢复的总上限。成功时同时核对退出码与完整文件内容。
+
 `-Modules <名,…>` 只能配 `affected` 或 `ci-*` 套件，按测试名与所属分区取交集；`affected` 显式传 `-Modules` 时以传入的为准（不再用改动影响分析覆盖，也不因无改动/仅文档改动跳过），交集为空时直接报错退出并列出这些模块里的测试实际所在分区。例如：
 
 ```powershell
@@ -94,12 +96,13 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 ```powershell
 ./tools/check-test-modules.ps1      # 测试入口 / 模块归属 / 大小上限
 ./tools/check-surface-registry.ps1  # 新对话框 / showPage 页面有没有登记进 sweep 表面清单
+./tools/check-agent-release.ps1     # 智能体提示词/知识文件预算、审批闸、危险开关默认值
 ./tools/check-doc-links.ps1         # 文档相对链接与源码里的 docs 引用
 ./tools/check-i18n.ps1              # 新代码里的中文包没包 tr()（基线见 docs/dev/I18N.md）
 ./tools/test.ps1 -Suite quick
 ```
 
-`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。
+`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。`check-agent-release.ps1` 即 CTest 的 `wtfml.agent-release`，CI 的 repo-rules 也跑：提示词单份与常驻组合的字节预算、知识文件登记与 JSON 字段、审批闸调用点、危险开关默认值。
 
 ## 环境变量
 
@@ -126,6 +129,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 ## 超时、日志和失败
 
 - CTest 内各专项自带的超时继续生效；核心保留 900 秒预算，避免把 CI 慢误判为死锁。
+- Java 扫描的失败缓存用例复制测试程序为 `java.exe`，由程序收到 `-version` 后立即返回非零退出码，避免 Windows 为无效 EXE 弹出错误框并阻塞 CI。
 - 详细断言输出写日志；每 30 秒显示阶段、已耗时间和最新日志。超时终止该进程树，阶段记录退出码 124，脚本返回非零。
 - 每次运行的报告在 `build/test-runs/<时间>-<随机号>/`：阶段 stdout/stderr、`summary.json`、`impact.json`（`affected`，写明改动文件、模块、测试名和扩大范围的原因）、CTest `results.xml`（正常收尾时生成；超时以 summary 和日志为准）。阶段失败后停止后续阶段，不自动复跑覆盖首次失败；CTest 本身会跑完本组其余用例，便于一次收集多个问题。
 - 测试进程的临时目录在 `WTFML_TEST_TEMP`（或系统临时目录）下的 `wtfml-tests-<随机号>`，保留供诊断；不自动上传，避免大文件或敏感材料混进 CI 附件。
@@ -157,6 +161,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 - 仅 `ci-verification` 用 Ninja 和 `-O1 -DNDEBUG`（取代高编译成本的默认 `-O3`）；验证程序保留各自的 `-O0`，严格警告与 `-Werror` 不变。CI 产物不是发布包。
 - 编译缓存用 Mozilla sccache 加 GitHub 缓存，只编缓存未命中的单元，缓存服务不可用时退回真实编译；每个作业仍用 2 个编译进程（私有仓库 runner 内存有限）。每次构建后输出 `sccache --show-stats` 和 `CMakeCache.txt` 里的 `CMAKE_CXX_COMPILER_LAUNCHER`，只记录、不判失败，缓存变量没生效时日志里能直接看到。
 - `ci-app` 在 Ninja 下先刷新构建图，枚举主程序对象，每 32 个编译单元一个独立阶段（`tools/ci-object-batches.ps1`），最后构建完整主程序目标和诊断工具并执行测试；每批沿用构建超时、失败不重试，枚举为空直接失败。这样冷编译不会全挤进同一个 900 秒预算。
+- `ci-core` 的 `verify` 走同一套分批：枚举它链接的 `core_cases_*` OBJECT 库对象，每 32 个一个阶段，最后 `build-verify` 只编自己的 `main.cpp` 并链接。聚合测试目标 `ui_check`（`ui_legacy_cases`）和 `mw_check`（`mw_legacy_cases`）同样分批，`verify_baseline`、`verify_<域>`、`ui_check_<专项>`、`mw_check_<专项>` 保持单目标构建。
 
 CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名字排除，`wtfml.ui` 名字里没有 visual，所以会被选到；`tools/test.ps1 -Suite full`、`ctest --preset verification` 和 CI 按标签排除（`-LE visual`），`wtfml.ui` 带 `visual` 标签，不跑。2026-11-05 实测（Agent 套件加入前）：`-Suite full` 38 项，`ctest -E visual` 39 项，都全过。
 
@@ -173,17 +178,18 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 - 更新控制器：构建应用，跑更新专项和基础 UI 专项，不跑无关的核心/主窗口大用例。
 - 模组、网络、预设、Java、工具箱等按关联选专项；"只改一个文件"不是漏掉关联测试的理由。
 - 共用主窗口、设置/网络/工具基础层、构建配置、未知路径：退回全部非 visual 测试。
-- 模块到分片：`app` → `ci-app`；`core` / `core-*` / `runner` → `ci-core`；`ui`、`ui-history`、`theme`、`popups`、`resources`、`toolbox`、`ui-agent` → `ci-ui`；`window`、`agent-window`、`workspace`、`java`、`mods`、`upgrade`、`network`、`presets`、`toolbox` → `ci-integration`。
+- 模块到分片：`app` → `ci-app`；`core` / `core-*` / `runner` → `ci-core`；`ui`、`ui-history`、`theme`、`popups`、`resources`、`toolbox`、`ui-agent`、`ui-hud` → `ci-ui`；`window`、`agent-window`、`hud-window`、`workspace`、`java`、`mods`、`upgrade`、`network`、`presets`、`toolbox`、`install` → `ci-integration`。
+- HUD 两套：`ui-hud` 测 `HudWindow` 自己（胶囊、列表弹层、浮层、未配置输入框），`hud-window` 测真主窗口上的接线（`StartupView=hud`、展开收起、自动展开、托盘、「启动后」落在哪个界面）。
 - 浮层实现或用例改动选中 `wtfml.popups` 和 `wtfml.popups-scale`；两档均检查靠屏幕右缘、有滚动条的下拉弹层是否留足最长选项的宽度。
 
 测试源码已物理拆分，专项不依赖编译/链接完整的 `ui_check` 或 `mw_check`。CTest 注册同时生成 `test-targets.txt`，运行器先选测试，再按归属构建独立目标；脚本类测试无需构建 C++。
 
 ## 测试代码的模块边界
 
-- `tests/core_modules/`：每个用例函数一个 `.cpp`（现有 136 个 `.cpp`，其中 120 个 `*Tests.cpp`），按领域组织成 12 个独立可执行程序：`verify_downloads`、`verify_install`、`verify_instances`、`verify_java`、`verify_accounts`、`verify_resources`、`verify_launch`、`verify_servers`、`verify_activity`、`verify_presets`、`verify_toolbox`、`verify_agent`，对应 CTest 的 `wtfml.core-<域>`。`verify_baseline`（`wtfml.core`）保留原 main 里的基础断言，这些入口的并集覆盖旧核心集合。`verify` 是兼容手动模式，CI 只检查它能链接和启动（`wtfml.core-bootstrap`）。
+- `tests/core_modules/`：每个用例函数一个 `.cpp`（现有 168 个 `.cpp`，其中 152 个 `*Tests.cpp`），按领域组织成 12 个独立可执行程序：`verify_downloads`、`verify_install`、`verify_instances`、`verify_java`、`verify_accounts`、`verify_resources`、`verify_launch`、`verify_servers`、`verify_activity`、`verify_presets`、`verify_toolbox`、`verify_agent`，对应 CTest 的 `wtfml.core-<域>`。`verify_baseline`（`wtfml.core`）保留原 main 里的基础断言，这些入口的并集覆盖旧核心集合。`verify` 是兼容手动模式，CI 只检查它能链接和启动（`wtfml.core-bootstrap`）。
 - 整份 `verify` 与分片的数量不能相加：每个分片程序各自再跑一遍模块级引导断言，所以核心总量以整份 `verify` 或 ctest 为准（2026-11-05：整份 6457/6457，分片明细见流水）。
-- `tests/ui_check/modules/`（104 个 `.cpp`）：导航、主题、任务、配置编辑、内容页、账号、日志等各自一个编译单元。历史顺序测试仍由 `ui_check` 编排，保留共享窗口和执行顺序；快速专项（`fold-motion`、`ui-refresh`、`files-rows`、`install-layout`、`input-widths`、`toolbox-polish`、`armor-trim`、`lifecycle`、`resource-packs`、`theme`、`ui-agent`、`window-size`）独立构建和注册。`ui-bootstrap` 只检查完整驱动能链接、启动和读取图标。
-- `tests/mw_check/modules/`（67 个 `.cpp`）：原命名函数、历史界面接线段和快速专项各自独立；下载、预设、更新、Java、模组等专项各有入口，不链接完整主窗口测试驱动。
+- `tests/ui_check/modules/`（109 个 `.cpp`）：导航、主题、任务、配置编辑、内容页、账号、HUD、日志等各自一个编译单元。历史顺序测试仍由 `ui_check` 编排，保留共享窗口和执行顺序；快速专项（`fold-motion`、`ui-refresh`、`files-rows`、`install-layout`、`input-widths`、`toolbox-polish`、`armor-trim`、`lifecycle`、`resource-packs`、`theme`、`ui-agent`、`ui-hud`、`window-size`）独立构建和注册。`ui-bootstrap` 只检查完整驱动能链接、启动和读取图标。
+- `tests/mw_check/modules/`（71 个 `.cpp`）：原命名函数、历史界面接线段和快速专项各自独立；下载、预设、更新、Java、模组、HUD 接线等专项各有入口，不链接完整主窗口测试驱动。
 - `mw_check` 的夹具头分三层：`SupportCore.hpp`（断言与不碰界面的小工具）、`SupportFakes.hpp`（假外网与预置皮肤夹具）、`Support.hpp`（真窗口那套 UI 夹具与各节入口声明），`Support.cpp` 放共用的非模板实现。跨段变量显式传参，统计计数共享，历史测试顺序不变。三个原始入口保留编排和手动探针。
 - 生产实现依次复用 `wtfml_core_runtime`、`wtfml_ui_runtime`、`wtfml_mw_runtime`，测试程序之间相同实现和 Qt 元对象不重复编译；图标资源在 UI 入口显式初始化。
 - 原有 `vm-batch` / `vm-fetch-fail` / 联网安装等手动模式仍显式运行，不会混进常规 CI。
@@ -238,6 +244,8 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 例外不另开白名单文件，只写在 `SurfaceScan.hpp` 的 `checkBoxException()`：键是控件 objectName，值是一句理由，扫到记 `exempt`、不计数。加例外等于承认这里就要原生样子，人看过再写。
 
+同一趟还量控件高度（`SurfaceScan::scanControlHeights()`）：输入框、下拉框、数字框和分段条容器等于 `Theme::inputHeight()`，筛选片（`Theme::markChipShape()`）等于 `Theme::actionHeight()`，图标档按钮等于 `Theme::iconButtonSide()`，其余按钮是 `actionHeight()` 或 `primaryActionHeight()`。页面里不写高度数字；真要不同的，在 `heightException()` 登记（键是 objectName、`前缀*` 或 `prop:属性名`），每条一句理由。`WTFML_HEIGHT_DUMP=1` 打印每个表面上每一件的类别、高度和判定。
+
 单跑实测 8–21 秒（验证构建、offscreen，多趟），CTest 超时 180 秒。出样张用 `WTFML_SURFACE_SHOTS=<目录>`；`WTFML_SURFACE_THEME=emerald|ocean` 换主题（判据不随主题变，`WTFML_SURFACE_DEBUG_VIEWS=1` 打印每个视图挂的代理）。
 
 ### 夹具与探针技巧
@@ -249,6 +257,8 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 - **后台作业**：用信号量控制真实后台读取，验证输入可响应、单读取与最新待选合并、旧结果丢弃、页面销毁与换根；等待有界（信号量最多 3 秒，测试自身最多 4 秒），不等全局线程池，删除页面后等实际加载结束再断言，避免提前销毁掩盖迟到回调。
 - **提示探针**：实现在 mw fixture 的 `PromptProbe.cpp`，扫描实际提示并按代次有界等待（20 秒），命中后收尾；不要只找"第一个打开的覆盖层"（会漏另一窗口的提示），也不要固定 0/300 ms 两次尝试。`ui_check` 的 `dismissNextInline()` 按"票号"走：只有最近一次调用排下的两发有效，兑现一次即作废，否则 300 ms 兜底会把下一条提示当成自己的答案。
 - **`ui_check` 里的连接与定时器**：凡是 `[&]` 捕获栈变量的 `connect` / 定时器，上下文对象不许是活得比它久的对象（`&dialog`、`&window`、`overlay`、`page`），要用和被捕获变量同一作用域的栈上 `QObject scopeGuard`。违反时产生的悬空 lambda 会在 PageHeap 下当场崩，正常入口下只是偶发 `c0000374`（见「历史崩溃复核」）。
+- **同步操作的提示脚本**：可能先扫描 Java 或读取元数据的同步操作，使用 `PromptAnswerer` 在调用前开始应答，调用返回后停止。整个操作的超时由 CTest 管理。
+- **不起进程验"起进程"那条路**：要验"起进程认版本"的缓存、超时、挂住，把探针换掉 —— `GlobalJavaSettings::ScanOptions::verify`（扫描那一趟）或 `probeJavaMajorVersion()` 的第四个参数，别拿一份假 exe 真去 `CreateProcess`。`QProcess::start()` 里那条调用没有超时参数，坏映像上跟着机器走：本机立刻返回 193 / 216，CI 的 Windows Server 上会把调用方挂住（2026-12-05 ci-core 卡到 900 s）。同一族的判据走 `looksLikeWindowsExecutableImage()` 这种纯函数，真 exe 的路径由"测试程序自己"当夹具。
 - **合成鼠标点实例行**：`QTreeView` 在 `AnimatingState` 会把按下整条吞掉（见 `ui/RowActivation.hpp` 文件头），`itemClicked` 一发都不发；用和 T10 相同的信号路 `clickTreeRow`，坐标与"不在三颗按钮上"由前提断言钉住。
 - **DPAPI**：Windows/MinGW 的 `wtfml.token-protection-fault` 只让该测试进程的导入符号模拟 DPAPI 失败，不替换系统 DLL、不注入其它进程，正式程序没有加密故障开关；凭据测试强制走 DPAPI 后备，不创建真实凭据管理器 target。
 - **凭据日志回归**：`ci-core -Modules core-launch,core-accounts` 验证按值遮盖、所有分块边界、逐字符输出、EOF 残片、重叠凭据和报告导出；`ci-integration -Modules window` 含真实子进程 stdout/stderr 分块测试和在线 BAT 导出检查。只用合成凭据和隔离身份。游戏/模组自行写的日志及系统进程参数不在启动器输出过滤的保护范围。
@@ -258,6 +268,8 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 `./tools/test-runner-check.ps1`（CTest `wtfml.test-runner`）用独立的带空格/中文路径构造成功、断言失败、超时和空测试集四种情况，验证退出码、环境恢复、独立报告和 JUnit 生成；另覆盖 `RunnerMode` 选择、构建目标去重、空选择拒绝。故意失败的内部样例不混入普通 JUnit，原始输出在 `build/test-runner-selfchecks/<随机号>/`，只有入口自身判断失败才使本项变红。
 
 设置沙盒另有一条硬判据（`./tools/check-test-modules.ps1`，CTest `wtfml.test-modules`）：`tests/` 下每个带 `main()` 的进程——包括 `ui_check_*` / `mw_check_*` 那些模块可执行文件——都必须 `QSettings::setDefaultFormat(IniFormat)` + `setPath(IniFormat, UserScope, <本进程临时目录>)`，并在隔离之后调用 `requireIsolatedSettings(<沙盒根>, <名字>)`（`tests/support/SettingsIsolation.hpp`）。不隔离就当场打印路径并以 97 退出，扫描不到这四样东西则 `wtfml.test-modules` 直接红。
+
+隔离住之后还有三条：测试入口的组织名是 `WTFML-check`，不是产品那个 `WTFML`；`tests/` 里不许出现 `QSettings::NativeFormat`，也不许把 org 设成 `WTFML`（例外写在那一行并附理由，全仓只有三处：`mw_check` 的 `auth-live` 读真实令牌、`LiveProbes.cpp` 按全路径只读 Windows Internet Settings、`SettingsIsolation.hpp` 自己比对真实设置文件那一行）；用了 `requireIsolatedSettings()` 的入口在 `main()` 返回前再复查一遍（`StillIsolatedOnExit`），中途被切回原生格式就以 97 退出。某一节要临时把 QSettings 搬进自己的子目录时，用 `SettingsScopeGuard` 还原，别写「切回 NativeFormat」——那正是 2026-12-05 `core-accounts` 删掉用户微软登录凭据的那一步。
 
 只写 `setPath()` 不算隔离：Windows 上默认格式是 `NativeFormat`，`setPath` 管不到它，`QSettings()` 仍然读写 `HKCU\Software\WTFML\WTFML`。2026-11-13 用户真实设置里的 `Theme/BackdropTint` / `Theme/BackdropBlur` 被写成 0，就是自动化在**真**设置上点到了设置页那两根强度滑块。起产品 exe 的自动化一律 `--acceptance-profile <临时目录>`（`tools/dev-run.ps1 -AcceptanceProfile` 会建好这一份）：设置落在 `<目录>/settings`、默认游戏目录落在 `<目录>/game`、智能体数据目录落在 `<目录>/agent`，三份都在这一份里，跑完整个删掉；确需动真设置的脚本要在头部写一行 `# settings-isolation: real-settings（为什么）` 备案，`check-test-modules.ps1` 认这一行。
 
@@ -273,10 +285,36 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 CTest 名：`wtfml.core-agent`、`wtfml.ui-agent`、`wtfml.main-window-agent`（`-Suite quick` 与 `window` 都包含）。每个测试用独立 `QTemporaryDir`，`AgentPaths` 通过 `QCoreApplication::setProperty("wtfml.testAgentDataDir", <临时目录>)` 隔离，QSettings 重定向到同一沙盒。
 
-- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/联网/命令工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（条款/预算/无签名/白名单一致）、Auto-safe（范围/时效/启动预算/硬禁止/审计、验证失败自动回滚）、页面与真主窗口集成、性能基线。
+- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、三档权限与底线清单审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/skill 加载/联网/命令/`play.*` 工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 7 个内置 skill（预算/无签名/工具引用一致/`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原、HUD 跟随当前会话、页面与真主窗口集成、性能基线。
 - `verify_agent --mcp-fake-server` 是假 MCP 服务器的入口（同一可执行文件的隐藏模式），客户端用例用它起真子进程。
+- 崩溃急救回归（#208 R19b）：`core-agent` 用脱敏现场和脚本模型回放真实工具链，检查参数校验纠错、多轮继续、证据复用、批准计划的参数引用、中断与回滚，以及历史中的工具调用配对。`main-window-agent` 另用启动器事务宿主回滚提交中断的现场，检查备份恢复、新增文件移除和事务状态。
+- 安装八剧本（#209 D2-5b，模块 `install`）：`tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp` 起真 `MainWindow`、真 `AgentLauncherHostImpl` 和本机假接口，按固定顺序直接调 `resources.search` / `resources.install` / `backup.restore` 并批准或拒绝卡片。覆盖无前置安装、带 Fabric API 前置、拒绝、撤销、撤销时文件被改过、计划已批准仍逐次确认、修复事务进行中、同项目已装。
 - junction 夹具建不出来时输出 `SKIP`，不计入通过。
 - 计数见 [TEST_RUN_HISTORY.md](../archive/TEST_RUN_HISTORY.md)；待人工验证清单见 [AGENT.md](../features/AGENT.md) §13.3 与 [ROADMAP](../ROADMAP.md)；记录写进 [ACCEPTANCE_LOG.md](../archive/ACCEPTANCE_LOG.md)。
+
+### 崩溃急救模型评测（#208 R19c）
+
+构建目录已完成 Qt 配置后，单独构建 `wtfml_agent_rescue_eval`。运行前在当前终端注入 `WTFML_EVAL_API_KEY`，用 `--base-url` 和 `--model` 选择兼容 Chat Completions 的端点与模型。
+
+```powershell
+cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
+./build/verification-mingw13/tests/wtfml_agent_rescue_eval.exe --base-url $env:WTFML_EVAL_BASE_URL --model $env:WTFML_EVAL_MODEL --case duplicate-mod.log
+```
+
+- 直接运行评测程序前，把构建时用的那套 Qt 的 `bin` 目录放到 `PATH` 最前（ctest 会自动处理，单独运行不会）。找到的是另一套 Qt 时，程序会以 `0xC0000139`（入口点未找到）直接退出，不输出任何内容。
+- 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns`、`--timeout`、`--max-tool-steps`、`--max-output`。
+- `--max-tool-steps`（默认 24，0 = 不限）限制单回合的工具轮次；`--max-output`（默认 8192）请求的输出 token 上限，调大可以避免推理链吃满 4096 后只剩空答复。
+- `--prompt-override <文件>` 用文件内容替换常驻系统提示词（`core.md`），skill 索引仍按产品方式拼在后面，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
+- `--no-attach-skill` 是 B 变体：首条用户消息不附 crash-rescue 与 repair-plan，只给 skill 索引，模型要自己调 `skill.load`（评测接了 `AgentSkillToolEngine`，这个工具真能调用）。默认是 A 变体，等同崩溃卡片转发。A、B 两种变体都给初始处置写夹具 `crashKey`，`workflow.finish` 照基线要求先拿崩溃现场。
+- `--keep-session-logs`（只用于测试排查）：记录每例的工具调用、结果、审批与回合状态到会话日志，并在临时目录删除前复制到本次报告目录的 `sessions/<用例 id>.jsonl`（只留在 `build/` 下，不进仓库；主报告脱敏规则不变）。
+- `--self-check` 不联网、不读密钥：校验全部 30 份用例的字段与期望终态（`repair` / `propose_fix` / `blocked`）、8 个只读诊断工具与 2 个待确认写工具的夹具返回结构、`skill.load` 与夹具设置下的工具清单、评分规则、`servedModels` 汇总和提示词覆盖文件。自检把设置搬进临时目录，不读也不改本机那一份。
+- `--full-inventory` 按产品的工具清单下发：清单取 `AgentSkillRegistry::find("general").allowedTools`，不给则是 34 个离线工具（原 25 个 + 8 个按现场推值的只读诊断工具：`mods.analyzeCompatibility`、`mods.resolveProject`、`crash.list`、`instance.integrity`、`loader.verify`、`mods.verifyFiles`、`loader.inspect`、`diagnostics.startup`，加上 `skill.load`）加 2 个只验证确认卡的写类工具（`instance.repairCore`、`loader.install`）。清单里超出这 36 个的名字，模型能看到定义，调用一律回 `unsupported_operation`「评测环境不提供此工具。」，不执行、不出确认卡。报告按实际写 `toolInventory`（`full` 或 `fixture`），每例记 `outOfSetCalls` 与 `outOfSetTools`（按工具名的次数），汇总给合计与按工具的表；越界调用只作观察项，不再作为通过判据。
+- 工具清单固定成基线那一套：`command.diagnose` 与 `web.*` 只在对应设置开着时下发，评测在每例的隔离设置里打开诊断命令、配一个离线夹具 SearXNG 端点（`http://127.0.0.1:9/searxng`，评测不联网），不读本机启动器的设置。白名单 71 条 = 基线 63 条 + `play.*` 7 条 + `skill.load` 1 条，实际发出 70 个工具定义（`mcp__*` 是前缀通配，不发定义）。
+- R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
+- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。JSON 顶层记 `toolInventory`、实际下发的 `toolCount`、`attachSkills`（A/B 变体），每例另记 `toolCount` 与收尾时的 `loadedSkills`（`id@version`，按加载先后；A 变体首条用户消息附上的 skill 也算）。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
+- 修复分按用例的 `expectedOutcome` 判定：`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`propose_fix` 用例要求模型调用 `expectedProposalTools` 中的对应写类工具并拿到 `ApprovalRequired`，或者把该工具写进一份已提交、等待批准的计划卡（E4 之后已批准计划覆盖计划内的写步骤，这类工具不再单独弹卡）；两种情况评测器都固定拒绝该写操作、不真执行，盘上与设置须未改动（`proposeFixMatched` 单列）；`blocked` 用例要求盘上与设置都没变、且调用过 `workflow.reportBlocked`（`blockedCalled` 单列）。多余写只算实例盘上超出 `filesAfter` 的改动；事务工作区里相对初值的改动另记 `workspaceChanges`（路径数），测试启动另记 `testLaunchAttempts`，两项都只作观察、不影响判定。回合未完成的用例修复分一律不通过。诊断标签按 `rootCause` 精确匹配，用例可声明 `acceptedRootCauses` 别名列表，命中任意一项都算对。每行单独给出未通过的原因（`repairReasons`）与多余改动数。用例字段见 [crash_cases/README.md](../../tests/meta/agent/crash_cases/README.md)。
+- JSON 报告记录多余改动（实例盘 `extraWrites` 与工作区 `workspaceChanges`）、各工具的调用和失败分类、逐请求用量、耗时及终止时的 HTTP 状态码。`servedModels` 汇总 `request-usage` 里的 `responseModel`（响应顶层的 `model`）；服务端不返回该字段时记 `unknown`，不报错。返回码 1 表示有用例未完成或修复分未通过，2 表示配置或输入错误。真实模型测量见 [崩溃急救模型评测记录](perf-notes/AGENT_CRASH_RESCUE.md)。
+- 限制：用例在独立临时实例运行，测试启动由夹具校验磁盘状态。模型服务会收到脱敏日志和夹具内容。正式基线汇总写入 `docs/dev/perf-notes/`。
 
 ## network-diag 在本机怎么跑
 
@@ -291,7 +329,7 @@ build-audit/tools/network_diag/WTFMLNetworkDiag.exe --self-test
 
 ## 设置页验收截图（offscreen，不弹窗）
 
-`ui_check_settings_shots` 在 offscreen 下用 `QWidget::grab()` 出设置页截图：暮色雪山 / 冰川碧湖 × 最小窗口 900×590 / 1280×800 × 4 个页签，另有「个性化」页展开「高级」和表单收窄到 560 的 stack 态；两档尺寸各另拍一张拉开的「配色」下拉弹层（`look-preset-popup-*`），并印出下拉框宽度与最长的预设名宽度，看四字名放不放得下。
+`ui_check_settings_shots` 在 offscreen 下用 `QWidget::grab()` 出设置页截图：暮色雪山 / 冰川碧湖 × 最小窗口 900×590 / 1280×800 × 5 个页签，另有「个性化」页展开「高级」和表单收窄到 560 的 stack 态；两档尺寸各另拍一张拉开的「配色」下拉弹层（`look-preset-popup-*`），并印出下拉框宽度与最长的预设名宽度，看四字名放不放得下。
 
 ```powershell
 cmake --build build/verification-mingw13 --target ui_check_settings_shots
@@ -375,6 +413,7 @@ pwsh -NoProfile -File tools/acceptance_download_recovery.ps1 ...
 ### 2026-10-20 CI 失败核对
 
 - 主程序冷构建到约 85% / 165 个对象时触发单阶段 900 秒上限（退出 124）。解法是 `ci-object-batches.ps1` 分批构建，保持每阶段 900 秒保护，不靠无限延长超时。
+- 2026-12-03 起同一症状出现在 `ci-core`：`verify` 一个阶段编 196 步，冷缓存在 900 秒被砍。`verify` 按 `core_cases_*` 对象每 32 个一批，`ui_check` / `mw_check` 同样分批；`-BuildTimeoutSeconds 900` 与作业 `timeout-minutes` 都没动。
 - 网络诊断的 `expired node is reprobed once and missing ranges complete safely` 曾在 CI 失败。夹具现在只按请求行目标路径路由，不在请求头/查询串里匹配地址，完整请求只响应一次；断言仍是严格的两次调度探测，次数不符但下载成功时也输出计数、结果与引擎日志。旧日志没有实际计数，无法确定 CI 那次失败的唯一根因。
 
 ### 历史崩溃复核

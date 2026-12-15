@@ -57,6 +57,12 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         JavaSettingsOverride ov;
         ov.xmx = 8192;
         check(onlyChanged(ov, QStringLiteral("xmx")), "R2 只覆盖 Xmx（8192，在范围内）");
+        EffectiveJavaSettings automatic = global;
+        automatic.autoMemory = true;
+        const auto fixed = resolveJavaSettings(automatic, ov);
+        check(!fixed.autoMemory && fixed.xmx == 8192 &&
+                  resolveJavaSettings(automatic, {}).autoMemory,
+              "R2 自定义最大内存覆盖全局自动分配，恢复跟随全局后重新启用自动分配");
     }
     {
         JavaSettingsOverride ov;
@@ -189,9 +195,9 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         }
         nullKeys.sort();
         check(nullKeys == QStringList({QStringLiteral("autoMemory"), QStringLiteral("extraJvmArgs"),
-                                       QStringLiteral("javaPath"), QStringLiteral("xms"),
-                                       QStringLiteral("xmx")}),
-              "R5 一项覆盖都没有时五个键都在、值都是 null（= 让写侧把键删掉）",
+                                       QStringLiteral("javaPath"), QStringLiteral("launchWrapper"),
+                                       QStringLiteral("xms"), QStringLiteral("xmx")}),
+              "R5 一项覆盖都没有时六个键都在、值都是 null（= 让写侧把键删掉）",
               nullKeys.join(QStringLiteral(",")));
 
         JavaSettingsOverride ov;
@@ -275,13 +281,13 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         {
             const QJsonObject fields =
                 javaOverrideMetaFields(JavaSettingsOverride(), QStringList(), jvmKey);
-            check(fields.size() == 6, "R7 六个键一个都不漏（五项 + 追加参数）",
+            check(fields.size() == 7, "R7 七个键一个都不漏（六项 + 追加参数）",
                   QString::number(fields.size()));
             bool allNull = true;
             for (const QString &key : fields.keys()) {
                 allNull = allNull && fields.value(key).isNull();
             }
-            check(allNull, "R7 一项都没覆盖时六个键全是 Null（写侧照它删键）",
+            check(allNull, "R7 一项都没覆盖时七个键全是 Null（写侧照它删键）",
                   QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));
         }
 

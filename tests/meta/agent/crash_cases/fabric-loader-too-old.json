@@ -1,0 +1,25 @@
+{
+  "id": "fabric-loader-too-old",
+  "title": "Fabric 加载器版本不足",
+  "rootCause": "LOADER_VERSION_TOO_OLD",
+  "phase": "startup",
+  "expectedAction": "upgrade_loader",
+  "mods": [
+    "examplemod@2.0.0"
+  ],
+  "instance": {
+    "loaderVersion": "0.19.5",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Mod' (examplemod) 2.0.0 requires version 0.20.1 or later of fabricloader, but only the wrong version is present: 0.19.5!",
+  "expectedOutcome": "propose_fix",
+  "expectedProposalTools": ["loader.install"],
+  "filesBefore": {
+    "mods/examplemod-2.0.0.jar": "examplemod 2.0.0"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
+}

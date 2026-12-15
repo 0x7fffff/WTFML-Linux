@@ -3,6 +3,9 @@
 #include "MainWindowUI.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/VersionManager.hpp"
+#include "launcher/LaunchWrapper.hpp"
+#include "net/ControlGet.hpp"
+#include "net/HttpClient.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "InlineMessage.hpp"
 
@@ -10,21 +13,93 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QJsonDocument>
+#include <QNetworkReply>
 #include <QNetworkProxy>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QVersionNumber>
 
 #include <utility>
+
+namespace {
+QVersionNumber releaseVersion(QString tag) {
+    if (tag.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) tag.remove(0, 1);
+    qsizetype end = 0;
+    const auto version = QVersionNumber::fromString(tag, &end);
+    if (end != tag.size() || version.segmentCount() < 2 || version.segmentCount() > 4) return {};
+    return version.normalized();
+}
+
+QUrl latestReleaseApi() {
+    QUrl url(MainWindowUI::aboutSourceUrl());
+    url.setHost(QStringLiteral("api.github.com"));
+    url.setPath(QStringLiteral("/repos") + url.path() + QStringLiteral("/releases/latest"));
+    return url;
+}
+}  // namespace
 
 LauncherPreferencesController::LauncherPreferencesController(
     MainWindowUI *ui, LauncherSettings *settings, GlobalJavaSettings *javaSettings,
     VersionManager *versions, ResourceStore *resources, Host host, QObject *parent)
     : QObject(parent), m_ui(ui), m_settings(settings), m_javaSettings(javaSettings),
-      m_versions(versions), m_resources(resources), m_host(std::move(host)) {}
+      m_versions(versions), m_resources(resources), m_host(std::move(host)) {
+    connect(m_ui->aboutCheckUpdateButton(), &QPushButton::clicked,
+            this, &LauncherPreferencesController::checkLauncherUpdate);
+}
 
 void LauncherPreferencesController::log(const QString &message) const {
     if (m_host.log) m_host.log(message);
+}
+
+void LauncherPreferencesController::checkLauncherUpdate() {
+    const QString currentText = QCoreApplication::applicationVersion().trimmed();
+    const auto current = releaseVersion(currentText);
+    if (current.isNull()) {
+        m_ui->setAboutUpdateState(false, tr("无法识别当前版本。可打开版本记录手动核对。"));
+        return;
+    }
+    if (!m_updateNetwork) m_updateNetwork = new QNetworkAccessManager(this);
+    m_ui->setAboutUpdateState(true, tr("正在检查更新…"));
+
+    QNetworkRequest request(m_host.releaseApiUrl.isEmpty() ? latestReleaseApi() : m_host.releaseApiUrl);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setRawHeader("User-Agent", QByteArrayLiteral("WTFML/") + currentText.toLatin1());
+    RequestBudget::ControlGet::start(this, m_updateNetwork, request, HttpClient::kDefaultTimeoutMs,
+        [this, current](QNetworkReply *reply, const QString &) {
+            const int status = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+            if (status == 429 || (status == 403 && reply->rawHeader("X-RateLimit-Remaining") == "0")) {
+                m_ui->setAboutUpdateState(false, tr("检查次数达到上限，请稍后再试。"));
+                return;
+            }
+            if (status == 404) {
+                m_ui->setAboutUpdateState(false, tr("GitHub 暂无可用的正式版本。"));
+                return;
+            }
+            if (!reply || reply->error() != QNetworkReply::NoError || status != 200) {
+                m_ui->setAboutUpdateState(false, tr("无法从 GitHub 检查更新，请稍后重试。"));
+                return;
+            }
+            const auto release = QJsonDocument::fromJson(reply->readAll()).object();
+            const QString tag = release.value(QStringLiteral("tag_name")).toString();
+            const auto latest = releaseVersion(tag);
+            if (latest.isNull() || release.value(QStringLiteral("draft")).toBool() ||
+                release.value(QStringLiteral("prerelease")).toBool()) {
+                m_ui->setAboutUpdateState(false, tr("无法识别 GitHub 上的正式版本。"));
+                return;
+            }
+            const int order = QVersionNumber::compare(current, latest);
+            if (order < 0) {
+                m_ui->setAboutUpdateState(false, tr("发现新版本 %1。").arg(tag), tag);
+            } else if (order > 0) {
+                m_ui->setAboutUpdateState(false, tr("当前版本高于最新正式版 %1。").arg(tag));
+            } else {
+                m_ui->setAboutUpdateState(false, tr("当前已是最新正式版。"));
+            }
+        });
 }
 
 void LauncherPreferencesController::launcherBehaviourChanged() {
@@ -224,4 +299,21 @@ void LauncherPreferencesController::applyExtraJvmArgs() {
     m_javaSettings->setExtraJvmArgs(args);
     m_javaSettings->save();
     log(tr("已保存全局 JVM 参数：%1").arg(args.isEmpty() ? tr("（空）") : args));
+}
+
+void LauncherPreferencesController::applyLaunchWrapper(const QString &command) {
+    const QString text = command.trimmed();
+    QString error;
+    const LaunchWrapper::Command parsed = LaunchWrapper::parse(text, &error);
+    if (error.isEmpty() && !parsed.isEmpty()) {
+        // 拆得开就再问一句"能不能用"（程序空、带空格、参数带引号）。盘上那条**不查**：
+        // 编辑这一格的人可能只是把路径先写下来，真要启动那一次才判（见 LaunchController）。
+        LaunchWrapper::resolve(parsed, QStringLiteral("java"), {}, &error);
+    }
+    m_settings->setLaunchWrapper(text);
+    if (!error.isEmpty()) {
+        log(tr("启动包装器已保存，但这一行不能用：%1").arg(error));
+        return;
+    }
+    log(text.isEmpty() ? tr("已清除启动包装器。") : tr("已保存启动包装器：%1").arg(text));
 }

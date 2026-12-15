@@ -5,11 +5,13 @@
  */
 
 #include "GameLogWindow.hpp"
+#include "MainWindowPageLayout.hpp"
 
 // WheelGuard 住在 MainWindowUI.hpp 里（和 AccountSkinDialog.cpp / InstanceSettingsDialog.cpp
 // 一样，直接引那一份，不为一个三十行的小类再开一个头文件）。
 #include "MainWindowUI.hpp"
 #include "Glass.hpp"
+#include "Popups.hpp"
 #include "TitleBar.hpp"
 #include "WindowChrome.hpp"
 #include "ElidedLabel.hpp"
@@ -119,9 +121,6 @@ constexpr qreal kLogFontPointDelta = 1.0;
 /// 一模一样**：差一点就是"点一下按钮自己变大变小"、整排跟着跳（验证工程里有一条盯着它）。
 QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor &offBg,
                           const QColor &offInk) {
-    // 内边距取 `1px 5px`：两边加起来正好把按钮撑到 **19 px**，
-    // 这一排不因为换了个画法就长高一点。
-
     // 【悬停那一档为什么必须自己写一条】
     //
     // 一旦给控件挂了样式表，Qt 就把这颗按钮整只交给样式表去画 —— 原生 Fusion 那层
@@ -144,11 +143,11 @@ QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor 
     // 变的只是"从哪一档出发、往哪边压"，那是底色自己决定的，别处也一样。
     const QColor hoverBg = offBg.darker(100 + Theme::rowHoverAccentPercent());
 
-    return QStringLiteral("QToolButton { background-color: %1; color: %2; border: 1px solid transparent;"
-                          " border-radius: 12px; padding: 3px 11px; }"
+    // 盒子（边、圆角、内边距、高度）和别处的筛选片同一份（`Theme::chipBoxQss()`），只有颜色是这一档自己的。
+    return QStringLiteral("QToolButton { background-color: %1; color: %2; %6 }"
                           "QToolButton:hover:enabled:!checked { background-color: %3; }"
                           "QToolButton:checked { background-color: %4; color: %5; }")
-        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name());
+        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name(), Theme::chipBoxQss());
 }
 
 /// 这一档的**块**格式：底色（铺满整行）在里面。
@@ -219,40 +218,34 @@ RuntimeOutputModel::Level modelLevel(GameLogWindow::LogLevel level) {
  * 样子：一眼看出选了几行。**最后一格（光标行）底下不画**：那是整份文本的末尾，
  * 不是"两行之间"。
  */
-class LogView : public QPlainTextEdit {
-public:
-    using QPlainTextEdit::QPlainTextEdit;
-
-protected:
-    void paintEvent(QPaintEvent *event) override {
-        QPlainTextEdit::paintEvent(event);
-
-        QPainter painter(viewport());
-        // 这条线画在**正文区**上，所以从这一块自己的底和墨算（深色下自动是深灰）。
-        painter.setPen(GameLogWindow::separatorColor(palette()));
-        const int thickness = GameLogWindow::separatorHeight();
-        const int right = qMax(0, viewport()->width() - 1);
-
-        QTextBlock block = firstVisibleBlock();
-        while (block.isValid()) {
-            const int top =
-                qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
-            if (top > event->rect().bottom()) {
-                break;  // 这一格已经在重画区下面了，再往下只会更远
-            }
-            const int bottom = top + qRound(blockBoundingRect(block).height());
-            if (block.next().isValid() && bottom > event->rect().top()) {
-                for (int i = 0; i < thickness; ++i) {
-                    const int y = bottom - 1 - i;
-                    painter.drawLine(0, y, right, y);
-                }
-            }
-            block = block.next();
-        }
-    }
-};
-
 }  // namespace
+
+void RuntimeLogView::paintEvent(QPaintEvent *event) {
+    QPlainTextEdit::paintEvent(event);
+
+    QPainter painter(viewport());
+    // 这条线画在**正文区**上，所以从这一块自己的底和墨算（深色下自动是深灰）。
+    painter.setPen(GameLogWindow::separatorColor(palette()));
+    const int thickness = GameLogWindow::separatorHeight();
+    const int right = qMax(0, viewport()->width() - 1);
+
+    QTextBlock block = firstVisibleBlock();
+    while (block.isValid()) {
+        const int top =
+            qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        if (top > event->rect().bottom()) {
+            break;  // 这一格已经在重画区下面了，再往下只会更远
+        }
+        const int bottom = top + qRound(blockBoundingRect(block).height());
+        if (block.next().isValid() && bottom > event->rect().top()) {
+            for (int i = 0; i < thickness; ++i) {
+                const int y = bottom - 1 - i;
+                painter.drawLine(0, y, right, y);
+            }
+        }
+        block = block.next();
+    }
+}
 
 GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int instanceNumber)
     : QDialog(parent), m_instanceName(instanceName),
@@ -318,9 +311,9 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         m_moreButton->setObjectName(moreButtonName());
         m_moreButton->setToolTip(tr("更多操作"));
         m_moreButton->setIcon(VersionIcons::line(QStringLiteral("dots"), 16, Theme::tokens().secondary));
-        m_moreButton->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_moreButton, Theme::ButtonKind::Ghost);
         auto *menu = new QMenu(m_moreButton);
+        Popups::suppressAnchorReplay(menu, m_moreButton);
         m_copyAction = menu->addAction(tr("复制全部"));
         m_exportLogAction = menu->addAction(exportLogButtonText());
         m_exportLogAction->setToolTip(exportLogButtonTooltip());
@@ -333,6 +326,10 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         m_clearAction = menu->addAction(clearButtonText());
         m_clearAction->setToolTip(tr("仅清空此窗口中的内容，日志文件不受影响。"));
         connect(m_moreButton, &QPushButton::clicked, this, [this, menu]() {
+            if (menu->isVisible()) {
+                menu->close();
+                return;
+            }
             menu->popup(m_moreButton->mapToGlobal(QPoint(m_moreButton->width() - menu->sizeHint().width(),
                                                          m_moreButton->height() + 4)));
         });
@@ -389,6 +386,8 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         button->setChecked(true);
         // 只写字，不画图标、不摆箭头 —— 一排小开关，占了宽度就是挤正文。
         button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        // 按级别筛 = 筛选片：高度、圆角、焦点环和别处的胶囊一致；颜色仍是这一档自己的（见下）。
+        Theme::markChipShape(button);
         // 数字是什么、点一下会怎样，写在这里而不是写进那行说明：
         // 说明那一行是给"这个窗是干嘛的"用的，计数这件事只在鼠标停在按钮上时才需要。
         button->setToolTip(filterButtonTooltip());
@@ -423,11 +422,8 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     // 和档位筛选**同时**生效（`RuntimeOutputModel::matches()` 里是交集）：用户既可能
     // "只看 ERROR"，也可能"在全部里找某一串"。搜索只影响**视图**，模型留着全部（导出的
     // 那两份仍然走 `allLogText()` / `logTextFrom()`，不会被搜索框吃掉）。
-    m_searchEdit = new QLineEdit(this);
-    m_searchEdit->setObjectName(searchEditName());
-    m_searchEdit->setPlaceholderText(searchPlaceholderText());
+    m_searchEdit = MainWindowPageLayout::makeSearchEdit(this, searchEditName(), searchPlaceholderText());
     m_searchEdit->setToolTip(searchTooltip());
-    m_searchEdit->setClearButtonEnabled(true);
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model.setSearchText(text);
         rebuildView();
@@ -490,7 +486,7 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     // 说明那一行挂在标题下面（第 1 格），筛选那一排在它下面。
     layout->insertWidget(1, m_hintLabel);
 
-    m_view = new LogView(this);
+    m_view = new RuntimeLogView(this);
     // 视口有自己的调色板；只设置外层对话框会在 QSS 抛光后留下输入框底色。
     m_view->setPalette(logPalette);
     m_view->viewport()->setPalette(logPalette);
@@ -658,8 +654,7 @@ void GameLogWindow::insertRun(LogLevel level, const QStringList &lines) {
         QTextCursor span(m_view->document());
         span.setPosition(startPos);
         span.setPosition(endPos - 1, QTextCursor::KeepAnchor);
-        span.setBlockFormat(blockFormatFor(level, m_view->palette(), m_logColors));
-        span.setCharFormat(charFormatFor(level, m_view->palette(), m_logColors));
+        formatLogRange(span, level, m_view->palette(), m_logColors);
     }
 
     // 收尾那一格（光标行）**显式清掉格式**：它是上面那个换行分出来的新块，会把这一档的
@@ -693,8 +688,7 @@ void GameLogWindow::insertPendingIntoView() {
     // 猜错的代价很小：换行到了会按真级别重摆一遍（rememberLine + insertRun），颜色当场
     // 改对。且"猜"不是乱猜 —— 就是 classifyLine 在认不出级别时本来会用的那个 fallback。
     const LogLevel guess = pendingLevelGuess();
-    cursor.setBlockFormat(blockFormatFor(guess, m_view->palette(), m_logColors));
-    cursor.setCharFormat(charFormatFor(guess, m_view->palette(), m_logColors));
+    formatLogRange(cursor, guess, m_view->palette(), m_logColors);
     cursor.insertText(m_pending);
     m_viewLastBlockIsPending = true;
 }
@@ -1099,6 +1093,12 @@ QColor GameLogWindow::levelBackground(LogLevel level, const QPalette &palette) {
             return levelTint(kFatalBg, kFatalBgDark, dark);
     }
     return QColor();
+}
+
+void GameLogWindow::formatLogRange(QTextCursor &cursor, LogLevel level, const QPalette &palette,
+                                   bool colors) {
+    cursor.setBlockFormat(blockFormatFor(level, palette, colors));
+    cursor.setCharFormat(charFormatFor(level, palette, colors));
 }
 
 QColor GameLogWindow::levelForeground(LogLevel level) {

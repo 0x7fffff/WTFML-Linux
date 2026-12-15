@@ -67,6 +67,7 @@ inline const QList<Option> &all() {
              {"left", QCoreApplication::translate("PresetOptionCatalog", "左手")}});
         add("pauseOnLostFocus", QCoreApplication::translate("PresetOptionCatalog", "失去焦点时暂停"), QCoreApplication::translate("PresetOptionCatalog", "按键控制"), "true", Kind::Boolean);
         add("showSubtitles", QCoreApplication::translate("PresetOptionCatalog", "隐藏式字幕"), QCoreApplication::translate("PresetOptionCatalog", "辅助功能设置"), "false", Kind::Boolean);
+        add("forceUnicodeFont", QCoreApplication::translate("PresetOptionCatalog", "强制使用 Unicode 字体"), QCoreApplication::translate("PresetOptionCatalog", "辅助功能设置"), "false", Kind::Boolean);
         add("highContrast", QCoreApplication::translate("PresetOptionCatalog", "高对比度"), QCoreApplication::translate("PresetOptionCatalog", "辅助功能设置"), "false", Kind::Boolean);
         add("hideLightningFlash", QCoreApplication::translate("PresetOptionCatalog", "隐藏天空闪烁效果"), QCoreApplication::translate("PresetOptionCatalog", "辅助功能设置"), "false", Kind::Boolean);
         add("screenEffectScale", QCoreApplication::translate("PresetOptionCatalog", "屏幕扭曲效果"), QCoreApplication::translate("PresetOptionCatalog", "辅助功能设置"), "1.0", Kind::Fraction);

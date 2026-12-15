@@ -24,6 +24,7 @@ public:
                              InstalledProvider installedProvider = {},
                              std::function<QString(const Entry &)> iconProvider = {});
     QList<Entry> entries() const;
+    void reject() override;
     void setProjectTitleReader(std::function<QString(const ProjectKey &)> reader);
     void setProjectTitle(const ProjectKey &key, const QString &title);
     void setProjectIcon(const ProjectKey &key, const QIcon &icon);

@@ -268,6 +268,9 @@ bool write(const QString &instanceDir, const ModpackImport::Pack &pack,
         {QStringLiteral("schemaVersion"), 1}, {QStringLiteral("packName"), pack.name},
         {QStringLiteral("complete"), complete}, {QStringLiteral("issues"), entries},
         {QStringLiteral("failureReason"), failureReason},
+        // 作者建议的内存（MB，0 = 这个包没写）。装完之后那一段拿它跟实例生效值比一句
+        // （`ModpackImport::readRecommendedMemoryMb()`），只提示、不改设置。
+        {QStringLiteral("recommendedMemoryMb"), pack.recommendedMemoryMb},
         {QStringLiteral("updatedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}}).toJson();
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

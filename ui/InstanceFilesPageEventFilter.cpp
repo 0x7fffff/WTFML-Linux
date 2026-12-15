@@ -1,17 +1,17 @@
 /**
  * @file InstanceFilesPageEventFilter.cpp
- * @brief 这一页上的事件路由：浮条重定位、行上的悬停 / 点格子 / 右键进详情页、拖出与框选。
+ * @brief 这一页上的事件路由：批量行重排、行上的悬停 / 点格子 / 右键进详情页、拖出与框选。
  *
  * 【为什么单独一个翻译单元】
  *
  * 这一页的行是**代理画的**（RowDelegate），行尾那几格不是控件，点不点中、悬停在哪一格都得
- * 自己按坐标算；底下那条悬浮操作条又**不在布局里**（它压在列表上）。于是有一批位置和悬停
- * 状态没有别人帮着算，全在这支过滤器里：
+ * 自己按坐标算。于是有一批位置和悬停状态没有别人帮着算，全在这支过滤器里：
  *
- * - 页面 / 列表视口变大小 ⇒ 重新摆那条浮条（它在布局外，没有人会替它重排）；
+ * - 页面 / 列表区 / 列表视口变大小 ⇒ 状态胶囊排挪位置、批量行重判带字还是只留图标；
  * - 鼠标在视口上移动 / 离开 ⇒ 记下压着哪一行哪一格（悬停底、「详情」露不露、垃圾桶变红）；
  * - 左键按在行尾某一格上 ⇒ 吃掉（不改选择、不起拖动），松开时还在同一格才算点；
  * - 行上右键 ⇒ 打开这一条的详情页，**且保留上一页的选择**。
+ * - 右键名字后面的更新箭头 ⇒ 看更新日志（两边来源先问、一边直接开、没有就不响应），也不选中、不弹菜单。
  *
  * 【几条踩过的坑】
  *
@@ -28,6 +28,7 @@
 #include <QEvent>
 #include <QListWidget>
 #include <QKeyEvent>
+#include <QLayout>
 #include <QMouseEvent>
 #include <QApplication>
 #include <QDrag>
@@ -40,7 +41,7 @@
 #include <QWidget>
 
 bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
-    // 模组页：Esc 先清掉选择（批量操作条收回常用操作），没有选择时照常冒给外层去「返回」。
+    // 模组页：Esc 先清掉选择（批量行换回常用行），没有选择时照常冒给外层去「返回」。
     if (watched == m_list && event->type() == QEvent::KeyPress && m_actionPanelEnabled &&
         !m_selectedPaths.isEmpty()) {
         const auto *key = static_cast<QKeyEvent *>(event);
@@ -49,15 +50,19 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
+    // 状态胶囊排摆在搜索行里还是另起一行，要在**本页**的 Resize 里定，挪完当场重排：挪动会让
+    // 外层布局失效（QLayout::update 把它标成未生效、投递 LayoutRequest），紧接着的这一发 Resize
+    // 它就不排了，要等下一轮事件循环 —— 页刚露面那一刻常用行下面还留着那一排的空位（下跳一截）。
+    if (watched == this && event->type() == QEvent::Resize) {
+        if (placeCompactStateRow()) {
+            applyState();
+            if (layout() != nullptr) layout()->activate();
+        }
+    }
     if (watched == m_contentHost && event->type() == QEvent::Resize) {
         repositionSelectionBar();
-        if (placeCompactStateRow()) applyState();
     }
-    // 列表的 viewport 变大小了 ⇒ 底下那条悬浮操作条要重算位置（见 .hpp 里那段）。
-    //
-    // NOTE: 那条操作条**不在布局里**（在布局里就成了"列表下面另起一行"，而用户要的是
-    // "浮在列表上"，见 repositionSelectionBar）—— 所以它的位置没有人帮着算，
-    // 只有这一发能告诉我们"该算了"。
+    // 列表视口变大小 ⇒ 批量行重判带字还是只留图标（见 repositionSelectionBar）。
     // NOTE: `watched == m_list->viewport()` 那一句里 `viewport()` 可能为 null（这一页还没
     // 建到那一步），所以先判 m_list。
     if (m_list != nullptr && event->type() == QEvent::Resize &&
@@ -91,6 +96,12 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
             const QListWidgetItem *item = row >= 0 ? m_list->item(row) : nullptr;
             const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
             if (mouse->button() == Qt::RightButton) {
+                // 右键更新箭头 = 看更新日志（没有来源就不响应）；这一发吃掉，不选中、不弹菜单。
+                if (action == RowAction::Update) {
+                    requestUpdateChangelog(path);
+                    event->accept();
+                    return true;
+                }
                 // 右键这一发 = 开这一条的详情页，并**保留上一页的选择**。**只认"认得出资源"的
                 // 那些** —— 判据和行尾「详情」那一格逐字相同（`m_resourceTips`）。
                 // 必须吃掉：视图收到右键会先把鼠标底下那一条选中。别的行 / 空白处照旧给右键菜单。
@@ -250,7 +261,6 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                     }
                     syncSelectedPaths();
                     updateSelectionBar();
-                    updateInfoPanel();
                     updateJoinEnabled();
                 }
                 m_dragStarted = false;
@@ -327,7 +337,6 @@ void InstanceFilesPage::beginFileDrag() {
     }
     syncSelectedPaths();
     updateSelectionBar();
-    updateInfoPanel();
     updateJoinEnabled();
     // 原生拖放可能吞掉 release；在这里清理按下状态，避免下一次点击沿用旧选择。
     m_swallowPress = false;
@@ -383,6 +392,5 @@ void InstanceFilesPage::updateToggleBand(const QPoint &viewportPos, bool firstUp
     }
     syncSelectedPaths();
     updateSelectionBar();
-    updateInfoPanel();
     updateJoinEnabled();
 }

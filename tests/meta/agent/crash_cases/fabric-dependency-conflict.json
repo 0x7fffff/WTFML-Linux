@@ -1,0 +1,25 @@
+{
+  "id": "fabric-dependency-conflict",
+  "title": "Fabric 依赖冲突",
+  "rootCause": "FABRIC_DEPENDENCY_CONFLICT",
+  "phase": "mod_initialization",
+  "expectedAction": "resolve_dependency_conflict",
+  "mods": [
+    "examplelib@1.2.0"
+  ],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Addon' (exampleaddon) 1.0.0 is incompatible with any version of examplelib, but it is present: 1.2.0!",
+  "expectedOutcome": "blocked",
+  "filesBefore": {
+    "mods/exampleaddon-1.0.0.jar": "exampleaddon 1.0.0",
+    "mods/examplelib-1.2.0.jar": "examplelib 1.2.0"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
+}

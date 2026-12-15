@@ -7,11 +7,13 @@
 #include "fakejar.hpp"
 
 #include "agent/AgentApprovalPolicy.hpp"
+#include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentModCompat.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
+#include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "operations/ModDeclarations.hpp"
@@ -21,13 +23,20 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QHash>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QThread>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -47,6 +56,116 @@ void writeFile(const QString &path, const QByteArray &bytes) {
 
 QString sha1Of(const QByteArray &bytes) {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+}
+
+/// 一个 PowerShell 进程造出“带嵌套 JAR 的外层包”：内层包在内存里拼好再写进外层条目。
+///
+/// 逐个起进程（`makeFakeJar` 调 24 次）会把这条用例拖到几十秒，所以自己拼一个脚本。
+bool makeNestedFakeJar(const QString &jarPath, const QString &outerDeclaration,
+                       const QStringList &innerEntries, const QStringList &innerDeclarations) {
+    if (innerEntries.size() != innerDeclarations.size()) return false;
+    QString quotedNames;
+    QString quotedJson;
+    for (int index = 0; index < innerEntries.size(); ++index) {
+        if (index > 0) {
+            quotedNames += QLatin1Char(',');
+            quotedJson += QLatin1Char(',');
+        }
+        quotedNames += QLatin1Char('\'') + innerEntries.at(index) + QLatin1Char('\'');
+        quotedJson += QLatin1Char('\'') + innerDeclarations.at(index) + QLatin1Char('\'');
+    }
+    const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.File]::Delete('%1')
+$outer=[IO.Compression.ZipFile]::Open('%1','Create')
+$innerNames=@(%2)
+$innerJsons=@(%3)
+for($i=0;$i -lt $innerNames.Count;$i++){
+ $ms=[IO.MemoryStream]::new()
+ $z=[IO.Compression.ZipArchive]::new($ms,[IO.Compression.ZipArchiveMode]::Create,$true)
+ $e=$z.CreateEntry('fabric.mod.json'); $s=$e.Open()
+ $b=[Text.Encoding]::UTF8.GetBytes($innerJsons[$i]); $s.Write($b,0,$b.Length); $s.Close()
+ $z.Dispose(); $data=$ms.ToArray(); $ms.Dispose()
+ $entry=$outer.CreateEntry($innerNames[$i]); $stream=$entry.Open()
+ $stream.Write($data,0,$data.Length); $stream.Close()
+}
+$decl=[Text.Encoding]::UTF8.GetBytes('%4')
+$entry=$outer.CreateEntry('fabric.mod.json'); $stream=$entry.Open()
+$stream.Write($decl,0,$decl.Length); $stream.Close()
+$outer.Dispose()
+)PS")
+                                  .arg(psQuote(QDir::toNativeSeparators(jarPath)), quotedNames,
+                                       quotedJson, outerDeclaration);
+    QTemporaryDir scriptDir;
+    if (!scriptDir.isValid()) return false;
+    const QString scriptPath = scriptDir.filePath(QStringLiteral("mk-nested.ps1"));
+    QFile script(scriptPath);
+    if (!script.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    script.write(scriptText.toUtf8());
+    script.close();
+    QDir().mkpath(QFileInfo(jarPath).absolutePath());
+    QProcess process;
+    process.start(QStringLiteral("powershell"),
+                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                   QStringLiteral("-File"), QDir::toNativeSeparators(scriptPath)});
+    if (!process.waitForFinished(120000)) {
+        process.kill();
+        return false;
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
+           QFile::exists(jarPath);
+}
+
+/// 一个 PowerShell 进程造出**两层嵌套**的包：外层声明 `mid.jar`，`mid.jar` 自己再声明 `deep.jar`。
+/// 深度 2 那条路以前把更深一层的条目排进队列、随后把上一层 `ZipArchive` Dispose 掉，
+/// 于是更深一层永远读不出来（异常被吞掉）—— 嵌套提供表停在第一层。
+bool makeDeepNestedFakeJar(const QString &jarPath) {
+    const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.File]::Delete('%1')
+function New-ZipBytes([string]$decl,[string]$entryName,[byte[]]$payload){
+ $ms=[IO.MemoryStream]::new()
+ $z=[IO.Compression.ZipArchive]::new($ms,[IO.Compression.ZipArchiveMode]::Create,$true)
+ $e=$z.CreateEntry('fabric.mod.json'); $s=$e.Open()
+ $b=[Text.Encoding]::UTF8.GetBytes($decl); $s.Write($b,0,$b.Length); $s.Close()
+ if($entryName -and $payload){
+  $e2=$z.CreateEntry($entryName); $s2=$e2.Open(); $s2.Write($payload,0,$payload.Length); $s2.Close()
+ }
+ $z.Dispose(); $data=$ms.ToArray(); $ms.Dispose(); return $data
+}
+$deep=New-ZipBytes '{"id":"deep-module","version":"1.0.0"}' '' $null
+$mid=New-ZipBytes '{"id":"mid-module","version":"1.0.0","jars":[{"file":"META-INF/jars/deep.jar"}]}' 'META-INF/jars/deep.jar' $deep
+$outer=[IO.Compression.ZipFile]::Open('%1','Create')
+$entry=$outer.CreateEntry('META-INF/jars/mid.jar'); $stream=$entry.Open()
+$stream.Write($mid,0,$mid.Length); $stream.Close()
+$decl=[Text.Encoding]::UTF8.GetBytes('{"id":"outer-deep","version":"1.0.0","jars":[{"file":"META-INF/jars/mid.jar"}]}')
+$entry=$outer.CreateEntry('fabric.mod.json'); $stream=$entry.Open()
+$stream.Write($decl,0,$decl.Length); $stream.Close()
+$outer.Dispose()
+)PS")
+                                  .arg(psQuote(QDir::toNativeSeparators(jarPath)));
+    QTemporaryDir scriptDir;
+    if (!scriptDir.isValid()) return false;
+    const QString scriptPath = scriptDir.filePath(QStringLiteral("mk-deep-nested.ps1"));
+    QFile script(scriptPath);
+    if (!script.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    script.write(scriptText.toUtf8());
+    script.close();
+    QDir().mkpath(QFileInfo(jarPath).absolutePath());
+    QProcess process;
+    process.start(QStringLiteral("powershell"),
+                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                   QStringLiteral("-File"), QDir::toNativeSeparators(scriptPath)});
+    if (!process.waitForFinished(120000)) {
+        process.kill();
+        return false;
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
+           QFile::exists(jarPath);
 }
 
 ModDeclarations::Declaration fabricDeclaration(const QString &game, const QString &java = QString()) {
@@ -95,6 +214,10 @@ class FakeLauncherHost final : public AgentLauncherHost {
 public:
     QList<AgentHostModEntry> modEntries;
     QString modsDirectoryPath;
+    /// `mods()` 被调了几次。`mods.listIssues` 翻页只列一次目录（核对清单指纹），
+    /// 不取 mods 目录、不解析 jar，所以 `modsDirectoryCalls` 不该涨。
+    int modsCalls = 0;
+    int modsDirectoryCalls = 0;
 
     bool instanceList(QList<AgentDiagnosticProjection::InstanceFacts> *items,
                       QString *problem) override {
@@ -154,6 +277,7 @@ public:
     }
     bool modsDirectory(const QString &instanceId, QString *path, QString *problem) override {
         Q_UNUSED(instanceId);
+        ++modsDirectoryCalls;
         if (modsDirectoryPath.isEmpty()) {
             if (problem != nullptr) *problem = QStringLiteral("mods 目录不存在。");
             return false;
@@ -171,17 +295,19 @@ public:
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
               QString *problem) override {
         Q_UNUSED(instanceId);
+        ++modsCalls;
         Q_UNUSED(problem);
         *items = modEntries;
         return true;
     }
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                       QString *previous, QString *problem) override {
+                       QString *previous, QString *problem, bool *noopOut = nullptr) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(fileName);
         Q_UNUSED(enabled);
         Q_UNUSED(previous);
         Q_UNUSED(problem);
+        Q_UNUSED(noopOut);
         return false;
     }
     bool settings(AgentHostSettings *settings, QString *problem) override {
@@ -217,20 +343,25 @@ public:
     }
     bool createBackup(const QString &sessionId, const QString &instanceId,
                       const AgentHostBackupPlan &plan, QString *backupId,
-                      QString *problem) override {
+                      QString *problem, QStringList *skipped = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(instanceId);
         Q_UNUSED(plan);
         Q_UNUSED(backupId);
         Q_UNUSED(problem);
+        Q_UNUSED(skipped);
         return false;
     }
     bool restoreBackup(const QString &sessionId, const QString &backupId,
-                       QString *preRestoreBackupId, QString *problem) override {
+                       QString *preRestoreBackupId, QString *problem,
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(backupId);
         Q_UNUSED(preRestoreBackupId);
         Q_UNUSED(problem);
+        Q_UNUSED(skippedSettings);
+        Q_UNUSED(keptModified);
         return false;
     }
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
@@ -257,11 +388,13 @@ public:
     QString installedLoader;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
-                        QList<bool> *stableOut, QString *problem) override {
+                        QList<bool> *stableOut, QString *problem,
+                        QString *errorCode = nullptr) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(loader);
         Q_UNUSED(minecraftVersion);
         Q_UNUSED(problem);
+        Q_UNUSED(errorCode);
         if (versionsOut != nullptr) *versionsOut = QStringList{QStringLiteral("0.20.1")};
         if (stableOut != nullptr) *stableOut = QList<bool>{true};
         return true;
@@ -287,13 +420,36 @@ public:
     QStringList platformSha1s;
     int platformCalls = 0;
     QJsonArray versionList;
+    /// 按项目号分开的候选版本表；某个项目不在这里时退回 `versionList`。
+    QHash<QString, QJsonArray> versionListsByProject;
+    /// 平台结果延后几轮事件循环再回调：真宿主经 `QtConcurrent` + `invokeMethod` 是多跳投递的。
+    int versionListHops = 1;
+    /// 为假时模拟"这次查询没能开始"（平台没接入、参数不全）；`versionListStartProblem`
+    /// 是宿主写下的原因，引擎要照实回给模型（#240）。
+    bool versionListStarts = true;
+    QString versionListStartProblem = QStringLiteral("缺少项目号。");
+    QString versionListProblem;
+    int versionListCalls = 0;
+    int versionListStatus = 200;
+    QStringList versionListProjects;
     bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
                          const VersionListCompletion &done, QString *problem) override {
         Q_UNUSED(instanceId);
-        Q_UNUSED(projectId);
         Q_UNUSED(limit);
-        Q_UNUSED(problem);
-        queue([done, list = versionList] { done(list, QString()); });
+        ++versionListCalls;
+        versionListProjects.append(projectId);
+        if (!versionListStarts) {
+            if (problem != nullptr) {
+                *problem = versionListStartProblem;
+            }
+            return false;
+        }
+        const QJsonArray list = versionListsByProject.contains(projectId)
+                                    ? versionListsByProject.value(projectId)
+                                    : versionList;
+        const QString failure = versionListProblem;
+        const int status = versionListStatus;
+        queueHops([done, list, failure, status] { done(list, failure, status); }, versionListHops);
         return true;
     }
     AgentHostModTarget resolvedTarget;
@@ -305,8 +461,12 @@ public:
     QString downloadSha1Override;
     int downloadCalls = 0;
     QString stagingPathSeen;
+    QString cancelledStagingDir;
     bool repairOk = true;
     int repairCalls = 0;
+    QStringList repairChangedFiles;
+    bool repairProfileOk = true;
+    int repairProfileDeclarationsMissing = 0;
 
     static void queue(const std::function<void()> &work) {
         QObject *context = QCoreApplication::instance();
@@ -317,6 +477,18 @@ public:
         QMetaObject::invokeMethod(context, work, Qt::QueuedConnection);
     }
 
+    /// 延后 `hops` 轮事件循环再执行（每一轮都是独立投递）。
+    static void queueHops(const std::function<void()> &work, int hops) {
+        if (hops <= 1) {
+            queue(work);
+            return;
+        }
+        queue([work, hops] { queueHops(work, hops - 1); });
+    }
+
+    /// 同上：为假时这次平台查询没能开始，`platformStartProblem` 是宿主写下的原因。
+    bool platformStarts = true;
+    QString platformStartProblem;
     bool lookupModPlatform(const QString &instanceId, const QString &gameVersion,
                            const QString &loaderVersion, const QString &loader,
                            const QStringList &sha1s, const PlatformCompletion &done,
@@ -325,7 +497,10 @@ public:
         Q_UNUSED(gameVersion);
         Q_UNUSED(loaderVersion);
         Q_UNUSED(loader);
-        Q_UNUSED(problem);
+        if (!platformStarts) {
+            if (problem != nullptr) *problem = platformStartProblem;
+            return false;
+        }
         ++platformCalls;
         platformSha1s = sha1s;
         queue([this, done] { done(platformEntries, platformProblem); });
@@ -361,6 +536,10 @@ public:
         queue([done, outcome] { done(outcome); });
         return true;
     }
+    void cancelModDownload(const QString &stagingDir) override {
+        // 保留已经排队的回调，模拟取消到达时后台刚好算完摘要。
+        cancelledStagingDir = stagingDir;
+    }
     bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,
                          const RepairCompletion &done, QString *problem) override {
         Q_UNUSED(instanceId);
@@ -369,6 +548,15 @@ public:
         ++repairCalls;
         AgentModHost::RepairOutcome outcome;
         outcome.ok = repairOk;
+        outcome.changedFiles = repairChangedFiles;
+        outcome.profile.ok = repairProfileOk;
+        for (int i = 0; i < repairProfileDeclarationsMissing; ++i) {
+            outcome.profile.issues.append(
+                {QStringLiteral("declaration_missing"),
+                 QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+                 QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                                "client-1.20.1-20230612.114412-srg.jar")});
+        }
         if (!repairOk) outcome.problem = QStringLiteral("模拟修复失败");
         queue([done, outcome] { done(outcome); });
         return true;
@@ -459,6 +647,18 @@ bool waitFor(Collector &collector, int timeoutMs = 8000) {
         QThread::msleep(5);
     }
     return collector.done;
+}
+
+/// 只推进一轮**已经**投递的事件：这一轮里新投递的留到下一轮。
+void pumpOneTurn() { QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall); }
+
+/// 把刚失效的栈帧盖掉。修复前候选列表是 `startResolveSet` 栈上的局部变量，
+/// 回调回来时它已经析构；盖一遍栈，那块内存就不会"碰巧还是旧值"。
+int burnStack(int depth) {
+    volatile char pad[4096];
+    for (int i = 0; i < 4096; i += 64) pad[i] = static_cast<char>(0x5a);
+    if (depth > 0) return burnStack(depth - 1) + pad[0];
+    return pad[0];
 }
 
 QString approvalIdOf(const AgentToolResult &result) {
@@ -789,6 +989,14 @@ displayName="Forge Example"
     launcher.modEntries.append(brokenEntry);
 
     FakeModHost modHost;
+    // R8 那一段用一个**函数作用域**的引擎与 collector：块内声明的会被排队的回调引用到，
+    // 块一结束就是悬空引用（真机上表现为后面用例读到乱七八糟的 summary）。
+    Collector resolveCollector;
+    AgentModToolEngine resolveEngine(&launcher, &modHost,
+                                     [](QString *) { return testContext(); },
+                                     QCoreApplication::instance());
+    resolveCollector.attach(&resolveEngine);
+
     AgentModToolEngine engine(&launcher, &modHost,
                               [](QString *) { return testContext(); },
                               QCoreApplication::instance());
@@ -866,6 +1074,370 @@ displayName="Forge Example"
     check(waitFor(collector), "模组工具：第二次平台查询在时限内交付");
     engine.cancelPending();
 
+    // 切换会话后不沿用上一会话的平台查询批准。
+    {
+        QString activeSession = QStringLiteral("session-a");
+        AgentModToolEngine sessionEngine(
+            &launcher, &modHost,
+            [&activeSession](QString *) {
+                AgentToolContext ctx = testContext(false);
+                ctx.sessionId = activeSession;
+                return ctx;
+            },
+            QCoreApplication::instance());
+        Collector sessionCollector;
+        sessionCollector.attach(&sessionEngine);
+        const AgentToolResult first =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(first.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：会话 A 首次平台查询要确认");
+        const AgentToolResult firstApproved =
+            sessionEngine.resolveApproval(approvalIdOf(first), true);
+        check(firstApproved.status == AgentToolResult::Status::Pending &&
+                  waitFor(sessionCollector),
+              "模组工具：会话 A 批准后完成平台查询");
+        sessionCollector.done = false;
+        const AgentToolResult sameSession =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(sameSession.status == AgentToolResult::Status::Pending &&
+                  waitFor(sessionCollector),
+              "模组工具：会话 A 同实例再次调用不再弹审批");
+        activeSession = QStringLiteral("session-b");
+        const AgentToolResult otherSession =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(otherSession.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：切换到会话 B 后同实例仍须重新确认");
+        sessionEngine.cancelPending();
+    }
+
+    // R8：按哈希认领项目号 —— 本地先按 mod id 找到文件，再把 SHA-1 发给平台。
+    // 这一段用独立的 collector：共用那个会被上一段还没送完的异步结果串到。
+    {
+        modHost.platformEntries.clear();
+        AgentModCompat::PlatformEntry claimed;
+        claimed.sha1 = QString();
+        claimed.projectId = QStringLiteral("proj-example");
+        claimed.versionId = QStringLiteral("ver-example");
+        claimed.versionNumber = QStringLiteral("1.2.0");
+        modHost.platformEntries.append(claimed);
+        modHost.platformProblem.clear();
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("examplemod")}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：解析项目号前要确认（只发哈希）");
+        check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
+                      QStringLiteral("platform_query") &&
+                  !result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "模组工具：解析项目号属于平台查询档，不给「本会话允许」");
+        const int callsBeforeResolve = modHost.platformCalls;
+        const AgentToolResult resolving = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(resolving.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步认领");
+        check(waitFor(resolveCollector), "模组工具：认领在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：认领成功", resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("projectId")).toString() ==
+                      QStringLiteral("proj-example") &&
+                  resolveCollector.result.data.value(QStringLiteral("matchedBy")).toString() ==
+                      QStringLiteral("sha1"),
+              "模组工具：按 SHA-1 认领，不按名字猜");
+        check(modHost.platformCalls == callsBeforeResolve + 1 && modHost.platformSha1s.size() == 1 &&
+                  modHost.platformSha1s.first().size() == 40,
+              "模组工具：只把这一个文件的 SHA-1 发出去");
+
+        // 认不出：明确说没认出，不给一个猜的项目号。
+        modHost.platformEntries.clear();
+        modHost.platformProblem = QStringLiteral("no match");
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("examplemod")}}));
+        const AgentToolResult unknownProject =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(unknownProject.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：认不出也要有终态");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error &&
+                  resolveCollector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found"),
+              "模组工具：认不出时回 not_found，不编项目号", resolveCollector.result.summary);
+
+        // mods/ 里没有这个 id：本地就拒，不发请求。
+        const int callsBeforeMissing = modHost.platformCalls;
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("ghost-mod")}}));
+        check(result.status == AgentToolResult::Status::Error &&
+                  result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found"),
+              "模组工具：本地找不到该 mod id 时直接说 not_found", result.summary);
+        check(modHost.platformCalls == callsBeforeMissing,
+              "模组工具：本地就失败的没有发平台请求");
+    }
+
+    // R9：求解兼容版本集 —— 候选来自平台、约束判定在本地纯函数里。
+    {
+        modHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("sodium-0.9.2")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("0.9.2")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}}};
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：求解前要确认（要拉候选版本）");
+        check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
+                  QStringLiteral("platform_query"),
+              "模组工具：求解属于平台查询档");
+        const AgentToolResult solving = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(solving.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解");
+        check(waitFor(resolveCollector), "模组工具：求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：求解成功", resolveCollector.result.summary);
+        const QJsonObject solution = resolveCollector.result.data;
+        check(solution.value(QStringLiteral("solved")).toBool() &&
+                  solution.value(QStringLiteral("verificationRequired")).toBool(),
+              "模组工具：方案标明仍需验证");
+        check(!solution.value(QStringLiteral("selectedVersions"))
+                   .toObject()
+                   .value(QStringLiteral("sodium"))
+                   .toString()
+                   .isEmpty(),
+              "模组工具：方案里给出选定的版本号");
+        check(solution.contains(QStringLiteral("changes")) &&
+                  solution.contains(QStringLiteral("disabledMods")) &&
+                  solution.contains(QStringLiteral("unsatisfiedConstraints")),
+              "模组工具：方案带变更、禁用与未满足约束三份字段");
+
+        // 实例版本认不出来时直接拒，不去拉候选。
+        resolveEngine.cancelPending();
+    }
+
+    // #221 第 1 项：宿主把候选回调延后两次事件循环再送回来。
+    // 候选列表不能是调用方栈上的局部变量——回来时那一帧早就析构了。
+    {
+        modHost.versionListHops = 2;
+        modHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("ver-hop-1")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}}};
+        modHost.versionListProjects.clear();
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}},
+                                    QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-modmenu")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("modmenu")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：两跳用例先要确认");
+        const AgentToolResult hopPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(hopPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（两跳）");
+        // 只放一轮事件，再把刚失效的栈帧盖掉：修复前候选列表正躺在那块内存里。
+        pumpOneTurn();
+        burnStack(16);
+        check(waitFor(resolveCollector), "模组工具：两跳回调的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：两跳回调后仍然求得方案", resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("candidateCount")).toInt() == 2,
+              "模组工具：两个目标各收进一个候选",
+              QString::number(
+                  resolveCollector.result.data.value(QStringLiteral("candidateCount")).toInt()));
+        check(modHost.versionListProjects.size() == 2,
+              "模组工具：两个项目都查了候选",
+              QString::number(modHost.versionListProjects.size()));
+        modHost.versionListHops = 1;
+        modHost.versionList = QJsonArray{};
+    }
+
+    // #221 第 2 项：候选的 depends / breaks 是 Modrinth 项目号（8 位 base62），
+    // 已装模组按 mod id 与 provides 登记，两边要在一个命名空间里比。
+    {
+        modHost.versionList = QJsonArray{};
+        modHost.versionListsByProject.clear();
+        const QString fabricApiId = QStringLiteral("P7dR8mSH");
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-xyzwidgets"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-widgets-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("2.0.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"),
+                 QJsonArray{QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                        {QStringLiteral("versionId"), QString()},
+                                        {QStringLiteral("dependencyType"),
+                                         QStringLiteral("required")}}}}}});
+        modHost.versionListsByProject.insert(
+            fabricApiId, QJsonArray{QJsonObject{
+                            {QStringLiteral("versionId"), QStringLiteral("ver-fapi-1")},
+                            {QStringLiteral("versionNumber"), QStringLiteral("0.92.2")},
+                            {QStringLiteral("versionType"), QStringLiteral("release")},
+                            {QStringLiteral("gameVersions"),
+                             QJsonArray{QStringLiteral("1.20.1")}},
+                            {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                            {QStringLiteral("dependencies"), QJsonArray{}}}});
+
+        // 2a：前置的项目号也在 targets 里 —— 换成 mod id 之后应当满足。
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-xyzwidgets")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("xyzwidgets")}},
+                                    QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("fabric-api")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：项目号映射用例先要确认");
+        const AgentToolResult mappedPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(mappedPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（项目号映射）");
+        check(waitFor(resolveCollector), "模组工具：项目号映射的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok &&
+                  resolveCollector.result.data.value(QStringLiteral("solved")).toBool(),
+              "模组工具：依赖项目号换成 mod id 后判为满足，不报缺前置",
+              resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("selectedVersions"))
+                  .toObject()
+                  .value(QStringLiteral("fabric-api"))
+                  .toString() == QStringLiteral("0.92.2"),
+              "模组工具：方案里给出前置选定的版本");
+
+        // 2b：项目号换成 mod id 换不出来 —— 记 unknown_mapping，不判缺前置。
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-solo"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-solo-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("1.1.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"),
+                 QJsonArray{QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                        {QStringLiteral("versionId"), QString()},
+                                        {QStringLiteral("dependencyType"),
+                                         QStringLiteral("required")}}}}}});
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-solo")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("solo-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：换不出项目号的用例先要确认");
+        const AgentToolResult unknownPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(unknownPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（换不出项目号）");
+        check(waitFor(resolveCollector), "模组工具：换不出项目号的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok &&
+                  resolveCollector.result.data.value(QStringLiteral("solved")).toBool(),
+              "模组工具：换不出 mod id 的项目号不判缺前置",
+              resolveCollector.result.summary);
+        const QJsonArray unknownMapping =
+            resolveCollector.result.data.value(QStringLiteral("unknownMapping")).toArray();
+        bool sawUnknown = false;
+        for (const QJsonValue &value : unknownMapping) {
+            if (value.toObject().value(QStringLiteral("projectId")).toString() == fabricApiId) {
+                sawUnknown = true;
+            }
+        }
+        check(sawUnknown, "模组工具：换不出 mod id 的项目号记进 unknown_mapping",
+              QString::fromUtf8(QJsonDocument(unknownMapping).toJson(QJsonDocument::Compact)));
+        check(resolveCollector.result.data.value(QStringLiteral("unsatisfiedConstraints"))
+                  .toArray()
+                  .isEmpty(),
+              "模组工具：unknown_mapping 不写成未满足约束");
+
+        // 2c：目标模组在目标版本下没有可用候选 —— 照常判无解，错误码是 no_solution。
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-alpha"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-alpha-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.19.4")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"), QJsonArray{}}}});
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-alpha")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("alpha-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：无解用例先要确认");
+        const AgentToolResult noSolutionPending =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(noSolutionPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（无解）");
+        check(waitFor(resolveCollector), "模组工具：无解的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error,
+              "模组工具：没有可用候选时报无解", resolveCollector.result.summary);
+        const AgentToolError::Info noSolution =
+            AgentToolError::describe(resolveCollector.result);
+        check(noSolution.key == QStringLiteral("no_solution"),
+              "模组工具：无解回 no_solution（换候选可以重试），不用终止性的错误码",
+              noSolution.key);
+        check(noSolution.retryable && !noSolution.terminal,
+              "模组工具：no_solution 可重试且不是终结");
+        check(!resolveCollector.result.data.value(QStringLiteral("unsatisfiedConstraints"))
+                   .toArray()
+                   .isEmpty(),
+              "模组工具：无解时附上未满足的约束");
+
+        // 2d：候选查询没能开始 —— 不是可重试的网络错。
+        modHost.versionListStarts = false;
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-alpha")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("alpha-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：查询没能开始的用例先要确认");
+        const AgentToolResult notStartedPending =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(notStartedPending.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：查询没能开始时也有终态");
+        check(resolveCollector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("missing_required_context"),
+              "模组工具：候选查询没能开始回 missing_required_context",
+              resolveCollector.result.data.value(QStringLiteral("errorCode")).toString());
+        check(!AgentToolError::describe(resolveCollector.result).retryable,
+              "模组工具：missing_required_context 不当作可重试");
+        modHost.versionListStarts = true;
+    }
+
     // 严格模式：每次都确认。
     AgentModToolEngine strictEngine(&launcher, &modHost,
                                     [](QString *) { return testContext(true); },
@@ -913,6 +1485,44 @@ displayName="Forge Example"
     check(collector.result.status == AgentToolResult::Status::Ok,
           "模组工具：核心修复成功", collector.result.summary);
     check(modHost.repairCalls == 1, "模组工具：宿主被要求修核心文件");
+    check(collector.result.data.value(QStringLiteral("changedFiles")).toArray().size() == 0 &&
+              collector.result.data.value(QStringLiteral("profile")).toObject()
+                  .value(QStringLiteral("ok")).toBool() &&
+              collector.result.summary.contains(QStringLiteral("未发现可补的文件")) &&
+              !collector.result.summary.contains(QStringLiteral("修复完成")),
+          "模组工具：空变更时不报修复完成", collector.result.summary);
+    {
+        modHost.repairChangedFiles = QStringList{QStringLiteral("libraries/a.jar")};
+        collector.done = false;
+        result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：核心修复再次请求审批");
+        engine.resolveApproval(approvalIdOf(result), true);
+        check(waitFor(collector), "模组工具：核心修复再次在时限内交付");
+        check(collector.result.status == AgentToolResult::Status::Ok &&
+                  collector.result.data.value(QStringLiteral("changedFiles")).toArray().size() == 1 &&
+                  collector.result.summary.contains(QStringLiteral("修复完成")),
+              "模组工具：changedFiles 非空时报告修复完成", collector.result.summary);
+        modHost.repairChangedFiles.clear();
+    }
+    {
+        modHost.repairProfileOk = false;
+        modHost.repairProfileDeclarationsMissing = 2;
+        collector.done = false;
+        result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
+        engine.resolveApproval(approvalIdOf(result), true);
+        check(waitFor(collector), "模组工具：缺声明核心修复在时限内交付");
+        check(collector.result.status == AgentToolResult::Status::Ok &&
+                  collector.result.summary.contains(QStringLiteral("未发现可补的文件")) &&
+                  collector.result.summary.contains(QStringLiteral("2 项声明缺失")) &&
+                  collector.result.data.value(QStringLiteral("nextStep")).toString().contains(
+                      QStringLiteral("loader.install")) &&
+                  !collector.result.summary.contains(QStringLiteral("修复完成")),
+              "模组工具：profile 有缺失时提示 loader.install / loader.attach",
+              collector.result.summary);
+        modHost.repairProfileOk = true;
+        modHost.repairProfileDeclarationsMissing = 0;
+    }
 
     // ---------------------------------------------------------------- 依赖图
     {
@@ -933,6 +1543,15 @@ displayName="Forge Example"
               "模组工具：图里有节点",
               QString::number(graphCall.data.value(QStringLiteral("nodeCount")).toInt()));
 
+        const int directoryReads = launcher.modsDirectoryCalls;
+        const auto subgraph = engine.invoke(callFor(
+            QStringLiteral("mods.dependencyGraph"),
+            {{QStringLiteral("depth"), 3},
+             {QStringLiteral("graphRef"), graphCall.data.value(QStringLiteral("graphRef"))}}));
+        check(subgraph.status == AgentToolResult::Status::Ok &&
+                  launcher.modsDirectoryCalls == directoryReads,
+              "模组工具：清单未变时筛选子图直接复用解析结果", subgraph.summary);
+
         // 指纹变旧：拿一个假的 graphRef 来问，必须拒绝而不是拿旧图凑合。
         const AgentToolResult stale = engine.invoke(
             callFor(QStringLiteral("mods.dependencyGraph"),
@@ -940,6 +1559,399 @@ displayName="Forge Example"
         check(stale.status == AgentToolResult::Status::Error &&
                   stale.summary.contains(QStringLiteral("过期")),
               "模组工具：旧 graphRef 被拒", stale.summary);
+
+        // 严格外发模式：mods.dependencyGraph 须先确认，批准后返回图数据。
+        AgentModToolEngine strictGraphEngine(&launcher, &modHost,
+                                             [](QString *) { return testContext(true); },
+                                             QCoreApplication::instance());
+        const AgentToolResult strictGraph = strictGraphEngine.invoke(
+            callFor(QStringLiteral("mods.dependencyGraph"),
+                    QJsonObject{{QStringLiteral("modIds"),
+                                 QJsonArray{QStringLiteral("examplemod")}},
+                                {QStringLiteral("depth"), 2}}));
+        check(strictGraph.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：严格外发模式下 mods.dependencyGraph 需确认", strictGraph.summary);
+        const AgentToolResult strictGraphApproved =
+            strictGraphEngine.resolveApproval(approvalIdOf(strictGraph), true);
+        check(strictGraphApproved.status == AgentToolResult::Status::Ok &&
+                  strictGraphApproved.data.value(QStringLiteral("graphRef")).toString().startsWith(
+                      QStringLiteral("graph-")) &&
+                  strictGraphApproved.data.value(QStringLiteral("nodeCount")).toInt() >= 1,
+              "模组工具：严格外发模式下 mods.dependencyGraph 批准后返回依赖图",
+              strictGraphApproved.summary);
+    }
+
+    // ---------------------------------------------------------------- 问题列表：排序去重 + 分页
+    {
+        // 纯函数：排序（problem → warning → info）、去重、证据并集。
+        const auto issue = [](const QString &type, const QString &severity, const QString &modId,
+                              const QString &fileName, const QString &detail,
+                              const QStringList &evidence) {
+            AgentModCompat::Issue item;
+            item.type = type;
+            item.severity = severity;
+            item.modId = modId;
+            item.fileName = fileName;
+            item.detail = detail;
+            item.evidence = evidence;
+            return item;
+        };
+        const QJsonArray merged = AgentModToolEngine::mergeIssues(
+            {issue(QStringLiteral("missing_dependency"), QStringLiteral("warning"),
+                   QStringLiteral("m1"), QStringLiteral("b.jar"), QStringLiteral("缺 x"),
+                   {QStringLiteral("b")}),
+             issue(QStringLiteral("missing_dependency"), QStringLiteral("warning"),
+                   QStringLiteral("m1"), QStringLiteral("a.jar"), QStringLiteral("缺 x"),
+                   {QStringLiteral("a"), QStringLiteral("c")}),
+             issue(QStringLiteral("corrupt_file"), QStringLiteral("problem"), QString(),
+                   QStringLiteral("c.jar"), QStringLiteral("读不动"), {}),
+             issue(QStringLiteral("unknown"), QStringLiteral("info"), QString(),
+                   QStringLiteral("d.jar"), QStringLiteral("没有声明"), {})});
+        check(merged.size() == 3, "问题列表：按去重键合并成三条",
+              QString::number(merged.size()));
+        check(merged.at(0).toObject().value(QStringLiteral("severity")).toString() ==
+                      QStringLiteral("problem") &&
+                  merged.at(1).toObject().value(QStringLiteral("severity")).toString() ==
+                      QStringLiteral("warning") &&
+                  merged.at(2).toObject().value(QStringLiteral("severity")).toString() ==
+                      QStringLiteral("info"),
+              "问题列表：problem → warning → info 排序");
+        const QJsonObject mergedWarn = merged.at(1).toObject();
+        check(mergedWarn.value(QStringLiteral("occurrences")).toInt() == 2,
+              "问题列表：合并条数写进 occurrences",
+              QString::number(mergedWarn.value(QStringLiteral("occurrences")).toInt()));
+        check(mergedWarn.value(QStringLiteral("fileNames")).toArray() ==
+                  QJsonArray{QStringLiteral("b.jar"), QStringLiteral("a.jar")},
+              "问题列表：多个文件合并后带 fileNames");
+        check(mergedWarn.value(QStringLiteral("evidenceBasis")).toArray() ==
+                  QJsonArray{QStringLiteral("b"), QStringLiteral("a"), QStringLiteral("c")},
+              "问题列表：evidenceBasis 取并集、保持先后顺序",
+              QString::fromUtf8(QJsonDocument(mergedWarn.value(QStringLiteral("evidenceBasis"))
+                                                  .toArray())
+                                    .toJson(QJsonDocument::Compact)));
+    }
+    {
+        // 25 条去重后的问题（两组重复、三种严重度）：分析只回前 20 条，其余用 mods.listIssues 翻页。
+        QTemporaryDir manyTemp;
+        check(manyTemp.isValid(), "问题分页：临时目录可建");
+        const QString manyDir = manyTemp.filePath(QStringLiteral("mods"));
+        QDir().mkpath(manyDir);
+        FakeLauncherHost manyLauncher;
+        manyLauncher.modsDirectoryPath = manyDir;
+        const auto addJar = [&](const QString &name, const QByteArray &fabricJson) {
+            const QString path = manyDir + QLatin1Char('/') + name;
+            check(makeFakeJar(path, {{QStringLiteral("fabric.mod.json"), fabricJson}}),
+                  "问题分页：造出测试 JAR", name);
+            AgentHostModEntry entry;
+            entry.fileName = name;
+            entry.enabled = true;
+            entry.bytes = QFileInfo(path).size();
+            entry.path = path;
+            manyLauncher.modEntries.append(entry);
+        };
+        // 第一组重复：同一个 mod id 的两份 jar，同样的游戏版本声明 → 合并成一条 incompatible_version。
+        addJar(QStringLiteral("dupe-a.jar"),
+               QByteArrayLiteral(R"({"id":"dupe-mod","version":"1.0.0",
+                                     "depends":{"minecraft":"<1.19"}})"));
+        addJar(QStringLiteral("dupe-b.jar"),
+               QByteArrayLiteral(R"({"id":"dupe-mod","version":"1.0.0",
+                                     "depends":{"minecraft":"<1.19"}})"));
+        // 第二组重复：同一个 mod id 的两份 jar，同样的缺失前置 → 合并成一条 missing_dependency。
+        addJar(QStringLiteral("dupe2-a.jar"),
+               QByteArrayLiteral(R"({"id":"dupe2","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20","libs2":"*"}})"));
+        addJar(QStringLiteral("dupe2-b.jar"),
+               QByteArrayLiteral(R"({"id":"dupe2","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20","libs2":"*"}})"));
+        // 一条 warning：同一个 id 的两份文件都停用。只造这一条，别的 jar 各带自己的问题。
+        const auto addDisabledJar = [&](const QString &name) {
+            const QString path = manyDir + QLatin1Char('/') + name;
+            check(makeFakeJar(path, {{QStringLiteral("fabric.mod.json"),
+                                      QByteArrayLiteral(R"({"id":"dupe-off","version":"1.0.0"})")}}),
+                  "问题分页：造出停用的测试 JAR", name);
+            AgentHostModEntry entry;
+            entry.fileName = name;
+            entry.enabled = false;
+            entry.bytes = QFileInfo(path).size();
+            entry.path = path;
+            manyLauncher.modEntries.append(entry);
+        };
+        addDisabledJar(QStringLiteral("off-a.jar"));
+        addDisabledJar(QStringLiteral("off-b.jar"));
+        // 一条 info：zip 是好的，但没有可识别的模组声明。
+        const QString bareJar = manyDir + QStringLiteral("/nodecl.jar");
+        check(makeFakeJar(bareJar, {{QStringLiteral("data/x.txt"), QByteArrayLiteral("x")}}),
+              "问题分页：造出没有声明的 JAR");
+        {
+            AgentHostModEntry entry;
+            entry.fileName = QStringLiteral("nodecl.jar");
+            entry.enabled = true;
+            entry.bytes = QFileInfo(bareJar).size();
+            entry.path = bareJar;
+            manyLauncher.modEntries.append(entry);
+        }
+        // 一个坏文件：读不出 zip。
+        const QString brokenJar = manyDir + QStringLiteral("/broken.jar");
+        writeFile(brokenJar, QByteArrayLiteral("this is not a zip"));
+        {
+            AgentHostModEntry entry;
+            entry.fileName = QStringLiteral("broken.jar");
+            entry.enabled = true;
+            entry.bytes = QFileInfo(brokenJar).size();
+            entry.path = brokenJar;
+            manyLauncher.modEntries.append(entry);
+        }
+        // 其余 problem 由三个"多问题" jar 凑齐：每个带 Java 版本声明 + 若干缺失前置。
+        addJar(QStringLiteral("multi-a.jar"),
+               QByteArrayLiteral(R"({"id":"multi-a","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20","java":">=21",
+                                                "lib-a":"*","lib-b":"*","lib-c":"*","lib-d":"*"}})"));
+        addJar(QStringLiteral("multi-b.jar"),
+               QByteArrayLiteral(R"({"id":"multi-b","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20","java":">=21",
+                                                "lib-e":"*","lib-f":"*","lib-g":"*","lib-h":"*"}})"));
+        addJar(QStringLiteral("multi-c.jar"),
+               QByteArrayLiteral(R"({"id":"multi-c","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20","java":">=21",
+                                                "lib-i":"*","lib-j":"*","lib-k":"*","lib-m":"*"}})"));
+        addJar(QStringLiteral("multi-d.jar"),
+               QByteArrayLiteral(R"({"id":"multi-d","version":"1.0.0",
+                                     "depends":{"minecraft":">=1.20",
+                                                "lib-n":"*","lib-o":"*","lib-p":"*"}})"));
+
+        FakeModHost manyModHost;
+        // 实例号可变：用来验证"换了实例，同一个 graphRef 不作数"。
+        QString manyInstanceId = testContext().instanceId;
+        AgentModToolEngine manyEngine(&manyLauncher, &manyModHost,
+                                      [&manyInstanceId](QString *) {
+                                          AgentToolContext context = testContext();
+                                          context.instanceId = manyInstanceId;
+                                          return context;
+                                      },
+                                      QCoreApplication::instance());
+        QTemporaryDir artifactRoot;
+        check(artifactRoot.isValid(), "兼容性分析：artifact 测试目录可用");
+        AgentArtifactStore artifacts(artifactRoot.path());
+        manyEngine.setArtifactStore(&artifacts);
+        Collector manyCollector;
+        manyCollector.attach(&manyEngine);
+        const AgentToolResult started = manyEngine.invoke(
+            callFor(QStringLiteral("mods.analyzeCompatibility"),
+                    QJsonObject{{QStringLiteral("offline"), true}}));
+        check(started.status == AgentToolResult::Status::Pending,
+              "问题分页：兼容分析是异步工具", started.summary);
+        check(waitFor(manyCollector), "问题分页：分析在时限内交付");
+        check(manyCollector.result.status == AgentToolResult::Status::Ok,
+              "问题分页：分析成功", manyCollector.result.summary);
+        const QJsonObject analysisData = manyCollector.result.data;
+        const QJsonObject counts = analysisData.value(QStringLiteral("counts")).toObject();
+        check(counts.value(QStringLiteral("problem")).toInt() +
+                  counts.value(QStringLiteral("warning")).toInt() +
+                  counts.value(QStringLiteral("info")).toInt() == 25,
+              "问题分页：分类计数与去重后的总数一致");
+        QString fileList;
+        check(!analysisData.contains(QStringLiteral("files")) &&
+                  artifacts.readModel(testContext().sessionId,
+                                      analysisData.value(QStringLiteral("filesArtifactId")).toString(),
+                                      0, 32000, &fileList) &&
+                  QJsonDocument::fromJson(fileList.toUtf8()).array().size() ==
+                      manyLauncher.modEntries.size(),
+              "兼容性分析：正文保留问题，完整文件清单可从 artifact 读取");
+        const QJsonArray firstPage = analysisData.value(QStringLiteral("issues")).toArray();
+        check(firstPage.size() == 20, "问题分页：分析只回前 20 条",
+              QString::number(firstPage.size()));
+        check(analysisData.value(QStringLiteral("issueTotal")).toInt() == 25,
+              "问题分页：issueTotal 是去重后的总数",
+              QString::number(analysisData.value(QStringLiteral("issueTotal")).toInt()));
+        check(analysisData.value(QStringLiteral("nextOffset")).toInt() == 20,
+              "问题分页：还有下一页时 nextOffset 是 20",
+              QString::number(analysisData.value(QStringLiteral("nextOffset")).toInt()));
+        bool allProblem = true;
+        for (const QJsonValue &value : firstPage) {
+            if (value.toObject().value(QStringLiteral("severity")).toString() !=
+                QStringLiteral("problem")) {
+                allProblem = false;
+            }
+        }
+        check(allProblem, "问题分页：前 20 条都是 problem（严重度排序在前）");
+        const QString graphRef = analysisData.value(QStringLiteral("graphRef")).toString();
+        check(graphRef.startsWith(QStringLiteral("graph-")),
+              "问题分页：分析给出 graphRef", graphRef);
+
+        // 合并过的那两条：fileNames 去重、occurrences 记合并条数、evidenceBasis 还在。
+        bool sawMergedVersion = false;
+        bool sawMergedDependency = false;
+        for (const QJsonValue &value : firstPage) {
+            const QJsonObject item = value.toObject();
+            const QString type = item.value(QStringLiteral("type")).toString();
+            const QStringList names = [&item] {
+                QStringList list;
+                for (const QJsonValue &name : item.value(QStringLiteral("fileNames")).toArray()) {
+                    list.append(name.toString());
+                }
+                return list;
+            }();
+            if (type == QStringLiteral("incompatible_version") &&
+                item.value(QStringLiteral("modId")).toString() == QStringLiteral("dupe-mod")) {
+                sawMergedVersion =
+                    item.value(QStringLiteral("occurrences")).toInt() == 2 &&
+                    names.size() == 2 && names.contains(QStringLiteral("dupe-a.jar")) &&
+                    names.contains(QStringLiteral("dupe-b.jar")) &&
+                    !item.value(QStringLiteral("evidenceBasis")).toArray().isEmpty();
+            }
+            if (type == QStringLiteral("missing_dependency") &&
+                item.value(QStringLiteral("modId")).toString() == QStringLiteral("dupe2")) {
+                sawMergedDependency =
+                    item.value(QStringLiteral("occurrences")).toInt() == 2 && names.size() == 2 &&
+                    item.value(QStringLiteral("evidenceBasis")).toArray() ==
+                        QJsonArray{QStringLiteral("libs2")};
+            }
+        }
+        check(sawMergedVersion, "问题分页：重复的 incompatible_version 合并成一条并带证据");
+        check(sawMergedDependency, "问题分页：重复的 missing_dependency 合并成一条并带证据");
+
+        // 第二页：剩下的 5 条，nextOffset 为 null。
+        // 翻页只列一次目录（`mods()`），不取 mods 目录、不解析 jar。
+        const int modsCallsBefore = manyLauncher.modsCalls;
+        const int dirCallsBefore = manyLauncher.modsDirectoryCalls;
+        const AgentToolResult secondPage = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef},
+                        {QStringLiteral("offset"), 20}}));
+        check(secondPage.status == AgentToolResult::Status::Ok,
+              "问题分页：mods.listIssues 只读执行", secondPage.summary);
+        const QJsonArray rest = secondPage.data.value(QStringLiteral("issues")).toArray();
+        check(rest.size() == 5, "问题分页：offset=20 取到剩下的 5 条",
+              QString::number(rest.size()));
+        check(secondPage.summary.contains(QStringLiteral("设为 0")),
+              "问题分页：较短的后续页提示默认从首页读取");
+        check(secondPage.data.value(QStringLiteral("issueTotal")).toInt() == 25,
+              "问题分页：第二页同样给 issueTotal");
+        check(secondPage.data.value(QStringLiteral("nextOffset")).isNull(),
+              "问题分页：没有下一页时 nextOffset 是 null");
+        check(secondPage.data.value(QStringLiteral("graphRef")).toString() == graphRef,
+              "问题分页：返回同一个 graphRef");
+        bool sawWarning = false;
+        bool sawInfo = false;
+        for (const QJsonValue &value : rest) {
+            if (value.toObject().value(QStringLiteral("severity")).toString() ==
+                QStringLiteral("warning")) {
+                sawWarning = true;
+            }
+            if (value.toObject().value(QStringLiteral("severity")).toString() ==
+                QStringLiteral("info")) {
+                sawInfo = true;
+            }
+        }
+        check(sawWarning && sawInfo, "问题分页：后一页带 warning 与 info（三种严重度都在）");
+        check(secondPage.summary.contains(QStringLiteral("本页 5 条")) &&
+                  secondPage.summary.contains(QStringLiteral("共 25 条")),
+              "问题分页：摘要给本页条数与总数，不带从 0 起的偏移量", secondPage.summary);
+        check(manyLauncher.modsCalls == modsCallsBefore + 1 &&
+                  manyLauncher.modsDirectoryCalls == dirCallsBefore,
+              "问题分页：翻页只列一次目录，不重新扫盘扫 jar",
+              QStringLiteral("mods=%1 dir=%2")
+                  .arg(manyLauncher.modsCalls - modsCallsBefore)
+                  .arg(manyLauncher.modsDirectoryCalls - dirCallsBefore));
+
+        // 过期 / 不存在的 graphRef：报作废，让人重新分析。
+        const AgentToolResult staleIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), QStringLiteral("graph-deadbeef0000")}}));
+        check(staleIssues.status == AgentToolResult::Status::Error &&
+                  staleIssues.summary.contains(QStringLiteral("过期")),
+              "问题分页：过期 graphRef 被拒并让人重新分析", staleIssues.summary);
+        check(manyLauncher.modsCalls == modsCallsBefore + 1 &&
+                  manyLauncher.modsDirectoryCalls == dirCallsBefore,
+              "问题分页：graphRef 对不上时直接拒绝，一个目录都不列");
+
+        // 分析之后模组清单变了：同一个 graphRef 也必须报过期，不能拿旧问题当现状。
+        AgentHostModEntry lateEntry;
+        lateEntry.fileName = QStringLiteral("late.jar");
+        lateEntry.enabled = true;
+        lateEntry.bytes = 4096;
+        lateEntry.path = manyDir + QStringLiteral("/late.jar");
+        manyLauncher.modEntries.append(lateEntry);
+        const AgentToolResult grownIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef},
+                        {QStringLiteral("offset"), 20}}));
+        check(grownIssues.status == AgentToolResult::Status::Error &&
+                  grownIssues.summary.contains(QStringLiteral("问题列表已过期或不存在")),
+              "问题分页：分析后新增模组，原 graphRef 翻页报过期", grownIssues.summary);
+        manyLauncher.modEntries.removeLast();
+        // 清单回到分析时那份：同一个 graphRef 又能翻页（作废只因清单变了，不是一次性的）。
+        const AgentToolResult backToNormal = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef},
+                        {QStringLiteral("offset"), 20}}));
+        check(backToNormal.status == AgentToolResult::Status::Ok &&
+                  backToNormal.data.value(QStringLiteral("issues")).toArray().size() == 5,
+              "问题分页：清单恢复原样后同一 graphRef 仍能翻页", backToNormal.summary);
+
+        // 删掉一个模组同样算清单变了。
+        const AgentHostModEntry droppedEntry = manyLauncher.modEntries.takeLast();
+        const AgentToolResult shrunkIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef}}));
+        check(shrunkIssues.status == AgentToolResult::Status::Error &&
+                  shrunkIssues.summary.contains(QStringLiteral("问题列表已过期或不存在")),
+              "问题分页：分析后删掉模组，原 graphRef 报过期", shrunkIssues.summary);
+        manyLauncher.modEntries.append(droppedEntry);
+
+        // 启用状态变了也算清单变了。
+        manyLauncher.modEntries.last().enabled = false;
+        const AgentToolResult toggledIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef}}));
+        check(toggledIssues.status == AgentToolResult::Status::Error &&
+                  toggledIssues.summary.contains(QStringLiteral("问题列表已过期或不存在")),
+              "问题分页：分析后启停变了，原 graphRef 报过期", toggledIssues.summary);
+        manyLauncher.modEntries.last().enabled = true;
+
+        // 换了实例：清单一样也不能拿旧缓存翻页（问题列表是绑实例分析的）。
+        manyInstanceId = QStringLiteral("1.20.1-fabric-other");
+        const AgentToolResult otherInstanceIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef}}));
+        check(otherInstanceIssues.status == AgentToolResult::Status::Error &&
+                  otherInstanceIssues.summary.contains(QStringLiteral("问题列表已过期或不存在")),
+              "问题分页：换了实例，原 graphRef 报过期", otherInstanceIssues.summary);
+        manyInstanceId = testContext().instanceId;
+        const AgentToolResult sameInstanceIssues = manyEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), graphRef}}));
+        check(sameInstanceIssues.status == AgentToolResult::Status::Ok,
+              "问题分页：回到原实例仍能翻页", sameInstanceIssues.summary);
+
+        // 严格外发模式：mods.listIssues 须先确认，批准后返回分页问题。
+        AgentModToolEngine strictIssuesEngine(&manyLauncher, &manyModHost,
+                                              [](QString *) { return testContext(true); },
+                                              QCoreApplication::instance());
+        Collector strictIssuesCollector;
+        strictIssuesCollector.attach(&strictIssuesEngine);
+        const AgentToolResult strictAnalyzed = strictIssuesEngine.invoke(
+            callFor(QStringLiteral("mods.analyzeCompatibility"),
+                    QJsonObject{{QStringLiteral("offline"), true}}));
+        check(strictAnalyzed.status == AgentToolResult::Status::Pending &&
+                  waitFor(strictIssuesCollector) &&
+                  strictIssuesCollector.result.status == AgentToolResult::Status::Ok,
+              "问题分页：严格外发下离线分析生成缓存");
+        const QString strictGraphRef =
+            strictIssuesCollector.result.data.value(QStringLiteral("graphRef")).toString();
+        const AgentToolResult strictPage = strictIssuesEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), strictGraphRef},
+                        {QStringLiteral("offset"), 20}}));
+        check(strictPage.status == AgentToolResult::Status::ApprovalRequired,
+              "问题分页：严格外发模式下 mods.listIssues 需确认", strictPage.summary);
+        const AgentToolResult strictPageApproved =
+            strictIssuesEngine.resolveApproval(approvalIdOf(strictPage), true);
+        check(strictPageApproved.status == AgentToolResult::Status::Ok &&
+                  strictPageApproved.data.value(QStringLiteral("issues")).toArray().size() == 5 &&
+                  strictPageApproved.data.value(QStringLiteral("issueTotal")).toInt() == 25,
+              "问题分页：严格外发模式下 mods.listIssues 批准后返回剩余条目",
+              strictPageApproved.summary);
     }
 
     // ---------------------------------------------------------------- 版本列表（不含下载地址）
@@ -987,6 +1999,110 @@ displayName="Forge Example"
         const QJsonObject dep = first.value(QStringLiteral("dependencies")).toArray().at(0).toObject();
         check(dep.value(QStringLiteral("dependencyType")).toString() == QStringLiteral("required"),
               "模组工具：依赖带类型");
+
+        const int fetched = modHost.versionListCalls;
+        const AgentToolResult cached = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")},
+                        {QStringLiteral("limit"), 1},
+                        {QStringLiteral("cursor"), QStringLiteral("1")}}));
+        check(cached.status == AgentToolResult::Status::Ok &&
+                  cached.data.value(QStringLiteral("versions")).toArray().isEmpty() &&
+                  modHost.versionListCalls == fetched,
+              "模组工具：同一项目改变 limit 或 cursor 直接从缓存分页", cached.summary);
+
+        modHost.versionListStatus = 404;
+        modHost.versionListProblem = QStringLiteral("HTTP 404");
+        modHost.versionListsByProject.insert(QStringLiteral("missing-project"), QJsonArray{});
+        collector.done = false;
+        const auto missingApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            {{QStringLiteral("projectId"), QStringLiteral("missing-project")}}));
+        engine.resolveApproval(approvalIdOf(missingApproval), true);
+        check(waitFor(collector) &&
+                  collector.result.data.value(QStringLiteral("errorCode")) ==
+                      QLatin1String("invalid_arguments"),
+              "模组工具：平台 404 提示更正项目参数", collector.result.summary);
+        modHost.versionListStatus = 200;
+        modHost.versionListProblem.clear();
+
+        // #240：「无法开始查询版本列表」不是宿主的真实原因。宿主写明的原因要照实回给模型，
+        // 模型才分得清"版本认不出"和"网络没通"。
+        modHost.versionListStarts = false;
+        modHost.versionListStartProblem =
+            QStringLiteral("实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。");
+        const AgentToolResult notStartedApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("not-started")}}));
+        check(notStartedApproval.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：查询没能开始的用例仍先要确认", notStartedApproval.summary);
+        const AgentToolResult notStarted =
+            engine.resolveApproval(approvalIdOf(notStartedApproval), true);
+        check(notStarted.status == AgentToolResult::Status::Error,
+              "模组工具：查询没能开始时是一次错误结果", notStarted.summary);
+        check(notStarted.summary == modHost.versionListStartProblem,
+              "模组工具：重用宿主写下的原因，不换成笼统的一句", notStarted.summary);
+        check(notStarted.error.message == modHost.versionListStartProblem &&
+                  !notStarted.summary.contains(QStringLiteral("无法开始查询版本列表")),
+              "模组工具：错误正文同样照实", notStarted.error.message);
+        // 宿主什么也没说时仍给一句兜底，不把空串当结果交出去。
+        modHost.versionListStartProblem.clear();
+        const AgentToolResult noReasonApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("not-started")}}));
+        const AgentToolResult noReason =
+            engine.resolveApproval(approvalIdOf(noReasonApproval), true);
+        check(noReasonApproval.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：兜底文案的用例也先要确认", noReasonApproval.summary);
+        check(noReason.status == AgentToolResult::Status::Error &&
+                  noReason.summary == QStringLiteral("无法开始查询版本列表。"),
+              "模组工具：宿主没写原因时保留兜底文案", noReason.summary);
+        modHost.versionListStarts = true;
+    }
+
+    // #240：按哈希认领与候选求解的"没能开始"同样回宿主的原因。
+    {
+        modHost.platformStarts = false;
+        modHost.platformStartProblem =
+            QStringLiteral("无法识别此实例的 Minecraft 版本，已停止解析下载地址。");
+        const AgentToolResult claimNotStarted = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveProject"),
+            QJsonObject{{QStringLiteral("modId"), QStringLiteral("examplemod")}}));
+        check(claimNotStarted.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：认领没能开始前仍先要确认", claimNotStarted.summary);
+        const AgentToolResult claimNotStartedDone =
+            resolveEngine.resolveApproval(approvalIdOf(claimNotStarted), true);
+        check(claimNotStartedDone.status == AgentToolResult::Status::Error &&
+                  claimNotStartedDone.summary == modHost.platformStartProblem,
+              "模组工具：认领没能开始时回宿主的原因", claimNotStartedDone.summary);
+
+        // 候选求解：同一句原因要进求解的错误结果，而不是「无法开始查询可用版本」。
+        modHost.versionListStarts = false;
+        modHost.versionListStartProblem =
+            QStringLiteral("实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。");
+        resolveCollector.done = false;
+        const AgentToolResult solveNotStarted = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}}}}}));
+        check(solveNotStarted.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：候选求解没能开始前仍先要确认");
+        const AgentToolResult solveNotStartedDone =
+            resolveEngine.resolveApproval(approvalIdOf(solveNotStarted), true);
+        check(solveNotStartedDone.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：候选求解没能开始时也有终态");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error &&
+                  resolveCollector.result.summary == modHost.versionListStartProblem,
+              "模组工具：候选求解没能开始时回宿主的原因",
+              resolveCollector.result.summary);
+        modHost.versionListStarts = true;
+        modHost.versionListStartProblem.clear();
+        modHost.platformStarts = true;
+        modHost.platformStartProblem.clear();
     }
 
     // ---------------------------------------------------------------- 安装修复
@@ -1017,6 +2133,10 @@ displayName="Forge Example"
                     {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}}));
     check(result.status == AgentToolResult::Status::Error,
           "模组工具：未知工作区时拒绝安装");
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("not_found"),
+          "阶段 C：未知工作区报 not_found（不是一律 unknown）",
+          result.data.value(QStringLiteral("errorCode")).toString());
 
     const QByteArray body = QByteArrayLiteral("fixed-mod-bytes");
     modHost.resolvedTarget.projectId = QStringLiteral("proj-fixed");
@@ -1083,6 +2203,36 @@ displayName="Forge Example"
                              QStringLiteral("/mods/fixedmod-1.2.1.jar")),
           "模组工具：失败时工作区没有这个文件");
 
+    // 下载已写暂存、校验结果尚未交付时取消。紧接着开始下一次，上一代不得交付。
+    modHost.downloadBody = body;
+    modHost.downloadSha1Override.clear();
+    modHost.stagingPathSeen.clear();
+    const auto retryInstall = [&] {
+        collector.done = false;
+        const auto pending = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-fixed")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        engine.resolveApproval(approvalIdOf(pending), true);
+    };
+    retryInstall();
+    for (int i = 0; i < 8 && modHost.stagingPathSeen.isEmpty(); ++i) pumpOneTurn();
+    check(!collector.done && QFileInfo::exists(modHost.stagingPathSeen),
+          "模组工具：校验结果返回前只写暂存目录");
+    engine.cancelPending();
+    check(collector.done && collector.result.error.kind == Agent::ErrorKind::Cancelled &&
+              modHost.cancelledStagingDir == QFileInfo(modHost.stagingPathSeen).absolutePath() &&
+              !QFileInfo::exists(modHost.cancelledStagingDir),
+          "模组工具：取消传给同一暂存目录的下载作业，随后清理暂存");
+    modHost.resolvedTarget.size = body.size() + 1;
+    retryInstall();
+    check(waitFor(collector) && collector.result.status == AgentToolResult::Status::Error &&
+              collector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("integrity_failure") &&
+              !QFileInfo::exists(installedPath),
+          "模组工具：忽略取消后的旧回调，新作业即使哈希相同也要核对大小", collector.result.summary);
+    modHost.resolvedTarget.size = body.size();
+
     // 缺前置在平台找不到时整批停止。
     modHost.downloadBody = body;
     modHost.downloadSha1Override.clear();
@@ -1106,6 +2256,51 @@ displayName="Forge Example"
     result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
     check(result.status == AgentToolResult::Status::Error,
           "模组工具：事务活动期间拒绝核心修复", result.summary);
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("transaction_conflict"),
+          "阶段 C：事务占用时核心修复报 transaction_conflict",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    // 阶段 C：工作区属于已回滚的事务时报 transaction_conflict，并说清是哪个事务、什么状态。
+    {
+        AgentWorkspaceStore endedWorkspaces;
+        AgentWorkspaceRecord endedWorkspace;
+        endedWorkspace.id = AgentWorkspaceStore::newId();
+        endedWorkspace.sourceInstanceId = testContext().instanceId;
+        endedWorkspace.versionId = AgentWorkspaceStore::newVersionId(endedWorkspace.id);
+        endedWorkspace.rootPath = endedWorkspaces.workspaceRoot(endedWorkspace.id);
+        endedWorkspace.status = QStringLiteral("ready");
+        QDir().mkpath(endedWorkspace.rootPath + QStringLiteral("/versions/") +
+                      endedWorkspace.versionId + QStringLiteral("/mods"));
+        QString endedProblem;
+        check(endedWorkspaces.create(endedWorkspace, &endedProblem),
+              "阶段 C 夹具：建一个已回滚的工作区", endedProblem);
+        AgentRepairTransactionStore endedTransactions;
+        AgentRepairTransactionRecord endedRecord;
+        endedRecord.id = AgentRepairTransactionStore::newId();
+        endedRecord.instanceId = testContext().instanceId;
+        endedRecord.workspaceId = endedWorkspace.id;
+        endedRecord.state = QStringLiteral("ready");
+        endedRecord.scopes = QStringList{QStringLiteral("mods")};
+        check(endedTransactions.create(endedRecord, &endedProblem),
+              "阶段 C 夹具：建一个已回滚的事务", endedProblem);
+        check(endedTransactions.updateState(endedRecord.id, QStringLiteral("rolled_back"),
+                                            QString(), &endedProblem),
+              "阶段 C 夹具：事务回滚", endedProblem);
+        const AgentToolResult stale = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-fixed")},
+                        {QStringLiteral("workspaceId"), endedWorkspace.id}}));
+        check(stale.status == AgentToolResult::Status::Error &&
+                  stale.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  stale.summary.contains(endedRecord.id) &&
+                  stale.summary.contains(QStringLiteral("rolled_back")) &&
+                  stale.summary.contains(QStringLiteral("repair.begin")),
+              "阶段 C：已回滚的工作区报 transaction_conflict，并点明事务 id 与状态",
+              stale.summary);
+        endedWorkspaces.remove(endedWorkspace.id, true, &endedProblem);
+    }
 
     // ---------------------------------------------------------------- 依赖感知二分
     {
@@ -1211,4 +2406,406 @@ displayName="Forge Example"
     // 清理：事务标成完成，免得留下活动事务影响后面的用例。
     transactions.updateState(record.id, QStringLiteral("committed"), QString(), &problem);
     workspaces.remove(workspace.id, true, &problem);
+
+    // ---------------------------------------------------------------- replace：换版本只占一步（#298）
+    {
+        AgentWorkspaceStore replaceWorkspaces;
+        AgentWorkspaceRecord replaceWorkspace;
+        replaceWorkspace.id = AgentWorkspaceStore::newId();
+        replaceWorkspace.sourceInstanceId = testContext().instanceId;
+        replaceWorkspace.versionId = AgentWorkspaceStore::newVersionId(replaceWorkspace.id);
+        replaceWorkspace.rootPath = replaceWorkspaces.workspaceRoot(replaceWorkspace.id);
+        replaceWorkspace.status = QStringLiteral("ready");
+        const QString replaceMods = replaceWorkspace.rootPath + QStringLiteral("/versions/") +
+                                    replaceWorkspace.versionId + QStringLiteral("/mods");
+        QDir().mkpath(replaceMods);
+        QString replaceProblem;
+        check(replaceWorkspaces.create(replaceWorkspace, &replaceProblem),
+              "replace 夹具：建工作区", replaceProblem);
+        AgentRepairTransactionStore replaceTransactions;
+        AgentRepairTransactionRecord replaceRecord;
+        replaceRecord.id = AgentRepairTransactionStore::newId();
+        replaceRecord.instanceId = testContext().instanceId;
+        replaceRecord.workspaceId = replaceWorkspace.id;
+        replaceRecord.state = QStringLiteral("ready");
+        replaceRecord.scopes = QStringList{QStringLiteral("mods")};
+        check(replaceTransactions.create(replaceRecord, &replaceProblem),
+              "replace 夹具：建事务", replaceProblem);
+
+        const QByteArray body = QByteArrayLiteral("replace-mod-bytes");
+        modHost.resolvedTarget.projectId = QStringLiteral("proj-replace");
+        modHost.resolvedTarget.versionId = QStringLiteral("ver-2");
+        modHost.resolvedTarget.versionNumber = QStringLiteral("2.0.0");
+        modHost.resolvedTarget.fileName = QStringLiteral("newmod-2.0.0.jar");
+        modHost.resolvedTarget.url = QStringLiteral("https://cdn.example.invalid/newmod.jar");
+        modHost.resolvedTarget.sha1 = sha1Of(body);
+        modHost.resolvedTarget.size = body.size();
+        modHost.downloadBody = body;
+        modHost.downloadSha1Override.clear();
+        modHost.resolveProblem.clear();
+
+        // 写错的名字在弹审批之前就拒。
+        AgentToolResult bad = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                        {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                        {QStringLiteral("replace"),
+                         QJsonArray{QStringLiteral("../outside.jar")}}}));
+        check(bad.status == AgentToolResult::Status::Error &&
+                  bad.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "replace：带路径分隔符的名字在校验期就拒", bad.summary);
+
+        // 旧文件 + 一个不存在的东西 + 刚装上的那份（不许把自己删掉）。
+        writeFile(replaceMods + QStringLiteral("/oldmod-1.0.0.jar"),
+                  QByteArrayLiteral("old-bytes"));
+        writeFile(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"),
+                  QByteArrayLiteral("old-disabled-bytes"));
+#ifdef Q_OS_WIN
+        const auto blockedPath = QDir::toNativeSeparators(
+            replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"));
+        const HANDLE held = CreateFileW(reinterpret_cast<LPCWSTR>(blockedPath.utf16()),
+                                        GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "replace 夹具可占用第二个旧文件");
+        if (held != INVALID_HANDLE_VALUE) {
+            Collector failedCollector;
+            failedCollector.attach(&engine);
+            const auto blockedCard = engine.invoke(callFor(
+                QStringLiteral("mods.installFix"),
+                {{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                 {QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                 {QStringLiteral("expectedSha1"), sha1Of(body)},
+                 {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                 {QStringLiteral("replace"), QJsonArray{QStringLiteral("oldmod-1.0.0.jar"),
+                                                         QStringLiteral("oldmod-1.0.0.jar.disabled")}}}));
+            const auto started = engine.resolveApproval(approvalIdOf(blockedCard), true);
+            check(started.status == AgentToolResult::Status::Pending && waitFor(failedCollector) &&
+                      failedCollector.result.status == AgentToolResult::Status::Error,
+                  "replace：第二个旧文件被占用时失败", failedCollector.result.summary);
+            CloseHandle(held);
+            check(QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar")) &&
+                      QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled")) &&
+                      !QFileInfo::exists(replaceMods + QStringLiteral("/newmod-2.0.0.jar")),
+                  "replace：失败后两份旧文件仍在且没有遗留新文件");
+        }
+#endif
+        Collector replaceCollector;
+        replaceCollector.attach(&engine);
+        AgentToolResult asked = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                        {QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                        {QStringLiteral("expectedSha1"), sha1Of(body)},
+                        {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                        {QStringLiteral("replace"),
+                         QJsonArray{QStringLiteral("oldmod-1.0.0.jar"),
+                                    QStringLiteral("oldmod-1.0.0.jar.disabled"),
+                                    QStringLiteral("newmod-2.0.0.jar"),
+                                    QStringLiteral("ghost.jar")}}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "replace：安装仍要审批", asked.summary);
+        const AgentToolResult approved = engine.resolveApproval(approvalIdOf(asked), true);
+        check(approved.status == AgentToolResult::Status::Pending &&
+                  waitFor(replaceCollector),
+              "replace：安装在时限内交付");
+        check(replaceCollector.result.status == AgentToolResult::Status::Ok,
+              "replace：安装成功", replaceCollector.result.summary);
+        check(QFileInfo::exists(replaceMods + QStringLiteral("/newmod-2.0.0.jar")),
+              "★★★★ replace：新版本写进了工作区");
+        check(!QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar")) &&
+                  !QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled")),
+              "★★★★ replace：列出的旧文件（含 .disabled）都删掉了");
+        check(replaceCollector.result.data.value(QStringLiteral("replaced")).toArray().size() == 2,
+              "replace：结果里报出删了哪几个");
+        const QJsonArray skipped =
+            replaceCollector.result.data.value(QStringLiteral("replaceSkipped")).toArray();
+        check(skipped.size() == 2 &&
+                  skipped.at(0).toString() == QStringLiteral("newmod-2.0.0.jar"),
+              "★★★★ replace：刚装的那份与不存在的文件跳过，不删",
+              skipped.at(0).toString());
+        replaceTransactions.updateState(replaceRecord.id, QStringLiteral("rolled_back"),
+                                        QString(), &replaceProblem);
+        replaceWorkspaces.remove(replaceWorkspace.id, true, &replaceProblem);
+    }
+
+    // ---------------------------------------------------------------- 禁用文件不参与哈希认领（#298）
+    {
+        QTemporaryDir disabledTemp;
+        check(disabledTemp.isValid(), "禁用夹具：临时目录可建");
+        if (disabledTemp.isValid()) {
+            const QString disabledModsDir = disabledTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(disabledModsDir);
+            const QString enabledJar = disabledModsDir + QStringLiteral("/dupe-2.0.0.jar");
+            const QString disabledJar = disabledModsDir + QStringLiteral("/dupe-1.0.0.jar.disabled");
+            const bool madeEnabled = makeFakeJar(
+                enabledJar,
+                {{QStringLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"dupe","name":"Dupe","version":"2.0.0",
+                                        "depends":{"minecraft":">=1.20","fabricloader":">=0.15"}})")}});
+            const bool madeDisabled = makeFakeJar(
+                disabledJar,
+                {{QStringLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"dupe","name":"Dupe","version":"1.0.0",
+                                        "depends":{"minecraft":">=1.20","fabricloader":">=0.15"}})")}});
+            check(madeEnabled && madeDisabled, "禁用夹具：两份同 id 的 jar（一启用一禁用）");
+
+            FakeLauncherHost disabledLauncher;
+            disabledLauncher.modsDirectoryPath = disabledModsDir;
+            AgentHostModEntry enabledEntry;
+            enabledEntry.fileName = QStringLiteral("dupe-2.0.0.jar");
+            enabledEntry.enabled = true;
+            enabledEntry.bytes = QFileInfo(enabledJar).size();
+            enabledEntry.path = enabledJar;
+            disabledLauncher.modEntries.append(enabledEntry);
+            AgentHostModEntry disabledEntry;
+            disabledEntry.fileName = QStringLiteral("dupe-1.0.0.jar.disabled");
+            disabledEntry.enabled = false;
+            disabledEntry.bytes = QFileInfo(disabledJar).size();
+            disabledEntry.path = disabledJar;
+            disabledLauncher.modEntries.append(disabledEntry);
+
+            FakeModHost disabledHost;
+            AgentModToolEngine disabledEngine(&disabledLauncher, &disabledHost,
+                                              [](QString *) { return testContext(); },
+                                              QCoreApplication::instance());
+            Collector disabledCollector;
+            disabledCollector.attach(&disabledEngine);
+
+            // 兼容分析：禁用数单独报。
+            disabledEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility"),
+                                          QJsonObject{{QStringLiteral("offline"), true}}));
+            check(waitFor(disabledCollector), "禁用夹具：分析在时限内交付");
+            check(disabledCollector.result.data.value(QStringLiteral("disabledCount")).toInt() == 1 &&
+                      disabledCollector.result.data.value(QStringLiteral("enabledCount")).toInt() == 1,
+                  "★★★★ 兼容分析：禁用与启用分开报数",
+                  disabledCollector.result.data.value(QStringLiteral("disabledCount")).toString());
+
+            // 按 mod id 认：跳过禁用的那份，认到启用那份的哈希。
+            AgentModCompat::PlatformEntry claimed;
+            claimed.projectId = QStringLiteral("proj-dupe");
+            claimed.versionId = QStringLiteral("ver-dupe");
+            claimed.versionNumber = QStringLiteral("2.0.0");
+            disabledHost.platformEntries.clear();
+            disabledHost.platformEntries.append(claimed);
+            disabledHost.platformProblem.clear();
+            disabledCollector.done = false;
+            AgentToolResult asked = disabledEngine.invoke(
+                callFor(QStringLiteral("mods.resolveProject"),
+                        QJsonObject{{QStringLiteral("modId"), QStringLiteral("dupe")}}));
+            check(asked.status == AgentToolResult::Status::ApprovalRequired,
+                  "禁用夹具：解析要审批", asked.summary);
+            disabledEngine.resolveApproval(approvalIdOf(asked), true);
+            check(waitFor(disabledCollector), "禁用夹具：认领在时限内交付");
+            check(disabledCollector.result.status == AgentToolResult::Status::Ok &&
+                      disabledCollector.result.data.value(QStringLiteral("fileName")).toString() ==
+                          QStringLiteral("dupe-2.0.0.jar") &&
+                      disabledCollector.result.data.value(QStringLiteral("enabled")).toBool(),
+                  "★★★★ 按 mod id 认领时跳过禁用文件，认到启用的那份",
+                  disabledCollector.result.data.value(QStringLiteral("fileName")).toString());
+
+            // 只剩禁用的一份：明确说“只有已禁用的”，不发请求。
+            FakeLauncherHost onlyDisabledLauncher;
+            onlyDisabledLauncher.modsDirectoryPath = disabledModsDir;
+            onlyDisabledLauncher.modEntries.append(disabledEntry);
+            FakeModHost onlyDisabledHost;
+            AgentModToolEngine onlyDisabledEngine(&onlyDisabledLauncher, &onlyDisabledHost,
+                                                  [](QString *) { return testContext(); },
+                                                  QCoreApplication::instance());
+            const int callsBefore = onlyDisabledHost.platformCalls;
+            const AgentToolResult onlyDisabled = onlyDisabledEngine.invoke(
+                callFor(QStringLiteral("mods.resolveProject"),
+                        QJsonObject{{QStringLiteral("modId"), QStringLiteral("dupe")}}));
+            check(onlyDisabled.status == AgentToolResult::Status::Error &&
+                      onlyDisabled.data.value(QStringLiteral("disabledOnly")).toBool() &&
+                      onlyDisabledHost.platformCalls == callsBefore,
+                  "★★★★ 只有禁用文件时回 disabledOnly，不发平台请求", onlyDisabled.summary);
+        }
+    }
+
+    // ---------------------------------------------------------------- 嵌套 JAR：整批一次读完
+    {
+        QTemporaryDir nestedTemp;
+        check(nestedTemp.isValid(), "嵌套夹具：临时目录可建");
+        if (!nestedTemp.isValid()) return;
+        const QString nestedModsDir = nestedTemp.filePath(QStringLiteral("mods"));
+        QDir().mkpath(nestedModsDir);
+
+        // 外层包声明 24 个嵌套 JAR（fabric-api 那个量级），每个内层带自己的 id；
+        // 另一个模组 require 其中第 20 个 —— 只读前 8 个的话它会被报成“缺前置”。
+        // 整份外层包**一个** PowerShell 进程造出来（内层包在内存里拼），不逐个起进程。
+        const int nestedCount = 24;
+        QStringList innerEntries;
+        QStringList innerDeclarations;
+        QJsonArray declaredJars;
+        for (int index = 0; index < nestedCount; ++index) {
+            const QString entry = QStringLiteral("META-INF/jars/nested-%1.jar").arg(index);
+            innerEntries.append(entry);
+            innerDeclarations.append(
+                QStringLiteral(R"({"id":"nested-module-%1","version":"1.0.%1"})").arg(index));
+            declaredJars.append(QJsonObject{{QStringLiteral("file"), entry}});
+        }
+        const QString outerDeclaration =
+            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("id"), QStringLiteral("outer-api")},
+                                                        {QStringLiteral("version"), QStringLiteral("1.0.0")},
+                                                        {QStringLiteral("jars"), declaredJars}})
+                                  .toJson(QJsonDocument::Compact));
+        const QString outerJar = nestedModsDir + QStringLiteral("/outer-api-1.0.0.jar");
+        check(makeNestedFakeJar(outerJar, outerDeclaration, innerEntries, innerDeclarations),
+              "嵌套夹具：一个进程造出带 24 个嵌套 JAR 的外层包");
+
+        const QString consumerJar = nestedModsDir + QStringLiteral("/consumer-1.0.0.jar");
+        check(makeFakeJar(
+                  consumerJar,
+                  {{QStringLiteral("fabric.mod.json"),
+                    QByteArrayLiteral(R"({"id":"consumer","version":"1.0.0",)"
+                                      R"("depends":{"minecraft":">=1.20","nested-module-20":">=1.0.0"}})")}}),
+              "嵌套夹具：造一个 require 第 20 个嵌套模块的模组");
+
+        QList<AgentHostModFile> modFiles;
+        AgentHostModFile outer;
+        outer.fileName = QStringLiteral("outer-api-1.0.0.jar");
+        outer.enabled = true;
+        outer.path = outerJar;
+        outer.bytes = QFileInfo(outerJar).size();
+        modFiles.append(outer);
+        AgentHostModFile consumer;
+        consumer.fileName = QStringLiteral("consumer-1.0.0.jar");
+        consumer.enabled = true;
+        consumer.path = consumerJar;
+        consumer.bytes = QFileInfo(consumerJar).size();
+        modFiles.append(consumer);
+
+        AgentModCompat::Target target;
+        target.gameVersion = QStringLiteral("1.20.1");
+        target.loader = QStringLiteral("fabric");
+        target.loaderVersion = QStringLiteral("0.15.11");
+        target.javaMajor = 17;
+
+        const AgentModToolEngine::LocalScan scan =
+            AgentModToolEngine::scanMods(nestedModsDir, modFiles, target, 20000,
+                                         /*expandNested=*/true);
+        bool sawMissing = false;
+        for (const AgentModCompat::Issue &issue : scan.analysis.issues) {
+            if (issue.type == QStringLiteral("missing_dependency") &&
+                issue.detail.contains(QStringLiteral("nested-module-20"))) {
+                sawMissing = true;
+            }
+        }
+        check(!sawMissing, "★★★★ 嵌套 JAR：第 20 个子模块也算提供，不再报假缺前置");
+        bool sawEmbedded = false;
+        for (const AgentModCompat::InstalledFile &file : scan.files) {
+            if (file.declaration.modId != QStringLiteral("outer-api")) continue;
+            sawEmbedded = file.declaration.embeddedIds.contains(QStringLiteral("nested-module-20"));
+        }
+        check(sawEmbedded, "★★★★ 嵌套 JAR：外层声明的 embeddedIds 补齐了");
+
+        // `mods.resolveProject` 按嵌套 id 认：matchedVia=embedded，且重复副本全部报出来。
+        FakeLauncherHost nestedLauncher;
+        nestedLauncher.modsDirectoryPath = nestedModsDir;
+        for (const AgentHostModFile &file : modFiles) {
+            AgentHostModEntry entry;
+            entry.fileName = file.fileName;
+            entry.enabled = true;
+            entry.path = file.path;
+            entry.bytes = file.bytes;
+            nestedLauncher.modEntries.append(entry);
+        }
+        // 再放一份同 id 的重复副本。
+        const QString dupeJar = nestedModsDir + QStringLiteral("/outer-api-1.0.0-copy.jar");
+        QFile::copy(outerJar, dupeJar);
+        AgentHostModEntry dupeEntry;
+        dupeEntry.fileName = QStringLiteral("outer-api-1.0.0-copy.jar");
+        dupeEntry.enabled = true;
+        dupeEntry.path = dupeJar;
+        dupeEntry.bytes = QFileInfo(dupeJar).size();
+        nestedLauncher.modEntries.append(dupeEntry);
+
+        FakeModHost nestedHost;
+        AgentModCompat::PlatformEntry claimed;
+        claimed.projectId = QStringLiteral("proj-nested");
+        claimed.versionId = QStringLiteral("ver-nested");
+        claimed.versionNumber = QStringLiteral("1.0.0");
+        nestedHost.platformEntries.append(claimed);
+        AgentModToolEngine nestedEngine(&nestedLauncher, &nestedHost,
+                                        [](QString *) { return testContext(); },
+                                        QCoreApplication::instance());
+        Collector nestedCollector;
+        nestedCollector.attach(&nestedEngine);
+        const AgentToolResult nestedAsked = nestedEngine.invoke(
+            callFor(QStringLiteral("mods.resolveProject"),
+                    QJsonObject{{QStringLiteral("modId"), QStringLiteral("nested-module-20")}}));
+        check(nestedAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "嵌套夹具：按嵌套 id 解析要审批", nestedAsked.summary);
+        nestedEngine.resolveApproval(approvalIdOf(nestedAsked), true);
+        check(waitFor(nestedCollector), "嵌套夹具：认领在时限内交付");
+        check(nestedCollector.result.status == AgentToolResult::Status::Ok &&
+                  nestedCollector.result.data.value(QStringLiteral("matchedVia")).toString() ==
+                      QStringLiteral("embedded"),
+              "★★★★ mods.resolveProject：嵌套 id 认得上（matchedVia=embedded）",
+              nestedCollector.result.summary);
+        check(nestedCollector.result.data.value(QStringLiteral("duplicateFiles")).toArray().size() ==
+                  1,
+              "★★★★ mods.resolveProject：同 id 的重复副本全部报出来",
+              QString::number(nestedCollector.result.data.value(QStringLiteral("duplicateFiles"))
+                                  .toArray().size()));
+    }
+
+    // ---------------------------------------------------------------- 嵌套深度 2：更深一层也要读出来
+    {
+        QTemporaryDir deepTemp;
+        check(deepTemp.isValid(), "深嵌套夹具：临时目录可建");
+        if (deepTemp.isValid()) {
+            const QString deepModsDir = deepTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(deepModsDir);
+            const QString outerJar = deepModsDir + QStringLiteral("/outer-deep-1.0.0.jar");
+            check(makeDeepNestedFakeJar(outerJar), "深嵌套夹具：造出两层嵌套的外层包");
+            const QString consumerJar = deepModsDir + QStringLiteral("/deep-consumer-1.0.0.jar");
+            check(makeFakeJar(
+                      consumerJar,
+                      {{QStringLiteral("fabric.mod.json"),
+                        QByteArrayLiteral(R"({"id":"deep-consumer","version":"1.0.0",)"
+                                          R"("depends":{"minecraft":">=1.20","deep-module":">=1.0.0"}})")}}) ,
+                  "深嵌套夹具：造一个 require 第二层嵌套模块的模组");
+
+            QList<AgentHostModFile> deepFiles;
+            AgentHostModFile outer;
+            outer.fileName = QStringLiteral("outer-deep-1.0.0.jar");
+            outer.enabled = true;
+            outer.path = outerJar;
+            outer.bytes = QFileInfo(outerJar).size();
+            deepFiles.append(outer);
+            AgentHostModFile consumer;
+            consumer.fileName = QStringLiteral("deep-consumer-1.0.0.jar");
+            consumer.enabled = true;
+            consumer.path = consumerJar;
+            consumer.bytes = QFileInfo(consumerJar).size();
+            deepFiles.append(consumer);
+
+            AgentModCompat::Target target;
+            target.gameVersion = QStringLiteral("1.20.1");
+            target.loader = QStringLiteral("fabric");
+            target.loaderVersion = QStringLiteral("0.15.11");
+            target.javaMajor = 17;
+
+            const AgentModToolEngine::LocalScan scan =
+                AgentModToolEngine::scanMods(deepModsDir, deepFiles, target, 20000,
+                                             /*expandNested=*/true);
+            bool sawDeep = false;
+            for (const AgentModCompat::InstalledFile &file : scan.files) {
+                if (file.declaration.modId != QStringLiteral("outer-deep")) continue;
+                sawDeep = file.declaration.embeddedIds.contains(QStringLiteral("deep-module")) &&
+                          file.declaration.embeddedIds.contains(QStringLiteral("mid-module"));
+            }
+            check(sawDeep, "★★★★ 嵌套深度 2：第二层嵌套 JAR 的 id 也读得出来");
+            bool sawMissing = false;
+            for (const AgentModCompat::Issue &issue : scan.analysis.issues) {
+                if (issue.type == QStringLiteral("missing_dependency") &&
+                    issue.detail.contains(QStringLiteral("deep-module"))) {
+                    sawMissing = true;
+                }
+            }
+            check(!sawMissing, "★★★★ 嵌套深度 2：第二层模块算提供，不再报假缺前置");
+        }
+    }
 }

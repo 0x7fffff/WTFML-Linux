@@ -25,8 +25,11 @@
 
 #include "..\ui\JavaMismatchDialog.hpp"
 #include "..\ui\OverlayHost.hpp"
+#include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/AppPaths.hpp"
+#include "util/MemoryBudget.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <QDir>
@@ -111,42 +114,44 @@ int MainWindow::instanceModCount(const QString &versionId) const {
     return QDir(modsDir).entryList({QStringLiteral("*.jar")}, QDir::Files).size();
 }
 
-void MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                                       const JavaSettingsOverride &override) {
-    if (!io.autoMemory) {
-        // 手动档：io 里那两个数字是人定的值（可能来自全局、也可能来自这个实例
-        // 的覆盖），就是这次要用的值，一个都不许动。
+void MainWindow::setInstanceHeapMb(const QString &versionId, int mb) {
+    if (versionId.isEmpty() || mb <= 0) return;
+    JavaSettingsOverride override =
+        javaOverrideFromJson(m_versionManager->versionMeta(versionId));
+    // 手动档 + 一对 xms/xmx：自动档下写了 xmx 也不算数（`resolveJavaSettings()` 里
+    // 自动档只在没有覆盖时才成立），所以 autoMemory 一起落成 false。
+    override.autoMemory = false;
+    override.xmx = mb;
+    override.xms = GlobalJavaSettings::suggestXmsMb(mb);
+    QString error;
+    if (!m_versionManager->updateVersionMeta(versionId, javaOverrideToJson(override), &error)) {
+        appendLog(tr("无法保存「%1」的内存设置：%2").arg(instanceDisplayName(versionId), error));
         return;
     }
+    appendLog(tr("「%1」的内存分配已设为 %2 MB。").arg(instanceDisplayName(versionId)).arg(mb));
+}
 
-    // NOTE: 自动档下 xmx/xms 的覆盖**在这里被丢掉**，这是有意的：自动档的定义就是
-    // "按系统内存现算"，用户单独钉一个 Xmx 而让 Xms 自动算，只会得到一对
-    // 谁也说不清的数字。对话框那边是同一件事的另一半 —— 自动档下那两行整行
-    // 禁用，点确定时也不把它们写进 meta。
-    if (!override.autoMemory.has_value()) {
-        // 自动这一档来自**全局**：先刷新全局那份基础值（设置页显示它），但**这次启动**
-        // 还要按这个实例启用的模组数再抬一档。否则全局自动档下，200 个模组的整合包
-        // 和原版会拿到同一个 Xmx —— 这正是自动档"不认整合包规模"的那条。
-        m_javaSettings->refreshSuggestedMemory();
-        const SystemMemory::Usage usage = SystemMemory::read();
-        io.xmx = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb,
-                                                  instanceModCount(versionId));
-        io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
-        return;
-    }
-
-    // 自动这一档是**这个实例**自己要的（全局可能是手动档）。现算一份给这次启动用，
-    // 全局一个字节都不动 —— 实例 A 开着自动，不能让全局那份内存配置跟着变，
-    // 那是跨作用域污染的同一种错（见 ensureJavaForVersion 的值版那段注释）。
-    //
-    // NOTE: 算出来的数**不写回 meta**。写回去的话，那个实例的 meta 里就多出一对
-    // xmx/xms（它们本来没有），而这对值是死的 —— 自动档每次启动都重算，
-    // 下次读出来只会让「实例设置…」里那两行显示成"自定义 + 一个用户没填过的数"。
-    // 跨作用域污染的反面不是"多写一份"，而是"只写在这次要用的值上"。
+int MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                                     const JavaSettingsOverride &override, qint64 availableMb) {
     const SystemMemory::Usage usage = SystemMemory::read();
-    // 数一数这个实例装了多少模组（见 .hpp 那条 NOTE：只在这一支数）。
-    // 同一个 200 模组的整合包会比原版多要一截内存 —— 自动档要认整合包规模。
-    io.xmx = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb,
-                                              instanceModCount(versionId));
-    io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
+    const bool defaultMemory = !override.xmx && !override.xms && m_javaSettings->usesDefaultMemory();
+    const int modCount = io.autoMemory || defaultMemory ? instanceModCount(versionId) : 0;
+    const QString gameDir = AppPaths::versionDir(versionId);
+    auto hints = MemoryBudget::modpackHints(gameDir, usage.totalMb);
+    if (hints.recommendedMb <= 0) {
+        const int imported = ModpackImport::readRecommendedMemoryMb(gameDir);
+        if (imported <= MemoryBudget::maximumDeclaredPackHeapMb) hints.recommendedMb = imported;
+    }
+    const int recommendedMb = GlobalJavaSettings::recommendedPackXmxMb(
+        usage.totalMb, modCount, hints.recommendedMb, hints.minimumMb);
+    if (io.autoMemory || (defaultMemory && recommendedMb > 0)) {
+        io.autoMemory = true;
+        io.xmx = GlobalJavaSettings::suggestXmxMb(
+            usage.totalMb, availableMb >= 0 ? availableMb : (usage.totalMb > 0 ? usage.availableMb : -1),
+            modCount, hints.recommendedMb, hints.minimumMb);
+        io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
+        return recommendedMb;
+    }
+    // 手动档的最低值确认保留原有行为。高于最低值但低于作者推荐时，允许临时选用推荐堆。
+    return hints.recommendedMb > 0 && io.xmx >= hints.minimumMb ? recommendedMb : 0;
 }

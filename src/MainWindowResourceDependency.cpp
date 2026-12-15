@@ -106,3 +106,7 @@ QSet<QString> MainWindow::installedModKeys(const QString &instanceId, bool *know
     }
     return keys;
 }
+
+void MainWindow::markInstanceFilesKnownForTest(const QString &versionId) {
+    m_instanceIconController->markInstanceRecognizedForTest(versionId);
+}

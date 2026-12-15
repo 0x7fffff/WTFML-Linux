@@ -8,6 +8,24 @@
 #include <QCoreApplication>
 #include <QStringList>
 
+#include <limits>
+
+void AgentSession::recordRequestUsage(const Agent::Usage &request) {
+    // 旧会话只存最后一笔，无法由该值推回累计量。
+    if (usageRequestCount == 0) usage = {};
+    constexpr qint64 maxCount = std::numeric_limits<qint64>::max();
+    if (usageRequestCount < maxCount) ++usageRequestCount;
+    const auto addKnown = [](qint64 &total, qint64 value) {
+        if (value < 0) return;
+        const qint64 previous = qMax(qint64{0}, total);
+        total = previous + qMin(value, maxCount - previous);
+    };
+    addKnown(usage.promptTokens, request.promptTokens);
+    addKnown(usage.completionTokens, request.completionTokens);
+    addKnown(usage.cachedPromptTokens, request.cachedPromptTokens);
+    addKnown(usage.cacheMissTokens, request.cacheMissTokens);
+}
+
 QJsonObject AgentSessionMeta::toJson() const {
     QJsonObject object{
         {QStringLiteral("schema"), schema},

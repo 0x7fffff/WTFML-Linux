@@ -1,6 +1,7 @@
 #include "Support.hpp"
+#include "controllers/InstallPageController.hpp"
 #include <QScopeGuard>
-int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
+int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet) {
     {
         // 用别名而不是 `using VersionManager::LoaderKind`：后者在块作用域里
         // GCC 直接报「using-declaration for member at non-class scope」。
@@ -128,8 +129,8 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             QApplication::processEvents();
         };
         check(loaderTree != nullptr && rows.size() == names.size() &&
-                  loaderTree->topLevelItemCount() == names.size() + 2,
-              "加载器那棵树按 objectName 找得回来：五个加载器 + 「不装」+ 一条预设行 + 一条 Fabric API 行",
+                  loaderTree->topLevelItemCount() == names.size() + 1,
+              "加载器那棵树按 objectName 找得回来：五个加载器、纯原版和 Fabric API",
               QString("树 %1，条目 %2/%3")
                   .arg(loaderTree != nullptr ? QStringLiteral("有") : QStringLiteral("没有"))
                   .arg(rows.size())
@@ -249,240 +250,10 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             // 名字框底下只剩红字；这里只量名字合法时「安装」是亮的。
             check(installBtn->isEnabled(), "默认名合法，「安装」是亮的");
 
-            // 实例预设那一行（「OptiFine 下预设行、
-            // 紧凑弹窗、四类切换及本次安装选择」）。它现在**是加载器树上的第六行**，
-            // 不再是卡片里那三件控件（老的下拉框 / 查看 / 勾选框已经整块退场）。
-            // 这一行的身份是负数（`installPresetRowRole()`），所以加载器那张下标表
-            // 一个字节都没动；位置**固定**在「不装（纯原版）」前面一行。
-            {
-                QTreeWidgetItem *presetRow = nullptr;
-                if (loaderTree != nullptr) {
-                    for (int i = 0; i < loaderTree->topLevelItemCount(); ++i) {
-                        QTreeWidgetItem *item = loaderTree->topLevelItem(i);
-                        if (item != nullptr &&
-                            item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole)
-                                    .toInt() == MainWindowUI::installPresetRowRole()) {
-                            presetRow = item;
-                            break;
-                        }
-                    }
-                }
-                // 树上排在它前面的还有一条「Fabric API」行（#167，紧贴 Fabric），所以是 +1。
-                check(presetRow != nullptr && loaderTree != nullptr &&
-                          loaderTree->indexOfTopLevelItem(presetRow) ==
-                              MainWindowUI::modLoaderNoneIndex() + 1,
-                      "★ 加载器树上多了一条「预设」行，就排在「不装（纯原版）」前面"
-                      "（P1：OptiFine 下预设行）",
-                      QString::number(presetRow != nullptr && loaderTree != nullptr
-                                          ? loaderTree->indexOfTopLevelItem(presetRow)
-                                          : -1));
-                const QString presetSubText =
-                    presetRow != nullptr
-                        ? presetRow->data(MainWindowUI::loaderTreeKeyColumn(),
-                                          MainWindowUI::rowSubTextRole())
-                              .toString()
-                        : QString();
-                check(presetRow != nullptr &&
-                          presetRow->text(MainWindowUI::loaderTreeKeyColumn()) ==
-                              MainWindowUI::installPresetRowText() &&
-                          presetSubText == MainWindowUI::installPresetSummaryText(0),
-                      "★ 那一行写「预设」，小字一开始是「未选择」（这一趟还没挑过）",
-                      presetRow != nullptr
-                          ? presetRow->text(MainWindowUI::loaderTreeKeyColumn()) +
-                                QStringLiteral(" / ") + presetSubText
-                          : QStringLiteral("<没有这一行>"));
-
-                // 点它：开的是**内容区中间那一块紧凑弹窗**（`execPrompt`），不是另开一页、
-                // 也不是独立窗口。弹窗里四类各一页，默认停在第 0 页（游戏设置）。
-                // 检查员排在这一发前面 —— 产品那条路会阻塞在嵌套事件循环里，
-                // 定时器正是在那个循环里醒过来的（见本文件那些提示助手）。
-                const int pageBefore = gameStack->currentIndex();
-                bool pickerSeen = false;
-                bool contextOk = false;
-                bool tabsOk = false;
-                bool firstPageOk = false;
-                bool headerIconOk = false;
-                bool switchOk = false;
-                int tabsSeen = -1;
-                QString pickerNote;
-                const auto inspectPicker = [&] {
-                    InlineMessageBox *box = currentPrompt();
-                    if (box == nullptr) {
-                        pickerNote = QStringLiteral("没弹东西");
-                        return;
-                    }
-                    auto *picker = box->findChild<PresetInstallPicker *>();
-                    if (picker == nullptr) {
-                        pickerNote = QStringLiteral("弹的不是预设弹窗");
-                        box->close();
-                        return;
-                    }
-                    pickerSeen = true;
-                    contextOk = picker->accessibleDescription().contains(kPickedId);
-                    auto *tabs = picker->findChild<QListWidget *>(PresetInstallPicker::tabBarName());
-                    const auto categories = PresetController::installCategories();
-                    tabsSeen = tabs ? tabs->count() : -1;
-                    tabsOk = tabs && tabsSeen == categories.size() + 1 && categories.size() == 5;
-                    if (tabsOk) for (int i = 0; i < categories.size(); ++i)
-                        tabsOk &= tabs->item(i)->text().startsWith(categories[i].title);
-                    auto *stack = picker->findChild<QStackedWidget *>();
-                    firstPageOk = stack != nullptr && stack->currentIndex() == 0;
-                    // 标题图标块不是提问弹框那枚 ⓘ（本仓库 ⓘ 专指「详情 / 说明」）。
-                    InlineMessageBox plain(MessageKind::Question, QString(), QString(), {}, 0, -1);
-                    const auto chipOf = [](QWidget *owner) {
-                        auto *chip = owner->findChild<QLabel *>(QStringLiteral("inlineMessageIcon"),
-                                                                Qt::FindDirectChildrenOnly);
-                        return chip ? chip->pixmap().toImage() : QImage();
-                    };
-                    headerIconOk = !chipOf(box).isNull() && chipOf(box) != chipOf(&plain);
-                    // 「四类切换」：点第 2 页签，正文那一层得跟着翻。
-                    if (tabs != nullptr && stack != nullptr && tabs->count() > 2) {
-                        tabs->setCurrentRow(2);
-                        QApplication::processEvents();
-                        switchOk = stack->currentIndex() == 2;
-                    }
-                    // 取消（第二颗）：草稿整个丢掉 —— 摘要一个字都不许变。
-                    if (auto *cancel =
-                            box->findChild<QPushButton *>(InlineMessageBox::buttonName(1))) {
-                        cancel->click();
-                    } else {
-                        box->close();
-                    }
-                };
-                // 预设数据在**后台读**（`PresetController::requestInstallPickerData()`）：
-                // 步骤 136 起点完那一下弹框立刻出来、右栏挂加载态，数据回来才填。等它填好再验。
-                //
-                // NOTE: 检查不能只在点击之后才排 —— `clickRow()` 自己会转一圈事件循环，
-                // 数据快的时候弹窗就在那一圈里摆上并阻塞在 `execPrompt()` 的嵌套循环里。
-                // 所以先挂一个 10ms 的轮询定时器：它在哪个循环里醒过来都行，一旦看见
-                // 预设弹窗就验一遍并点取消（点完 execPrompt 才返回）。
-                //
-                // 顺手验两件 136 的承诺，都在弹框**摆出来那一刻**（Show）验：那时 execPrompt 的
-                // 嵌套循环还没转，后台那一趟不可能已经填进来 —— 轮询等不到加载态（沙盒里预设
-                // 目录是空的，第一拍之前就读完了），只有这一刻是确定的。
-                // ① 读回来之前「确定选择」是灰的（拿空表确定会把挑好的几类清掉）；
-                // ② 这时再点一下「预设」：不另开、也不重发请求（重发会把这一张的数据作废，
-                //    它就一直停在加载态，下面那个"等它填好"就等不到）。
-                // 等不到时把看到的样子记下来（没弹 / 弹的是别的提示 / 停在加载态），红了好查。
-                bool inspected = false;
-                bool shownLoading = false;
-                bool loadingConfirmEnabled = false;
-                bool secondClicked = false;
-                bool secondClickKeptPrompt = false;
-                bool filledConfirmEnabled = false;
-                QString lastSeen = QStringLiteral("没弹东西");
-                QElapsedTimer pickerClock;
-                struct ShowSpy : QObject {
-                    std::function<void(QObject *)> onShow;
-                    bool eventFilter(QObject *watched, QEvent *event) override {
-                        if (event->type() == QEvent::Show && onShow) onShow(watched);
-                        return false;
-                    }
-                } showSpy;
-                showSpy.onShow = [&](QObject *watched) {
-                    auto *box = qobject_cast<InlineMessageBox *>(watched);
-                    auto *picker = box != nullptr ? box->findChild<PresetInstallPicker *>() : nullptr;
-                    if (picker == nullptr || secondClicked) return;
-                    auto *pickerStack = picker->findChild<QStackedWidget *>();
-                    auto *confirm = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
-                    shownLoading = pickerStack != nullptr && pickerStack->count() == 0;
-                    loadingConfirmEnabled = confirm == nullptr || confirm->isEnabled();
-                    secondClicked = true;
-                    // 不转事件循环（这是在 Show 里）：只走一遍产品那条点击路，它应当当场返回。
-                    QMetaObject::invokeMethod(loaderTree, "itemClicked", Qt::DirectConnection,
-                                              Q_ARG(QTreeWidgetItem *, presetRow), Q_ARG(int, 0));
-                    secondClickKeptPrompt = currentPrompt() == box;
-                };
-                qApp->installEventFilter(&showSpy);
-                const auto removeSpy = qScopeGuard([&] { qApp->removeEventFilter(&showSpy); });
-                QTimer inspectPoll;
-                inspectPoll.setInterval(10);
-                QObject::connect(&inspectPoll, &QTimer::timeout, [&] {
-                    if (inspected) return;
-                    InlineMessageBox *box = currentPrompt();
-                    auto *picker = box != nullptr ? box->findChild<PresetInstallPicker *>() : nullptr;
-                    if (picker == nullptr) {
-                        if (box != nullptr) {
-                            const auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
-                            lastSeen = QStringLiteral("开着的是别的提示「%1」").arg(title ? title->text() : QString());
-                        }
-                        return;
-                    }
-                    auto *pickerStack = picker->findChild<QStackedWidget *>();
-                    if (pickerStack == nullptr || pickerStack->count() == 0) {
-                        lastSeen = QStringLiteral("预设弹窗停在加载态（%1 ms）").arg(pickerClock.elapsed());
-                        // 兜底得在这里：测试那头正卡在 clickRow → execPrompt 里，外面那个
-                        // pumpUntil 要等这张框关了才轮得到。
-                        if (pickerClock.elapsed() > 5000) {
-                            inspectPoll.stop();
-                            box->close();
-                        }
-                        return;
-                    }
-                    auto *confirm = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
-                    filledConfirmEnabled = confirm != nullptr && confirm->isEnabled();
-                    inspected = true;
-                    inspectPoll.stop();
-                    inspectPicker();  // 点取消：execPrompt 这才返回
-                });
-                // 前面几节排下的提示探针（`dismissNextPrompt()` 那一族）会盯 20 秒，抢先把这张框
-                // 点掉（实测 11 ms 就被点了取消）。理由同 PromptAnswerer::start：从这一刻起作废它们。
-                ++g_modalHandlerGeneration;
-                inspectPoll.start();
-                pickerClock.start();
-                auto *overlayHost = window.findChild<OverlayHost *>(OverlayHost::overlayHostName());
-                const auto clickState = [&] {
-                    return QStringLiteral("行灰 %1 / promptOpen %2 / 有提示 %3")
-                        .arg(presetRow != nullptr && presetRow->isDisabled())
-                        .arg(overlayHost != nullptr && overlayHost->promptOpen())
-                        .arg(currentPrompt() != nullptr);
-                };
-                const QString beforeClick = clickState();
-                if (presetRow != nullptr && loaderTree != nullptr) {
-                    clickRow(loaderTree, presetRow);
-                }
-                const QString afterClick = clickState();
-                // 弹框开出来过的话这一句早已成立（框在 clickRow 里开、验、关完）；这里只兜"压根没弹"。
-                pumpUntil([&] { return inspected; }, 5000);
-                inspectPoll.stop();
-                if (!inspected) {
-                    pickerNote = QStringLiteral("5 秒内没等到预设弹窗填好：%1（点前 %2；点后 %3）").arg(lastSeen, beforeClick, afterClick);
-                    if (InlineMessageBox *stuck = currentPrompt()) stuck->close();  // 别把后面几段一起挡住
-                }
-                pumpUntil([] { return currentPrompt() == nullptr; }, 5000);
-                check(pickerSeen,
-                      "★★ 点「预设」那一行开的是中间那块紧凑弹窗（不是另开一页）",
-                      pickerNote);
-                check(contextOk,
-                      "★ 预设弹窗保留安装检查上下文");
-                check(tabsOk && tabsSeen == 6,
-                      "★★ 预设弹窗包含五类内容和综合预设导航",
-                      QStringLiteral("页签 %1").arg(tabsSeen));
-                check(firstPageOk, "★ 弹窗默认停在第一类（游戏设置）");
-                check(headerIconOk, "预设弹窗标题图标块换成拼图，不是提问弹框的 ⓘ");
-                check(switchOk, "★ 点第二个页签，正文跟着翻到第二类");
-                check(shownLoading && !loadingConfirmEnabled,
-                      "★ 预设候选读回来之前「确定选择」是灰的（拿空表确定会把挑好的几类清掉）",
-                      QStringLiteral("摆出来时在加载态 %1 / 「确定」亮着 %2")
-                          .arg(shownLoading).arg(loadingConfirmEnabled));
-                check(inspected && filledConfirmEnabled, "★ 读回来之后「确定选择」亮起来");
-                check(secondClicked && secondClickKeptPrompt && inspected,
-                      "★ 弹窗开着时再点「预设」：不另开一张、也不把这一张的数据作废（照样等得到填好）",
-                      QStringLiteral("再点过 %1 / 还是同一张 %2").arg(secondClicked).arg(secondClickKeptPrompt));
-                const QString presetSubTextAfter =
-                    presetRow != nullptr
-                        ? presetRow->data(MainWindowUI::loaderTreeKeyColumn(),
-                                          MainWindowUI::rowSubTextRole())
-                              .toString()
-                        : QString();
-                check(presetSubTextAfter == MainWindowUI::installPresetSummaryText(0),
-                      "★★ 取消那一发什么都不写：那一行小字还是「未选择」"
-                      "（P1 验收：取消不丢安装配置）",
-                      presetSubTextAfter);
-                check(gameStack->currentIndex() == pageBefore,
-                      "★ 弹窗开着、收掉之后，下面那一页都没被换走（即开不跳页）",
-                      QString("%1 → %2").arg(pageBefore).arg(gameStack->currentIndex()));
-            }
+            const auto *keys = window.findChild<QCheckBox *>(MainWindowUI::installDefaultKeysName());
+            const auto *options = window.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName());
+            check(keys && options && !keys->isEnabled() && !options->isEnabled(),
+                  "install defaults require saved values");
 
             // Y2b. **列表是进这一页就全问出去的**，不是点开哪条才问哪条（要求：
             // "获取列表不能点开了再获取，得全获取完"）。所以此刻四条加载器底下都已经
@@ -1014,7 +785,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                   "那一条的第二行小字写着它现在钉的是哪一档（还没挑具体版本，所以是「稳定版」）",
                   rowSubText(rows.at(forgeIndex)));
             // Y3. 勾一个**接通了、但这一次装不了**的加载器：版本 json 要的 Java 本机给不出来，
-            // 就得在"还没开始装"那一刻停下 —— 弹「Java 版本不够」、界面不进忙态、一个
+            // 就得在"还没开始装"那一刻停下 —— 弹「安装需要 Java」、界面不进忙态、一个
             // 字节都不下，也不许拿着一份认不出来的 Java 硬上（那样用户等半天等来一句
             // "下载失败"，永远猜不到该去装个新 Java）。
             //
@@ -1027,9 +798,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             // 为什么写 majorVersion = 99：这条得在**任何**机器上离线跑绿，不能依赖
             // "本机最高是 Java 多少"。99 是个没有机器能满足的要求，于是
             // installerJavaFor() 必然走到"挑不出够新的"那一支。
-            // 为什么先把配置指到一个不存在的路径上：空路径 = 走 PATH 上那份，那条路
-            // （"压根没配过"就是这个状态）会原样往下装。这里走的是设置页那个组合框 ——
-            // 用户真会走的那条线，顺带验了它落盘。
+            // 先从设置页指定无效路径，再单独覆盖既无本地清单也无已配置路径的首次安装。
             writeFileAt(pickedJson,
                         QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
             const QString kBogusJava = QStringLiteral("C:/没有这个目录/java.exe");
@@ -1045,16 +814,18 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
 
                 const int installsBeforeJava =
                     countOccurrences(messagesSnapshot(), QStringLiteral("开始安装"));
-                dismissNextPrompt();
+                PromptAnswerer javaPrompt({2});
+                javaPrompt.start();
                 installBtn->click();
+                javaPrompt.stop();
                 QApplication::processEvents();
-                check(g_modalTitle == QStringLiteral("Java 版本过低"),
-                      "点「安装」弹的是「Java 版本不够」",
-                      g_modalTitle + QStringLiteral(" / ") + g_modalText);
-                check(g_modalWasWarning, "它是警告框（这是一条错误，不是「还没做」那种提示）");
-                check(g_modalText.contains(QStringLiteral("Java 99")) &&
-                          g_modalText.contains(QStringLiteral("设置")),
-                      "弹窗说清了要哪个 Java、以及该去哪儿指路径", g_modalText);
+                const auto javaPromptInfo = javaPrompt.answered.value(0);
+                check(javaPrompt.answered.size() == 1 &&
+                          javaPromptInfo.title == QStringLiteral("安装需要 Java") &&
+                          javaPromptInfo.text.contains(QStringLiteral("Java 99")) &&
+                          javaPromptInfo.buttons == QStringList({QStringLiteral("下载 Java 并继续"),
+                              QStringLiteral("选择 java.exe…"), QStringLiteral("取消")}),
+                      "Y3 安装前可下载、手选 Java 或取消", javaPromptInfo.text);
                 check(installBtn->isEnabled() && installNameEdit->isEnabled(),
                       "界面没进忙态（「安装」按钮和名称框还是亮的）");
                 check(loaderTree->isEnabled() && !rows.at(forgeIndex)->isDisabled(),
@@ -1072,6 +843,62 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                 check(countOccurrences(messagesSnapshot(),
                                        QStringLiteral("无法获取此版本所需的 Java")) >= 1,
                       "日志里也留了一句");
+
+                auto *manager = window.findChild<VersionManager *>();
+                auto *downloads = manager ? manager->findChild<DownloadManager *>() : nullptr;
+                InstallPageController *installPage = nullptr;
+                for (QObject *child : window.children()) {
+                    installPage = dynamic_cast<InstallPageController *>(child);
+                    if (installPage) break;
+                }
+                const bool freshFixture = downloads && installPage && QFile::remove(pickedJson);
+                check(freshFixture, "Y3 首次安装夹具准备完成");
+                if (freshFixture) {
+                    const bool usedMirror = downloads->useMirror();
+                    downloads->setUseMirror(false);
+                    const auto restoreSource = qScopeGuard([=] { downloads->setUseMirror(usedMirror); });
+                    manager->clearVersionJsonCache();
+                    fakeNet.versionJavaMajors.insert(kPickedId, 99);
+                    windowJava->setJavaPath(QString());
+                    const QString jsonRoute = QStringLiteral("/versions/1.21.4.json");
+                    const int detailsBefore = fakeNet.count(jsonRoute);
+                    PromptAnswerer firstInstallPrompt({2});
+                    firstInstallPrompt.start();
+                    installBtn->click();
+                    firstInstallPrompt.stop();
+                    check(firstInstallPrompt.answered.size() == 1 &&
+                              firstInstallPrompt.answered.value(0).text.contains(QStringLiteral("Java 99")) &&
+                              fakeNet.count(jsonRoute) == detailsBefore + 1 &&
+                              !QFile::exists(pickedJson) && windowJava->javaPath().isEmpty() &&
+                              countOccurrences(messagesSnapshot(), QStringLiteral("开始安装")) == installsBeforeJava,
+                          "Y3 未配置 Java 时读取远端版本要求，取消后保留原选择且不开始安装",
+                          QStringLiteral("弹窗=%1 请求数=%2→%3").arg(firstInstallPrompt.answered.value(0).text)
+                              .arg(detailsBefore).arg(fakeNet.count(jsonRoute)));
+
+                    QDir().mkpath(AppPaths::javaDir());
+                    QTemporaryDir runtime(AppPaths::javaDir() + QStringLiteral("/WTFML-java-inspection-XXXXXX"));
+                    check(runtime.isValid(), "Y3 隔离 Java 夹具存在");
+                    if (runtime.isValid()) {
+                        const QString preparedJava = runtime.filePath(QStringLiteral("bin/java.exe"));
+                        writeFileAt(preparedJava, QByteArrayLiteral("java fixture"));
+                        writeFileAt(runtime.filePath(QStringLiteral("release")),
+                                    QByteArrayLiteral("JAVA_VERSION=\"99.0.1\"\n"));
+                        // CI 上没有可下载的 Java 99，且临时运行时在部分机器上不会被扫描到；
+                        // 直接把它当作“用户刚在设置里补好的 Java”，验复用这一半，不触发下载。
+                        windowJava->setJavaPath(preparedJava);
+                        QApplication::processEvents();
+                        QString selectedJava;
+                        const bool ready = installPage->pickInstallerJava(kPickedId, forgeIndex, &selectedJava);
+                        check(ready && selectedJava == preparedJava &&
+                                  windowJava->javaPath() == preparedJava,
+                              "Y3 已有匹配 Java 时直接复用，返回给原安装且保留全局路径",
+                              selectedJava);
+                    }
+                    fakeNet.versionJavaMajors.remove(kPickedId);
+                    windowJava->setJavaPath(kBogusJava);
+                }
+                writeFileAt(pickedJson,
+                            QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
 
                 // 收拾：翻回「自动」那一档。**路径本身清不掉**（产品有意不让"自动"这一档
                 // 顺手抹掉上次挑中的路径 —— 见 onJavaUseAuto() 里那句注释），所以盘上还

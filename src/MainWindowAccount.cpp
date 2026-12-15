@@ -26,6 +26,7 @@
 #include "MainWindow.hpp"
 
 #include "..\ui\AccountSkinDialog.hpp"
+#include "..\ui\AuthlibLoginPrompt.hpp"
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\MainWindowUI.hpp"
 #include "..\ui\MicrosoftLoginPrompt.hpp"
@@ -35,6 +36,7 @@
 #include "auth/SkinApi.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/MainWindowViewData.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "controllers/PlayerSkinController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
@@ -46,6 +48,7 @@
 #include "util/ImageDecode.hpp"
 
 #include <QClipboard>
+#include <utility>
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
@@ -94,6 +97,8 @@ void MainWindow::setupAccountSkinDialog() {
     m_accountSkinDialog = new AccountSkinDialog(this);
     connect(m_accountSkinDialog, &AccountSkinDialog::loginRequested, this,
             &MainWindow::onAccountLoginRequested);
+    connect(m_accountSkinDialog, &AccountSkinDialog::authlibLoginRequested, this,
+            &MainWindow::onAccountAuthlibLoginRequested);
     connect(m_accountSkinDialog, &AccountSkinDialog::offlineAccountRequested, this,
             &MainWindow::onOfflineAccountRequested);
     connect(m_accountSkinDialog, &AccountSkinDialog::switchRequested, this,
@@ -152,6 +157,11 @@ QString MainWindow::accountSkinStatusText() const {
     if (!m_authManager->loggedIn()) {
         return AccountSkinDialog::notLoggedInNote();
     }
+    if (m_authManager->accountKind() == AuthManager::AccountKind::Authlib) {
+        // 服务器名要跟着写：同一个角色名在两台认证服务器上是两个人。
+        return AccountSkinDialog::authlibIdentityText(m_authManager->playerName(),
+                                                      m_authManager->authlibServerName());
+    }
     return AccountSkinDialog::identityText(m_authManager->playerName());
 }
 
@@ -169,6 +179,8 @@ void MainWindow::refreshAccountRows() {
         row.savedAt = account.savedAt;
         row.current = account.isCurrent;
         row.offline = account.offline;
+        row.authlib = account.authlib;
+        row.serverName = account.serverName;
         row.needsRelogin = account.needsRelogin;
         // 每个账号自己的头像：只读本地缓存（和主页右上账号面板同一个函数），没有才是首字母。
         row.face = accountFacePixmap(account, 64).toImage();
@@ -179,7 +191,10 @@ void MainWindow::refreshAccountRows() {
 
 void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
     const QString uuid = AccountStore::activeUuid();
-    const bool online = !uuid.isEmpty() && !offlineIdentity() && m_authManager->loggedIn();
+    // 披风 / 皮肤那几条接口属于微软。第三方账号有令牌，但那令牌只对它的认证服务器有效，
+    // 拿它去调 api.minecraftservices.com 既拿不到东西、也等于把令牌发给了别人 —— 一律不走。
+    const bool microsoftAccount = m_authManager->accountKind() == AuthManager::AccountKind::Microsoft;
+    const bool online = !uuid.isEmpty() && !offlineIdentity() && microsoftAccount && m_authManager->loggedIn();
     if (m_accountSkinDialog == nullptr) {
         startPlayerSkinLoad();
         return;
@@ -271,6 +286,56 @@ void MainWindow::onAccountLoginRequested() {
     m_authManager->loginMicrosoft();
 }
 
+void MainWindow::onAccountAuthlibLoginRequested() {
+    if (m_authlibPrompt == nullptr) {
+        m_authlibPrompt = new AuthlibLoginPrompt(this);
+        // 收掉表单就等于放弃这一趟已经把服务器解出来的结论：下次要重新确认。
+        connect(m_authlibPrompt, &AuthlibLoginPrompt::cancelled, this, [this] {
+            m_authlibResolved = AuthlibServer{};
+            m_authlibResolvedInput.clear();
+        });
+        connect(m_authlibPrompt, &AuthlibLoginPrompt::submitted, this,
+                [this](const QString &serverInput, const QString &user, const QString &password) {
+                    // 第一次点「登录」只解析服务器并让用户看一眼最终地址；同一个地址再点一次
+                    // 才把密码发出去。中间那一步就是"跨源先确认"：地址能跳，密码不能跟着跳。
+                    if (!m_authlibResolved.isValid() || serverInput != m_authlibResolvedInput) {
+                        m_authlibPrompt->setBusy(true, tr("正在校验认证服务器…"));
+                        AuthlibServer server;
+                        QString error;
+                        AuthlibClient::Failure failure = AuthlibClient::Failure::None;
+                        if (!m_authManager->resolveAuthlibServer(serverInput, &server, &error, &failure)) {
+                            m_authlibPrompt->setError(error);
+                            return;
+                        }
+                        m_authlibResolved = server;
+                        m_authlibResolvedInput = serverInput;
+                        m_authlibPrompt->setConfirmation(server.serverName, server.apiRoot);
+                        return;
+                    }
+                    m_authlibPrompt->setBusy(true, tr("正在登录…"));
+                    QString error;
+                    if (!m_authManager->loginAuthlib(m_authlibResolved.apiRoot.toString(), user, password,
+                                                    &error)) {
+                        m_authlibPrompt->setError(error);
+                        return;
+                    }
+                    m_authlibResolved = AuthlibServer{};
+                    m_authlibResolvedInput.clear();
+                    m_authlibPrompt->close();
+                    updateBottomBar();
+                    appendLog(tr("已添加第三方认证账号「%1」并切换到该账号。")
+                                  .arg(m_authManager->playerName()));
+                    refreshAccountSkin();
+                    // 账号就绪了：装好等着启动的实例接着走（和添加离线账号同一句）。
+                    onAccountReady();
+                });
+    }
+    if (!m_authlibPrompt->show(m_ui->overlay())) {
+        InlineMessage::warning(m_ui->overlay(), tr("无法打开第三方认证登录"),
+                               tr("界面已被另一页占用，请关闭后再试。"));
+    }
+}
+
 void MainWindow::onOfflineAccountRequested(const QString &name) {
     QString error;
     // 名字合不合法在这里判（其实是 AccountStore 判，唯一出处）：空名字、名字里有空格、
@@ -295,6 +360,8 @@ void MainWindow::onOfflineAccountRequested(const QString &name) {
     // 列表、状态行、预览、披风这一整套刷新 —— 和切换账号之后做的事情一样。
     //
     refreshAccountSkin();
+    // 账号就绪了：装好等着启动的实例接着走（HUD 修复 #2）。
+    onAccountReady();
 }
 
 void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int action) {
@@ -302,8 +369,8 @@ void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int ac
         if (action != kAccountPanelUseAction) {
             return;  // 右面板那一行只有一颗按钮；别的编号是接线错了，什么都不做
         }
-        // 「添加账号」「登录」「管理账号与皮肤」都进账号与外观那一页（登录 / 添加离线账号都在那儿）。
-        if (key == kAccountPanelManageKey || key == kAccountPanelAddKey || key == kAccountPanelLoginKey) {
+        // 「登录」「管理账号与皮肤」都进账号与外观那一页（登录 / 添加离线账号都在那儿）。
+        if (key == kAccountPanelManageKey || key == kAccountPanelLoginKey) {
             onAccountSkinButtonClicked();
             return;
         }
@@ -448,6 +515,8 @@ void MainWindow::onAccountSwitchRequested(const QString &uuid) {
     appendLog(tr("已切换到账号「%1」。").arg(AccountStore::nameOf(uuid)));
     // 切号不刷新令牌；若页开着且当前令牌未过期，用本地令牌拉新账号的披风，已过期则在失败行提示。
     refreshAccountSkin();
+    // 选中离线账号也算账号就绪（HUD 修复 #2）：装好等着启动的实例接着走。
+    if (offline) onAccountReady();
 }
 
 void MainWindow::onAccountRemoveRequested(const QString &uuid) {
@@ -528,6 +597,12 @@ void MainWindow::onSkinUploadRequested(const QString &path, const QString &varia
         return;
     }
 
+    if (m_authManager->accountKind() == AuthManager::AccountKind::Authlib) {
+        // 第三方账号有令牌，但那令牌只对它的认证服务器有效，官方皮肤接口不认它。
+        InlineMessage::warning(m_ui->overlay(), tr("上传皮肤失败"),
+                               tr("当前是第三方认证账号，皮肤由认证服务器管理，不能上传到官方皮肤服务。"));
+        return;
+    }
     QString error;
     const QString token = m_authManager->loadSavedToken(&error);
     if (token.isEmpty()) {
@@ -613,6 +688,11 @@ void MainWindow::onCapeHideRequested() {
 
 void MainWindow::changeCape(const QString &capeId) {
     const QString uuid = AccountStore::activeUuid();
+    // 披风属于微软档案；第三方账号的列表本来就是空的（refreshAccountSkin() 不请求它），
+    // 走到这儿说明状态刚被换过，直接不动。
+    if (m_authManager->accountKind() == AuthManager::AccountKind::Authlib) {
+        return;
+    }
     if (uuid.isEmpty() || m_accountSkinDialog == nullptr || m_accountSkinDialog->capesOwner() != uuid ||
         !m_authManager->loggedIn() || m_authManager->loginInFlight()) {
         return;
@@ -698,6 +778,7 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
         m_loginPrompt = new MicrosoftLoginPrompt(this);
         connect(m_loginPrompt, &MicrosoftLoginPrompt::cancelled, this, [this] {
             m_authManager->cancelLogin();
+            m_hudPendingLaunchId.clear();  // HUD 上取消登录：什么都不做
             // cancelLogin() 不发信号：那个窗的忙态在这里松开。
             if (m_accountSkinDialog != nullptr) {
                 m_accountSkinDialog->setBusy(false);
@@ -707,7 +788,8 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
         connect(m_loginPrompt, &MicrosoftLoginPrompt::retryRequested, this,
                 [this] { m_authManager->loginMicrosoft(); });
     }
-    if (m_loginPrompt->show(m_ui->overlay(), userCode, verificationUri)) {
+    // HUD 正显示时登录卡摆在 HUD 自己的覆盖层，不展开完整界面。
+    if (m_loginPrompt->show(loginOverlay(), userCode, verificationUri)) {
         return;
     }
     // 覆盖层被别的提示占着、卡片摆不上：退回只复制、开网页，流程照样走得通。
@@ -740,12 +822,25 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         refreshAccountSkin();
     }
     if (m_loginPrompt != nullptr) m_loginPrompt->close();
+    // 装好了、就等着登录的那一个（HUD 修复 #2）：HUD 那一行收掉，接着自动启动，只这一次。
+    const bool installWaiting =
+        m_playAfterInstall != nullptr && !m_playAfterInstall->waitingForLogin().isEmpty();
+    onAccountReady();
+    // HUD 上点 ▷ 起的这次登录：接着启动刚才那个实例。不再弹「登录成功」—— 那一句弹在主覆盖层，
+    // 会把 HUD 展开成完整界面，而用户要的是进游戏。
+    if (!m_hudPendingLaunchId.isEmpty()) {
+        launchFromHud(std::exchange(m_hudPendingLaunchId, QString()));
+        return;
+    }
+    // 同上：这一趟登录是为了把装好的那个实例启动起来，不弹「登录成功」。
+    if (installWaiting) return;
     // 用户刚在浏览器里看到过「登录成功」，这里再说一声是为了把**登录到的是哪个账户**
     // 摆出来：拿错微软账户登录（家里共用的机器上很常见）只有这句话能看出来。
     InlineMessage::information(m_ui->overlay(), tr("登录成功"), tr("已登录为「%1」。").arg(playerName));
 }
 
 void MainWindow::onLoginFailed(const QString &errorMessage) {
+    m_hudPendingLaunchId.clear();  // 失败后不再自动接着启动；原因照常摆在登录卡或提示里
     if (m_accountSkinDialog != nullptr) {
         // 那个窗上也可能有一个人在等（它是从「添加账号」→「微软账号」起的流程）。忙态必须在这里
         // 松开，否则弹窗关掉之后它那几个按钮一直灰着，看着像卡死了。

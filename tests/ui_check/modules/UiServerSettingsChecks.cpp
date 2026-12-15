@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include <QCheckBox>
+#include <QMouseEvent>
 int UiServerSettingsChecks() {
     // ---------- U37 「服务端设置」那一整页（M4-4）----------
     //
@@ -20,6 +22,53 @@ int UiServerSettingsChecks() {
         page.show();
         QApplication::processEvents();
 
+        using UpgradeField = ServerSettingsPage::UpgradeField;
+        page.setUpgradeFields(QStringLiteral("1.21.4"), QStringLiteral("0.16.9"), {}, {}, true);
+        page.setUpgradeFieldsVisible(true, true, true);
+        page.setUpgradeChoices(UpgradeField::Game, {QStringLiteral("1.21.5"), QStringLiteral("1.21.4")});
+        auto *game = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeGame"));
+        auto *loader = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeLoader"));
+        auto *installer = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeInstaller"));
+        auto *build = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeBuild"));
+        check(game && loader && installer && build && game->count() == 2 && !game->isEditable()
+                  && page.upgradeVersion() == QStringLiteral("1.21.4"),
+              "Server upgrade fields offer clickable dropdowns and seed the current version");
+        if (game && loader && installer && build) {
+            int opened = 0;
+            QObject::connect(&page, &ServerSettingsPage::upgradeSectionOpened, &page, [&opened] { ++opened; });
+            page.setSection(ServerSettingsPage::Section::Upgrade);
+            QApplication::processEvents();
+            check(opened == 1, "Programmatic navigation opens the upgrade catalog");
+            const QPoint pos = game->rect().center();
+            QMouseEvent press(QEvent::MouseButtonPress, pos, game->mapToGlobal(pos),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(game, &press);
+            QApplication::processEvents();
+            check(game->view()->isVisible(), "Clicking the game version field opens the choices with the theme applied");
+            game->hidePopup();
+            game->setCurrentIndex(0);
+            page.setUpgradeChoices(UpgradeField::Loader, {QStringLiteral("0.17.0")}, false, true, false);
+            page.setUpgradeChoices(UpgradeField::Installer, {QStringLiteral("1.0.3")}, false, true);
+            page.setUpgradeChoices(UpgradeField::Build, {QStringLiteral("232")}, true);
+            check(page.upgradeVersion() == QStringLiteral("1.21.5") && page.upgradeLoader() == QStringLiteral("0.17.0")
+                      && page.upgradeInstaller() == QStringLiteral("1.0.3") && page.upgradeBuild().isEmpty(),
+                  "Selected upgrade choices retain actual versions and an automatic build option");
+            build->setCurrentIndex(1);
+            check(page.upgradeBuild() == QStringLiteral("232"), "Selecting a server build retains its number");
+            auto *snapshots = page.findChild<QCheckBox *>(QStringLiteral("serverUpgradeShowSnapshots"));
+            check(snapshots && !snapshots->isChecked() && !game->isEditable() &&
+                      !loader->isEditable() && !installer->isEditable() && !build->isEditable(),
+                  "Server upgrade starts with snapshots hidden and all version fields selectable");
+            int changes = 0;
+            const auto changed = QObject::connect(&page, &ServerSettingsPage::upgradeVersionEdited,
+                                                  &page, [&changes] { ++changes; });
+            page.setUpgradeGameVersions({QStringLiteral("1.21.6")});
+            check(page.upgradeVersion().isEmpty() && changes == 1,
+                  "A filtered-out server target is cleared and notifies the controller");
+            QObject::disconnect(changed);
+            page.setSection(ServerSettingsPage::Section::Overview);
+        }
+
         auto *title = page.findChild<QLabel *>(MainWindowUI::serverSettingsTitleName());
         auto *status = page.findChild<QLabel *>(MainWindowUI::serverSettingsStatusName());
         auto *sections = page.findChild<QTreeWidget *>(MainWindowUI::serverSettingsSectionListName());
@@ -34,6 +83,13 @@ int UiServerSettingsChecks() {
                                                           &page, [&requests] { ++requests; });
             start->click();
             check(requests == 1, "server start action emits one request");
+            page.setRunButtons(false, false, MainWindowUI::serverRepairText(), QStringLiteral("Missing server.jar"));
+            check(start->text() == MainWindowUI::serverRepairText() && start->isEnabled() &&
+                      start->toolTip() == QStringLiteral("Missing server.jar"),
+                  "server with missing files offers repair from settings");
+            start->click();
+            check(requests == 2, "repair uses the same entry point as the server list and start");
+            page.setRunButtons(false, false);
             page.markRawEdited();
             check(!start->isEnabled(), "unsaved edits require saving before server launch");
             page.setRawText(QString());

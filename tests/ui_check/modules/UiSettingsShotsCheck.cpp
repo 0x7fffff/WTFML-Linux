@@ -1,4 +1,4 @@
-// 设置页验收截图：offscreen 下用 QWidget::grab() 出 深色 / 青瓷 × 最小窗口 / 1280×800 × 4 个页签，
+// 设置页验收截图：offscreen 下用 QWidget::grab() 出 深色 / 青瓷 × 最小窗口 / 1280×800 × 5 个页签，
 // 另出 stack 态（表单收窄到 560，行上下叠放）和「高级」展开态。不弹真窗口。
 // 用法：QT_QPA_PLATFORM=offscreen ui_check_settings_shots  [输出目录，默认 build/settings-shots]
 #include "Support.hpp"
@@ -56,7 +56,7 @@ int UiSettingsShotsCheck(QApplication &app) {
         fill(ui.getDownloadConcurrencyCombo(), {QStringLiteral("8 个"), QStringLiteral("16 个"), QStringLiteral("32 个")});
         fill(ui.getDownloadSpeedLimitCombo(), {QStringLiteral("不限速"), QStringLiteral("10 MB/s"), QStringLiteral("5 MB/s")});
         fill(ui.getDownloadProxyCombo(), {QStringLiteral("跟随系统"), QStringLiteral("直连"), QStringLiteral("手动")});
-        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择　按游戏版本"));
+        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择"));
         if (ui.getMemoryHint() != nullptr) ui.getMemoryHint()->setText(QStringLiteral("本机 16 GB，当前可用 9.2 GB。"));
         if (ui.getMemoryMaxSpin() != nullptr) ui.getMemoryMaxSpin()->setValue(4096);
         if (ui.getMemoryMaxSlider() != nullptr) ui.getMemoryMaxSlider()->setValueMb(4096);
@@ -81,7 +81,7 @@ int UiSettingsShotsCheck(QApplication &app) {
             pump();
             const QString file = QDir(out).filePath(QStringLiteral("settings-%1-%2.png").arg(name, id));
             if (window.grab().save(file)) ++saved;
-            else std::printf("FAIL save %s\n", qPrintable(file));
+            else std::printf("FAIL save %s\n", qUtf8Printable(file));
         };
         for (const QSize size : {QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight), QSize(1280, 800)}) {
             window.resize(size);
@@ -104,13 +104,13 @@ int UiSettingsShotsCheck(QApplication &app) {
                 for (const QString &id : Theme::presetIds())
                     need = qMax(need, preset->fontMetrics().horizontalAdvance(Theme::presetName(id)));
                 std::printf("  preset combo %s：控件宽 %d / 最宽的名字 %d px\n",
-                            qPrintable(sizeText), preset->width(), need);
+                            qUtf8Printable(sizeText), preset->width(), need);
                 preset->showPopup();
                 pump();
                 if (QWidget *popup = preset->view() != nullptr ? preset->view()->window() : nullptr) {
                     const QString file = QDir(out).filePath(QStringLiteral("look-preset-popup-%1.png").arg(sizeText));
                     if (popup->grab().save(file)) ++saved;
-                    else std::printf("FAIL save %s\n", qPrintable(file));
+                    else std::printf("FAIL save %s\n", qUtf8Printable(file));
                 }
                 preset->hidePopup();
                 pump();
@@ -136,6 +136,6 @@ int UiSettingsShotsCheck(QApplication &app) {
                 form->setMaximumWidth(MainWindowUI::settingsFormMaxWidth());
         }
     }
-    std::printf("saved %d shots to %s\n", saved, qPrintable(out));
+    std::printf("saved %d shots to %s\n", saved, qUtf8Printable(out));
     return saved > 0 ? 0 : 1;
 }

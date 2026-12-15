@@ -634,6 +634,18 @@ void runJavaWarnMismatchTests(const QString &sandbox);
 void runJavaReleaseParseTests();
 
 // ---------------------------------------------------------------------------
+// 补充：Program Files 兜底扫描（GlobalJavaSettings::findJavaInRoots）
+//
+// 只枚举目录、根目录去重、读得到 release 就不起进程、同一路径第二次走缓存、不是 PE 映像的
+// java.exe 一次进程都不起、起进程挂住时整趟扫描按时返回 —— 这几条都在临时目录里摆一棵假的
+// Program Files 树来验。要"起进程"的两条各有一种做法：④ 用**真的可执行文件**（测试程序自己
+// 的拷贝，收到 `-version` 就返回非零）；⑥ 用**注入的探针**（`ScanOptions::verify`）。
+// 别拿文本文件当假 exe 去真起进程 —— 那件事的结果跟着机器走（2026-12-05 ci-core 就是那么
+// 卡死的，见那个 .cpp 里 ⑤ 的注释）。
+// ---------------------------------------------------------------------------
+void runJavaCommonLocationsScanTests();
+
+// ---------------------------------------------------------------------------
 // T. 玩家外观（免鉴权的档案请求 + 内容寻址的贴图缓存）
 //
 // 这一节**全离线**。真正发请求的那一半（官方 200/204 各长什么样）这里一个字节都不碰：
@@ -1672,6 +1684,8 @@ void runQuickPlayTests(const QString &metaDir);
 // 是个定值 —— 这一条是整个文件里唯一能钉住"时间那一格长什么样"的办法。
 void runErrorReportTests();
 int runLaunchScriptExportTests();
+/// 启动包装器（wrapper）：拆词 / 校验 / 与控制台命令合成（见 launcher/LaunchWrapper.hpp）。
+void runLaunchWrapperTests(const QString &sandbox);
 
 // =========================================================================
 // ZJ. 「复制实例」和「导入世界 / 世界改名」
@@ -1780,6 +1794,14 @@ void runNativesMarkerTests();
 // T19.15 —— 那边立着真 MainWindow、真 VersionManager。
 // ============================================================================
 void runVersionIntegrityTests();
+
+// ============================================================================
+// ZMC. 文件缺失提示转发给智能体的全量正文（MissingFilesContext）
+//
+// 界面上那句提示只列前 8 条问题、前 10 条失败路径；交给智能体的那一份要全部在，
+// 而且不带下载地址。这一节钉的就是「一条不少」和「不转发地址」这两条。
+// ============================================================================
+void runMissingFilesContextTests();
 
 // ============================================================================
 // ZP. 游戏异常退出那几句话
@@ -2077,6 +2099,15 @@ void runPresetSnapshotScaleTests(const QString &sandbox);
 void runInstanceFilterTests();
 
 // ---------------------------------------------------------------------------
+// ZPY. 本地搜索的拼音兼容：SearchText 纯函数（汉字 → 全拼 / 首字母）
+//
+// issue #255 的那一半：实例名「生活大冒险」能靠 `shenghuodamaoxian` / `shdmx` 命中。
+// 全是纯函数（值进、字符串 / bool 出），不读盘、不问时钟。多音字只取 Unihan kMandarin
+// 首读音，生僻字跳过、退回原文子串匹配。
+// ---------------------------------------------------------------------------
+void runPinyinSearchTests();
+
+// ---------------------------------------------------------------------------
 // ZT. 更新中心的「忽略这一版 / 固定这一版」：一本账 + 两条判据
 //
 // 这一节盯的是"**什么时候它自己就回来了**"这件事 —— 那两档"别再提示我"最怕的不是记不住，
@@ -2255,6 +2286,7 @@ void runToolboxExtraTests();
 // 轮询间隔由 EndpointOverrides 压到毫秒级，所以整节几百毫秒就够。
 // ---------------------------------------------------------------------------
 void runMicrosoftLoginTests();
+void runAuthlibTests();
 
 // ---------------------------------------------------------------------------
 // ZO. 「同时最多下几个」那几档（并发数预设）
@@ -2462,10 +2494,20 @@ void runReplayInfoTests();
 /// LF：日志文件（含 .log.gz）的读行、数行、末尾截取、gzip 头识别。
 void runLogFileReaderTests();
 
+// ---------------------------------------------------------------------------
+// HO 节：HUD 小窗实例列表的次序（纯函数，不 include ui/MainWindowUI.hpp）
+// ---------------------------------------------------------------------------
+//
+// 当前实例 → 收藏（按名称）→ 最近启动（按 recentRank 升序）→ 其余（按名称，数字感知）。
+// 行类型在这里是一个只带 `current` / `favorite` / `recentRank` / `title` 的本地小结构体，
+// 产品那份 `MainWindowUI::HomePickerInstance` 走的是同一个模板。
+void runHudInstanceOrderTests();
+
 void runStartupDiagnosisTests();
 
 // 「这块盘还在不在」那一句判据：正常卷不许误报，盘没了必须说得出话。
 void runStorageAvailabilityTests();
+void runElevationTests();
 
 void runTransferPlannerTests();
 void runOperationReportTests();

@@ -22,7 +22,7 @@ int MwInstanceFiltersChecks() {
 
         // 沙盒里那三个实例：1.20.1（wtfml.meta 里写着 loaderName=Forge）、1.18.2、26.3。
         //
-        // 分组只写**两个自定义组**，名字故意不叫「原版」/「可安装mod」：默认那几档的名字里
+        // 分组只写**两个自定义组**，名字故意不叫「原版」/「可装模组」：默认那几档的名字里
         // 带着"模组"两个字，搜索词会撞上它们，而这一节要的是两格干净的组头。
         // 「甲组」**收着**（expanded=false）—— "清空搜索之后回到收着"那一条全靠它；
         // 「乙组」开着，当对照（本来就展开的那组清空之后不该被翻成收着的）。
@@ -242,6 +242,67 @@ int MwInstanceFiltersChecks() {
         QDir().remove(historyFile);
         check(!QFile::exists(groupFile) && !QFile::exists(historyFile),
               "T37.9 这一节自己那份 wtfml.folders 和那条启动记录都删干净了");
+    }
+
+    // ---------- T37.10 合并实例：真实游戏版本 / 加载器版本 / 目录名 / 别名都能搜 ----------
+    //
+    // PCL / HMCL 那类实例把整份 json 合进实例目录：`wtfml.meta` 里没有 realVersion，
+    // 目录名是用户起的名字（不带版本号），只有 json 的 `clientVersion` 说得出版本。
+    // 屏幕上那一行写着 1.7.10（`instanceDisplayGameVersion()` 算出来的），搜索也必须
+    // 搜得到它，否则就是"明明屏幕上写着那几个字，搜不出来"。
+    {
+        const QDir versionsDir(AppPaths::versionsDir());
+        const QString kId = QStringLiteral("tf-魔改实例");
+        const QDir instanceDir(versionsDir.filePath(kId));
+        QDir(instanceDir).removeRecursively();  // 上一跑崩在这里留下的残骸
+        makeInstalledVersion(versionsDir, kId);
+        writeFileAt(instanceDir.filePath(kId + QStringLiteral(".json")),
+                    QByteArrayLiteral("{\"id\":\"tf-魔改实例\","
+                                      "\"clientVersion\":\"1.7.10\","
+                                      "\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\","
+                                      "\"libraries\":[{\"name\":\"net.fabricmc:fabric-loader:0.16.9\"}]}"));
+        makeVersionMeta(versionsDir, kId, R"({"name":"老整合包"})");
+        {
+            MainWindow w;
+            w.show();
+            QApplication::processEvents();
+            auto *search = byObjectName<QLineEdit>(&w, MainWindowUI::instanceSearchName());
+            auto *tree = byObjectName<QTreeWidget>(&w, MainWindowUI::instanceListName());
+            const auto shownIds = [tree] {
+                QStringList ids;
+                for (QTreeWidgetItem *item : instanceItemsOf(tree)) {
+                    ids << item->data(0, MainWindowUI::instanceIdRole()).toString();
+                }
+                return ids;
+            };
+            const auto found = [search, &shownIds](const QString &text) {
+                search->setText(text);
+                QApplication::processEvents();
+                return shownIds();
+            };
+            check(search != nullptr && tree != nullptr &&
+                      (tree != nullptr && shownIds().contains(kId)),
+                  "T37.10 前提：合并实例在列表里（下面几条都按它搜）",
+                  tree != nullptr ? shownIds().join(QLatin1Char('|')) : QString());
+            if (search != nullptr && tree != nullptr) {
+                check(found(QStringLiteral("1.7.10")) == QStringList{kId},
+                      "★★ T37.10 搜实际游戏版本 1.7.10 搜得到（版本号只写在 json 的 clientVersion 里）",
+                      shownIds().join(QLatin1Char('|')));
+                check(found(QStringLiteral("0.16.9")) == QStringList{kId},
+                      "★★ T37.10 搜加载器版本 0.16.9 搜得到（加载器只写在 json 的 libraries 里）",
+                      shownIds().join(QLatin1Char('|')));
+                check(found(QStringLiteral("tf-魔改")) == QStringList{kId},
+                      "★ T37.10 搜目录名 / 别名也搜得到", shownIds().join(QLatin1Char('|')));
+                check(found(QStringLiteral("老整合包")) == QStringList{kId},
+                      "★ T37.10 自定义名照旧可搜", shownIds().join(QLatin1Char('|')));
+                search->setText(QString());
+                QApplication::processEvents();
+            }
+        }
+        QDir(instanceDir).removeRecursively();
+        QDir().remove(AppPaths::instanceGroupFilePath());
+        QApplication::processEvents();
+        check(!QDir(instanceDir).exists(), "T37.10 收拾：临时实例目录删干净了");
     }
     return 0;
 }

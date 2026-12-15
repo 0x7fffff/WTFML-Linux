@@ -1080,5 +1080,136 @@ void runTaskLedgerTests() {
               "★★ AO6 已完成任务在 8s 窗口内的 100% 不会漏进下一次同步等待",
               QString::number(waitAfterDone.percent));
     }
+
+    section("AO7. 模组更新检查（TaskKind::UpdateCheck）落盘往返与同实例只留最新一条");
+    {
+        QTemporaryDir dir;
+        if (!dir.isValid()) {
+            check(false, "AO7 建临时目录");
+            return;
+        }
+        const QString historyFile = dir.filePath(QStringLiteral("wtfml.tasks"));
+        Tasks::TaskManager manager;
+        manager.setHistoryPath(historyFile);
+
+        // 同一实例连发两次不同结果的模组更新检查：只保留最新一条已结束记录。
+        const Tasks::TaskId first = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        check(manager.succeed(first, QStringLiteral("已检查 10 个模组，1 个有新版本。1 个模组未能检查。")),
+              "AO7 第一次模组更新检查完成");
+        const Tasks::TaskId second = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        check(manager.fail(second, QStringLiteral("更新检查结果可能不完整\n已检查 10 个模组，0 个有新版本。")),
+              "AO7 第二次模组更新检查失败收尾");
+        const QList<Tasks::TaskSnapshot> afterSame = manager.finished();
+        check(afterSame.size() == 1 && afterSame.first().id == second &&
+                  afterSame.first().kind == Tasks::TaskKind::UpdateCheck,
+              "★★ AO7 同一实例连发两次不同结果后只保留最新一条已结束记录",
+              QStringLiteral("count=%1 id=%2").arg(afterSame.size()).arg(afterSame.isEmpty() ? 0 : afterSame.first().id));
+
+        // 另一个实例的模组更新检查不受影响；同实例的其他种类任务也不受影响。
+        const Tasks::TaskId otherInst = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Beta"), QStringLiteral("beta"));
+        manager.succeed(otherInst, QStringLiteral("已检查 5 个模组，0 个有新版本。"));
+        const Tasks::TaskId download = manager.begin(
+            Tasks::TaskKind::Download, QStringLiteral("更新「Alpha」的 1 个模组"), QStringLiteral("alpha"));
+        manager.succeed(download);
+        // 正在进行中的同实例模组更新检查不被新结束记录删掉。
+        const Tasks::TaskId running = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        const Tasks::TaskId third = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        manager.succeed(third, QStringLiteral("已检查 10 个模组，2 个有新版本。1 个模组未能检查。"));
+        check(manager.active().size() == 1 && manager.active().first().id == running,
+              "★★ AO7 正在进行的同实例模组更新检查不被替换");
+        int alphaUpdateChecks = 0;
+        int betaUpdateChecks = 0;
+        int alphaDownloads = 0;
+        for (const Tasks::TaskSnapshot &t : manager.finished()) {
+            if (t.kind == Tasks::TaskKind::UpdateCheck && t.targetId == QLatin1String("alpha")) ++alphaUpdateChecks;
+            if (t.kind == Tasks::TaskKind::UpdateCheck && t.targetId == QLatin1String("beta")) ++betaUpdateChecks;
+            if (t.kind == Tasks::TaskKind::Download && t.targetId == QLatin1String("alpha")) ++alphaDownloads;
+        }
+        check(alphaUpdateChecks == 1 && betaUpdateChecks == 1 && alphaDownloads == 1 &&
+                  !manager.has(second) && manager.has(third),
+              "★★ AO7 同实例只留最新模组更新检查，别实例与别种类任务均保留",
+              QStringLiteral("alpha=%1 beta=%2 dl=%3").arg(alphaUpdateChecks).arg(betaUpdateChecks).arg(alphaDownloads));
+
+        // TaskHistory 落盘往返保留 TaskKind::UpdateCheck（"update-check"）。
+        Tasks::TaskManager reloaded;
+        reloaded.setHistoryPath(historyFile);
+        reloaded.loadHistory();
+        check(reloaded.has(third) && reloaded.snapshot(third).kind == Tasks::TaskKind::UpdateCheck,
+              "★★ AO7 TaskHistory 落盘再读回保留 TaskKind::UpdateCheck",
+              QString::number(static_cast<int>(reloaded.snapshot(third).kind)));
+    }
+
+    section("AO8. 老账本迁移：v0.6.3 的「资源更新检查」记成 UpdateCheck 并按实例去重");
+    // ---------------------------------------------------------------------
+    // v0.6.3 及更早把模组更新检查记成 other、标题是「资源更新检查 / <实例>」，而且"有一个
+    // 资源没查成"就记一次失败 —— 同一个实例半小时里能留下好几条红叉。#525 加的去重只认
+    // UpdateCheck，收不掉它们。这里钉读盘时的那段迁移：认得出的那几条换成新类型新标题，
+    // 每个实例只留结束时间最新的那一条；标题不相干的 other 原样留着。
+    {
+        QTemporaryDir dir;
+        if (!dir.isValid()) {
+            check(false, "AO8 建临时目录");
+            return;
+        }
+        const QString legacyPath = dir.filePath(QStringLiteral("legacy.tasks"));
+        {
+            QFile ledger(legacyPath);
+            if (!ledger.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                check(false, "AO8 写一份老账本");
+                return;
+            }
+            ledger.write(R"([
+                {"id":"5","kind":"other","state":"failed","title":"资源更新检查 / Sodium Plus","targetId":"legacy","finishedAt":"2025-11-28T19:52:00.000"},
+                {"id":"6","kind":"other","state":"failed","title":"资源更新检查 / Sodium Plus","targetId":"legacy","finishedAt":"2025-11-28T19:57:00.000"},
+                {"id":"7","kind":"other","state":"failed","title":"资源更新检查 / Sodium Plus","targetId":"legacy","finishedAt":"2025-11-28T20:07:00.000"},
+                {"id":"8","kind":"other","state":"failed","title":"资源更新检查 / Hyperlands","targetId":"other-instance","finishedAt":"2025-11-28T20:16:00.000"},
+                {"id":"9","kind":"other","state":"failed","title":"Check for resource updates / English Pack","targetId":"english-instance","finishedAt":"2025-11-28T20:20:00.000"},
+                {"id":"10","kind":"other","state":"failed","title":"导入整合包失败（与更新检查无关）"}
+            ])");
+            ledger.close();
+        }
+        Tasks::TaskManager manager;
+        manager.setHistoryPath(legacyPath);
+        const int loaded = manager.loadHistory();
+        const QList<Tasks::TaskSnapshot> finished = manager.finished();
+        check(loaded == 4 && finished.size() == 4,
+              "AO8 六条老记录读进来收成四条：同一实例那三条只留最新一条",
+              QStringLiteral("loaded=%1 finished=%2").arg(loaded).arg(finished.size()));
+        check(manager.has(7) && !manager.has(5) && !manager.has(6),
+              "AO8 同一实例（legacy）只留结束时间最新的那一条，5 / 6 被收掉");
+        const Tasks::TaskSnapshot sameInstance = manager.snapshot(7);
+        check(sameInstance.kind == Tasks::TaskKind::UpdateCheck &&
+                  sameInstance.title == QStringLiteral("模组更新检查 / Sodium Plus"),
+              "AO8 留下的那条已迁成新类型、新标题（不再叫「资源更新检查 / …」）",
+              QStringLiteral("kind=%1 title=%2")
+                  .arg(static_cast<int>(sameInstance.kind))
+                  .arg(sameInstance.title));
+        const Tasks::TaskSnapshot otherInstance = manager.snapshot(8);
+        check(otherInstance.kind == Tasks::TaskKind::UpdateCheck &&
+                  otherInstance.title == QStringLiteral("模组更新检查 / Hyperlands"),
+              "AO8 另一个实例的老记录也迁了（去重不跨实例）", otherInstance.title);
+        const Tasks::TaskSnapshot english = manager.snapshot(9);
+        check(english.kind == Tasks::TaskKind::UpdateCheck &&
+                  english.title == QStringLiteral("模组更新检查 / English Pack"),
+              "AO8 英文前缀的那条也迁了", english.title);
+        const Tasks::TaskSnapshot unrelated = manager.snapshot(10);
+        check(unrelated.kind == Tasks::TaskKind::Other &&
+                  unrelated.title == QStringLiteral("导入整合包失败（与更新检查无关）"),
+              "AO8 标题不相干的 other 原样保留", unrelated.title);
+
+        // 迁移只改内存里的账本；下一次落盘自然写回新形状。
+        check(manager.saveHistory(), "AO8 迁完之后落盘成功");
+        Tasks::TaskManager again;
+        again.setHistoryPath(legacyPath);
+        check(again.loadHistory() == 4 && again.snapshot(7).kind == Tasks::TaskKind::UpdateCheck &&
+                  !again.has(5) && !again.has(6),
+              "AO8 落盘之后再读回来：老的那几条没有重新冒出来（迁移结果写回了盘上）",
+              QString::number(again.has(5) ? 5 : 0));
+    }
 }
 

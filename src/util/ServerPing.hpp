@@ -36,6 +36,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 class QThread;
 
 namespace ServerPing {
@@ -303,11 +305,13 @@ QByteArray varIntBytes(int value);
  * @param data 待读的字节串。
  * @param offset 进出自：进来是起点，成功时推到 VarInt 后面那个字节。
  * @param out 成功时写入读到的值。
- * @return 读到没有：**false 有两种**（"这一段还不够一个 VarInt"和"超过了 5 字节还是没完"），
- * 两者都只是"现在读不了"，包一层判断由调用方去做 —— 这个函数不做区分，因为
- * 在那两种情况下调用方要做的事是同一件（等更多字节进来 / 判这个包坏了）。
+ * @return 偏移无效、数据不全或超出 32 位时返回 false，保留原偏移和值。
  */
 bool readVarInt(const QByteArray &data, int *offset, int *out);
+
+/// 只解析缓冲区的第一帧。未收全返回 nullopt，帧错误返回 Kind::Protocol。
+/// 连接地址、SRV 和延迟由 ping() 填写。
+std::optional<Status> parseStatusFrame(const QByteArray &buffer);
 
 /// `description` 那一格（可能是字符串，也可能是 `{text, extra:[…]}` 的对象）展平成一行。
 /// 见 .cpp 里那段"这块 JSON 的形态"。

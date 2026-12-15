@@ -85,6 +85,7 @@
 #include <QColor>
 #include <QDialog>
 #include <QFont>
+#include <QPlainTextEdit>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -95,13 +96,22 @@
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QAction;
 class QPushButton;
 class QToolButton;
+class QTextCursor;
 class QAbstractButton;
 class WindowChrome;
 class ElidedLabel;
+
+/// 绘制日志正文及各条记录之间的分隔线。
+class RuntimeLogView : public QPlainTextEdit {
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
 
 class GameLogWindow : public QDialog {
     Q_OBJECT
@@ -371,6 +381,8 @@ public:
     /// 这一档的文字用什么墨色。只有 Fatal 有（深红底上再写深灰字是看不清的）。
     /// **不带调色板**：别的档要的就是"不设"，让调色板那一支墨（深色下是浅的）自己生效。
     static QColor levelForeground(LogLevel level);
+    static void formatLogRange(QTextCursor &cursor, LogLevel level, const QPalette &palette,
+                               bool colors);
 
     /**
      * @brief 顶上那颗开关注上这一档时填什么色（**关着**时一律是同一个灰）。

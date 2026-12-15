@@ -75,6 +75,41 @@ bool scanFiles(const QString &root, const QStringList &scopes,
 
 }  // namespace
 
+namespace AgentRepairBudget {
+
+Decision decide(qint64 scopeBytes, qint64 requestedMb) {
+    Decision decision;
+    const qint64 scope = scopeBytes > 0 ? scopeBytes : 0;
+    // 修复过程会往工作区里加文件：按范围的 1.25 倍留余量，不低于旧红线。
+    const qint64 required = qMax(kDefaultBytes, scope + scope / 4);
+    decision.requiredBytes = required;
+    if (required > kHardCeilingBytes) {
+        decision.problem = QStringLiteral("事务范围 %1 MB 超过硬上限 %2 MB，不予批准。")  // i18n-ignore
+                               .arg(scope / (1024 * 1024))
+                               .arg(kHardCeilingBytes / (1024 * 1024));
+        decision.errorCode = QStringLiteral("budget_exceeded");
+        return decision;
+    }
+    if (requestedMb <= 0) {
+        // 模型没给预算：按实测批。超过自动上限的那一档要用户点头（grantedBy 记成 user）。
+        decision.grantBytes = required;
+        decision.needsUserConfirm = required > kAutoCeilingBytes;
+        decision.grantedBy = decision.needsUserConfirm ? QStringLiteral("user")
+                                                       : QStringLiteral("auto");
+        decision.ok = true;
+        return decision;
+    }
+    const qint64 requested = requestedMb * 1024LL * 1024LL;
+    decision.grantBytes = qBound(required, requested, kHardCeilingBytes);
+    decision.needsUserConfirm = decision.grantBytes > kAutoCeilingBytes;
+    decision.grantedBy = decision.needsUserConfirm ? QStringLiteral("user")
+                                                   : QStringLiteral("model");
+    decision.ok = true;
+    return decision;
+}
+
+}  // namespace AgentRepairBudget
+
 QJsonObject AgentRepairFileChange::toJson() const {
     QString kindText = QStringLiteral("modified");
     if (kind == Kind::Added) kindText = QStringLiteral("added");
@@ -100,9 +135,15 @@ QJsonObject AgentRepairTransactionRecord::toJson() const {
         {QStringLiteral("baseline"), baseline},
         {QStringLiteral("settings"), settings},
         {QStringLiteral("verification"), verification},
+        {QStringLiteral("backupPath"), backupPath},
+        {QStringLiteral("sessionId"), sessionId},
+        {QStringLiteral("sessionTitle"), sessionTitle},
         {QStringLiteral("symptomKey"), symptomKey},
         {QStringLiteral("actions"), QJsonArray::fromStringList(actions)},
         {QStringLiteral("problem"), problem},
+        {QStringLiteral("budgetBytes"), budgetBytes},
+        {QStringLiteral("scopeBytes"), scopeBytes},
+        {QStringLiteral("grantedBy"), grantedBy},
         {QStringLiteral("createdAt"), createdAt.toString(Qt::ISODate)},
         {QStringLiteral("updatedAt"), updatedAt.toString(Qt::ISODate)},
     };
@@ -120,11 +161,19 @@ AgentRepairTransactionRecord AgentRepairTransactionRecord::fromJson(const QJsonO
     record.baseline = object.value(QStringLiteral("baseline")).toObject();
     record.settings = object.value(QStringLiteral("settings")).toObject();
     record.verification = object.value(QStringLiteral("verification")).toObject();
+    record.backupPath = object.value(QStringLiteral("backupPath")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
+    record.sessionTitle = object.value(QStringLiteral("sessionTitle")).toString();
     record.symptomKey = object.value(QStringLiteral("symptomKey")).toString();
     for (const QJsonValue &value : object.value(QStringLiteral("actions")).toArray()) {
         if (value.isString()) record.actions.append(value.toString());
     }
     record.problem = object.value(QStringLiteral("problem")).toString();
+    record.budgetBytes = static_cast<qint64>(
+        object.value(QStringLiteral("budgetBytes")).toDouble(0));
+    record.scopeBytes = static_cast<qint64>(
+        object.value(QStringLiteral("scopeBytes")).toDouble(0));
+    record.grantedBy = object.value(QStringLiteral("grantedBy")).toString();
     record.createdAt = QDateTime::fromString(object.value(QStringLiteral("createdAt")).toString(),
                                              Qt::ISODate);
     record.updatedAt = QDateTime::fromString(object.value(QStringLiteral("updatedAt")).toString(),
@@ -135,6 +184,13 @@ AgentRepairTransactionRecord AgentRepairTransactionRecord::fromJson(const QJsonO
 bool AgentRepairTransactionRecord::active() const {
     return state != QStringLiteral("committed") && state != QStringLiteral("rolled_back") &&
            state != QStringLiteral("cancelled");
+}
+
+bool AgentRepairTransactionRecord::blocksInstance() const {
+    if (!active()) return false;
+    // 准备工作区就失败、基线一个字节都没记下的事务不算：它没复制出工作区，也没有任何
+    // 改动可回滚，让下一个 repair.begin 先去回滚它只是白费一轮。
+    return !(state == QStringLiteral("failed") && baseline.isEmpty());
 }
 
 AgentRepairTransactionStore::AgentRepairTransactionStore(const QString &root)
@@ -266,7 +322,16 @@ bool AgentRepairTransactionStore::recordSetting(const QString &id, const QString
     AgentRepairTransactionRecord record;
     if (!load(id, &record, problem)) return false;
     QJsonObject entry = record.settings.value(key).toObject();
-    if (entry.isEmpty()) entry.insert(QStringLiteral("old"), oldValue);
+    if (entry.isEmpty()) {
+        // 原值读不到就没有可回放的旧值：这样的条目提交时只能跳过，等于没写。
+        if (oldValue.isUndefined()) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("该设置的原值读不到，不能记进事务：%1").arg(key);  // i18n-ignore
+            }
+            return false;
+        }
+        entry.insert(QStringLiteral("old"), oldValue);
+    }
     entry.insert(QStringLiteral("new"), newValue);
     record.settings.insert(key, entry);
     record.updatedAt = QDateTime::currentDateTimeUtc();
@@ -304,7 +369,7 @@ bool AgentRepairTransactionStore::activeForInstance(const QString &instanceId,
     QList<AgentRepairTransactionRecord> records;
     if (!list(&records, problem)) return false;
     for (const auto &item : records) {
-        if (item.instanceId == instanceId && item.active()) {
+        if (item.instanceId == instanceId && item.blocksInstance()) {
             if (record != nullptr) *record = item;
             return true;
         }
@@ -314,7 +379,10 @@ bool AgentRepairTransactionStore::activeForInstance(const QString &instanceId,
 
 QJsonObject AgentRepairTransactionStore::captureBaseline(const QString &instanceRoot,
                                                          const QStringList &scopes,
-                                                         QString *problem) {
+                                                         QString *problem, qint64 maxBytes,
+                                                         qint64 *scopeBytes) {
+    if (scopeBytes != nullptr) *scopeBytes = 0;
+    const qint64 budget = maxBytes > 0 ? maxBytes : AgentRepairBudget::kDefaultBytes;
     QList<QPair<QString, QString>> files;
     if (!scanFiles(instanceRoot, scopes, &files, problem)) return {};
     QJsonObject baseline;
@@ -324,16 +392,34 @@ QJsonObject AgentRepairTransactionStore::captureBaseline(const QString &instance
         const QString hash = sha256OfFile(entry.second, &hashProblem);
         if (hash.isEmpty()) {
             if (problem != nullptr && problem->isEmpty()) *problem = hashProblem;
+            if (scopeBytes != nullptr) *scopeBytes = totalBytes;
             return {};
         }
         baseline.insert(entry.first, hash);
         totalBytes += QFileInfo(entry.second).size();
-        if (totalBytes > 512LL * 1024 * 1024) {
-            if (problem != nullptr) *problem = QStringLiteral("事务范围超过 512 MB。");  // i18n-ignore
+        if (scopeBytes != nullptr) *scopeBytes = totalBytes;
+        if (totalBytes > budget) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("事务范围 %1 MB 超过本次预算 %2 MB。")  // i18n-ignore
+                               .arg(totalBytes / (1024 * 1024))
+                               .arg(budget / (1024 * 1024));
+            }
             return {};
         }
     }
     return baseline;
+}
+
+bool AgentRepairTransactionStore::measureScope(const QString &instanceRoot,
+                                               const QStringList &scopes, qint64 *scopeBytes,
+                                               QString *problem) {
+    if (scopeBytes != nullptr) *scopeBytes = 0;
+    QList<QPair<QString, QString>> files;
+    if (!scanFiles(instanceRoot, scopes, &files, problem)) return false;
+    qint64 totalBytes = 0;
+    for (const auto &entry : files) totalBytes += QFileInfo(entry.second).size();
+    if (scopeBytes != nullptr) *scopeBytes = totalBytes;
+    return true;
 }
 
 QList<AgentRepairFileChange> AgentRepairTransactionStore::diff(const QString &workspaceRoot,
@@ -380,4 +466,28 @@ QList<AgentRepairFileChange> AgentRepairTransactionStore::diff(const QString &wo
         changes.append(change);
     }
     return changes;
+}
+
+QStringList AgentRepairTransactionStore::pruneOldBackupDirs(int olderThanDays) const {
+    QStringList removed;
+    const QDir dir(m_root);
+    if (!dir.exists()) return removed;
+    const QDateTime cutoff = QDateTime::currentDateTimeUtc().addDays(-qMax(1, olderThanDays));
+    const QStringList names = dir.entryList(QStringList{QStringLiteral("*.json")}, QDir::Files);
+    for (const QString &name : names) {
+        AgentRepairTransactionRecord record;
+        // 读不动的记录不动手：不知道它是不是还在跑，就别替它做决定。
+        if (!load(name.left(name.size() - 5), &record, nullptr)) continue;
+        const bool ended = record.state == QStringLiteral("committed") ||
+                           record.state == QStringLiteral("rolled_back") ||
+                           record.state == QStringLiteral("cancelled") ||
+                           record.state == QStringLiteral("failed");
+        if (!ended) continue;
+        const QDateTime at = record.updatedAt.isValid() ? record.updatedAt : record.createdAt;
+        if (!at.isValid() || at > cutoff) continue;
+        const QString backups = m_root + QLatin1Char('/') + record.id + QStringLiteral("/backups");
+        if (!QFileInfo(backups).isDir()) continue;
+        if (QDir(backups).removeRecursively()) removed.append(backups);
+    }
+    return removed;
 }

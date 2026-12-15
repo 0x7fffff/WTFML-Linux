@@ -217,8 +217,7 @@ void JavaSettingsController::updatePathLabel() {
         label->setText(path.isEmpty() ? tr("手动指定：未选择路径，启动将失败。")
                                       : tr("手动指定：%1").arg(path));
     else
-        label->setText(path.isEmpty() ? tr("自动选择　按游戏版本")
-                                      : tr("自动选择　上次使用 %1").arg(path));
+        label->setText(tr("自动选择"));
 }
 
 void JavaSettingsController::useAuto() {

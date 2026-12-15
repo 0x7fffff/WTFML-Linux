@@ -22,8 +22,12 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
+#include "controllers/InstanceDialogController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/MissingFilesContext.hpp"
+#include "controllers/IntegrityController.hpp"
 
 #include <QPointer>
 #include <QScrollBar>
@@ -36,16 +40,19 @@ DownloadCompletionController::DownloadCompletionController(MainWindow *owner)
 
 void DownloadCompletionController::begin(const QString &instanceId,
                                          const QList<QPair<QString, bool>> &presets,
-                                         const QMap<QString, QString> &fingerprints) {
+                                         const QMap<QString, QString> &fingerprints,
+                                         const QVariantMap &gameDefaults) {
     m_pendingInstance = instanceId;
     m_pendingPresets = presets;
     m_fingerprints = fingerprints;
+    m_gameDefaults = gameDefaults;
     m_modsReady = false;
     m_modsOk = true;
     m_modsReport.clear();
 }
 
 void DownloadCompletionController::clear() {
+    m_gameDefaults.clear();
     m_pendingPresets.clear();
     m_pendingInstance.clear();
     m_fingerprints.clear();
@@ -129,6 +136,15 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
     // 应用失败**不把安装任务改判成失败**：游戏和加载器都装好了，能玩；预设没落上是
     // 另一句话。所以 `success` 原样传下去，预设那一句并进结果文本里（见下面那一段）。
     QString resultMessage = errorMessage;
+    QString defaultsProblem;
+    if (wasInstallingInstance && success && m_pendingInstance == versionId && !m_gameDefaults.isEmpty()) {
+        defaultsProblem = InstanceDialogController::applyGameDefaults(versionId, m_gameDefaults);
+        if (!resultMessage.isEmpty()) resultMessage += QLatin1Char('\n');
+        resultMessage += defaultsProblem.isEmpty()
+            ? MainWindow::tr("已应用所选的自定义设置。")
+            : MainWindow::tr("无法应用自定义设置：%1").arg(defaultsProblem);
+    }
+    m_gameDefaults.clear();
     QString presetApplyProblem;
     if (!m_modsOk) presetApplyProblem = m_modsReport;
     if (wasInstallingInstance && success && !m_pendingPresets.isEmpty() &&
@@ -255,6 +271,15 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             // —— 用户自己挑的版本比"刚做完的那个"更重要，所以下面那道
             // currentIndex() < 0 的守卫不能省。
             const bool oneClickModpack = m_owner.takeOneClickModpack(versionId);
+            // 这一次安装是「装完就启动」盯着的（智能体 / HUD 那一趟）：结果由 HUD 和对话报告，
+            // 不弹「整合包已安装」（HUD 修复 #1）。那个弹窗会盖住 HUD 的过程，它的三个按钮
+            // 也和已经在走的自动启动打架。实例照旧选中，等下就能直接点启动。
+            const bool watched = m_owner.m_playAfterInstall != nullptr &&
+                                 m_owner.m_playAfterInstall->watchingInstance(versionId);
+            if (watched) {
+                selectImportedVersion();
+                return;
+            }
             if (oneClickModpack || combo->currentIndex() < 0) {
                 selectImportedVersion();
             }
@@ -331,6 +356,13 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
         } else {
             m_owner.takeOneClickModpack(versionId);
             m_owner.appendLog(TextMarks::failed(tr("整合包未导入：%1").arg(errorMessage)));
+            // 被「装完就启动」盯着的那一次（HUD 里说一句话就装的那一趟）：也不弹失败框。
+            // 玩家刚说完一句话，失败原因由 HUD 浮层和对话说；弹一个框只会把 HUD 撑成完整界面
+            // （#4 正是要消灭这个），同一句原因还要看两遍。任务中心里的失败记录照旧。
+            // NOTE: 这一位要在**本轮**里问 —— 两份终态是同一轮到的（见 `PlayAfterInstall::settleSoon()`）。
+            const bool watched = m_owner.m_playAfterInstall != nullptr &&
+                                 m_owner.m_playAfterInstall->watchingInstance(versionId);
+            if (watched) return;
             const auto showFailPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), errorMessage]() {
                 if (weakOwner.isNull()) {
                     return;
@@ -363,7 +395,10 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             m_owner.updateStartButtonText();
             // 预设没落上：安装本身成了，所以**不改标题**（「安装失败」是假话），
             // 但那一句必须是 warning 的颜色 —— 用户这会儿最该看见的正是它。
-            if (!presetApplyProblem.isEmpty()) {
+            if (!defaultsProblem.isEmpty()) {
+                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但自定义设置应用失败"),
+                                       resultMessage);
+            } else if (!presetApplyProblem.isEmpty()) {
                 InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但预设应用失败"),
                                        resultMessage);
             } else {
@@ -405,9 +440,43 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件校验已由用户取消。").arg(displayName)));
         } else {
             m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件未补齐：%2").arg(displayName, errorMessage)));
-            if (!quiet) InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("文件未补齐"),
-                                   MainWindow::tr("未能获取实例「%1」的部分文件。\n\n%2")
-                                       .arg(displayName, errorMessage));
+            if (!quiet) {
+                // 「询问智能体」：把这一批失败的全部作业（提示里只列前 10 条）与这个实例最近
+                // 一趟体检的完整结论交给智能体。提示开着时 `ask()` 不排队，所以照上面那几条
+                // 收尾提示的写法先排一轮。
+                // 失败清单在这一批收尾的当拍就抄一份：这条提示可能排在下一条后面才露，那会儿
+                // `lastBatchFailures()` 已经属于别的批次（成功的一批还会把它清空）。
+                const QList<DownloadManager::FailedJob> batchFailures =
+                    m_owner.m_versionManager->lastBatchFailures(versionId);
+                const auto showPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), versionId,
+                                         errorMessage, batchFailures]() {
+                    if (weakOwner.isNull()) {
+                        return;
+                    }
+                    const QString name = weakOwner->instanceDisplayName(versionId);
+                    const int action = InlineMessage::ask(
+                        weakOwner->m_ui->overlay(), MessageKind::Warning, MainWindow::tr("文件未补齐"),
+                        MainWindow::tr("未能获取实例「%1」的部分文件。\n\n%2").arg(name, errorMessage),
+                        {MainWindow::tr("询问智能体"), MainWindow::tr("确定")}, 1, -1, true);
+                    if (action != 0) return;
+                    MissingFilesContext::Input input;
+                    input.instanceId = versionId;
+                    input.instanceName = name;
+                    input.failedJobs = batchFailures;
+                    // 一条失败作业都没有 = 补全被早退拦下（磁盘不可用、下载器忙、json 读不出）：
+                    // 那句终态原因就是“为什么没跑起来”，不带上的话智能体只看到一份旧体检。
+                    if (batchFailures.isEmpty()) input.blockedReason = errorMessage;
+                    VersionIntegrity::Report report;
+                    if (weakOwner->m_integrityController->reportFor(versionId, &report)) {
+                        input.report = report;
+                    }
+                    weakOwner->askAgentAboutMissingFiles(MissingFilesContext::build(input), versionId);
+                };
+                if (OverlayHost *overlay = m_owner.m_ui->overlay();
+                    overlay == nullptr || !overlay->queueNotification(showPrompt)) {
+                    showPrompt();
+                }
+            }
         }
         return;
     }
@@ -485,4 +554,10 @@ void MainWindow::simulateModpackImportFinishedForTest(const QString &versionId,
                                                       const QString &message) {
     m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, versionId);
     m_downloadCompletion->onFinished(versionId, true, message);
+}
+
+void MainWindow::simulateModpackImportFailedForTest(const QString &versionId,
+                                                    const QString &message) {
+    m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, versionId);
+    m_downloadCompletion->onFinished(versionId, false, message);
 }

@@ -87,22 +87,25 @@ IntegrityReportPage::IntegrityReportPage(QWidget *parent) : QDialog(parent) {
     auto *close = new QPushButton(MainWindowUI::integrityReportCloseText(), this);
     close->setObjectName(MainWindowUI::integrityReportCloseName());
     Theme::markButton(close, Theme::ButtonKind::Neutral);
-    close->setCursor(Qt::PointingHandCursor);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     actions->addWidget(close);
     actions->addStretch(1);
     m_copyButton = new QPushButton(MainWindowUI::integrityReportCopyText(), this);
     m_copyButton->setObjectName(MainWindowUI::integrityReportCopyName());
     Theme::markButton(m_copyButton, Theme::ButtonKind::Ghost);
-    m_copyButton->setCursor(Qt::PointingHandCursor);
     connect(m_copyButton, &QPushButton::clicked, this,
             [this] { requestAction(Action::CopyReport); });
     actions->addWidget(m_copyButton);
+    m_askAgentButton = new QPushButton(MainWindowUI::integrityReportAskAgentText(), this);
+    m_askAgentButton->setObjectName(MainWindowUI::integrityReportAskAgentName());
+    Theme::markButton(m_askAgentButton, Theme::ButtonKind::Ghost);
+    connect(m_askAgentButton, &QPushButton::clicked, this,
+            [this] { requestAction(Action::AskAgent); });
+    actions->addWidget(m_askAgentButton);
     m_repairButton = new QPushButton(MainWindowUI::integrityReportRepairText(), this);
     m_repairButton->setObjectName(MainWindowUI::integrityReportRepairName());
     // 这一页唯一的主动作就是"补文件"（Primary = 主题色实底 + 白字）。
     Theme::markButton(m_repairButton, Theme::ButtonKind::Primary);
-    m_repairButton->setCursor(Qt::PointingHandCursor);
     connect(m_repairButton, &QPushButton::clicked, this, [this] { requestAction(Action::Repair); });
     actions->addWidget(m_repairButton);
     m_box->addLayout(actions);
@@ -188,4 +191,6 @@ void IntegrityReportPage::rebuild() {
     // 「补齐缺失或损坏文件」只在**真有要修的文件**时露：没得修的时候给一颗点了什么都不做的
     // 按钮，比不给还糟（和任务详情页那句"按钮不靠状态猜"是同一条）。
     m_repairButton->setVisible(!hasError && m_report.problems() > 0);
+    // 「询问智能体」同一条判据：没有要修的文件时，给一颗点了也带不出什么的按钮比不给还糟。
+    m_askAgentButton->setVisible(!hasError && m_report.problems() > 0);
 }

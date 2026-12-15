@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentDiagnosticProjection.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentTestLaunch.hpp"
 #include "agent/AgentTestLaunchToolEngine.hpp"
@@ -171,6 +172,35 @@ void runAgentTestLaunchTests() {
     check(deliveredResult.data.value(QStringLiteral("evidence")).toArray().size() == 1,
           "测试启动：日志引用生成证据");
 
+    // 启动跑过但没达到目标：超时归 timeout，其余归 verification_failed。
+    for (const bool timedOut : {false, true}) {
+        result = engine.invoke(call);
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "测试启动：失败复测仍要审批");
+        result = engine.resolveApproval(
+            result.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(result.status == AgentToolResult::Status::Pending,
+              "测试启动：失败复测进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.launchId = QStringLiteral("launch-failed");
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult failedRun;
+        failedRun.processStarted = true;
+        failedRun.timedOut = timedOut;
+        failedRun.startupPhase =
+            timedOut ? QStringLiteral("timed_out") : QStringLiteral("main_menu");
+        failed.runs.append(failedRun);
+        deliveredResult = {};
+        host.completion(failed);
+        const QString expected = timedOut ? QStringLiteral("timeout")
+                                          : QStringLiteral("verification_failed");
+        check(deliveredResult.status == AgentToolResult::Status::Error &&
+                  deliveredResult.data.value(QStringLiteral("errorCode")).toString() == expected,
+              QStringLiteral("测试启动：没达到目标时标 %1").arg(expected),
+              deliveredResult.data.value(QStringLiteral("errorCode")).toString());
+    }
+
     result = engine.invoke(call);
     check(result.status == AgentToolResult::Status::ApprovalRequired,
           "测试启动：第二次仍要审批");
@@ -178,5 +208,150 @@ void runAgentTestLaunchTests() {
     result = engine.resolveApproval(secondId, false);
     check(result.error.kind == Agent::ErrorKind::ApprovalDenied,
           "测试启动：拒绝不启动进程");
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("permission_denied"),
+          "测试启动：用户拒绝标 permission_denied");
     check(!host.cancelled, "测试启动：拒绝不调用取消");
+
+    // ---------------------------------------------------------------- 失败返回带错误码
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("unknownField"), 1}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("invalid_arguments"),
+          "测试启动：schema 拒收标 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("timeoutSeconds"), 0}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("invalid_arguments"),
+          "测试启动：参数越界标 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.resolveApproval(QStringLiteral("expired-approval"), true);
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("transaction_conflict"),
+          "测试启动：审批失效标 transaction_conflict",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("workspaceId"),
+                                                QStringLiteral("../ws")}}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("invalid_arguments"),
+          "测试启动：工作区 id 不合法标 invalid_arguments");
+
+    AgentTestLaunchToolEngine unknownTool(&host, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        AgentToolContext context;
+        context.instanceId = QStringLiteral("1.20.1-forge");
+        context.sessionId = QStringLiteral("session-1");
+        return context;
+    });
+    result = unknownTool.invoke(Agent::ToolCall{QStringLiteral("call-other"),
+                                                QStringLiteral("instance.other"), QJsonObject()});
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("unsupported_operation"),
+          "测试启动：未知工具标 unsupported_operation");
+
+    AgentTestLaunchToolEngine noHost(nullptr, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        AgentToolContext context;
+        context.instanceId = QStringLiteral("1.20.1-forge");
+        context.sessionId = QStringLiteral("session-1");
+        return context;
+    });
+    result = noHost.invoke(callFor({}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("unsupported_operation"),
+          "测试启动：宿主未接入标 unsupported_operation");
+
+    AgentTestLaunchToolEngine noInstance(&host, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        return AgentToolContext{};
+    });
+    result = noInstance.invoke(callFor({}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("missing_required_context"),
+          "测试启动：未锁定实例标 missing_required_context");
+
+    // 已在运行是可恢复状态：等它结束再交同一个调用。
+    result = engine.invoke(call);
+    check(result.status == AgentToolResult::Status::ApprovalRequired,
+          "测试启动：补码用例仍要审批");
+    result = engine.resolveApproval(
+        result.approval.value(QStringLiteral("approvalId")).toString(), true);
+    check(result.status == AgentToolResult::Status::Pending,
+          "测试启动：补码用例进入等待");
+    result = engine.invoke(call);
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("missing_required_context"),
+          "测试启动：已在运行标 missing_required_context",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    deliveredResult = {};
+    engine.cancelPending();
+    check(host.cancelled && deliveredResult.error.kind == Agent::ErrorKind::Cancelled &&
+              !deliveredResult.data.contains(QStringLiteral("errorCode")),
+          "测试启动：已取消不带错误码");
+
+    // ---------------------------------------------------------------- M1：合并日志与失败字段
+    {
+        const QString captured = QStringLiteral(
+            "java 进程已启动（PID 1）。\n"
+            "[stderr] [19:47:58] [main/ERROR]: boom\n"
+            "java.lang.IllegalStateException: broken state\n");
+        const QString latest = QStringLiteral(
+            "[19:47:52] [main/INFO]: ModLauncher running\n"
+            "[19:47:58] [main/ERROR]: boom\n"
+            "[19:47:59] [main/INFO]: extra line only in latest\n");
+        const QString merged = mergeTestLaunchLog(captured, latest);
+        check(merged.contains(QStringLiteral("[stderr]")) &&
+                  merged.contains(QStringLiteral("IllegalStateException")) &&
+                  merged.contains(QStringLiteral("extra line only in latest")),
+              "测试启动：合并日志保留 stderr 与 latest 独有尾部", merged);
+        int boomCount = 0;
+        for (const QString &line : merged.split(QLatin1Char('\n'))) {
+            if (line.trimmed().endsWith(QStringLiteral("[main/ERROR]: boom")) &&
+                !line.startsWith(QStringLiteral("[stderr]"))) {
+                ++boomCount;
+            }
+        }
+        check(boomCount == 0, "测试启动：latest.log 里与捕获日志重复的行不重复拼接");
+
+        AgentTestLaunchSummary summary;
+        summary.ok = false;
+        summary.launchId = QStringLiteral("launch-fail");
+        summary.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult run;
+        run.processStarted = true;
+        run.detail = QStringLiteral("java 进程异常退出（退出码 1）。");
+        run.logRefs = {QStringLiteral("launch-fail/latest.log")};
+        const QString failureLog = QStringLiteral(
+            "[Game Error] java.io.UncheckedIOException: java.io.IOException: Invalid paths argument, "
+            "contained no existing paths: [C:\\game\\libraries\\net\\minecraft\\client\\1.20.1\\client-1.20.1-srg.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(failureLog);
+        run.failureSummary = findings.summary;
+        run.failureSignals = findings.failureSignals;
+        summary.runs.append(run);
+        const QJsonObject json = AgentTestLaunchToolEngine::summaryJson(summary);
+        check(json.value(QStringLiteral("failureSummary")).toString().contains(
+                  QStringLiteral("Invalid paths argument")),
+              "测试启动：顶层 summaryJson 带 failureSummary");
+        check(!json.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "测试启动：顶层 summaryJson 带 failureSignals");
+        const QJsonObject runJson =
+            json.value(QStringLiteral("runs")).toArray().first().toObject();
+        check(runJson.value(QStringLiteral("failureSummary")).toString() ==
+                      run.failureSummary &&
+                  !runJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "测试启动：每个 run 也带 failureSummary/failureSignals");
+        const QJsonArray evidence = json.value(QStringLiteral("evidence")).toArray();
+        check(!evidence.isEmpty() &&
+                  evidence.first().toObject().value(QStringLiteral("excerpt")).toString().contains(
+                      QStringLiteral("Invalid paths argument")),
+              "测试启动：evidence.excerpt 优先使用 failureSummary");
+    }
 }

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/ModNameIndex.hpp"
 
 #include <QTranslator>
 #include "UiLanguage.hpp"  // isEnglish()：下载量按界面语言换单位
@@ -22,6 +23,51 @@ public:
 
 void runResourceCatalogTests() {
     const QString metaDir = QStringLiteral(REPO_ROOT_PATH) + "/tests/meta";
+    {
+        ModNameIndex index;
+        index.add(QJsonDocument::fromJson(R"({"format":1,"entries":[
+            {"mcmod_id":42,"name_zh":"钠","name_en":"Sodium","modrinth_id":"AANobbMI",
+             "curseforge_id":394468,"curseforge":[{"url":"https://www.curseforge.com/minecraft/mc-mods/sodium"}]},
+            {"mcmod_id":43,"name_en":"Same","modrinth_id":"aaa11111"},
+            {"mcmod_id":44,"name_en":"Same","modrinth_id":"aaa11111"},
+            {"mcmod_id":45,"name_en":"Unlinked"},
+            {"mcmod_id":46,"name_zh":"机械动力","name_en":"Create"},
+            {"mcmod_id":47,"name_zh":"机械动力扩展","name_en":"Create Add-on"},
+            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"}
+        ]})"));
+        index.reindex();
+        using Source = ResourceCatalog::Source;
+        const auto match = index.match(Source::Modrinth, QStringLiteral("AANobbMI"), {}, {});
+        check(match.projectIdentity && match.entry && match.entry->id == 42
+                  && match.entry->curseforge.id == QStringLiteral("394468"),
+              "MC encyclopedia index resolves stable project identities and the paired platform");
+        check(index.searchName(QStringLiteral("钠")) == QStringLiteral("Sodium"),
+              "MC encyclopedia index translates a unique Chinese search term");
+        check(index.partialSearchNames(QStringLiteral("机械动")) ==
+                  QStringList{QStringLiteral("Create"), QStringLiteral("Create Add-on"), QStringLiteral("Advanced Create")} &&
+                  index.partialSearchNames(QStringLiteral("机")).isEmpty(),
+              "Partial Chinese search prefers prefixes before interior matches and skips single characters");
+        const QString jar = QStringLiteral("create-1.21.1.jar");
+        const QString chinese = QStringLiteral("机械动力");
+        const QStringList expected = {jar, QStringLiteral("【机械动力】 create-1.21.1.jar"),
+            QStringLiteral("[机械动力] create-1.21.1.jar"), QStringLiteral("机械动力-create-1.21.1.jar"),
+            QStringLiteral("create-1.21.1-机械动力.jar")};
+        QStringList actual;
+        for (const auto &style : ModNameIndex::fileNameFormats())
+            actual.append(ModNameIndex::formatJarName(jar, chinese, style));
+        check(actual == expected && ModNameIndex::formatJarName(jar, {}, QStringLiteral("prefix")) == jar &&
+                  ModNameIndex::formatJarName(jar, QStringLiteral("a/b:c"), QStringLiteral("prefix")) ==
+                      QStringLiteral("a b c-create-1.21.1.jar"),
+              "Filename formatting preserves the JAR extension and removes characters unsafe for local paths");
+        const auto byName = index.match(Source::Modrinth, {}, {}, QStringLiteral("Unlinked"));
+        check(byName.entry && !byName.projectIdentity
+                  && !index.match(Source::Modrinth, {}, {}, QStringLiteral("Same")).entry
+                  && !index.match(Source::Modrinth, QStringLiteral("aaa11111"), {}, QStringLiteral("Unlinked")).entry,
+              "Name matches help navigation while ambiguous names and project IDs stay unresolved");
+        check(ModNameIndex::projectUrl(Source::Modrinth,
+                  QStringLiteral("https://modrinth.com@unrelated.invalid/mod/sodium")).isEmpty(),
+              "Local mod table accepts only HTTPS project pages from the named platform");
+    }
 
     section("Z1. 几类资源的键 / 目标目录 / 名字");
 
@@ -153,6 +199,76 @@ void runResourceCatalogTests() {
     check(ResourceCatalog::searchUrl(ResourceCatalog::Kind::Mod, QString(), 40, 20)
               .contains(QStringLiteral("offset=40")),
           "Z2 翻页的 offset 真的换了");
+
+    section("Z2'. 搜索词别名：模组 / 整合包常用缩写换平台英文查询词（#255）");
+
+    // 机械动力（Create）：中文名 + 全拼 + 首字母。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("create"),
+          "Z2' 模组「机械动力」→ create");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("jixiedongli")) ==
+              QStringLiteral("create"),
+          "Z2' 模组全拼「jixiedongli」→ create");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("jxdl")) ==
+              QStringLiteral("create"),
+          "Z2' 模组首字母「jxdl」→ create");
+    // 应用能源 2（Applied Energistics 2）：中文名 + 常见缩写。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("应用能源2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「应用能源2」→ applied energistics 2");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("AE2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「AE2」→ applied energistics 2");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("ae2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 缩写大小写不敏感（ae2 也算）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("yy2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「yy2」→ applied energistics 2");
+    // 普通英文查询词不被改写；别名只认整串。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("sodium")) ==
+              QStringLiteral("sodium"),
+          "Z2' 普通英文查询词原样返回");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("机械动力 1.20.1")) ==
+              QStringLiteral("机械动力 1.20.1"),
+          "Z2' 别名只认整串相等，带版本尾的不替换（版本前缀由调用方先拆）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod, QString()).isEmpty(),
+          "Z2' 空查询词原样返回");
+    // 按分类分表：模组别名绝不带到整合包，其它分类也不吃模组别名。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("机械动力"),
+          "Z2' 整合包不套用模组别名（按 kind 分表）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("AE2")) ==
+              QStringLiteral("AE2"),
+          "Z2' 整合包不套用模组缩写别名");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::DataPack,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("机械动力"),
+          "Z2' 数据包等其它分类不套用模组别名");
+    // 整合包自己的别名：BMC4 → better-mc-forge-bmc4（评审在两站实测的精确项目短名）。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("BMC4")) ==
+              QStringLiteral("better-mc-forge-bmc4"),
+          "Z2' 整合包「BMC4」→ better-mc-forge-bmc4");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("bmc4")) ==
+              QStringLiteral("better-mc-forge-bmc4"),
+          "Z2' 整合包缩写大小写不敏感（bmc4 也算）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("BMC4")) ==
+              QStringLiteral("BMC4"),
+          "Z2' 模组不套用整合包别名（反向也不漏）");
 
     section("Z3. 读真搜索响应（meta/modrinth-search-mod.json）");
 
@@ -797,6 +913,41 @@ void runResourceCatalogTests() {
               "Z6d 一条候选都没有 -> 解不开（空表不等于「已是最新」那种「没问题」）", why);
     }
 
+    // pickVersion：按发布日期挑最新的正式版，不靠接口给的顺序。
+    {
+        const auto makeVersion = [](const QString &id, const QString &type, const QString &date) {
+            ResourceCatalog::VersionEntry version;
+            version.id = id;
+            version.versionNumber = id;
+            version.versionType = type;
+            version.datePublished = date;
+            ResourceCatalog::FileEntry file;
+            file.url = QStringLiteral("https://example.invalid/") + id + QStringLiteral(".jar");
+            file.filename = id + QStringLiteral(".jar");
+            version.files = {file};
+            return version;
+        };
+        const auto releaseOld = makeVersion(QStringLiteral("release-old"), QStringLiteral("release"),
+                                            QStringLiteral("2024-12-01T00:00:00Z"));
+        const auto betaNew = makeVersion(QStringLiteral("beta-new"), QStringLiteral("beta"),
+                                         QStringLiteral("2025-03-01T00:00:00Z"));
+        const auto releaseNew = makeVersion(QStringLiteral("release-new"), QStringLiteral("release"),
+                                            QStringLiteral("2025-02-01T00:00:00Z"));
+        const QList<ResourceCatalog::VersionEntry> versions{releaseOld, betaNew, releaseNew};
+        ResourceCatalog::VersionEntry picked;
+        QString why;
+        check(ModDependencies::pickVersion(versions, {}, &picked, &why) &&
+                  picked.id == QStringLiteral("release-new"),
+              "★ pickVersion：先按发布日期降序，再取最新的正式版（不按接口顺序）",
+              picked.id + QLatin1Char(' ') + why);
+        check(ModDependencies::pickVersion(versions, QStringLiteral("beta-new"), &picked, &why) &&
+                  picked.id == QStringLiteral("beta-new"),
+              "★ pickVersion：钉了版本就只认那一条（beta 也照下）", picked.id);
+        check(ModDependencies::pickVersion({betaNew}, {}, &picked, &why) &&
+                  picked.id == QStringLiteral("beta-new"),
+              "★ pickVersion：一条正式版都没有时才退到发布日期最新的那条", picked.id);
+    }
+
     // buildPlan：一批答案 -> 要下的 + 解不开的（那几句是给用户看的，得带上是哪个前置）。
     {
         ModDependencies::Target target;
@@ -861,6 +1012,28 @@ void runResourceCatalogTests() {
             const auto fixed = pinnedPlan.choices.value(pinned.dependency.projectId);
             check(fixed.size() == 1 && fixed.first().version.id == older.id,
                   "指定的依赖版本不能被候选列表覆盖");
+
+            // 前置也按“最新正式版”：测试版再新，也排到正式版后面。
+            auto beta = sodium;
+            beta.id = QStringLiteral("beta");
+            beta.versionType = QStringLiteral("beta");
+            beta.datePublished = QStringLiteral("2025-06-01T00:00:00Z");
+            beta.files.first().filename = QStringLiteral("sodium-beta.jar");
+            auto release = sodium;
+            release.id = QStringLiteral("release");
+            release.versionType = QStringLiteral("release");
+            release.datePublished = QStringLiteral("2025-05-01T00:00:00Z");
+            release.files.first().filename = QStringLiteral("sodium-release.jar");
+            const auto releaseFirst =
+                ModDependencies::buildPlan({loose}, {{key, {beta, release}}});
+            check(releaseFirst.downloads.size() == 1 &&
+                      releaseFirst.downloads.first().version.id == QStringLiteral("release") &&
+                      releaseFirst.choices.value(loose.dependency.projectId).first().version.id ==
+                          QStringLiteral("release"),
+                  "★ buildPlan：前置默认最新正式版，测试版再新也排在后面",
+                  releaseFirst.downloads.isEmpty()
+                      ? QString()
+                      : releaseFirst.downloads.first().version.id);
 
             const ModDependencies::Plan unnamed = ModDependencies::buildPlan(missing, {});
             check(unnamed.unresolved.size() == 1 &&
@@ -1261,6 +1434,139 @@ void runResourceCatalogTests() {
               "走，不会静默变成「不带」）");
     }
 
+    section("Z6h. 更新检测：目标游戏版本 / 加载器（#349）");
+    // 空目标不许当成"不筛"：没有筛的接口回的是项目全局最新版（实测 Fabric API 1.20.1
+    // 不带筛会答 26.4 那一条）。判定层还要再验一次接口回的版本自己声明了什么 ——
+    // 筛条件被忽略时也不能把另一个版本 / 另一个加载器的 jar 说成"这个实例的最新版"。
+    {
+        ModDependencies::Target target;
+        target.gameVersion = QStringLiteral("1.20.1");
+        target.loader = QStringLiteral("forge");
+        target.source = ResourceCatalog::Source::Modrinth;
+
+        const auto makeVersion = [](const QString &id, const QString &version,
+                                    const QString &gameVersion, const QString &loader,
+                                    const QString &sha1, const QString &date) {
+            ResourceCatalog::VersionEntry entry;
+            entry.id = id;
+            entry.versionNumber = version;
+            entry.datePublished = date;
+            entry.gameVersions = {gameVersion};
+            entry.loaders = {loader};
+            ResourceCatalog::FileEntry file;
+            file.sha1 = sha1;
+            file.filename = id + QStringLiteral(".jar");
+            file.primary = true;
+            entry.files.append(file);
+            return entry;
+        };
+
+        const auto sameGameForge =
+            makeVersion(QStringLiteral("V120"), QStringLiteral("1.0"),
+                        QStringLiteral("1.20.1"), QStringLiteral("forge"),
+                        QString(40, QLatin1Char('a')), QStringLiteral("2026-01-01T00:00:00Z"));
+        const auto newerGameFabric =
+            makeVersion(QStringLiteral("V264"), QStringLiteral("26.4"),
+                        QStringLiteral("26.4"), QStringLiteral("fabric"),
+                        QString(40, QLatin1Char('b')), QStringLiteral("2026-09-01T00:00:00Z"));
+        const auto newerGameForge =
+            makeVersion(QStringLiteral("V264F"), QStringLiteral("26.4-forge"),
+                        QStringLiteral("26.4"), QStringLiteral("forge"),
+                        QString(40, QLatin1Char('c')), QStringLiteral("2026-09-02T00:00:00Z"));
+
+        check(ModDependencies::updateTargetProblem(target, ResourceCatalog::Source::Modrinth)
+                  .isEmpty(),
+              "★ Z6h 游戏版本和加载器都认得出 -> 目标没有毛病");
+        ModDependencies::Target noGame = target;
+        noGame.gameVersion.clear();
+        check(ModDependencies::updateTargetProblem(noGame, ResourceCatalog::Source::Modrinth)
+                      .contains(QStringLiteral("游戏版本")),
+              "★ Z6h 游戏版本认不出 -> 目标说不清，而且理由点名游戏版本",
+              ModDependencies::updateTargetProblem(noGame, ResourceCatalog::Source::Modrinth));
+        ModDependencies::Target optifine = target;
+        optifine.loader = QStringLiteral("OptiFine");
+        check(ModDependencies::updateTargetProblem(optifine, ResourceCatalog::Source::Modrinth)
+                      .contains(QStringLiteral("加载器")),
+              "★★ Z6h 加载器词不在接口白名单里（OptiFine）也说不清 —— 以前它被翻成空串，"
+              "于是当成「不筛」发了出去",
+              ModDependencies::updateTargetProblem(optifine, ResourceCatalog::Source::Modrinth));
+
+        check(!ModDependencies::versionSupportsTarget(newerGameFabric, target.gameVersion,
+                                                      target.loader, target.source) &&
+                  !ModDependencies::versionSupportsTarget(newerGameForge, target.gameVersion,
+                                                          target.loader, target.source) &&
+                  ModDependencies::versionSupportsTarget(sameGameForge, target.gameVersion,
+                                                         target.loader, target.source),
+              "★★ Z6h 26.4/Fabric 和 26.4/Forge 都不支持 1.20.1/Forge，只有真声明了的才过");
+
+        ModDependencies::InstalledItem item;
+        item.path = QStringLiteral("D:/mc/versions/1.20.1-forge/mods/模组.jar");
+        item.sha1 = QString(40, QLatin1Char('d'));
+        item.source = ResourceCatalog::Source::Modrinth;
+        item.loaderApplies = true;
+
+        const ModDependencies::UpdateVerdict batchMismatch =
+            ModDependencies::judgeUpdateAgainstLatest(item, newerGameFabric, target);
+        check(batchMismatch.state == ModDependencies::UpdateState::Unknown &&
+                  batchMismatch.reason ==
+                      ModDependencies::updateVersionTargetMismatchText(),
+              "★★ Z6h 批量那一发回 26.4/Fabric，目标 1.20.1/Forge -> 说不清（不是可更新）",
+              batchMismatch.reason);
+
+        const ModDependencies::UpdateVerdict batchForgeMismatch =
+            ModDependencies::judgeUpdateAgainstLatest(item, newerGameForge, target);
+        check(batchForgeMismatch.state == ModDependencies::UpdateState::Unknown &&
+                  batchForgeMismatch.reason ==
+                      ModDependencies::updateVersionTargetMismatchText(),
+              "★★ Z6h 同一件事换成 26.4/Forge 也说不清（游戏版本不对，加载器对了也不行）",
+              batchForgeMismatch.reason);
+
+        const ModDependencies::UpdateVerdict listMismatch =
+            ModDependencies::judgeUpdate(item, {newerGameFabric}, target);
+        check(listMismatch.state == ModDependencies::UpdateState::Unknown &&
+                  listMismatch.reason ==
+                      ModDependencies::updateVersionTargetMismatchText(),
+              "★★ Z6h 版本列表里只有不匹配的版本 -> 说不清（一条都不采用）",
+              listMismatch.reason);
+
+        ModDependencies::Target emptyTarget;
+        emptyTarget.source = ResourceCatalog::Source::Modrinth;
+        const ModDependencies::UpdateVerdict emptyTargetVerdict =
+            ModDependencies::judgeUpdate(item, {sameGameForge}, emptyTarget);
+        check(emptyTargetVerdict.state == ModDependencies::UpdateState::Unknown &&
+                  emptyTargetVerdict.reason ==
+                      ModDependencies::updateTargetUnknownText(false, false),
+              "★★ Z6h 空目标在判定层也是说不清（不许把空当成「不筛」）",
+              emptyTargetVerdict.reason);
+
+        // 接口顺序不可信时的兜底：先按发布日期倒序排，再判"第一条是不是最新"。
+        const auto olderSameTarget =
+            makeVersion(QStringLiteral("VOLD"), QStringLiteral("0.9"),
+                        QStringLiteral("1.20.1"), QStringLiteral("forge"),
+                        QString(40, QLatin1Char('e')), QStringLiteral("2025-01-01T00:00:00Z"));
+        item.sha1 = olderSameTarget.primaryFile()->sha1;
+        const ModDependencies::UpdateVerdict unordered =
+            ModDependencies::judgeUpdate(item, {olderSameTarget, sameGameForge}, target);
+        check(unordered.state == ModDependencies::UpdateState::Outdated &&
+                  unordered.latestVersionId == QStringLiteral("V120"),
+              "★★ Z6h 列表顺序反了也要按发布日期认出最新的那一条（接口顺序只是兜底）",
+              unordered.latestVersionId);
+
+        const QByteArray unsortedJson = QByteArrayLiteral(
+            "[{\"id\":\"OLD\",\"version_number\":\"0.9\","
+            "\"date_published\":\"2025-01-01T00:00:00Z\",\"game_versions\":[\"1.20.1\"],"
+            "\"loaders\":[\"forge\"],\"files\":[]},"
+            "{\"id\":\"NEW\",\"version_number\":\"1.0\","
+            "\"date_published\":\"2026-01-01T00:00:00Z\",\"game_versions\":[\"1.20.1\"],"
+            "\"loaders\":[\"forge\"],\"files\":[]}]");
+        const QList<ResourceCatalog::VersionEntry> parsedUnsorted =
+            ResourceCatalog::parseVersions(unsortedJson);
+        check(parsedUnsorted.size() == 2 &&
+                  parsedUnsorted.first().id == QStringLiteral("NEW"),
+              "★★ Z6h 解析完就按发布日期倒序（`parseVersions` 的兜底排序）",
+              parsedUnsorted.isEmpty() ? QStringLiteral("(空)") : parsedUnsorted.first().id);
+    }
+
     section("Z7. 第二个来源（CurseForge）：来源本身 + 那一行筛选项");
 
     // 用户 要的「按版本 / 模组加载器 / 来源 / 类型 / 名称搜索」里，"来源"和"类型"
@@ -1478,6 +1784,13 @@ void runResourceCatalogTests() {
                   urlParam(files, QStringLiteral("gameVersion")) == QStringLiteral("1.21.1") &&
                   urlParam(files, QStringLiteral("modLoaderType")) == QStringLiteral("4"),
               "Z7e 版本列表：问哪个项目的哪个游戏版本", files);
+        // 详情页要全量：CurseForge 默认只回第一页 50 条，翻页参数必须真的拼进地址。
+        const QString paged = ResourceCatalog::versionsUrl(
+            QStringLiteral("238222"), QStringLiteral("1.21.1"), QStringLiteral("4"),
+            ResourceCatalog::Source::CurseForge, fakeBase, 1, 50);
+        check(urlParam(paged, QStringLiteral("index")) == QStringLiteral("1") &&
+                  urlParam(paged, QStringLiteral("pageSize")) == QStringLiteral("50"),
+              "Z7e 版本列表翻页：index/pageSize 拼进 CurseForge 地址", paged);
     }
 
     section("Z7e2. 加载器那一格：显示名 / 数字键 → 那一边要的词形");

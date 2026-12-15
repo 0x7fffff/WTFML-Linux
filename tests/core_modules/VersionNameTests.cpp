@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 int runVersionNameTests(const QString &sandbox) {
     section("I. 版本显示名");
@@ -288,7 +289,11 @@ int runVersionNameTests(const QString &sandbox) {
     // I5 LauncherSettings：真值来源是 QSettings，所以要先把 QSettings 搬进沙盒。
     // 前面 E 节用真实注册表验的是 GlobalJavaSettings；这一节的键全是新加的，
     // 在用户机器上写它们没有任何意义，还会留下垃圾。
+    //
+    // 收尾由守卫还原成**进来之前**的默认格式和路径（入口那一套），不回到 NativeFormat：
+    // 这个模块后面还有二十多节，切回去等于让它们全跑在用户的真设置上（#552）。
     {
+        const SettingsScopeGuard settingsScope;
         const QString settingsDir = sandbox + "/wtfml-settings";
         QDir(settingsDir).removeRecursively();
         QDir().mkpath(settingsDir);
@@ -296,7 +301,7 @@ int runVersionNameTests(const QString &sandbox) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
 
-        // org/app 已经在 main() 开头设成 WTFML/WTFML 了。**两个都必须非空**：
+        // org/app 已经在 main() 开头设成 WTFML-check/WTFML 了。**两个都必须非空**：
         // INI 后端也会因 org 为空而 setStatus(AccessError)（qsettings.cpp:1069-1073），
         // 那样就是一个"写得进去但状态报错"的假沙盒。
         {
@@ -336,8 +341,8 @@ int runVersionNameTests(const QString &sandbox) {
         }
         reopened.setWarnMissingDependencies(true);  // 写回默认，后面的用例不许看见"关着"
 
-        QSettings::setDefaultFormat(QSettings::NativeFormat);
         QDir(settingsDir).removeRecursively();
+        (void)settingsScope;  // 析构时还原成入口那一套
     }
 
     // I6 实际版本（realVersion）：目录名里揉着加载器时，显示名不能靠它

@@ -4,7 +4,7 @@
 
 ## 构建
 
-需要 **Qt 6.10 + MinGW 13.1**。两台开发机的 Qt 安装根不一样，“两台机器的 Qt 布局”一节有对照表；下面的命令按 `D:/Qt` 那一种写。动态那份（开发用）：
+默认使用 **Qt 6.10 + MinGW 13.1**。下面的命令按 `D:/Qt` 布局构建动态版，MSVC 构建见下文。
 
 ```bash
 cmake -S . -B build -G "MinGW Makefiles" \
@@ -13,6 +13,20 @@ cmake -S . -B build -G "MinGW Makefiles" \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
+
+### 使用 MSVC 构建 Windows x64 版
+
+安装 Visual Studio 生成工具的 C++ 桌面开发组件，以及 Qt 6.10.1 的 `msvc2022_64` 套件。在 x64 Native Tools 命令提示符中运行以下命令，把 Qt 路径换成本机位置。
+
+```bat
+set "WTFML_MSVC_QT=D:\Qt\6.10.1\msvc2022_64"
+cmake --preset msvc-release "-DCMAKE_PREFIX_PATH=%WTFML_MSVC_QT%"
+cmake --build --preset msvc-release --parallel
+```
+
+构建预设会用配置时选定的 Qt 套件，将 DLL 和 Windows 平台插件部署到 `build/release-msvc`。构建完成后可双击该目录的 `WTFMinecraftLauncher.exe`，运行时使用本机的 Microsoft Visual C++ 运行库。
+
+预设需要 PATH 中的 Ninja。应用使用 Qt 提供的 Windows 入口，并将 `res/wtfml.manifest` 随资源编入可执行文件。MinGW 开发、验证与发版继续使用现有预设。
 
 ### 两台机器的 Qt 布局
 
@@ -69,10 +83,11 @@ bin（`D:/Qt/6.10.1/mingw_64/bin` 与 `D:/Qt/Qt/6.10.1/mingw_64/bin`）里找，
 Windows 系统 DLL。
 
 要拿去发布的那一份再走 `tools/prepare-release-copy.ps1 -BuildDir build/static-release`：
-只对**副本**去符号，原构建目录不动，调试信息单独留一份。
+只对**副本**去符号，调试信息单独留一份。脚本把 `assets/pinyin/LICENSE` 复制为
+`Unicode-Pinyin-LICENSE.txt`，发布时和可执行文件一起提供。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成
-`WTFML_VERSION` 宏交给界面显示。
+`WTFML_VERSION` 宏，设置 › 关于 显示的就是 `QCoreApplication::applicationVersion()` 带回的这一份。
 
 ### 微软正版登录
 
@@ -92,6 +107,7 @@ Windows 系统 DLL。
 | 日志 | `<数据目录>/logs/wtfml.log`，**每次启动截断重写** |
 | 启动器状态、账户表 | `HKCU\Software\WTFML`（令牌是 DPAPI 加密后落盘的） |
 | 图标 / 主题图 / 备份等缓存 | `<数据目录>/cache/` |
+| 无界面资源安装记录（供撤销） | `<数据目录>/cache/resource-install-records/<安装 id>.json` |
 | 智能体会话（全局，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\agent\sessions`；API Key 在 Windows 凭据管理器/DPAPI |
 | 智能体其它数据（artifacts / 备份 / MCP 配置） | `%LOCALAPPDATA%\WTFML\agent\{artifacts,backups,mcp}` |
 | 断点续传缓存（启动器级，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\cache\range-downloads` |

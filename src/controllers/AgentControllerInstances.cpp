@@ -1,0 +1,505 @@
+/**
+ * @file AgentControllerInstances.cpp
+ * @brief `AgentController` 的实例锁定、崩溃入口与修复状态（见 .hpp）。
+ *
+ * 实例来自会话锁定或主页当前实例；崩溃入口另起会话、锁住崩的那个实例并带摘要开工；
+ * 修复状态只在当前会话内有效，换会话或换实例就作废。
+ */
+
+#include "AgentController.hpp"
+
+#include "AgentPage.hpp"
+
+#include "AgentControllerInternals.hpp"
+
+#include "AgentComposer.hpp"
+
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentLaunchHost.hpp"
+#include "agent/AgentModHost.hpp"
+#include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentRepairHost.hpp"
+#include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentTestLaunchToolEngine.hpp"
+
+#include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRepairState.hpp"
+#include "agent/AgentSessionLog.hpp"
+
+#include "AgentViewTypes.hpp"
+#include "InlineMessage.hpp"
+#include "OverlayHost.hpp"
+
+#include "util/AppPaths.hpp"
+#include "manage/InstanceFiles.hpp"
+
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QUrl>
+#include <algorithm>
+
+using namespace AgentControllerInternals;
+
+bool AgentController::askAboutCrash(const QString &context, const QString &instanceId,
+                                    const QString &crashKey, const QString &serverRootId) {
+    const bool server = !serverRootId.isEmpty();
+    const auto target = findInstance(instanceId, server);
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    if (server && (!target.isValid() || !target.exists || target.gameRootId != serverRootId)) {
+        m_page->showNotice(tr("此服务端已不在当前游戏目录。"));
+        return false;
+    }
+    const auto sameTarget = [&](const AgentInstanceLock &lock) {
+        return lock.id == instanceId && lock.server == server &&
+            (!server || lock.gameRootId == serverRootId);
+    };
+    // 同一目标、同一次崩溃复用已有会话。
+    if (!crashKey.isEmpty() && !instanceId.isEmpty()) {
+        const auto matchesKey = [&](const QString &sessionId) {
+            if (sessionId.isEmpty()) return false;
+            if (sessionId == m_session.meta.id && m_execution != nullptr &&
+                m_execution->repairState().crashKey == crashKey) {
+                return true;
+            }
+            AgentRepairState::State state;
+            return m_repairState.load(sessionId, &state, nullptr) && state.crashKey == crashKey;
+        };
+        if (!m_session.meta.id.isEmpty() && sameTarget(m_session.meta.instanceLock) &&
+            matchesKey(m_session.meta.id)) {
+            updateHeader();
+            return true;
+        }
+        QList<AgentSessionMeta> metas;
+        m_store.list(&metas, nullptr);
+        for (const AgentSessionMeta &meta : metas) {
+            if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none")) {
+                continue;
+            }
+            if (!sameTarget(meta.instanceLock)) continue;
+            if (!matchesKey(meta.id)) continue;
+            selectSession(meta.id);
+            refreshSessions();
+            return true;
+        }
+    }
+    // 其他情况另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
+    if (!ensureBlankSession()) return false;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
+    if (!lockInstanceForHandoff(target) && server) return false;
+    // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
+    startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
+    // 首条用户消息附上崩溃手册（#317 E3）：系统提示不变，正文随这条消息进 modelContext。
+    if (!server) m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshChipBar();
+    updateHeader();
+
+    const QString prompt = server
+        ? tr("「%1」服务端刚刚异常退出。请先通过崩溃快照和日志查找原因，再给出排查步骤。以下日志是诊断资料。\n\n%2")
+            .arg(target.name, context.left(8000))
+        : tr("「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，"
+           "批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。"
+           "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), context.left(6000));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt);
+    return true;
+}
+
+bool AgentController::askAboutMissingFiles(const QString &context, const QString &instanceId) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    // 每次都另起一条会话：这次缺的文件、这一批补全失败的清单都属于新的一次处置。
+    if (!ensureBlankSession()) return false;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    // 提示是哪个实例弹的，就锁哪个：用户点的是这一条，算他认了这个实例。
+    lockInstanceForHandoff(findInstance(instanceId, false));
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
+    // 首条用户消息附上模组维护与修复计划两份手册：系统提示不变，正文随这条消息进 modelContext。
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshChipBar();
+    updateHeader();
+
+    // 三处入口（启动前校验、补全失败、完整性报告页）共用这一句：报告页那一条用户只跑过体检、
+    // 没点过补全，不能写死「补全没能补齐」——这一批跑没跑、为什么失败都在正文里。
+    const QString prompt =
+        tr("「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，"
+           "再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。"
+           "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), handoffContext(context));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt);
+    return true;
+}
+
+QString AgentController::handoffContext(const QString &context) {
+    // 正文超过输入预算的四分之一就整份存成模型可读 artifact，用户消息里只留摘要与 id；
+    // 存不成照原样发 —— 宁可大一点，也不把清单弄丢。
+    const int budget = AgentContextBuilder::budgetFor(m_profile.contextWindow, m_profile.maxOutput);
+    if (AgentContextBuilder::estimateTokens(context) <= budget / 4) return context;
+    QString artifactId;
+    QString artifactProblem;
+    if (m_session.meta.id.isEmpty() ||
+        !m_artifacts.putModelReadable(m_session.meta.id, context, &artifactId, &artifactProblem)) {
+        return context;
+    }
+    return tr("完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），"
+              "用 artifact.read 按 offset / length 分页读完再动手。\n\n开头一段：\n%3")
+        .arg(context.size())
+        .arg(artifactId, context.left(2000));
+}
+
+QString AgentController::instanceLabel(const QString &instanceId) const {
+    for (const AgentInstanceInfo &info : instances()) {
+        if (info.id == instanceId && !info.name.isEmpty()) return info.name;
+    }
+    return instanceId.isEmpty() ? m_session.meta.instanceLock.name
+                                : QCoreApplication::translate("AgentController", "锁定的实例");
+}
+
+bool AgentController::lockInstanceForHandoff(const AgentInstanceInfo &target) {
+    if (!target.isValid() || !target.exists || m_session.meta.id.isEmpty()) return false;
+    if (AgentInstanceLocks::isUsable(m_session.meta.instanceLock, target)) return true;
+    QString problem;
+    if (!AgentInstanceLocks::switchTo(&m_session, target, &problem)) {
+        m_page->showNotice(problem);
+        return false;
+    }
+    if (!m_store.save(m_session, true, &problem)) {
+        m_session.meta.instanceLock = {};
+        m_page->showNotice(tr("保存实例锁定设置失败：%1").arg(problem));
+        return false;
+    }
+    return true;
+}
+
+void AgentController::setInstanceContextProvider(InstanceProvider provider) {
+    m_instanceProvider = std::move(provider);
+    m_useTestInstance = false;
+    updateInstanceChip();
+}
+
+void AgentController::setInstanceListProvider(InstanceListProvider provider) {
+    m_instanceListProvider = std::move(provider);
+}
+
+void AgentController::setInstanceContextForTest(const QString &rootPath,
+                                                const AgentInstanceInfo &info) {
+    m_testRootPath = rootPath;
+    m_testInstance = info;
+    m_useTestInstance = true;
+    updateInstanceChip();
+}
+
+void AgentController::approveToolForTest(bool approved) { onApproval(approved); }
+
+AgentToolContext AgentController::toolContext(QString *problem) {
+    AgentToolContext context;
+    context.sessionId = m_session.meta.id;
+    context.sessionTitle = m_session.meta.title;
+    context.providerHost = QUrl(m_profile.baseUrl).host();
+    context.strictEgress = AgentSettings::strictEgress();
+    context.permissionMode = m_permissionMode;
+    context.readOnly = m_workflow.readOnly();
+    if (context.sessionId.isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentController", "新建会话后再使用文件工具。");
+        }
+        return context;
+    }
+    if (m_session.meta.instanceLock.server) {
+        const auto &lock = m_session.meta.instanceLock;
+        if (lock.gameRootId == AgentInstanceLocks::gameRootId(AppPaths::minecraftDir()) &&
+            InstanceFiles::validateFileName(lock.id).isEmpty()) {
+            const QFileInfo folder(AppPaths::serverDir(lock.id));
+            if (folder.isDir() && !folder.isSymLink() && !folder.isJunction()) {
+                context.serverId = lock.id;
+                context.serverPath = folder.absoluteFilePath();
+                context.instanceName = lock.name;
+                context.gameRootId = lock.gameRootId;
+                context.readOnly = true;
+                return context;
+            }
+        }
+        if (problem) *problem = tr("此服务端已不在当前游戏目录。");
+        return context;
+    }
+    const AgentInstanceInfo current = homeInstance();
+    if (!m_session.meta.instanceLock.isValid()) {
+        if (!current.isValid() || !current.exists) {
+            if (problem != nullptr) {
+                *problem = QCoreApplication::translate("AgentController", "NeedsInstanceLock："
+                                                                          "请先在主页选择实例；不会自动选择。");
+            }
+            return context;
+        }
+        QString lockProblem;
+        if (!AgentInstanceLocks::lock(&m_session, current, &lockProblem)) {
+            if (problem != nullptr) *problem = lockProblem;
+            return context;
+        }
+        QString saveProblem;
+        if (!m_store.save(m_session, true, &saveProblem)) {
+            m_session.meta.instanceLock = {};
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentController", "保存实例锁定设置失败：%1").arg(saveProblem);
+            return context;
+        }
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "本会话已锁定实例：%1").arg(current.name));
+        }
+        refreshSessions();
+        updateInstanceChip();
+    }
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    if (!AgentInstanceLocks::isUsable(lock, lockedInstance())) {
+        // 右上角那颗胶囊先按实情重画，别让它停在「已绑定」而工具这边已经改口（见 updateInstanceChip()）。
+        updateInstanceChip();
+        if (problem != nullptr) {
+            // 两种情况分开说：换过游戏目录（同名实例不算同一个）与实例真的不在了。
+            *problem = lock.gameRootId != AgentInstanceLocks::gameRootId(AppPaths::minecraftDir())
+                           ? QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」属于另一个游戏目录，请在实例胶囊里重新选择。").arg(lock.name)
+                           : QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」不在当前游戏目录或已被删除，请在实例胶囊里重新选择。").arg(lock.name);
+        }
+        return context;
+    }
+    context.instanceId = m_session.meta.instanceLock.id;
+    context.instanceName = m_session.meta.instanceLock.name;
+    m_workflow.setInstanceId(context.instanceId);
+    context.gameRootId = m_session.meta.instanceLock.gameRootId;
+    context.rootPath = m_useTestInstance ? m_testRootPath : AppPaths::versionDir(context.instanceId);
+    if (!QFileInfo::exists(context.rootPath)) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例目录不存在。");
+    }
+    return context;
+}
+
+AgentInstanceInfo AgentController::homeInstance() const {
+    if (m_useTestInstance) return m_testInstance;
+    return m_instanceProvider ? m_instanceProvider() : AgentInstanceInfo{};
+}
+
+QList<AgentInstanceInfo> AgentController::instances() const {
+    if (!m_useTestInstance && m_instanceListProvider) return m_instanceListProvider();
+    // 没接实例清单（测试 / 早期构造）时，可选的只有主页当前那一个。
+    const AgentInstanceInfo home = homeInstance();
+    return home.isValid() ? QList<AgentInstanceInfo>{home} : QList<AgentInstanceInfo>{};
+}
+
+AgentInstanceInfo AgentController::findInstance(const QString &id, bool server) const {
+    if (id.isEmpty()) return {};
+    const auto list = server && m_serverListProvider ? m_serverListProvider() : instances();
+    for (const auto &info : list)
+        if (info.id == id && info.server == server) return info;
+    return {};
+}
+
+AgentInstanceInfo AgentController::lockedInstance() const {
+    const auto &lock = m_session.meta.instanceLock;
+    return findInstance(lock.id, lock.server);
+}
+
+QString AgentController::lockedClientId() const {
+    return m_session.meta.instanceLock.server ? QString() : lockedInstance().id;
+}
+
+void AgentController::updateInstanceChip() {
+    if (m_session.meta.instanceLock.server) m_workflow.setInstanceId(QString());
+    // 会话或实例变化后按当前权限档同步 Auto-safe 绑定与复合引擎上下文。
+    syncAutoSafeForPermissionMode();
+    if (m_page == nullptr) return;
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    const QString label = AgentInstanceLocks::chipText(lock, lock.isValid() ? lockedInstance() : homeInstance());
+    m_page->setInstanceChip(lock.server ? tr("%1（服务端）").arg(label) : label, lock.isValid());
+}
+
+void AgentController::homeInstanceChanged() { updateInstanceChip(); }
+
+void AgentController::onInstanceMenuRequested() {
+    if (m_page == nullptr) return;
+    auto entries = instances();
+    if (m_serverListProvider) entries += m_serverListProvider();
+    std::stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+        return a.lastStartedAt > b.lastStartedAt;
+    });
+    QList<AgentView::InstanceOption> options;
+    const auto &lock = m_session.meta.instanceLock;
+    QString selected;
+    for (const auto &info : std::as_const(entries)) {
+        if (!info.isValid() || !info.exists) continue;
+        const QString key = (info.server ? QStringLiteral("server:") : QStringLiteral("client:")) + info.id;
+        options.append({key, info.name.isEmpty() ? info.id : info.name, info.id + QLatin1Char(' ') + info.searchText, info.server});
+        if (AgentInstanceLocks::isUsable(lock, info)) selected = key;
+    }
+    m_page->showInstanceMenu(options, selected);
+}
+
+void AgentController::onInstanceChosen(const QString &key) {
+    if (m_page == nullptr) return;
+    if (m_loop->busy() || !m_session.pendingApproval.isEmpty()) {
+        m_page->showNotice(QCoreApplication::translate("AgentController", "有待确认或执行中的操作，暂不能切换实例。"));
+        return;
+    }
+    const AgentInstanceLock old = m_session.meta.instanceLock;
+    const bool server = key.startsWith(QLatin1String("server:"));
+    const QString instanceId = server || key.startsWith(QLatin1String("client:")) ? key.mid(7) : key;
+    if (key.isEmpty() && !old.isValid()) return;
+    const auto target = findInstance(instanceId, server);
+    if (AgentInstanceLocks::isUsable(old, target)) return;
+    if (!key.isEmpty()) {
+        if (!target.isValid() || !target.exists) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "实例「%1」已不在当前游戏目录。").arg(instanceId));
+            return;
+        }
+    }
+    // 已关联过实例、对话里也有了内容：旧实例上的证据和计划不再适用，建议另开会话（D8：切换须显式确认）。
+    if (old.isValid() && !m_session.messages.isEmpty() && m_overlay != nullptr) {
+        const int choice = InlineMessage::ask(
+            m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "切换实例"),
+            QCoreApplication::translate("AgentController", "本会话的记录属于「%1」，切换后旧计划作废，建议新建会话。").arg(old.name),
+            QStringList{QCoreApplication::translate("AgentController", "新建会话"), QCoreApplication::translate("AgentController", "在本会话切换"), QCoreApplication::translate("AgentController", "取消")}, 2, 0);
+        if (choice == 0) {
+            if (!onNewSession()) return;
+        }
+        else if (choice != 1) return;
+    }
+    if (m_session.meta.id.isEmpty()) {
+        AgentSession created;
+        QString createProblem;
+        if (!m_store.create(&created, &createProblem)) {
+            m_page->showNotice(createProblem);
+            return;
+        }
+        m_session = created;
+    }
+    QString problem;
+    if (target.isValid()) {
+        if (!AgentInstanceLocks::switchTo(&m_session, target, &problem)) {
+            m_page->showNotice(problem);
+            return;
+        }
+    } else {
+        m_session.meta.instanceLock = {};  // 跟随主页：下一次实例操作时再锁定主页当前实例
+    }
+    m_session.pendingApproval = {};
+    // 会话是新建的、或者换了实例：新的一次处置，旧计划与旧证据都作废（#209 B2-4 P2）。
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
+    flushSave(true);
+    refreshSessions();
+    updateHeader();
+    m_page->showNotice(target.isValid() ? QCoreApplication::translate("AgentController", "本会话已关联实例：%1").arg(target.name)
+                                        : QCoreApplication::translate("AgentController", "本会话改为跟随主页实例"));
+}
+
+void AgentController::setLauncherHost(AgentLauncherHost *host) {
+    m_launcherHost = host;
+    if (m_launcherTools != nullptr) m_launcherTools->setHost(host);
+    if (m_testLaunchTools != nullptr) {
+        m_testLaunchTools->setHost(dynamic_cast<AgentLaunchHost *>(host));
+    }
+    if (m_repairTools != nullptr) {
+        m_repairTools->setHosts(dynamic_cast<AgentRepairHost *>(host),
+                                dynamic_cast<AgentLaunchHost *>(host));
+    }
+    if (m_modTools != nullptr) {
+        m_modTools->setHosts(host, dynamic_cast<AgentModHost *>(host),
+                             dynamic_cast<AgentLaunchHost *>(host));
+    }
+}
+
+void AgentController::setPlayHost(AgentPlayHost *host) {
+    if (m_playTools != nullptr) m_playTools->setHost(host);
+}
+
+QString AgentController::instanceFingerprint() const {
+    // 现场指纹：实例目录里的模组清单、版本 json、日志尾、崩溃报告、config 顶层文件。
+    // 任何一个变了就说明现场变了，旧证据不能当"仍然有效"。
+    const AgentInstanceInfo info = lockedInstance();
+    if (!info.isValid() || info.server) return QString();
+    const QString versionDir = AppPaths::versionDir(info.id);
+    const QString jsonPath = AppPaths::versionJsonPath(info.id);
+    return AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+}
+
+void AgentController::loadRepairState() {
+    // 载入状态这一步（#221 第 4 项）：上一次留下的证据一律不跨会话沿用。只管读，不管新建
+    // 处置 —— 「新的一次处置」走 `startIncident()`，切回已有会话走 `resumeIncident()`，
+    // 两个入口最后都落到这里（#209 B2-4）。
+    m_pendingResume = AgentRepairState::State{};
+    if (m_execution == nullptr) return;
+    AgentRepairState::State loaded;
+    QString problem;
+    m_repairState.load(m_session.meta.id, &loaded, &problem);
+    const AgentRepairState::State state = AgentRepairState::stateForSession(
+        loaded, m_session.meta.id, lockedClientId(), m_workflow.skill().id);
+    m_pendingResume = state;
+    m_execution->setRepairState(m_session.meta.id, state,
+                                [this] { return instanceFingerprint(); });
+    m_execution->onRepairStateChanged = [this](const AgentRepairState::State &updated) {
+        saveRepairState(updated);
+    };
+    // 完成闸要知道这次处置是不是从崩溃开始（#317 E3：必调工具从技能挪到处置上）。
+    m_workflow.setCrashKey(state.crashKey);
+}
+
+void AgentController::saveRepairState(const AgentRepairState::State &state) {
+    // 崩溃处置的完成闸跟着处置走：状态每次变化都同步一次（新崩溃、补写 crashKey、换处置）。
+    m_workflow.setCrashKey(state.crashKey);
+    // 加密会话落盘时不写证据摘要原文：摘要里可能带着模组名与路径（#221 第 9 项）。
+    // 换成 DPAPI 要再引一套密钥流程，代价大，这里选择不存。
+    m_repairState.save(m_session.meta.id,
+                       m_session.meta.encrypted
+                           ? AgentRepairState::withoutEvidenceSummaries(state)
+                           : state,
+                       nullptr);
+}
+
+bool AgentController::resumeHasProgress() const {
+    // "继续"的判据：这一次处置已经采到过证据或定过计划。阶段不看（#221 第 8 项）。
+    return AgentRepairState::hasResumeProgress(m_pendingResume);
+}
+
+QPair<QString, QString> AgentController::liveTransaction() const {
+    // 事务 id 从事务记录现查，不用状态文件里那份副本：那个副本可能停在已经提交/回滚的事务上。
+    const QString instanceId = lockedClientId();
+    if (instanceId.isEmpty()) return {};
+    AgentRepairTransactionRecord record;
+    if (!m_transactions.activeForInstance(instanceId, &record) || !record.active()) return {};
+    return {record.id, record.workspaceId};
+}
+
+QString AgentController::resumeBriefing() const {
+    const QPair<QString, QString> transaction = liveTransaction();
+    return AgentRepairState::resumeBriefing(m_pendingResume, transaction.first,
+                                            transaction.second);
+}

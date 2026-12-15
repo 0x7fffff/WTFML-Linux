@@ -2,7 +2,7 @@
 # Assertion objects belong to one domain; a targeted build never builds other domains.
 add_library(wtfml_core_runtime STATIC ${PROJECT_SOURCES})
 target_include_directories(wtfml_core_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests)
-target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid)
+target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid advapi32)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  target_compile_options(wtfml_core_runtime PRIVATE -O0)
 endif()
@@ -71,8 +71,10 @@ core_modules/UpgradeOptionsTests.cpp
  core_modules/ImageDecodeTests.cpp
  core_modules/CopyInstanceAndWorldTests.cpp
  core_modules/VersionIntegrityTests.cpp
+ core_modules/MissingFilesContextTests.cpp
  core_modules/BackupTests.cpp
  core_modules/InstanceFilterTests.cpp
+ core_modules/PinyinSearchTests.cpp
  core_modules/UpdatePolicyTests.cpp
  core_modules/UpdateRollbackTests.cpp
  core_modules/FolderRemovalTests.cpp
@@ -92,6 +94,7 @@ add_library(core_cases_java OBJECT
  core_modules/EffectiveJavaSettingsTests.cpp
  core_modules/JavaWarnMismatchTests.cpp
  core_modules/JavaReleaseParseTests.cpp
+ core_modules/JavaCommonLocationsScanTests.cpp
  core_modules/AsciiAliasTests.cpp
 )
 wtfml_core_compile(core_cases_java)
@@ -107,6 +110,7 @@ add_library(core_cases_accounts OBJECT
  core_modules/DefaultSkinTests.cpp
  core_modules/AccountSkinTests.cpp
  core_modules/MicrosoftLoginTests.cpp
+ core_modules/AuthlibTests.cpp
  core_modules/SettingsSyncRetryTests.cpp
 )
 wtfml_core_compile(core_cases_accounts)
@@ -149,11 +153,15 @@ add_library(core_cases_launch OBJECT
  core_modules/ProcessPathLimitTests.cpp
  core_modules/QuickPlayTests.cpp core_modules/ErrorReportTests.cpp
  core_modules/LaunchScriptExportTests.cpp
+ core_modules/LaunchWrapperTests.cpp
  core_modules/NativesMarkerTests.cpp
  core_modules/GameExitDiagnosisTests.cpp
  core_modules/LaunchHistoryTests.cpp
  core_modules/StartupDiagnosisTests.cpp
  core_modules/StorageAvailabilityTests.cpp
+ core_modules/ElevationTests.cpp
+ # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
+ core_modules/HudInstanceOrderTests.cpp
 )
 wtfml_core_compile(core_cases_launch)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_launch>)
@@ -241,24 +249,31 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSessionCryptoTests.cpp
  core_modules/AgentCredentialStoreTests.cpp
  core_modules/AgentContextTests.cpp
+ core_modules/AgentCompactionTests.cpp
  core_modules/AgentLoopTests.cpp
  core_modules/AgentSkillsTests.cpp
+ core_modules/AgentSkillLibraryTests.cpp
+ core_modules/AgentSkillAttachTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
+ core_modules/AgentPlayToolsTests.cpp
  core_modules/AgentRepairTests.cpp
  core_modules/AgentRepairCaseTests.cpp
  core_modules/AgentMarkdownTests.cpp
  core_modules/AgentPathPolicyTests.cpp
  core_modules/AgentEgressPolicyTests.cpp
  core_modules/AgentApprovalTests.cpp
+  core_modules/AgentApprovalMatrixTests.cpp
  core_modules/AgentArtifactTests.cpp
  core_modules/AgentInstanceLockTests.cpp
  core_modules/AgentBackupLifecycleTests.cpp
  core_modules/AgentTaskLedgerTests.cpp
+ core_modules/PlayAfterInstallTests.cpp
  core_modules/AgentToolTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
  core_modules/AgentLauncherToolsTests.cpp
+ core_modules/AgentToolDetailTextTests.cpp
  core_modules/AgentWorkflowTests.cpp
  core_modules/AgentMcpProtocolTests.cpp
  core_modules/AgentMcpTrustTests.cpp
@@ -269,13 +284,18 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentPerformanceTests.cpp
  core_modules/AgentInstancePathTests.cpp
  core_modules/AgentCrashSnapshotTests.cpp
+ core_modules/AgentCrashRescueCases.cpp
  core_modules/AgentLogIndexTests.cpp
  core_modules/AgentModTests.cpp
  core_modules/AgentModBisectTests.cpp
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp
  core_modules/AgentLoaderTransactionTests.cpp
+ core_modules/AgentSessionLogTests.cpp
  core_modules/AgentPathLayoutTests.cpp
+ core_modules/AgentReliabilityTests.cpp
+ core_modules/AgentTaskStateTests.cpp
+ core_modules/AgentIntelligenceTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)
@@ -288,5 +308,3 @@ add_executable(verify_baseline main.cpp)
 target_compile_definitions(verify_baseline PRIVATE WTFML_CORE_BASELINE)
 wtfml_core_compile(verify_baseline)
 add_custom_target(core_modules DEPENDS verify_baseline ${WTFML_CORE_MODULE_TARGETS})
-
-

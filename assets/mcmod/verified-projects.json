@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "mcmod_id": 744,
+      "modrinth_id": "EsAfCjCV",
+      "curseforge_id": 248787,
+      "modrinth": ["https://modrinth.com/mod/appleskin"],
+      "curseforge": ["https://www.curseforge.com/minecraft/mc-mods/appleskin"]
+    },
+    {
+      "mcmod_id": 2785,
+      "modrinth_id": "AANobbMI",
+      "curseforge_id": 394468,
+      "modrinth": ["https://modrinth.com/mod/sodium"],
+      "curseforge": ["https://www.curseforge.com/minecraft/mc-mods/sodium"]
+    }
+  ]
+}

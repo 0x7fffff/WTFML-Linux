@@ -302,6 +302,11 @@ void PresetModEditor::append(const Entry &entry) {
     m_table->setItem(row, 3, required);
 }
 
+void PresetModEditor::reject() {
+    // 嵌入的模组页没有关闭动作。Esc 由正在编辑的控件或下拉列表先处理。
+    if (isWindow()) QDialog::reject();
+}
+
 void PresetModEditor::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
     refreshProjects();

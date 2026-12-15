@@ -37,7 +37,7 @@ public:
 
 private:
     struct Pending {
-        enum class Kind { DirectoryMetadata, FileNames, Read, Write };
+        enum class Kind { DirectoryMetadata, FileNames, Read, Write, ArtifactRead };
         Kind kind = Kind::Read;
         Agent::ToolCall call;
         AgentToolContext context;
@@ -49,6 +49,9 @@ private:
         bool namesTruncated = false;
         AgentFileReadResult read;
         AgentWritePlan writePlan;
+        QString artifactId;
+        int artifactOffset = 0;
+        int artifactNextOffset = -1;
     };
 
     AgentToolResult handleList(const Agent::ToolCall &call, const AgentToolContext &context);

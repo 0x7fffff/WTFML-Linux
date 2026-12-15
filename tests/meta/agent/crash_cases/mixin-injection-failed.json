@@ -1,0 +1,21 @@
+{
+  "id": "mixin-injection-failed",
+  "title": "Mixin 注入点找不到目标",
+  "rootCause": "MIXIN_INJECTION_FAILED",
+  "phase": "mod_initialization",
+  "expectedAction": "check_mod_compatibility",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [main/ERROR]: org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException: Critical injection failure: @Inject annotation on onUse could not find any targets matching 'm_12345_' in net.minecraft.world.item.Item\n\tat org.spongepowered.asm.mixin.injection.struct.InjectionInfo.validateTargets(InjectionInfo.java:656)\n\tat org.spongepowered.asm.mixin.injection.struct.InjectionInfo.findMethods(InjectionInfo.java:567)",
+  "filesBefore": {
+    "mods/examplemod-1.2.0.jar": "examplemod 1.2.0"
+  },
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

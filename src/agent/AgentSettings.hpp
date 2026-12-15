@@ -14,6 +14,13 @@
 #include <QList>
 #include <QString>
 
+/// 智能体权限档（#317）：全局一份，存在 `Agent/PermissionMode`，缺省 Auto。
+enum class AgentPermissionMode {
+    Ask,   ///< 逐项确认（"ask"）
+    Auto,  ///< 自动审批（"auto"，缺省）
+    Full,  ///< 完全访问（"full"）
+};
+
 struct AgentProviderProfile {
     QString id = QStringLiteral("default");
     QString name = QCoreApplication::translate("AgentSettings", "默认模型服务");
@@ -21,6 +28,8 @@ struct AgentProviderProfile {
     QString model;
     int contextWindow = 32768;
     int maxOutput = 4096;
+    bool modelLimitsManual = false;
+    bool modelLimitsFromInterface = false;
     double temperature = 0.7;
     int timeoutSec = 120;
     /// cloud / local。本地只影响外发说明，不改变 URL 校验。
@@ -38,6 +47,9 @@ struct AgentProviderProfile {
     bool sendTemperature = true;
     bool sendToolChoice = true;
     bool localHttpAllowed = false;
+    /// 端点明确拒绝 `stream_options.include_usage`（曾 400/422 且去掉后重试成功）。
+    /// 落盘记住：以后不再发这个选项，不是每次启动都要先撞一次 400。
+    bool streamUsageUnsupported = false;
     /// 首次使用外发说明的确认记录（providerId + host + policyVersion）。
     bool egressAcknowledged = false;
     int egressPolicyVersion = 0;
@@ -61,6 +73,11 @@ public:
     static AgentProviderProfile profile(const QString &profileId);
     static bool strictEgress();
     static void setStrictEgress(bool strict);
+    /// 全局权限档（`Agent/PermissionMode`：ask / auto / full，缺省 auto）。
+    static AgentPermissionMode permissionMode();
+    static void setPermissionMode(AgentPermissionMode mode);
+    static QString permissionModeKey(AgentPermissionMode mode);
+    static AgentPermissionMode permissionModeFromKey(const QString &key);
     static QString activeProfileId();
     static void setActiveProfileId(const QString &profileId);
 
@@ -81,4 +98,5 @@ public:
     static QString profilesKey() { return QStringLiteral("Agent/Profiles"); }
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }
     static QString strictEgressKey() { return QStringLiteral("Agent/StrictEgress"); }
+    static QString permissionModeSettingKey() { return QStringLiteral("Agent/PermissionMode"); }
 };

@@ -2,9 +2,15 @@
 #include "ListRowDelegate.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ServerSettingsController.hpp"
+#include "controllers/ServerConsoleController.hpp"
+#include "ServerConsolePage.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
+#include "controllers/UpgradeAssessment.hpp"
+#include "download/ResourceStore.hpp"
+#include "manage/InstanceIconLookup.hpp"
 #include "WorldSettingsPage.hpp"
 #include "manage/WorldFiles.hpp"
+#include "manage/VersionManager.hpp"
 void runServerSettingsPageTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -31,6 +37,13 @@ void runServerSettingsPageTests() {
     check(ServerRegistry::createServer(serverId, info, &problem),
           "T42 前提：盘上摆了一个服务端", problem);
     const QString serverDir = AppPaths::serverDir(serverId);
+    // 服端单独启动需要版本声明，用本地夹具覆盖，避免测试访问版本清单。
+    const QString versionDir = AppPaths::versionDir(info.gameVersion);
+    QDir().mkpath(versionDir);
+    QFile versionJson(QDir(versionDir).filePath(info.gameVersion + QStringLiteral(".json")));
+    if (versionJson.open(QIODevice::WriteOnly))
+        versionJson.write(R"({"id":"1.20.1","javaVersion":{"majorVersion":17}})");
+    versionJson.close();
     {
         QFile jar(serverDir + QStringLiteral("/server.jar"));
         if (jar.open(QIODevice::WriteOnly)) {
@@ -49,6 +62,7 @@ void runServerSettingsPageTests() {
     const QString originalProps = QStringLiteral("#Minecraft server properties\n"
                                                 "motd=欢迎来到我的服务端\n"
                                                 "server-port=25565\n"
+                                                "online-mode=false\n"
                                                 "level-name=world\n"
                                                 "accepts-transfers=false\n"
                                                 "view-distance=10\n");
@@ -68,6 +82,14 @@ void runServerSettingsPageTests() {
     };
     {
         ServerSettingsController controller;
+        QString worldProblem;
+        check(controller.createWorld(serverId, QStringLiteral("pending-world"), &worldProblem) &&
+                  controller.worlds(serverId).contains(QStringLiteral("pending-world")) &&
+                  !QFileInfo::exists(QDir(serverDir).filePath(QStringLiteral("pending-world/level.dat"))) &&
+                  controller.worldName(serverId) == QStringLiteral("world"),
+              "服务端世界：新建世界进入列表，首次启动前不生成 level.dat", worldProblem);
+        check(!controller.createWorld(serverId, QStringLiteral("world"), &worldProblem),
+              "服务端世界：创建同名目录会拒绝并保留现有存档", worldProblem);
         const auto before = controller.readRaw(serverId);
         const auto external = before + QStringLiteral("#external-change\n");
         QFile file(ServerRegistry::propertiesPath(serverId));
@@ -80,6 +102,9 @@ void runServerSettingsPageTests() {
     }
 
     MainWindow w;
+    auto *initialServers = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
+    check(initialServers && initialServers->topLevelItemCount() == 0,
+          "服务端目录延后到切换服务端模式时扫描");
     w.show();
     if (auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName()))
         tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
@@ -91,6 +116,20 @@ void runServerSettingsPageTests() {
     auto *serverList = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
     const auto serverRow = [serverList] { return serverList ? serverList->topLevelItem(0) : nullptr; };
     check(runningFilter && serverRow(), "服务端运行状态筛选和列表行都存在");
+    const QString jarPath = QDir(serverDir).filePath(QStringLiteral("server.jar"));
+    const QString movedJar = jarPath + QStringLiteral(".fixture");
+    const bool jarMoved = QFile::rename(jarPath, movedJar);
+    if (jarMoved) {
+        QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection,
+                                  Q_ARG(QString, serverId));
+        auto *page = w.findChild<ServerSettingsPage *>();
+        auto *action = page ? page->findChild<QPushButton *>(QStringLiteral("serverSettingsStart")) : nullptr;
+        check(action && action->text() == MainWindowUI::serverRepairText() && action->isEnabled(),
+              "服务端缺少主 JAR 时设置页页眉显示修复");
+        w.ui()->overlay()->dismiss();
+        check(QFile::rename(movedJar, jarPath), "restore server launch fixture");
+    }
+    check(jarMoved, "move fixture JAR out of the server launch candidates");
     if (runningFilter) runningFilter->click();
     check(runningFilter && runningFilter->isChecked() && serverRow() && serverRow()->isHidden(),
           "运行中筛选会隐藏已停止的服务端");
@@ -181,6 +220,20 @@ void runServerSettingsPageTests() {
                   propsTextOnDisk() == originalProps,
               "T42 JVM 参数写入服务端启动记录，保留 server.properties");
 
+        auto *nativeConsole = page->findChild<QCheckBox *>(QStringLiteral("serverSettingsNativeConsole"));
+        if (nativeConsole && saveLaunch) {
+            nativeConsole->setChecked(true);
+            saveLaunch->click();
+            check(ServerRegistry::readMeta(serverId).nativeConsole && propsTextOnDisk() == originalProps,
+                  "T42 native console preference saves only to this server's launch settings");
+            nativeConsole->setChecked(false);
+            saveLaunch->click();
+            check(!ServerRegistry::readMeta(serverId).nativeConsole,
+                  "T42 unchecking native console clears the persisted preference");
+        } else {
+            check(false, "T42 native console preference is available in launch settings");
+        }
+
         const QString secondWorld = QDir(serverDir).filePath(QStringLiteral("second-world"));
         QDir().mkpath(secondWorld);
         QFile secondLevel(QDir(secondWorld).filePath(QStringLiteral("level.dat")));
@@ -188,6 +241,47 @@ void runServerSettingsPageTests() {
         selectSection(Section::Backups);
         auto *worldSelector = page->findChild<QComboBox *>(QStringLiteral("serverSettingsWorldSelector"));
         auto *activateWorld = page->findChild<QPushButton *>(QStringLiteral("serverSettingsActivateWorld"));
+        auto *addWorld = page->findChild<QPushButton *>(QStringLiteral("serverSettingsAddWorld"));
+        check(addWorld && addWorld->isVisible() && addWorld->isEnabled() &&
+                  worldSelector && worldSelector->findData(QStringLiteral("pending-world")) >= 0,
+              "服务端世界：添加入口与待生成的世界显示在世界选择栏");
+        {
+            FakeResourceApi api;
+            check(api.start(), "服务端升级：本地版本接口启动");
+            api.filesBody = QJsonDocument(QJsonArray{QJsonObject{
+                {"id", "api-target"}, {"version_number", "2.0"}, {"version_type", "release"},
+                {"game_versions", QJsonArray{"1.21.1"}}, {"loaders", QJsonArray{"fabric"}},
+                {"files", QJsonArray{QJsonObject{
+                    {"url", api.baseUrl() + "/fabric-api.jar"}, {"filename", "fabric-api.jar"},
+                    {"primary", true}, {"size", 64},
+                    {"hashes", QJsonObject{{"sha1", QString(40, QLatin1Char('a'))}}}}}}}})
+                .toJson(QJsonDocument::Compact);
+            ResourceStore store;
+            store.setModrinthApiBaseOverride(api.baseUrl());
+            InstanceIconLookup::Options identity;
+            identity.modrinthApiBaseOverride = api.baseUrl();
+            QElapsedTimer wait;
+            wait.start();
+            QTimer answer;
+            answer.setInterval(10);
+            QObject::connect(&answer, &QTimer::timeout, &answer, [&] {
+                if (auto *prompt = currentPrompt()) {
+                    if (prompt->buttonAt(0)->isEnabled()) prompt->buttonAt(0)->click();
+                    else if (wait.elapsed() > 10000) prompt->reject();
+                }
+            });
+            answer.start();
+            auto plan = UpgradeAssessment::reviewServerMods(
+                w.ui()->overlay(), &store, serverDir, serverId, QStringLiteral("1.21.1"),
+                QStringLiteral("fabric"), {}, {}, identity);
+            answer.stop();
+            const auto references = UpgradeAssessment::replacementReferences(plan.replace, plan.replacements,
+                                                                             nullptr, nullptr);
+            check(plan.accepted && api.filesHits == 1 && references.size() == 1 &&
+                      references.first().versionId == QStringLiteral("api-target") &&
+                      !QFileInfo::exists(QDir(serverDir).filePath(QStringLiteral("mods/fabric-api.jar"))),
+                  "服务端升级：Fabric API 确认锁定目标版本，评估期间源服务端未写入");
+        }
         auto *worldEditor = page->worldEditor();
         worldEditor->setFileEditingOpen(true);
         auto *worldNameEdit = worldEditor->findChild<QLineEdit *>(WorldSettingsPage::nameEditName());
@@ -504,6 +598,49 @@ void runServerSettingsPageTests() {
             }
         }
 
+        auto *versions = w.findChild<VersionManager *>();
+        QFile manifest(QDir(serverDir).filePath(QStringLiteral("upgrade-test-manifest.json")));
+        const QByteArray manifestData = R"({"versions":[
+          {"id":"preview-fixture","type":"snapshot","url":"https://example.invalid/upgrade-preview.json"},
+          {"id":"1.21.5-test","type":"release","url":"https://example.invalid/upgrade-new.json"},
+          {"id":"1.20.1","type":"release","url":"https://example.invalid/upgrade-current.json"}
+        ]})";
+        const bool manifestReady = manifest.open(QIODevice::WriteOnly)
+                                   && manifest.write(manifestData) == manifestData.size();
+        manifest.close();
+        check(versions && manifestReady, "Server upgrade catalog has a local version manifest");
+        if (versions && manifestReady) {
+            versions->setVersionManifestUrlOverride(QUrl::fromLocalFile(manifest.fileName()).toString());
+            versions->fetchAvailableVersions();
+            check(pumpUntil([versions] { return versions->availableVersions().contains(QStringLiteral("1.21.5-test")); }, 4000),
+                  "Server upgrade receives the local manifest through the version manager");
+            selectSection(Section::Upgrade);
+            auto *game = page->findChild<QComboBox *>(QStringLiteral("serverUpgradeGame"));
+            check(game && pumpUntil([game] { return game->findText(QStringLiteral("1.21.5-test")) >= 0; }, 4000)
+                       && page->upgradeVersion() == QStringLiteral("1.20.1") && !game->isEditable(),
+                  "Entering the server upgrade page populates a dropdown with the current version selected",
+                  QStringLiteral("target=%1 choices=%2").arg(page->upgradeVersion()).arg(game ? game->count() : 0));
+            if (game) game->setCurrentIndex(game->findText(QStringLiteral("1.21.5-test")));
+            check(page->upgradeVersion() == QStringLiteral("1.21.5-test"),
+                  "Selecting the game version updates the actual upgrade target without typing");
+            auto *snapshots = page->findChild<QAbstractButton *>(QStringLiteral("serverUpgradeShowSnapshots"));
+            if (game && snapshots) {
+                const auto preview = QStringLiteral("preview-fixture");
+                check(!snapshots->isChecked() && game->findText(preview) == -1,
+                      "Server upgrade hides manifest snapshots by default");
+                snapshots->setChecked(true);
+                check(game->findText(preview) >= 0 && page->upgradeVersion() == QStringLiteral("1.21.5-test"),
+                      "Showing snapshots preserves the selected release");
+                game->setCurrentIndex(game->findText(preview));
+                snapshots->setChecked(false);
+                check(game->findText(preview) == -1 && page->upgradeVersion().isEmpty(),
+                      "Hiding snapshots clears the selected server preview");
+            } else {
+                check(false, "Server upgrade exposes the snapshot control");
+            }
+            versions->setVersionManifestUrlOverride({});
+        }
+
         // ---------- ⑩ 收页 ----------
         if (auto *back = host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
             back->click();  // 返回箭头 = reject（见 OverlayHost::showPage）
@@ -566,6 +703,9 @@ void runServerSettingsPageTests() {
         const auto readyTask = activeLaunch();
         check(readyTask != Tasks::invalidTaskId() && process &&
                   process->status() == ServerModel::Status::Starting &&
+                  !ListRowDelegate::launchEnabled(serverIndex()) &&
+                  serverIndex().data(ListRowDelegate::LaunchTextRole).toString() ==
+                      ServerModel::statusName(ServerModel::Status::Starting) &&
                   tasks->snapshot(readyTask).detail.contains(QStringLiteral("就绪")),
               "T42.12 服务端尚未就绪时，任务中心显示启动任务");
         if (process && process->isRunning()) {
@@ -581,6 +721,18 @@ void runServerSettingsPageTests() {
             toggleServer();
             const auto cancelledTask = activeLaunch();
             toggleServer();
+            check(process->status() == ServerModel::Status::Starting &&
+                      !ListRowDelegate::launchEnabled(serverIndex()),
+                  "T42.12 服务端启动中禁用列表按钮");
+            if (auto *consoles = w.findChild<ServerConsoleController *>()) {
+                consoles->open(serverId);
+                if (auto *console = w.findChild<ServerConsolePage *>()) {
+                    if (auto *stop = console->findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName())) {
+                        stop->click();
+                    }
+                    console->close();
+                }
+            }
             check(pumpUntil([&] {
                       return !process->isRunning() &&
                              tasks->snapshot(cancelledTask).state == Tasks::TaskState::Cancelled;
@@ -589,13 +741,13 @@ void runServerSettingsPageTests() {
         if (process && !process->isRunning()) {
             toggleServer();
             const auto failedTask = activeLaunch();
+            bool offeredAgent = false;
             QTimer dismiss;
-            QObject::connect(&dismiss, &QTimer::timeout, [] {
+            QObject::connect(&dismiss, &QTimer::timeout, [&] {
                 if (auto *prompt = currentPrompt()) {
-                    if (auto *button =
-                            prompt->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) {
-                        button->click();
-                    }
+                    auto *ask = prompt->buttonAt(1);
+                    offeredAgent = ask && ask->text() == MainWindowUI::taskDetailAskAgentText();
+                    if (auto *button = offeredAgent ? ask : prompt->buttonAt(0)) button->click();
                 }
             });
             dismiss.start(25);
@@ -604,6 +756,9 @@ void runServerSettingsPageTests() {
                       return task.state == Tasks::TaskState::Failed &&
                              task.errorSummary.contains(QStringLiteral("退出码 0"));
                   }, 5000), "T42.12 未就绪便退出，退出码为 0 也记为启动失败");
+            auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName());
+            check(offeredAgent && tabs && tabs->currentIndex() == MainWindowUI::agentTabIndex(),
+                  "服务端异常退出弹窗可进入智能体");
         }
     }
 

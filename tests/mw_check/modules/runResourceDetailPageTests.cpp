@@ -1,6 +1,32 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
 void runResourceDetailPageTests() {
+    {
+        ResourceDetailPage page;
+        page.resize(800, 430);
+        page.show();
+        QList<ResourceDetail::Group> groups;
+        for (int i = 0; i < 35; ++i) {
+            ResourceDetail::Group group;
+            group.title = QString::number(i);
+            group.expanded = i == 16;
+            ResourceDetail::Row row;
+            row.title = QStringLiteral("version");
+            group.rows.append(row);
+            groups.append(group);
+        }
+        page.setGroups(groups, 16);
+        auto *tree = page.versionList();
+        check(pumpUntil([&] {
+            return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
+        }, 3000), "详情版本组在列表布局完成后定位到视口顶部");
+        page.setGroups(groups, 16);
+        page.setGroups(groups);
+        tree->scrollToTop();
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0),
+              "详情分组重建后不执行上一份列表的延迟定位");
+    }
     FakeResourceApi api;
     check(api.start(), "ZJ0 本地假接口起来了");
     // 两张资源：名字和游戏版本**都不一样** —— 第 ② 条要的就是"点第二行不会开成第一行"。
@@ -21,6 +47,9 @@ void runResourceDetailPageTests() {
     // 就会认成第一版，而那个错一个字都不报（见第 ⑤ 条）。
     // 一条声明 1.21.1、一条声明 1.21.1 但是测试版、一条只声明 1.20.1 —— 这样"筛"和"不筛"
     // 的组数/条数都不一样，chip 那几条才有得量。
+    // NOTE: 这三条的 `fileDate` **不是接口顺序**：解析完按发布日期倒序排一次（#349），
+    // 所以每一组里第一行是日期最新的那一条 —— `1.1.0-beta`（9 月 10 日）排在 `1.0.0`
+    // （9 月 1 日）前面。接口顺序不是契约，这一节正好把"排完是发布日期倒序"也钉住。
     api.filesBody = QByteArrayLiteral(
         "{\"data\":["
         "{\"id\":5100003,\"displayName\":\"1.0.0 for Forge 1.21.1\","
@@ -167,6 +196,23 @@ void runResourceDetailPageTests() {
                   .arg(tree->isVisible() ? 1 : 0));
 
         // 上一句可能顺手带出一发（那一页自己「获取最热门的」），所以先清账再点这一发。
+        const auto originalSearchBody = api.searchBody;
+        api.searchBody = QByteArrayLiteral(R"({"data":[
+          {"id":394468,"name":"Sodium","slug":"sodium"},
+          {"id":1990000000,"name":"No translation, original case","slug":"unmatched-wtfml-fixture"}
+        ],"pagination":{"index":0,"pageSize":20,"resultCount":2,"totalCount":2}})");
+        searchButton->click();
+        const bool namedResults = pumpUntil([tree] {
+            return tree->topLevelItemCount() == 2 && tree->topLevelItem(0)->text(0) == QStringLiteral("钠");
+        }, 5000);
+        check(namedResults && tree->topLevelItem(0)->data(0, VersionTreeDelegate::titleSuffixRole()).toString() ==
+                  QStringLiteral("Sodium") &&
+                  tree->topLevelItem(0)->toolTip(0) == QStringLiteral("钠 · Sodium") &&
+                  tree->topLevelItem(1)->text(0) == QStringLiteral("No translation, original case") &&
+                  tree->topLevelItem(1)->data(0, VersionTreeDelegate::titleSuffixRole()).toString().isEmpty(),
+              "Mod search shows localized and original names together, and preserves names without a translation");
+        if (namedResults) saveDetailShot(QStringLiteral("mod-search-names"));
+        api.searchBody = originalSearchBody;
         api.requests.clear();
         searchButton->click();
         const bool filled = pumpUntil([tree] { return tree->topLevelItemCount() == 2; }, 10000);
@@ -328,10 +374,13 @@ void runResourceDetailPageTests() {
             QTreeWidgetItem *r1 = g0 == nullptr ? nullptr : g0->child(1);
             const QString r0Key =
                 r0 == nullptr ? QString() : r0->data(0, ResourceDetailPage::rowKeyRole()).toString();
-            check(r0 != nullptr && r0Key == QStringLiteral("5100003") &&
-                      r0->text(0) == QStringLiteral("1.0.0 for Forge 1.21.1") &&
+            // 第一行是**发布日期最新**的那一条（`1.1.0-beta`，9 月 10 日）：解析完按
+            // `fileDate` 倒序排过（#349），不是接口给的顺序。
+            check(r0 != nullptr && r0Key == QStringLiteral("5100007") &&
+                      r0->text(0) == QStringLiteral("1.1.0-beta for Forge 1.21.1") &&
                       !r0->data(0, MainWindowUI::rowSubTextRole()).toString().isEmpty(),
-                  "ZJ4 行上那把钥匙是**版本 id**（不是行号），正文写的是版本号，小字那一截也在",
+                  "ZJ4 行上那把钥匙是**版本 id**（不是行号 / 不是行位置），正文写的是版本号，"
+                  "小字那一截也在；第一行是发布日期最新的那一条",
                   r0Key);
             const QVariant mark0 =
                 r0 == nullptr ? QVariant() : r0->data(0, MainWindowUI::rowIconRole());

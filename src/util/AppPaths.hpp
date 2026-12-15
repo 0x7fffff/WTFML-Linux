@@ -307,6 +307,17 @@ inline QString modpackCacheDir() {
     return minecraftDir() + QStringLiteral("/cache/modpacks");
 }
 
+/// 无界面资源安装的记录：<数据目录>/cache/resource-install-records/<记录 id>.json。
+///
+/// 一条记录答两件事：这次装了哪个实例的哪些文件（路径、大小、SHA-1），以及这个安装
+/// 由哪一次调用产生。无界面入口把 id 交给调用方，撤销时按 id 读回这份清单。
+///
+/// NOTE: 和 cache/ 里那几位一样挂在数据根目录下 —— 整份 .minecraft 拷走时记录跟着走，
+/// 换一份游戏目录就是另一本账（记录里的路径是绝对路径，跨目录本来也对不上）。
+inline QString resourceInstallRecordsDir() {
+    return minecraftDir() + QStringLiteral("/cache/resource-install-records");
+}
+
 /// 「服务器列表」那一页上一次测出来的样子（图标 / MOTD / 人数 / 延迟）：
 /// <数据目录>/cache/servers，一台一个 json（见 ServerStatusCache）。
 ///

@@ -19,6 +19,7 @@
 
 #include "../settings/EffectiveJavaSettings.hpp"
 #include "../settings/GameWindowSettings.hpp"
+#include "LaunchWrapper.hpp"
 #include "ProcessPriority.hpp"
 #include "QuickPlay.hpp"
 
@@ -168,6 +169,9 @@ public:
      * 这一步**必须由启动器自己发**：版本 json 里那两条在
      * `VersionArguments::isVanillaGameArgument()` 的名单上，json 声明的那一条会被
      * 整条丢掉（和 `--width`/`--height` 同一档）。判据和参数名见 `QuickPlay`。
+     * @param roots 测试启动用的路径覆盖。行参为 nullptr = 普通启动。
+     * @param agentJvmArgs 只属于这一趟的 JVM 参数（现在是第三方认证的 `-javaagent:`）。
+     * 默认空：离线、微软账号和验证工程走的都是空串，命令行上不多出一个字。
      * @return 返回 JVM 参数列表。
      *
      * NOTE: 调用方传 javaMajorVersion <= 0（未传）时按"**沿用旧行为**"处理，不是"一条都
@@ -185,7 +189,8 @@ public:
                                      const GameWindowSettings &window = GameWindowSettings(),
                                      const ScreenWorkArea &screen = ScreenWorkArea(),
                                      const QuickPlay::Target &quickPlay = QuickPlay::Target(),
-                                     const LaunchRoots *roots = nullptr) const;
+                                     const LaunchRoots *roots = nullptr,
+                                     const QStringList &agentJvmArgs = QStringList()) const;
 
     /**
      * @brief 启动一个 Minecraft 游戏进程（新增一份会话）。
@@ -198,7 +203,9 @@ public:
      * @param accountUuid 这次启动用的 UUID。空 = 调用方没给（测试、离线时也可能是正随机值）。
      * @param priority 给这个游戏进程设的 CPU 优先级。默认 Normal（= 不设也一样的结果），
      * 见 ProcessPriority 那段 NOTE：这里**没有**"不设置"这一档，每次都会显式设一遍。
-     * 非 Windows 平台上这个参数被忽略（没有任何等价物）。
+     * @param wrapper 这一次启动要不要在 java 前面插一条包装命令（`LaunchWrapper::Command`）。
+     * 默认空 = 不插，和从前逐字一致。判据（空、引号、程序不存在）在这个函数**之前**由
+     * `LaunchWrapper::resolve()` 判完：走到这儿的要么是一份能用的，要么是"没配"。
      * @return **这次会话的 id**（> 0）；没能起来时返回 0。
      *
      * NOTE: 返回值就是会话号 —— 语义是 `sessionId > 0` 就等于"进程真的
@@ -213,7 +220,8 @@ public:
     int startGame(const QStringList &arguments, const EffectiveJavaSettings &settings,
                   const QString &versionId, const QString &displayName = QString(),
                   const QString &accountName = QString(), const QString &accountUuid = QString(),
-                  ProcessPriority priority = ProcessPriority::Normal);
+                  ProcessPriority priority = ProcessPriority::Normal,
+                  const LaunchWrapper::Command &wrapper = LaunchWrapper::Command());
 
     /**
      * @brief 现在有哪些游戏进程**真的在跑**。

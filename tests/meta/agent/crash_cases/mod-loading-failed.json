@@ -1,0 +1,21 @@
+{
+  "id": "mod-loading-failed",
+  "title": "NeoForge 通用模组加载失败",
+  "rootCause": "MOD_LOADING_FAILED",
+  "phase": "mod_initialization",
+  "expectedAction": "check_mod_compatibility",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "21.1.80",
+    "java": 21,
+    "loader": "neoforge",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [main/ERROR] [ne.ne.fm.load.ModLoadingException/]: Failed to complete lifecycle event LOAD_MODS, 1 errors found\n\tcom.example.examplemod.ExampleMod: java.lang.IllegalStateException: example state\n[12:00:00] [main/ERROR] [ne.ne.fm.load.ModLoader/]: Mod loading failures have occurred, see log above",
+  "filesBefore": {
+    "mods/examplemod-1.2.0.jar": "examplemod 1.2.0"
+  },
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

@@ -41,6 +41,10 @@ add_library(wtfml_ui_runtime STATIC
                                 # 所以归这一层验。
                                 ${REPO_ROOT}/ui/OverlayHost.cpp
                                 ${REPO_ROOT}/ui/InlineMessage.cpp
+                                # 登录卡：HUD 验证（UiHudChecks）要把它摆进 HUD 自己的覆盖层量宽。
+                                ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
+                                # 第三方认证登录卡：官网截图（UiReviewShotsCheck --site）摆它。
+                                ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
                                 ${REPO_ROOT}/ui/InstanceSettingsDialog.cpp
 ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/InstanceUpdateWizard.cpp
@@ -55,7 +59,6 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
     ${REPO_ROOT}/ui/InstanceFilesSelection.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageFilter.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageScroll.cpp
-    ${REPO_ROOT}/ui/InstanceFilesPageInfoPanel.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageStructures.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageCapabilities.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageDirectoryStats.cpp
@@ -89,6 +92,12 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentMessageView.cpp
                                 ${REPO_ROOT}/ui/AgentComposer.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
+                                # 智能体页的另外四份：少了任一份，链接期报的是
+                                # `undefined reference to AgentPage::buildHeader/…`。
+                                ${REPO_ROOT}/ui/AgentPageParts.cpp
+                                ${REPO_ROOT}/ui/AgentPageSessions.cpp
+                                ${REPO_ROOT}/ui/AgentPageStream.cpp
+                                ${REPO_ROOT}/ui/AgentPageBuild.cpp
                                 ${REPO_ROOT}/ui/AgentSecretEdit.cpp
                                 ${REPO_ROOT}/ui/AgentSettingsPage.cpp
                                 ${REPO_ROOT}/ui/AgentProviderCatalog.cpp
@@ -197,6 +206,11 @@ if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
     target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp
                                     ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
 endif()
+# 启动包装器（wrapper）：理由同上，有才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                    ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
+endif()
 # ZipUtil 是 InstanceFiles.cpp 要的（`mainClassJavaMajor()` 要读 jar 里
 # 那个 class 文件的头 6、7 字节来判这个主类编给哪个 Java）。少了它链接期报的是
 # `undefined reference to ZipUtil::readEntry(QString const&, QString const&, …)` ——
@@ -231,6 +245,9 @@ target_link_libraries(wtfml_ui_fixture PUBLIC wtfml_ui_runtime)
 file(GLOB _cases CONFIGURE_DEPENDS modules/*.cpp)
 list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/Support.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/ModuleMain.cpp")
 list(FILTER _cases EXCLUDE REGEX "/Ui[^/]*Check\\.cpp$")
+# UG7 也是专项（下面 ui_check_upgrade_report）：它由 add_ui_module 的 OBJECT 库编译并加进
+# ui_legacy_cases，别再被这里的 glob 再编一遍（同一符号在同一个静态库里出现两次）。
+list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/UiUpgradeReportChecks.cpp")
 add_library(ui_legacy_cases STATIC ${_cases})
 target_link_libraries(ui_legacy_cases PUBLIC wtfml_ui_fixture)
 add_executable(ui_check main.cpp)
@@ -273,6 +290,30 @@ function(add_ui_module target source)
 endfunction()
 add_ui_module(ui_check_install_layout modules/UiInstallLayoutCheck.cpp UiInstallLayoutCheck)
 add_ui_module(ui_check_agent modules/UiAgentCheck.cpp UiAgentCheck)
+# #12 那条模型输入框守护用 QTest::keyClicks 逐字敲；只有这一个模块链 QtTest。
+find_package(Qt6 REQUIRED COMPONENTS Test)
+target_link_libraries(ui_check_agent_case PRIVATE Qt6::Test)
+# 紧凑运行器（CI 的 ci-ui / ci-integration）下 ui_check_agent 是
+# wtfml_compact_module 用 add_custom_target 造的 utility 聚合目标，
+# 不能当 target_link_libraries 的对象（configure 阶段就报错）。
+# 这份对象最终进哪个可执行，就给哪个可执行链 Qt6::Test 解析
+# QTest::asciiToKey / qWait 那几个导入符号（光编译过不够）：紧凑模式下是
+# 共用的 ui_check_modules，普通模式下是 ui_check_agent 自己。
+if(WTFML_COMPACT_TEST_RUNNERS)
+ target_link_libraries(ui_check_modules PRIVATE Qt6::Test)
+else()
+ target_link_libraries(ui_check_agent PRIVATE Qt6::Test)
+endif()
+# 模型说明的英文回归读取本次构建生成的翻译资源。
+if(COMMAND wtfml_embed_translations)
+ target_compile_definitions(ui_check_agent_case PRIVATE WTFML_AGENT_TEST_TRANSLATIONS)
+ if(NOT WTFML_COMPACT_TEST_RUNNERS)
+  wtfml_embed_translations(ui_check_agent)
+ endif()
+endif()
+add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
+# 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
+add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)
 add_ui_module(ui_check_toolbox_polish modules/UiToolboxPolishCheck.cpp UiToolboxPolishCheck)
 add_ui_module(ui_check_toolbox_layout modules/UiToolboxLayoutCheck.cpp UiToolboxLayoutCheck)
 add_ui_module(ui_check_window_size modules/UiWindowSizeCheck.cpp UiWindowSizeCheck)
@@ -300,6 +341,7 @@ add_ui_module(ui_check_loading_state_shots modules/UiLoadingStateShots.cpp UiLoa
 add_ui_module(ui_check_detail_chip_shots modules/UiDetailChipShots.cpp UiDetailChipShots)  # 样张，不进 ctest
 add_ui_module(ui_check_home_greeting_shots modules/UiHomeGreetingShots.cpp UiHomeGreetingShots)  # 样张，不进 ctest
 add_ui_module(ui_check_account_kind_shots modules/UiAccountKindShots.cpp UiAccountKindShots)  # 样张，不进 ctest
+add_ui_module(ui_check_account_fix_shots modules/UiAccountFixShots.cpp UiAccountFixShots)  # 样张，不进 ctest
 add_ui_module(ui_check_popups modules/UiPopupCheck.cpp UiPopupCheck)
 add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
 add_ui_module(ui_check_window_motion modules/UiWindowMotionCheck.cpp UiWindowMotionCheck)
@@ -320,6 +362,13 @@ endif()
 wtfml_add_test(NAME wtfml.ui-agent COMMAND ui_check_agent)
 set_tests_properties(wtfml.ui-agent PROPERTIES
     LABELS "ui;agent"
+    TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# HUD 小窗（#432）：只测 HudWindow 本身，不立主窗口。
+wtfml_add_test(NAME wtfml.ui-hud COMMAND ui_check_hud)
+set_tests_properties(wtfml.ui-hud PROPERTIES
+    LABELS "ui"
     TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
@@ -433,7 +482,8 @@ set_tests_properties(wtfml.lifecycle PROPERTIES
 )
 set_tests_properties(wtfml.ui-refresh PROPERTIES
     LABELS "ui"
-    TIMEOUT 30
+    # 本机空载 20 秒上下，CI 的两核机器上与同分片并行时超过 30 秒（2026-12-09 ci-ui 就是这么超时的）。
+    TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。
@@ -447,6 +497,13 @@ wtfml_add_test(NAME wtfml.fold-motion COMMAND ui_check_fold_motion)
 set_tests_properties(wtfml.fold-motion PROPERTIES
     LABELS "ui;settings"
     TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# 兼容性报告弹窗（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁的离线回归。
+wtfml_add_test(NAME wtfml.upgrade-report COMMAND ui_check_upgrade_report)
+set_tests_properties(wtfml.upgrade-report PROPERTIES
+    LABELS "ui;upgrade"
+    TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 wtfml_add_test(NAME wtfml.loading-state COMMAND ui_check_loading_state)

@@ -29,10 +29,12 @@ public:
     QIconEngine *clone() const override { return new ActionIconEngine(m_action); }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State) override {
         const auto tokens = Theme::tokens();
+        // QuietDelete 悬停用令牌 danger（深色 #F09393 与次要墨 #A9ADBF 等亮度，悬停不显得跳）；
+        // 自定义危险色已叠在 tokens() 上，和 dangerColor() 同一个色。
         const QColor ink = mode == QIcon::Disabled ? tokens.disabled
             : m_action == VersionIcons::Action::Delete ? Theme::dangerColor(QApplication::palette())
             : m_action == VersionIcons::Action::QuietDelete
-                ? (mode == QIcon::Active ? Theme::dangerColor(QApplication::palette()) : tokens.secondary)
+                ? (mode == QIcon::Active ? tokens.danger : tokens.secondary)
             : (Theme::isDark() ? Theme::accentShade(Theme::AccentShade::Pure) : tokens.primary);
         const int side = qMin(size.width(), size.height());
         switch (m_action) {
@@ -46,10 +48,17 @@ public:
         }
         return {};
     }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+        const qreal ratio = scale > 0.0 ? scale : 1.0;
+        const QSize pixelSize(qMax(1, qRound(size.width() * ratio)), qMax(1, qRound(size.height() * ratio)));
+        QPixmap image = pixmap(pixelSize, mode, state);
+        image.setDevicePixelRatio(ratio);
+        return image;
+    }
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
-        const qreal ratio = painter->device()->devicePixelRatioF();
-        const QPixmap image = pixmap(rect.size() * ratio, mode, state);
-        painter->drawPixmap(rect, image);
+        const qreal ratio = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+        const QPixmap image = scaledPixmap(rect.size(), mode, state, ratio);
+        painter->drawPixmap(rect.topLeft(), image);
     }
 private:
     VersionIcons::Action m_action;
@@ -452,6 +461,27 @@ QPixmap VersionIcons::chevronUp(int size, const QColor &color) {
     return chevronPixmap(ChevronDir::Up, size, color);
 }
 
+QPixmap VersionIcons::chevronRotated(qreal degrees, int size, const QColor &color) {
+    if (size <= 0) return QPixmap();
+    constexpr qreal kDpr = 2.0;
+    QPixmap pixmap(qRound(size * kDpr), qRound(size * kDpr));
+    pixmap.setDevicePixelRatio(kDpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const qreal half = size / 2.0;
+    p.translate(half, half);
+    p.rotate(degrees);
+    p.translate(-half, -half);
+    QPen pen(color);
+    pen.setWidthF(qMax(1.6, size / 7.0));
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.setPen(pen);
+    p.drawPolyline(chevronShape(ChevronDir::Down, size));
+    return pixmap;
+}
+
 namespace {
 
 /// ↑ / ↓ 这一对箭头的形状（带杆的实心箭头）—— **只有这一份**，两个方向由 `up` 挑。
@@ -848,6 +878,44 @@ QPixmap VersionIcons::puzzleMark(int size, const QColor &color) {
     });
 }
 
+QPixmap VersionIcons::documentMark(int size, const QColor &color) {
+    if (size <= 0) {
+        return QPixmap();
+    }
+    return cached(QStringLiteral("document/%1/%2").arg(size).arg(color.name()), [size, color]() {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        // 一张纸：右上角折起一角，身上挖两道横线（和拼图同一档实心、同一档留边）。
+        const qreal left = size * 0.22;
+        const qreal right = size * 0.78;
+        const qreal top = size * 0.14;
+        const qreal bottom = size * 0.86;
+        const qreal fold = size * 0.18;
+        QPainterPath page;
+        page.moveTo(left, top);
+        page.lineTo(right - fold, top);
+        page.lineTo(right, top + fold);
+        page.lineTo(right, bottom);
+        page.lineTo(left, bottom);
+        page.closeSubpath();
+        QPainterPath cuts;
+        const qreal line = qMax<qreal>(1.0, size * 0.06);
+        for (const qreal y : {0.50, 0.66})
+            cuts.addRect(QRectF(left + size * 0.10, size * y, right - left - size * 0.20, line));
+        QPainterPath corner;
+        corner.moveTo(right - fold, top);
+        corner.lineTo(right - fold, top + fold);
+        corner.lineTo(right, top + fold);
+        corner.closeSubpath();
+        p.drawPath(page.subtracted(cuts).subtracted(corner));
+        return pixmap;
+    });
+}
+
 QPixmap VersionIcons::runStateMark(int size, const QColor &color) {
     if (size <= 0) {
         return QPixmap();
@@ -1034,6 +1102,8 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("fold"), QStringLiteral("M4 5h16v14H4zM9.5 5v14M15.5 10l-2 2 2 2")},
         {QStringLiteral("unfold"), QStringLiteral("M4 5h16v14H4zM9.5 5v14M13.5 10l2 2-2 2")},
         {QStringLiteral("min"), QStringLiteral("M6.5 12h11")},
+        // 「切换到 HUD」：一条胶囊。
+        {QStringLiteral("hud"), QStringLiteral("M7.5 9.5h9a2.5 2.5 0 0 1 0 5h-9a2.5 2.5 0 0 1 0-5z")},
         {QStringLiteral("max"), QStringLiteral("M7 7h10v10H7z")},
         {QStringLiteral("restore"), QStringLiteral("M7 9h8v8H7zM9 9V7h8v8h-2")},
         {QStringLiteral("close"), QStringLiteral("M7 7l10 10M17 7 7 17")},

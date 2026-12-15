@@ -91,8 +91,8 @@ void scanSurface(QWidget *root, const QString &surface, const QString &sizeTag, 
         ++counters->inputs;
         const QString who = QStringLiteral("[%1 %2] %3 %4").arg(sizeTag, surface, p.cls, p.name.isEmpty() ? p.hint : p.name);
         if (dump)
-            std::printf("  INPUT %s w=%d max=%d kind=%s chars=%d\n", qPrintable(who), p.width, p.maxWidth,
-                        qPrintable(p.kind), p.limit);
+            std::printf("  INPUT %s w=%d max=%d kind=%s chars=%d\n", qUtf8Printable(who), p.width, p.maxWidth,
+                        qUtf8Printable(p.kind), p.limit);
         if (p.kind == QLatin1String("short")) {
             ++counters->shortOnes;
             check(p.width <= shortLimit(p), QStringLiteral("短值输入框不拉满：%1 宽 %2 ≤ %3").arg(who).arg(p.width).arg(shortLimit(p)));
@@ -177,6 +177,18 @@ int UiInputWidthCheck(QApplication &app) {
                 ui.getSettingsTabs()->setCurrentIndex(i);
                 scanMain(QStringLiteral("设置·%1").arg(keys.at(i)));
             }
+            auto *download = window.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("download")));
+            auto *fileNames = download ? download->findChild<QComboBox *>(QStringLiteral("modFileNameFormatCombo")) : nullptr;
+            auto *displayNames = download ? download->findChild<QComboBox *>(QStringLiteral("modNameModeCombo")) : nullptr;
+            check(fileNames && fileNames->count() == 5 && displayNames && displayNames->count() == 4,
+                  "Download settings contain both mod naming controls", tag);
+            if (fileNames) {
+                reveal(fileNames);
+                pump();
+                const int textWidth = fileNames->fontMetrics().horizontalAdvance(fileNames->itemText(1));
+                check(fileNames->isVisible() && fileNames->width() >= textWidth + InputSizing::kHorizontalChrome,
+                      "Mod filename preview fits in the download settings", tag);
+            }
             ui.getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
             scanMain(QStringLiteral("智能体"));
 
@@ -213,7 +225,7 @@ int UiInputWidthCheck(QApplication &app) {
                 for (int i = 0; i < 8; ++i) pump();
                 if (prepare) prepare();
                 for (int i = 0; i < 8; ++i) pump();
-                if (!page->isVisible()) std::printf("  SKIP %s：页没显示出来\n", qPrintable(surface));
+                if (!page->isVisible()) std::printf("  SKIP %s：页没显示出来\n", qUtf8Printable(surface));
                 scanSurface(page, surface, tag, &counters, &window);
                 if (after) after();
                 ui.overlay()->closeOverlay();
@@ -255,7 +267,10 @@ int UiInputWidthCheck(QApplication &app) {
             }
             {
                 ServerConsolePage page;
-                inOverlay(&page, QStringLiteral("控制台"), QStringLiteral("服务端控制台"));
+                page.show();
+                pump();
+                scanSurface(&page, QStringLiteral("服务端控制台"), tag, &counters, &page);
+                page.close();
             }
             {
                 ServerSettingsPage page;

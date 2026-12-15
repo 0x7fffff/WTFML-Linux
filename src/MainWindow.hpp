@@ -23,6 +23,7 @@
 
 #include "manage/PlayerSkinStore.hpp"
 #include "auth/AccountStore.hpp"
+#include "auth/AuthlibClient.hpp"
 #include "download/LoaderMeta.hpp"
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
@@ -59,6 +60,8 @@ namespace BackupFiles { enum class Kind; }
 #include "server/ServerCheck.hpp"
 
 #include "..\ui\MainWindowUI.hpp"
+class HudWindow;
+class QSystemTrayIcon;
 class QDragEnterEvent;  // 拖进来的文件（只用指针，所以前置声明够）
 class QDropEvent;
 class InstanceUpdateCheckController;
@@ -73,6 +76,8 @@ class ServerMenuController;
 class ResourceInstallController;
 class AgentController;
 class AgentLauncherHostImpl;
+class AgentPlayHostImpl;
+class PlayAfterInstall;
 class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
@@ -130,6 +135,7 @@ class InstanceSettingsDialog;
 // 「账号与皮肤」那个对话框（多账号 + 换皮肤披风）。这里**只按指针**持有它，所以
 // 前置声明就够 —— 它在 MainWindow 的构造函数之后才懒建（第一次点那个入口才建）。
 class AccountSkinDialog;
+class AuthlibLoginPrompt;
 class MicrosoftLoginPrompt;
 // 「资源详情」那一整页（下载页点一个模组进去看的那一页）。同上：只按指针持有，
 // 懒建（第一次点开才建）。
@@ -188,6 +194,34 @@ public:
     MainWindowUI *ui() const { return m_ui; }
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
     AgentController *agentController() const { return m_agentController; }
+
+    // ---------- HUD 小窗与托盘（实现在 MainWindowHud.cpp） ----------
+    /// 收起完整界面、显示 HUD（标题栏「切换到 HUD」、托盘「打开 HUD」、启动时打开 HUD）。
+    /// 主覆盖层正摆着提示时不切：提示得有人答，改为把完整界面摆到前面。
+    void showHud();
+    /// 收起 HUD、显示完整界面（W 标、托盘「打开完整界面」、主覆盖层要弹东西时自动走这里）。
+    void expandToFull();
+    /// 用户眼下在用的界面：HUD 或完整界面。收进托盘、被「启动后」藏起来时仍是藏之前那个。
+    QWidget *activeSurface() const;
+    /// 选中 @p id 并启动：主页 ▶、HUD ▷ 共用这一条。
+    void launchInstance(const QString &id);
+    /// 设置里「启动时打开」选的是不是 HUD（main.cpp 按它决定先开哪个）。
+    bool startsInHud() const;
+    /// 把当前界面收进托盘（HUD 的「–」、完整界面的最小化、启动后「最小化」）。
+    void minimizeToTray();
+    /// 托盘左键：恢复收起前那个界面。
+    void restoreFromTray();
+    /// 账号就绪了（登录成功 / 选中离线账号）：收掉 HUD 那一行「登录后自动启动」，
+    /// 装好等着启动的实例接着启动（HUD 修复 #2，只这一次）。
+    void onAccountReady();
+    HudWindow *hudWindow() const { return m_hud; }
+    QSystemTrayIcon *trayIcon() const { return m_tray; }
+    /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
+    void syncHudPinnedForTest(int running) { syncHudPinned(running); }
+    /// 测试钩子：play 技能的宿主（play.* 工具的实现），直接调它的 `launch()` 量 HUD 那一行。
+    AgentPlayHostImpl *agentPlayHostForTest() const { return m_agentPlayHost.get(); }
+    /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
+    void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
 
     /**
      * @brief **给验证工程摆现场用**：把"上一次点启动是什么时刻"直接摆成某个值。
@@ -259,8 +293,18 @@ public:
     /// **给验证工程摆现场用**：把某实例标为整合包导入占用并走真实收尾回调，用于验证完成后跳转。
     /// NOTE: 产品代码里**不要**调它。
     void simulateModpackImportFinishedForTest(const QString &versionId, const QString &message);
+    /// **给验证工程摆现场用**：同上，但走的是失败那一条（「导入失败」收尾）。
+    /// NOTE: 产品代码里**不要**调它。
+    void simulateModpackImportFailedForTest(const QString &versionId, const QString &message);
     /// **给验证工程用**：同步重扫已安装实例列表（清理临时测试实例后恢复现场）。
     void refreshInstalledVersionsForTest() { refreshInstalledVersions(); }
+    /// **给验证工程摆现场用**：把实例标成"已认过 mods/"，让无界面依赖检查走到正常路径。
+    /// NOTE: 产品代码里**不要**调它。
+    void markInstanceFilesKnownForTest(const QString &versionId);
+    /// **给验证工程用**：进/出底栏等待文案（验证不套全程序忙指针且底栏文案能进出恢复）。
+    /// NOTE: 产品代码里**不要**调它。
+    void enterSyncWaitForTest(const QString &statusText) { enterSyncWait(statusText); }
+    void leaveSyncWaitForTest() { leaveSyncWait(); }
 
     /**
      * @brief **给验证工程摆现场用**：把某一号会话的"启动事实"直接摆出来。
@@ -382,6 +426,9 @@ private slots:
     // 用户在这个窗里选了「添加账号」→「微软账号」。走的是和设置页那个登录按钮**同一条路**
     // （AuthManager::loginMicrosoft()），只是入口在另一个窗上。
     void onAccountLoginRequested();
+    // 用户在那个窗里选了「添加账号」→「第三方认证」：弹一张表单收服务器 / 用户名 / 密码，
+    // 先解析并确认服务器，再调 AuthManager::loginAuthlib()。密码不落盘，见那一段。
+    void onAccountAuthlibLoginRequested();
     // 用户在那个窗里填了个离线名字。合法性（空 / 有空白 / 太长）由
     // AccountStore::addOffline() 判（唯一出处），失败按产品约定弹窗。
     void onOfflineAccountRequested(const QString &name);
@@ -1243,7 +1290,8 @@ public:
     void handleWindowDrop(const QStringList &paths);
     /// 主页启动卡片（#65）的数据：把任务中心里那一项启动任务翻成卡片那几样（阶段名、件数、
     /// 失败原因）。阶段名照 card-spec §3 的定稿字；失败但没有原因的（用户自己取消）回 Idle。
-    static MainWindowUI::LaunchCard launchCardFor(const Tasks::TaskSnapshot &task, bool offline);
+    static MainWindowUI::LaunchCard launchCardFor(const Tasks::TaskSnapshot &task, bool offline,
+                                                  bool thirdParty = false);
     /// 关联/命令行带进来的文件：原理图类打开摘要，其余按拖入处理。
     void openExternalFile(const QString &path);
 private slots:
@@ -1340,7 +1388,7 @@ protected:
     /// 而 `m_widget` 是那个顶层窗。
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
-    /// 关窗口 = 退出启动器（全仓没有别的退出路径：没有托盘图标、没有 qApp->quit()）。
+    /// 关窗口 = 退出启动器（托盘「退出」、HUD Alt+F4 也绕回这里，见 MainWindowHud.cpp）。
     ///
     /// 游戏还在跑的时候这里要拦一下，理由见 .cpp 里那段：MainWindow 是 main() 里的栈对象，
     /// 它一析构，链子上那个 QProcess 的析构就会把游戏 **kill()** 掉。
@@ -1371,6 +1419,8 @@ protected:
 private:
     friend class InstanceDialogController;
     friend class AgentLauncherHostImpl;
+    /// play 技能那一层要读实例清单、点启动、排安装（方案 §5.1 的 B6）。
+    friend class AgentPlayHostImpl;
     friend class AgentTestLaunchRunner;
     friend class AgentRepairRunner;
     friend class ServerManagementActions;
@@ -1798,9 +1848,7 @@ private:
     /// 加这段延迟 —— 用户专门来「Java 管理」那一页看的时候不走这条，那边要的是当场的
     /// 真实结果（见 openJavaManage）。
     void refreshJavaList();
-    /// 把「Java 版本」那一行下面的说明文字刷成**当前设定**：手动/自动两档 × 路径有值/
-    /// 无值，四种说法。它说的是"设定了什么"，不是"这次启动一定会用哪个" —— 自动档下真正
-    /// 挑中的 Java 要到启动那一刻才知道（所以文案写的是"上次使用…"）。
+    /// 刷新当前 Java 设定。手动模式显示指定路径。
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
@@ -1836,30 +1884,19 @@ private:
     /// 界面上**没有**最小内存那一格，替它把门的就是这里：
     /// 凡是改到 Xmx 的地方都得过一下。@return 夹下来了没有（调用方据此决定要不要落盘）。
     bool clampXmsToXmx(int xmxMb);
-    /// 启动前把这次真正要用的内存定下来，**只改传进来的那份值**。
+    /// 按实测余量计算自动堆内存。整合包也可替换尚未配置的出厂内存值。
+    /// 结果用于这次启动，不写入全局或实例配置。
+    /// @param availableMb 启动检查所用的可用内存快照；负数表示由此函数读取。
+    /// @return 整合包推荐堆内存，0 表示沿用常规启动检查。
+    int resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                               const JavaSettingsOverride &override, qint64 availableMb = -1);
+    /// 把这个实例的内存覆盖写成 @p mb（手动档 + 一对 xms/xmx），全局设置一个字节都不动。
     ///
-    /// 自动档下按**现在**的系统内存重算一次（见 refreshSuggestedMemory 那段注释：
-    /// 同一台机器开着浏览器和什么都没开能差好几 GB）。
-    ///
-    /// NOTE: 重算的结果**只写在传进来这份值上**，两个作用域都不落盘：
-    /// - 自动这一档来自全局 → 走 refreshSuggestedMemory()，它自己会写全局（那正是"全局是自动档"的意思）；
-    /// - 自动这一档是这个实例自己要的 → 现算一份给这次启动用，全局一个字节
-    /// 都不动（实例 A 开着自动，不该改到全局那份内存配置）。
-    /// 反过来"顺手写回实例的 meta"也不行：那会给它留下一对死值，下次读出来
-    /// 只会让「实例设置…」里那两行显示成"自定义 + 一个用户没填过的数"。
-    ///
-    /// NOTE: 这是**唯一**该在启动路径上动内存的地方，而且它绝不改设置页：实例覆盖了
-    /// 2048，设置页却显示 2048，用户会以为全局被改了。
-    ///
-    /// @param versionId 这是哪个实例 —— 自动档要拿它数一数装了多少模组（见下）。
-    /// @param io 进参是合成好的有效值，出参是定下来的内存。
-    /// @param override 这个实例的覆盖（用来判断"自动这一档是谁要的"）。
-    ///
-    /// NOTE: 数模组这件事**只有走到"这个实例自己要自动档"那一支才做**（全局那一支走
-    /// refreshSuggestedMemory()，那里没有实例可分）。数一次是读一个目录，但那两处
-    /// 调用都在启动/导出的同步路径上，能省则省。
-    void resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                                const JavaSettingsOverride &override);
+    /// 两个调用点，语义一样：装完那一刻按整合包的要求值写（`PlayAfterInstall` 判断放不放得下），
+    /// 以及启动弹窗里用户点「使用 X MB 启动」（同一句话，所以记成实例设置，下次不再问）。
+    /// 写失败只记日志、不拦调用方：这一句是后面「已按整合包要求分配」的前提，但存不下一个
+    /// 偏好不该把玩家刚批准的那一步掐掉，而它的后果（下次还问一句）看得见。
+    void setInstanceHeapMb(const QString &versionId, int mb);
     /// 这个实例的 `mods/` 目录里有多少个模组（按 `*.jar` 数）。
     ///
     /// 只数 `*.jar`：禁用的模组在盘上是 `X.jar.disabled`（见 InstanceFilesPage 的
@@ -2060,6 +2097,8 @@ private:
     void exportGameErrorReport(int sessionId);
 
     void onApplyExtraJvmArgsClicked();
+    /// 设置页「启动包装器」那一格提交（失焦 / Ctrl+Enter）。校验与落盘在控制器里。
+    void onApplyLaunchWrapper();
     /// 把「下载源」交给真正发请求的那一层（VersionManager → DownloadManager）。
     /// 启动时读盘、用户在设置页改，两条路都走这一句，别各写一遍。
     void syncDownloadSource();
@@ -2230,7 +2269,7 @@ private:
     void releaseFileOperationBusy(const QString &versionId);
 
     // ------------------------------------------------------------------
-    // 启动前那两条提醒（设置页「提示」栏）
+    // 启动前那两条提醒（设置页「启动 → 启动前」）
     // NOTE: 设置页那一栏叫「提示」（启动 / 游戏 / 提示 / 个性化 / 下载），组标题是
     // 「启动前提醒」，同栏里还有第三条（实例的 Java 对不上时问一句）。
     // ------------------------------------------------------------------
@@ -2357,9 +2396,9 @@ private:
     /// 连着发两次由 `VersionManager` 的代数保证"旧的不盖新的"；这之后如果又有人调了同步的
     /// `refreshInstalledVersions()`，晚到的那一份也按 `m_installedRefreshToken` 丢掉。
     void refreshInstalledVersionsAsync();
-    /// 刷新那两条路共用的收尾：灌下拉框、实例树、服务端页、预设页的实例下拉框、
-    /// 主页「最近运行」。@p warnings 里的告警只在第一次非空时写日志。
-    void applyInstalledVersions(const QStringList &installed, const QStringList &warnings);
+    /// 刷新客户端列表及其选择器。同步刷新也扫描服务端，后台刷新保留显示数据未变的实例树。
+    /// @p warnings 里的告警只在第一次非空时写日志。
+    void applyInstalledVersions(const QStringList &installed, const QStringList &warnings, bool background);
     /// 同步 / 异步刷新共用的代数：异步请求发出时记进 `m_pendingInstalledRefreshToken`，
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
@@ -2372,7 +2411,7 @@ private:
     ///
     /// 它和 `refreshInstalledVersions()` 是两条路：后者要**扫盘**（每个实例读一次
     /// `wtfml.meta` 那份版本信息），这一条只用上一次扫出来的那一份
-    /// （`m_instancePageParts` + `m_instancePageMarks`）。用户在搜索框里打字、点一下
+    /// （`m_instancePageParts` + `m_instancePageRows`）。用户在搜索框里打字、点一下
     /// 筛选 chip 走的是这一条 —— 每敲一个字扫一遍盘，实例有几十个时会明显卡手。
     ///
     /// 【搜索与筛选的两条规矩】
@@ -2437,6 +2476,7 @@ private:
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
     bool pickServerInstallerJava(const ServerInstall::Request &request, QString *out);
+    int serverJavaMajor(const QString &gameVersion);
 
     // ---------- 服务端的启动 / 停止 / 控制台 ----------
     //
@@ -2445,7 +2485,7 @@ private:
     // / **这一行的那颗按钮被点了**：未装好 = 修复 / 能启动 = 启动 / 在跑 = 停止。
     // / 三档合成一个入口，是因为屏幕上就是**一颗**按钮（行尾一颗按钮 + 右键菜单）。
     void activateServerRow(const QString &serverId);
-    /// 开控制台那一页（覆盖层整页）。★ 转手给 `ServerConsoleController::open()` ——
+    /// 打开服务端的独立控制台窗口。转手给 `ServerConsoleController::open()` ——
     /// 页对象、`ownerTab`、「这一页现在说的是谁」全在那边。
     void openServerConsole(const QString &serverId);
     /// 把控制台那一页现在的状态 / 三颗按钮该不该按摆一遍。**没开着那一页就什么都不做**
@@ -2632,7 +2672,6 @@ private:
      * 取消 / 点「前往预设管理」都**不写**那一份选择 —— 用户回来时还是原来那一份
      * （取消不丢安装配置）。那一行现在是 `InstallPageController` 的（这是它的薄壳）。
      */
-    void openInstallPresetPicker();
     /// 这次安装要哪个 Java 去跑外部安装器（Fabric 用不上，直接回 true）。
     /// @param out 成功时写入；失败时**不碰**（调用方那份值保持不变）。
     /// @return 挑得出来返回 true；挑不出来返回 false（里面已经弹窗说清原因了）。
@@ -2656,13 +2695,10 @@ private:
     // 全项目就这一个 Q_INVOKABLE —— 它把"私有"这层壳朝元对象系统开了一个口子，
     // 别再开第二个；真要被别处调的接口应该在头文件里堂堂正正地公开。
     Q_INVOKABLE void setDownloadUiBusy(bool busy);
-    // 进/出"同步阻塞"那一段：启动这条路上有三段是在 UI 线程上同步等的（换令牌的网络
-    // 请求、挑/下 Java、startGame() 里等进程起来）。那几段里 Qt 不重绘、不响应输入，
-    // Windows 过几秒还会给窗口标题挂上"(无响应)" —— 用户点了「启动游戏」看到的就是
-    // "卡死"。没有可测量的进度可报，进之前先把"在等什么"写到底栏那格、套上忙指针、
-    // 强制刷一次。
-    // NOTE: 里面那次 processEvents() **排掉了用户输入**，所以不会把"在这期间的第二次
-    // 点击"送回来、把这段路重走一遍。
+    // 进/出「等待阶段」底栏提示：调用方都在工作线程或嵌套事件循环里等（取 CurseForge 清单、
+    // 读版本 Java 要求、下载 Java、导出前换令牌），UI 线程照常响应，不再套全程序忙指针。
+    // 这里只负责把「在等什么」写到底栏那格、强制刷一次。
+    // NOTE: 里面那次 processEvents() **排掉了用户输入**，避免在刷界面这一瞬间把重复点击送回来。
     void enterSyncWait(const QString &statusText);
     void leaveSyncWait();
     // 把"启动游戏"按钮的文字刷成两行：第一行固定是"启动游戏"，第二行是「已安装版本」
@@ -2721,6 +2757,10 @@ private:
     LauncherSettings *m_settings;
     /// Stage 2：智能体启动器工具的能力宿主（生命周期跟着主窗口）。
     std::unique_ptr<AgentLauncherHostImpl> m_agentLauncherHost;
+    /// HUD play 技能的宿主（play.* 工具），与上面那个并列、生命周期跟着主窗口。
+    std::unique_ptr<AgentPlayHostImpl> m_agentPlayHost;
+    /// play.install 装完就启动：只放内存，重启不接着启动（方案 §6.3）。
+    PlayAfterInstall *m_playAfterInstall = nullptr;
     LauncherManager *m_launcherManager;
     AuthManager *m_authManager;
     FolderManager *m_folderManager;
@@ -2909,26 +2949,21 @@ private:
     /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
     struct QueuedInstanceUpdate;
     void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
-    /// 实例页那张树的**原料**：上一次 `refreshInstalledVersions()` 扫出来的那份（能启动
-    /// 的实例 + 每一行前面那个图标）。**只有 `rebuildInstanceTree()` 读它**。
-    ///
-    /// 为什么要有这一格：搜索框每敲一个字、每点一下筛选 chip 都要重灌一遍树，而重灌的
-    /// 原料（`installedVersions()` + 每实例一次 `displayParts()`、一次 `instanceRowMark()`）
-    /// 全是**读盘**的 —— 实例有几十个时，每敲一个字扫一遍会明显卡手。所以扫盘那一段
-    /// （`refreshInstalledVersions()`）把结果留在这儿，
-    /// 筛选那一段（`rebuildInstanceTree()`）只重算分组、重新灌树。
-    ///
-    /// NOTE: 「什么时候会变」的答案和"哪些事会叫 `refreshInstalledVersions()`"逐字同一句
-    /// —— 安装完、下载完、改名、换文件夹…都走那条路，所以这份缓存
-    /// 不会比屏幕上那一棵树更旧。
+    /// 扫描结果和列表行的显示数据。搜索、筛选和主页实例选择共用这份缓存。
+    struct InstancePageRow {
+        InstanceListRowText text;
+        QString loaderLabel;
+        /// 这一行参与搜索的串（`InstanceFilter::textsFor()` 一次算好）。
+        /// 放在这里而不是每次敲键现算：`instanceDisplayGameVersion()` 要读版本 json。
+        QStringList searchTexts;
+        QString instanceKey;
+        QPixmap mark;
+        QPixmap cover;
+        QPixmap metaMark;
+        bool operator==(const InstancePageRow &other) const;
+    };
     QList<VersionDisplayParts> m_instancePageParts;
-    /// 同步缓存客户端列表文案，筛选和运行态刷新直接复用已解析的版本信息。
-    QHash<QString, InstanceListRowText> m_instancePageRowTexts;
-    /// 和上面那份**一一对应**的行首图标（`instanceRowMark()` 的成品）。缓存它是因为算一张
-    /// 要读版本 json，而且它是"行前面那张图"，筛选前后**同一行画的还是同一张**。
-    QHash<QString, QIcon> m_instancePageMarks;
-    /// 左侧封面预先解码，搜索筛选只读取已算好的图标。
-    QHash<QString, QIcon> m_instancePageCovers;
+    QHash<QString, InstancePageRow> m_instancePageRows;
     /// 「从资源详情页返回时，那一页停在哪儿」—— 一趟性的来路（见 `NavigationReturn`）。
     ///
     /// 要保留从资源详情页退出时的滚动位置。为什么得由这一层带着走：回来时那一页是
@@ -3049,6 +3084,12 @@ private:
     // setupAccountSkinDialog()）。它是 this 的子对象、也没开 WA_DeleteOnClose，所以关掉
     // 之后指针照样有效 —— 再点一次是把它 show 回来，不是重建。
     AccountSkinDialog *m_accountSkinDialog = nullptr;
+    /// 第三方认证登录那张表单（第一次点「第三方认证」时建）。
+    AuthlibLoginPrompt *m_authlibPrompt = nullptr;
+    /// 已经解析并确认过的那台认证服务器，以及它是从哪一串地址解出来的：
+    /// 用户改了地址就得重新解一次（中间隔着确认那一步，不能拿旧结论去收密码）。
+    AuthlibServer m_authlibResolved;
+    QString m_authlibResolvedInput;
     /// 微软登录那张卡片（#184），第一次收到设备代码时建。
     MicrosoftLoginPrompt *m_loginPrompt = nullptr;
     /// 换披风是一秒内连点就重复发请求的重灾区：短时间只放一次。
@@ -3123,16 +3164,15 @@ private:
     TaskDetailController *m_taskDetail = nullptr;
     AgentController *m_agentController = nullptr;
 
-    // 现在正卡在哪一段同步等待上（空串 = 没在等）。内容就是底栏那格要写的那句话，
+    // 现在正处于哪一段等待提示上（空串 = 没在等）。内容就是底栏那格要写的那句话，
     // 由 enterSyncWait() 写进来、leaveSyncWait() 清掉 —— 做成字符串而不是布尔量，
-    // 是因为"在等什么"只有进那一段的人知道（换令牌 / 挑 Java / 等进程起来）。
+    // 是因为"在等什么"只有进那一段的人知道（取清单 / 读 Java 要求 / 下载 Java / 换令牌）。
     QString m_syncWaitStatus;
     /// `updateDownloadProgressUi()` 上一次往任务里写的那句说明。账本里的说明和它不同 =
     /// 别人写的阶段说明（「正在安装 Forge…」），没有数的那一帧不盖掉它。
     QString m_lastDownloadDetail;
-    /// 同步等待**可以嵌套**（换令牌那一段自己会转嵌套事件循环，而那个循环里还能再点进
-    /// 另一条会同步等的路）。这一摞记的是每一层进来**之前**那一句：内层离开时要把外层
-    /// 那句还回去，而不是把"在等什么"和忙指针一起收掉（见 enterSyncWait()）。
+    /// 等待提示**可以嵌套**（嵌套事件循环里可能再进入另一条等待路径）。这一摞记的是每一层
+    /// 进来**之前**那一句：内层离开时要把外层那句还回去，而不是直接清空（见 enterSyncWait()）。
     QStringList m_syncWaitStack;
     // 后台正在写整合包。用它挡住同一实例页上的重复点击；完成回调会清掉。
 
@@ -3147,10 +3187,43 @@ private:
     void reportGameCrash(int sessionId, int exitCode, bool crashed);
 
     /// 崩溃卡片上的「使用智能体询问」：切到智能体页，另起一条崩溃急救会话并发问。
-    void askAgentAboutCrash(const QString &context, const QString &instanceId);
+    void askAgentAboutCrash(const QString &context, const QString &instanceId,
+                            const QString &crashKey = QString());
+
+    /// 文件缺失提示上的「询问智能体」：切到智能体页，另起一条会话并把**全部**缺失文件信息发过去。
+    void askAgentAboutMissingFiles(const QString &context, const QString &instanceId);
 
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);
+
+    // ---------- HUD 小窗与托盘（MainWindowHud.cpp） ----------
+    /// 构造末尾调一次：建 HUD、托盘，接上标题栏、设置行、覆盖层、游戏起停那几条线。
+    void setupHud();
+    /// 把当前文件夹的实例按 `HudInstanceOrder` 排好灌进 HUD（`updateHomeRecent()` 末尾调）。
+    void refreshHudInstances();
+    /// HUD 的 ▷：没账号先登录（成功后接着启动），有账号就排到下一轮启动。
+    void launchFromHud(const QString &id);
+    /// 游戏运行期间取消 HUD 置顶，全部退出后恢复。
+    void syncHudPinned(int running);
+    /// 主覆盖层正摆着提示时「切换到 HUD」置灰。
+    void syncHudSwitchEnabled();
+    /// HUD Alt+F4、托盘「退出」：走主窗口的 closeEvent，放行了就退出程序。
+    void quitFromSurface();
+    /// 登录卡摆在哪：HUD 正显示时摆在 HUD 自己的覆盖层，否则摆在主覆盖层。
+    OverlayHost *loginOverlay() const;
+
+    /// 无父窗口的工具窗（不占任务栏按钮、不挡最后一个窗口关闭就退出），析构里自己删。
+    HudWindow *m_hud = nullptr;
+    QSystemTrayIcon *m_tray = nullptr;
+    /// 最近一次用户在用的界面（HUD 或 this）；空 = 完整界面。
+    QPointer<QWidget> m_lastSurface;
+    /// HUD 上点 ▷ 时没账号：登录成功后接着启动这一个。
+    QString m_hudPendingLaunchId;
+    /// HUD 是被主覆盖层的一次提示撑成完整界面的（#4）：提示收干净就回 HUD。
+    /// `expandToFull()` 的其它入口（托盘、W 标、标题栏）会先把它清掉，不硬把人拉回去。
+    bool m_expandedForPrompt = false;
+    /// 进入 HUD 前完整界面停在哪一页；点 HUD 左上角品牌标时原路返回这一页。
+    int m_hudReturnTab = -1;
 };
 
 

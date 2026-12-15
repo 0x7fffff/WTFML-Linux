@@ -62,8 +62,7 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_reasoning->hide();
     // 点思考正文就折叠 / 展开（和 pi 那个手感一样）：光标变手形，悬停提示写清点一下会怎样。
     // 拖选文字不算点击 —— 按下与松开隔得太远就不动那一位（见 eventFilter）。
-    m_reasoning->setCursor(Qt::PointingHandCursor);
-    m_reasoning->setToolTip(tr("点一下折叠或展开思考过程"));
+    m_reasoning->setToolTip(tr("折叠或展开思考过程"));
     m_reasoning->installEventFilter(this);
     layout->addWidget(m_reasoning);
     connect(m_reasoningToggle, &QToolButton::toggled, this, [this](bool checked) {
@@ -111,7 +110,7 @@ void AgentMessageView::refreshReasoningToggle() {
     m_reasoningToggle->setText(expanded || chars == 0
                                    ? tr("思考过程")
                                    : tr("思考过程（已折叠 · %1 字）").arg(chars));
-    m_reasoningToggle->setToolTip(expanded ? tr("点一下折叠思考过程") : tr("点一下展开思考过程"));
+    m_reasoningToggle->setToolTip(expanded ? tr("折叠思考过程") : tr("展开思考过程"));
 }
 
 bool AgentMessageView::eventFilter(QObject *watched, QEvent *event) {
@@ -140,10 +139,35 @@ bool AgentMessageView::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void AgentMessageView::refresh() {
+    if (m_message.system) {
+        // 本地说明行（例如「早先的对话已压缩为摘要」）：居中淡字，没有角色、状态和重试。
+        m_role->hide();
+        m_reasoningToggle->hide();
+        m_reasoning->hide();
+        m_status->hide();
+        m_retry->hide();
+        m_body->setTextFormat(Qt::PlainText);
+        m_body->setAlignment(Qt::AlignCenter);
+        m_body->setForegroundRole(QPalette::PlaceholderText);
+        if (m_bodyMarkdown != m_message.content) {
+            m_bodyMarkdown = m_message.content;
+            m_body->setText(m_message.content);
+        }
+        m_reasoningMarkdown.clear();
+        setAccessibleName(tr("说明"));
+        return;
+    }
     const bool user = m_message.user;
+    m_body->setTextFormat(Qt::RichText);
+    m_body->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_body->setForegroundRole(QPalette::WindowText);
     m_role->setText(user ? tr("你") : tr("助手"));
     setAccessibleName(m_role->text());
-    m_body->setText(AgentMarkdown::toHtml(m_message.content));
+    // 正文没变就不重转 Markdown、不重排：只有状态或思考在涨时省下的是整段重解析。
+    if (m_bodyMarkdown != m_message.content) {
+        m_bodyMarkdown = m_message.content;
+        m_body->setText(AgentMarkdown::toHtml(m_message.content));
+    }
     if (user) {
         QTextDocument doc;
         doc.setDefaultFont(m_body->font());
@@ -153,7 +177,10 @@ void AgentMessageView::refresh() {
     }
     const bool hasReasoning = !m_message.reasoning.trimmed().isEmpty();
     m_reasoningToggle->setVisible(hasReasoning);
-    m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+    if (m_reasoningMarkdown != m_message.reasoning) {
+        m_reasoningMarkdown = m_message.reasoning;
+        m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+    }
     if (!hasReasoning) m_reasoning->hide();
     refreshReasoningToggle();
 

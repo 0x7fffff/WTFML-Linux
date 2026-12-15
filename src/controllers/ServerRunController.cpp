@@ -14,6 +14,7 @@
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerSettingsPageController.hpp"
 #include "download/ServerInstall.hpp"
@@ -22,10 +23,30 @@
 #include "server/ServerRestart.hpp"
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/SecretRedactor.hpp"
+#include "agent/AgentInstanceLock.hpp"
+#include "util/AppPaths.hpp"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonObject>
+#include <QPointer>
 #include <QProcess>
+#include <QSettings>
+#include <QTabWidget>
 #include <QTimer>
+#include <QUuid>
+
+namespace {
+QString lastLaunchKey(const QString &serverId) {
+    return QStringLiteral("ServerLaunch/%1").arg(
+        AgentInstanceLocks::gameRootId(AppPaths::serverDir(serverId)).section(QLatin1Char(':'), 1));
+}
+}  // namespace
+
+qint64 ServerRunController::lastLaunchMs(const QString &serverId) {
+    return QSettings().value(lastLaunchKey(serverId)).toLongLong();
+}
 
 ServerRunController::ServerRunController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -62,7 +83,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     if (!entry.installed) {
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("服务端暂时无法启动"),
-                               ServerRun::notInstalledMessage());
+                               entry.launchJarProblem.isEmpty() ? ServerRun::notInstalledMessage() : entry.launchJarProblem);
         return;
     }
     ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->ensureProcess(serverId);
@@ -77,9 +98,11 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     // 闸③：EULA。**只有用户自己勾了才写**（见 ensureServerEula）。
     // 同意框会处理界面事件，先占住这一台的启动位置。
     m_startupTasks.insert(serverId, Tasks::invalidTaskId());
+    m_owner.updateServerRow(serverId);
     m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
     if (!m_owner.ensureServerEula(serverId)) {
         m_startupTasks.remove(serverId);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
         return;
     }
@@ -99,36 +122,50 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const ServerInstall::Plan plan = m_owner.serverLaunchPlan(serverId, &problem);
     if (!plan.ok) {
         m_owner.finishTask(m_startupTasks.take(serverId), false, problem);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
         InlineMessage::critical(m_owner.m_ui->overlay(), MainWindow::tr("无法启动此服务端"), problem);
         return;
     }
-    // 闸⑤：java。判据和装加载器/装服务端那两条路**同一套**（版本 json 里的 `javaVersion`
-    // 说了算），拿不到就说清楚为什么。
+    const auto runtime = ServerRegistry::launchRuntimeVersion(entry);
+    const int requiredJavaMajor = runtime.javaMajor > 0 ? runtime.javaMajor
+        : m_owner.serverJavaMajor(runtime.gameVersion);
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
-    // 这一个自己指定过 Java 就用它（`Info::javaPath` 的原话），否则跟全局那一套。
-    const QString configuredJava =
-        info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
-    QString java = configuredJava;
-    int requiredJavaMajor = 0;
-    const QJsonObject gameJson = m_owner.m_versionManager->getVersionJson(info.gameVersion);
-    if (!gameJson.isEmpty()) {
-        requiredJavaMajor = gameJson[QStringLiteral("javaVersion")]
-                                .toObject()[QStringLiteral("majorVersion")]
-                                .toInt();
-    }
+    const bool autoJava = info.javaPath.isEmpty() && m_owner.m_javaSettings->autoSelectJava();
+    const QString configuredJava = info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
     QString javaReason;
-    if (!m_owner.m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &java, &javaReason)) {
+    QString java;
+    if (QDir(entry.dirPath) != QDir(AppPaths::serverDir(serverId)) || !QFileInfo(entry.dirPath).isDir() ||
+        m_fileBusy.contains(serverId)) {
+        javaReason = MainWindow::tr("服务端目录已变化或有文件操作在进行。请稍后重新启动。");
+    } else if (autoJava && requiredJavaMajor == 0) {
+        javaReason = runtime.gameVersion.isEmpty()
+            ? MainWindow::tr("无法识别此服务端的 Minecraft 版本。请在服务端启动设置中指定 Java。")
+            : MainWindow::tr("无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。")
+                .arg(runtime.gameVersion);
+    } else {
+        m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
+    }
+    if (info.nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
+        const QString consoleJava = QFileInfo(java).dir().filePath(QStringLiteral("java.exe"));
+        if (QFileInfo(consoleJava).isExecutable()) {
+            java = consoleJava;
+        } else {
+            java.clear();
+            javaReason = MainWindow::tr("使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。");
+        }
+    }
+    if (java.isEmpty()) {
         m_owner.appendLog(MainWindow::tr("无法获取启动此服务端所需的 Java：%1").arg(javaReason));
         m_owner.finishTask(m_startupTasks.take(serverId), false, javaReason);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
-        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), javaReason);
+        if (!automatic) {
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法选择服务端 Java"), javaReason);
+        }
         return;
     }
-    if (java != configuredJava) {
-        m_owner.appendLog(MainWindow::tr("此服务端需要 Java %1，"
-                                         "启动时将使用 %2").arg(requiredJavaMajor).arg(java));
-    }
+    m_owner.appendLog(MainWindow::tr("服务端启动使用 Java：%1").arg(QDir::toNativeSeparators(java)));
 
     // 那条命令 + 宽限那两个入参（模组数量 / 存档大小，见 ServerRun.hpp 那张表）。
     // 内存：这一个自己配过就用它，没配过（`memoryMb <= 0`，见 `ServerModel::Info` 那句）
@@ -148,14 +185,21 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         // 照抄，别在这儿另编一句。
         m_owner.appendLog(plan.note);
     }
-    m_startedAt.insert(serverId, QDateTime::currentDateTime());
+    const auto startedAt = QDateTime::currentDateTime();
+    m_startedAt.insert(serverId, startedAt);
+    QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
-    process->start(serverId, entry.dirPath, java, arguments, gracefulMs);
+    process->start(serverId, entry.dirPath, java, arguments, gracefulMs, info.nativeConsole);
 }
 
 void ServerRunController::stop(const QString &serverId) {
     ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     if (process == nullptr || !process->isRunning()) {
+        return;
+    }
+    if (process->usesNativeConsole()) {
+        InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("停止服务端"),
+                                   MainWindow::tr("请在原生命令行窗口输入 stop，以保存存档并停止服务端。"));
         return;
     }
     // "这一次是我们让它停的"：退出回调要拿这个把 `Crash` 那一档排掉（见 `onServerExited`）。
@@ -237,9 +281,10 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         m_owner.appendLog(MainWindow::tr("%1 已退出。").arg(shown));
         return;
     }
-    if (process != nullptr && process->wasForceKilled()) {
-        // "你让我强杀的"和"它自己崩了"是两件事 —— 后者才该弹一个预警框。
-        m_owner.appendLog(MainWindow::tr("%1 已被强制结束。").arg(shown));
+    if (!ServerRestart::isAbnormal(why)) {
+        const QString message = forceKilled ? MainWindow::tr("%1 已被强制结束。").arg(shown)
+            : MainWindow::tr("%1 已停止（退出码 %2）。").arg(shown).arg(exitCode);
+        m_owner.appendLog(message);
         return;
     }
     const QString exitReason = zeroStartupFailure ? MainWindow::tr("未完成启动（进程退出码 0）")
@@ -275,10 +320,46 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         // 次数用完了：这一句必须说出来，不然用户会以为它还会自己起来。
         m_owner.appendLog(MainWindow::tr("%1：%2").arg(shown, decision.note));
     }
-    // 「错误既进入日志，也在用户当前流程中可见」：日志那一半上面已经写了，这一半是
-    // 弹窗 —— 用户点了启动之后常常就去干别的了，不弹一下他看不见。
-    InlineMessage::warning(
-        m_owner.m_ui->overlay(), MainWindow::tr("此服务端已退出"),
-        MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。")
-            .arg(shown, exitReason));
+    const bool nativeConsole = process && process->usesNativeConsole();
+    const QString message = (nativeConsole
+        ? MainWindow::tr("「%1」%2。\n\n可从服务端设置的「日志」查看已写入磁盘的日志。")
+        : MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。"))
+        .arg(shown, exitReason);
+    QStringList tail;
+    qsizetype remaining = 6000;
+    const QStringList lines = process != nullptr ? process->logLines() : QStringList();
+    for (qsizetype i = lines.size(); i > 0 && remaining > 0 && tail.size() < 80; --i) {
+        const QString line = SecretRedactor::redact(lines.at(i - 1)).right(remaining);
+        tail.prepend(line);
+        remaining -= line.size() + 1;
+    }
+    const QString details = nativeConsole
+        ? MainWindow::tr("此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。")
+        : MainWindow::tr("退出前的控制台日志：\n%1").arg(tail.join(QLatin1Char('\n')));
+    const QString question = SecretRedactor::redact(MainWindow::tr(
+        "服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n%5")
+        .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, details));
+    const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+    showExitPrompt(serverId, root, QUuid::createUuid().toString(QUuid::WithoutBraces), message, question);
+}
+
+void ServerRunController::showExitPrompt(const QString &serverId, const QString &gameRootId,
+                                         const QString &crashKey, const QString &message, const QString &question) {
+    auto *overlay = m_owner.m_ui->overlay();
+    if (overlay == nullptr) return;
+    if (overlay->queueNotification([self = QPointer<ServerRunController>(this), serverId, gameRootId,
+                                    crashKey, message, question] {
+            if (self) self->showExitPrompt(serverId, gameRootId, crashKey, message, question);
+        })) return;
+    if (m_owner.m_agentController == nullptr || m_owner.m_ui->getTabWidget() == nullptr) {
+        InlineMessage::warning(overlay, MainWindow::tr("此服务端已退出"), message);
+        return;
+    }
+    InlineMessageBox box(MessageKind::Warning, MainWindow::tr("此服务端已退出"), message,
+                         {MainWindow::tr("确定"), MainWindowUI::taskDetailAskAgentText()}, 0, -1);
+    overlay->execPrompt(&box);
+    if (box.clickedIndex() == 1) {
+        m_owner.m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        m_owner.m_agentController->askAboutCrash(question, serverId, crashKey, gameRootId);
+    }
 }

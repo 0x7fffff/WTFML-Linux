@@ -109,6 +109,7 @@ struct Facts {
     bool installed = false;
     /// 没装好时**缺什么**（`Entry::note` 原话，照抄）。
     QString installedNote;
+    bool jarSelectionRequired = false;
     /// 我们记的那一份（`.wtfml-server`）读得动吗。用户从外面拖进来的服务端就是 false。
     bool metaKnown = false;
     /// 记的那一份够不够拼出启动命令（`ServerModel::hasLaunchableInfo()`）。
@@ -196,7 +197,10 @@ inline QList<Finding> inspect(const Facts &facts) {
     QList<Finding> findings;
 
     // ---------- ① 拦着它起不来的那几件（次序见文件头）----------
-    if (!facts.installed) {
+    if (facts.jarSelectionRequired) {
+        findings.append(Finding{Severity::Problem, QCoreApplication::translate("ServerCheck", "无法确定服务端启动 JAR"),
+                                facts.installedNote, Action::None});
+    } else if (!facts.installed) {
         QString detail = facts.installedNote;
         if (detail.isEmpty()) {
             detail = QCoreApplication::translate("ServerCheck", "入口文件不在当前目录中。");
@@ -206,7 +210,7 @@ inline QList<Finding> inspect(const Facts &facts) {
                                 Action::Reinstall});
     } else {
         // 装好了才有"记的那一份说不说得清"这一说（没装好那一条已经把话说了）。
-        if (!facts.metaKnown) {
+        if (!facts.metaKnown && !facts.launchable) {
             findings.append(Finding{
                 Severity::Warning, QCoreApplication::translate("ServerCheck", "服务端安装记录缺失"),
                 QCoreApplication::translate("ServerCheck", "无法确定安装类型与重装参数。请检查启动文件，" "或通过启动器重新创建服务端。"),

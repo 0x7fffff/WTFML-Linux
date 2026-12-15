@@ -62,6 +62,8 @@ public:
     ServerModel::Status status() const { return m_status; }
     /// 进程现在还在（启动中 / 运行中 / 停止中）。
     bool isRunning() const;
+    bool usesNativeConsole() const { return m_nativeConsole; }
+    QString workingDirectory() const { return m_dir; }
     /// 「强制结束」现在能不能点（见文件头那段）。
     bool forceKillAllowed() const { return m_forceKillAllowed; }
     /// 这一趟等的是多少毫秒（发过 `stop` 之后到允许强杀那一段）。界面要把这句话说出来
@@ -82,7 +84,7 @@ public:
      * @param gracefulMs 发过 `stop` 之后等多久才允许强杀。
      */
     void start(const QString &serverId, const QString &dir, const QString &program,
-               const QStringList &arguments, int gracefulMs);
+               const QStringList &arguments, int gracefulMs, bool nativeConsole = false);
 
     /// 正常停：往里写一行 `stop`。**不是**"停止中"的唯一入口（它自己 `/stop` 也行）。
     /// @return 真的写出去了才 true（没在跑 / 通道写不进去 = false）。
@@ -153,6 +155,7 @@ private:
     ServerModel::Status m_status = ServerModel::Status::Stopped;
     int m_gracefulMs = 0;
     bool m_forceKillAllowed = false;
+    bool m_nativeConsole = false;
     bool m_started = false;  ///< 读到过 `Done (` 没有。
     bool m_killed = false;   ///< 这一趟是不是我们按过强杀（`statusAfterExit()` 要它）。
     qint64 m_startedAtMs = 0;

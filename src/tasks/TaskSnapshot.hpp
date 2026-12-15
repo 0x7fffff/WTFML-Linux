@@ -44,7 +44,8 @@ enum class TaskKind {
     Java,       // Java 的扫描 / 下载
     Integrity,  // 完整性扫描
     Crash,      // 游戏异常退出之后补的那一项。**一建出来就是终态**，从不"在跑"
-    Backup,     // 打一份存档 / 实例快照，或者从一份备份还原回去
+    Backup,       // 打一份存档 / 实例快照，或者从一份备份还原回去
+    UpdateCheck,  // 模组更新检查
     Other,
     ServerLaunch, // 启动服务端，直到服务端报告就绪
 };
@@ -237,6 +238,7 @@ inline int summaryPriority(const TaskSnapshot &task, bool unreadFailure) {
             return 5;
         case TaskKind::Java:
         case TaskKind::Integrity:
+        case TaskKind::UpdateCheck:
         case TaskKind::Other:
         // `Crash` 是"一建出来就已经结束"的一项（见枚举上那句），走到这儿只可能是盘上
         // 读回来的一份坏数据；按最低那一档摆着，不抢任何一格。

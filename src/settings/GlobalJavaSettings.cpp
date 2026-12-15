@@ -27,9 +27,11 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QThread>
 
 #include "../net/ControlGet.hpp"
 #include "../util/AppPaths.hpp"
+#include "../util/MemoryBudget.hpp"
 #include "../util/SettingsSyncRetry.hpp"
 #include "../util/WriteDirectoryGuard.hpp"
 
@@ -50,14 +52,16 @@ static constexpr const char kWarnVersionMismatch[] = "Java/WarnVersionMismatch";
 
 /// 内置默认内存（构造函数里的初值）。自动档算不出结果时的兜底值也是它，
 /// load() 判断"用户自己调过没有"时还是拿它当基准 —— 一共就这一处定义。
-static constexpr int kBuiltinXmxMb = 4096;
+/// NOTE: 值本身放在 `GlobalJavaSettings::defaultXmxMb()` 里，夹具与“缺省值是多少”
+/// 的问答共用那一份，别再写第二个 4096。
+static constexpr int kBuiltinXmxMb = GlobalJavaSettings::defaultXmxMb();
 static constexpr int kBuiltinXmsMb = 1024;
 
 /// 自动档的取值范围与步长。
 ///
 /// 步长和界面那两个数字框**是**一份：MainWindowUI::memoryStepMb() 也是 256（数字框里的值
 /// 必须是它的整数倍，否则用户会看到一个 3071）。
-/// NOTE: **上限不是**。自动档自己封在 8 GB（那是个刻意的天花板：自动算出来的数不该比
+/// NOTE: **上限不是**。自动档自己封在 12 GiB（那是个刻意的天花板：自动算出来的数不该比
 /// 用户手动能填的更激进），而界面手动档的上限是 MainWindowUI::memoryLimitMaxMb()
 /// = 65536。
 static constexpr int kAutoXmxMinMb = 1024;
@@ -66,28 +70,10 @@ static constexpr int kAutoXmsMinMb = 512;
 static constexpr int kAutoXmsMaxMb = 8192;
 static constexpr int kAutoStepMb = 256;
 
-/// 「这个实例装了多少模组」那一档的加成（见 suggestXmxMb 的 modCount 参数）。
-///
-/// 为什么要它：光看机器内存算出来的值对原版够用，对两百个模组的整合包是不够的 ——
-/// 同一个数字在两台机器上服务的是**两件不同的事**。只按机器内存算的话，
-/// "原版和 200 模组拿到一样的建议值"。
-///
-/// 三个数都是**加在 total/4 那一步上的**，所以上面那两条机器侧的硬顶（available/2、
-/// total/2）和 [1024, 12288] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
-/// 抬不过这台机器的物理现实。这也是它不设成"直接返回一个定值"的理由。
-static constexpr int kAutoXmxModsPerStep = 64;   ///< 多少模组算一档
-static constexpr int kAutoXmxMbPerModStep = 512; ///< 每一档加多少 MB
-static constexpr int kAutoXmxModBonusMaxMb = 4096; ///< 加成封顶（够了：那是 512 个模组）
-
-/// 模组数量换算成 Xmx 的加成（MB）。纯函数，可单独钉。
-int modCountBonusMb(int modCount) {
-    if (modCount <= 0) {
-        // 负数和 0 都当"没有模组"。负数不是正常输入，但拿它去算减法是更坏的答案。
-        return 0;
-    }
-    const qint64 steps = modCount / kAutoXmxModsPerStep;
-    return static_cast<int>(qMin<qint64>(steps * kAutoXmxMbPerModStep, kAutoXmxModBonusMaxMb));
-}
+// 大包的默认目标来自客户端整合包样本，拟合和取整过程见 docs/dev/PERFORMANCE.md。
+static constexpr int kLargePackModCount = 128;
+static constexpr int kPackFitInterceptMb = 3840;
+static constexpr int kPackFitMbPerMod = 10;
 
 /// 向下取整到步长的整数倍。
 int roundDownToStep(qint64 valueMb) {
@@ -126,7 +112,103 @@ bool runProcess(const QString &program, const QStringList &arguments, QString *s
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
-bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr) {
+/// 进程内**尝试**起过多少次 `java -version`。只增不减，跨调用累计；
+/// 扫描拿差值当诊断（日志里那"起进程 N 次"），验证工程拿差值断言"读得到 release 就不起进程"。
+std::atomic<qint64> g_javaVersionSpawnAttempts{0};
+
+/// `runProcess()` 超时之后那条 `kill()` + `waitForFinished(2000)` 的时间（收尸）。
+/// 它是"问一次版本"可能花掉的时间的一部分，所以下面那道 deadline 要把它算进去。
+static constexpr int kProcessReapMs = 2000;
+
+/// 真的起一次 `java -version`（默认的探针）。只在 runVersionProbeWithDeadline 那条线程上跑。
+bool runJavaVersionProcess(const QString &exe, QString *versionOutput, int timeoutMs) {
+    QString stderrOutput;
+    if (!runProcess(exe, {QStringLiteral("-version")}, nullptr, &stderrOutput, timeoutMs)) {
+        return false;
+    }
+    if (versionOutput != nullptr) {
+        *versionOutput = stderrOutput;
+    }
+    return true;
+}
+
+/**
+ * @brief "起进程问版本"那一趟的载体：一条自己的 `QThread`。
+ *
+ * 用 `QThread` 而不是 `std::thread`：非 QThread 的线程调了 QtCore 之后，退出时 Qt 收尾
+ * 收养出来的 QThreadData 会解空 TLS —— 验证工程 2026-10 在 core / verify 上就是这么崩的
+ * （见 docs/dev/TESTING.md「历史崩溃复核」第一行，最小复现在
+ * `build/tools/crashdump/repro-adopted-thread/`）。
+ */
+class VersionProbeThread : public QThread {
+public:
+    VersionProbeThread(const GlobalJavaSettings::JavaVersionVerify &verify, const QString &exe,
+                       int timeoutMs)
+        : m_verify(verify), m_exe(exe), m_timeoutMs(timeoutMs) {}
+
+    /// `run()` 结束之后才可读：这一次它答了没有。
+    bool answered = false;
+    /// `run()` 结束之后才可读：它说的原话（`java -version` 写的是 stderr）。
+    QString version;
+
+protected:
+    void run() override {
+        try {
+            answered = m_verify ? m_verify(m_exe, &version, m_timeoutMs)
+                                : runJavaVersionProcess(m_exe, &version, m_timeoutMs);
+        } catch (...) {
+            // 探针里抛出来的东西不许把整趟扫描带走（验证工程的假探针也走这条路）。
+            answered = false;
+        }
+    }
+
+private:
+    GlobalJavaSettings::JavaVersionVerify m_verify;
+    QString m_exe;
+    int m_timeoutMs;
+};
+
+/**
+ * @brief 在一条**临时线程**上跑"起进程问版本"那一趟，调用线程最多等 `timeoutMs + 收尸时间`。
+ *
+ * 为什么要另起一条线程：`QProcess::start()` 里那条 `CreateProcess` **没有超时参数**
+ * （Qt 6 的 `QProcessPrivate::start()` 直接在同一条线程上调 `CreateProcess`）。对一份坏掉的
+ * 映像它的行为跟着机器走 —— 本机立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH（0 ms，
+ * `waitForFinished` 一次都没轮到），而 CI 的 Windows Server 上同一段再没出过一行输出，
+ * 直到阶段的 900 s 上限把进程杀掉（2026-12-05 ci-core：`=== N. Program Files 兜底扫描 ===`
+ * 之后就是最后一行）。那条路上能无限期等下去的就只有 `start()`，所以写在它**之后**的超时
+ * 全都来不及，只能把整趟挪到别的线程上，自己等自己的时限。
+ *
+ * 等不到时**不**去打断那条线程（`CreateProcess` 没法从外面叫停），也**不删**它
+ * （QThread 析构时线程还在跑会直接判死）；它随进程退出一起收，这一次的答案按"认不出来"
+ * 算 —— 这与"它答不上来"在调用方是同一种结果。
+ *
+ * @param verify 探针（空 = 真的起一次 `java -version`）。
+ * @param exe 要问的那份 java.exe。
+ * @param versionOutput 非空时接它说的原话。
+ * @param timeoutMs 起进程那一趟自己的超时（`QProcess::waitForFinished` 用的就是它）。
+ * @return 拿到了答复返回 true。
+ */
+bool runVersionProbeWithDeadline(const GlobalJavaSettings::JavaVersionVerify &verify,
+                                 const QString &exe, QString *versionOutput, int timeoutMs) {
+    // 故意不给它 parent：它可能一辈子跑不完，不能跟着谁一起被析构。
+    auto *worker = new VersionProbeThread(verify, exe, timeoutMs);
+    worker->start();
+    const auto deadline = static_cast<unsigned long>(qMax(0, timeoutMs) + kProcessReapMs);
+    if (!worker->wait(deadline)) {
+        return false;  // 挂住了：这条线程留在这儿，本次按"认不出来"算
+    }
+    const bool answered = worker->answered;
+    if (answered && versionOutput != nullptr) {
+        *versionOutput = worker->version;
+    }
+    delete worker;  // wait() 已经等到头，这时删不会撞上"线程还在跑"
+    return answered;
+}
+
+bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr,
+                          int timeoutMs = 5000,
+                          const GlobalJavaSettings::JavaVersionVerify &verify = {}) {
     if (path.isEmpty()) {
         return false;
     }
@@ -141,8 +223,20 @@ bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr) {
         return false;
     }
 
+    // 先看一眼文件头，不是 PE 映像就别交给 Windows 去试：它在那种文件上的表现跟着机器走
+    // （本机立刻失败、CI 上挂住），而"一份坏掉的 java.exe"在玩家机器上同样存在。
+    // 这一眼读两小段头，比让系统去试一趟便宜，也不会把界面拖住。
+    if (!GlobalJavaSettings::looksLikeWindowsExecutableImage(execPath)) {
+        qWarning().noquote() << "不是有效的 Windows 可执行文件，不起进程：" << execPath;  // i18n-ignore
+        return false;
+    }
+
     QString stderrOutput;
-    if (!runProcess(execPath, {"-version"}, nullptr, &stderrOutput, 5000)) {
+    // 计时单位是"尝试"：起不来也算一次（那种情况反映在验证耗时里，不是没花钱）。
+    // 不是 PE 的那一份在上一句就返回了：它连"尝试"都没发生，不该记进这个数。
+    g_javaVersionSpawnAttempts.fetch_add(1, std::memory_order_relaxed);
+    const GlobalJavaSettings::JavaVersionVerify &probe = verify ? verify : runJavaVersionProcess;
+    if (!runVersionProbeWithDeadline(probe, execPath, &stderrOutput, timeoutMs)) {
         return false;
     }
 
@@ -242,82 +336,15 @@ QString findJavaInEnvironment(int requiredMajor = -1) {
 }
 
 /**
- * @brief 在 Program Files 下递归查找常见发行版的 Java。
- * @param requiredMajor 需要的 Java 主版本，-1 表示不限。
- * @return 若找到匹配的 java.exe 则返回其路径，否则返回空.
+ * @brief 生产环境那三个根目录：`$ProgramFiles`、`$ProgramFiles(x86)`、`$ProgramW6432`。
  *
- * NOTE: 这里会遍历整个 Program Files，比较慢，因此只在更便宜的候选源
- * （已配置路径、本地运行时、环境变量、PATH）都没命中时才会走到。
- *
- * NOTE: 这一路**只留一道时间预算**（kMaxMs）。它跑在界面线程上，递归扫的是一棵我们控制
- * 不了深浅的树；只要有一处成环的重解析点、几万个条目，或者一个爬不动的目录，这个循环就
- * 会一直转下去 —— 2026-11-18 ci-core 那次就卡在这儿十几分钟（`=== E. Java 运行时选择`
- * 之后一个字都没有，直到阶段的 900 s 上限把进程杀掉）。
- *
- * NOTE: 迭代器**不带 nameFilter**（不写 `java.exe`）。带过滤时 `next()` 要扫到下一个
- * java.exe 才返回，中间几万个目录全在那一次调用里过去，预算检查根本轮不到 —— 而"目录树
- * 太大 / 爬不动"恰恰是最主要的卡法。现在每取一条目录项之前都查一次预算，名字在这里自己
- * 比（`QDirIterator` 在 `QDir::Files` 下仍会递归所有子目录，只是不把目录本身交出来）。
- *
- * NOTE: 20 s 只是"永远卡住"的上限。正常机器扫完远碰不到它（本机三个根扫完 < 1 s），所以
- * 磁盘慢、机器上装了好几个 Java 都不会因此被提前放弃；真扫满 20 s 才当"没找到"，调用方
- * 照常走"本机没有这个 Java"那条路（报错，或者去下载）。
- *
- * 限制：预算是在两条目录项之间检查的，单个 `QDirIterator::next()` 内部被卡住（网络盘、
- * 挂起的重解析点）时这里看不到 —— 那种情况得把搜索挪到工作线程，靠这个循环拦不住。
+ * NOTE: 三个根里 `ProgramW6432` 在 64 位进程里**恒等于** `ProgramFiles`，所以真正需要走的
+ * 通常只有两棵树。去重不在这里做（这里只回答"代码认哪三个变量"，那是产品语义），
+ * 而在 findJavaInRoots() 里按 canonical path 去重。
  */
-QString findJavaInCommonLocations(int requiredMajor = -1) {
-    constexpr qint64 kMaxMs = 20000;  ///< 整个兜底扫描的耗时上限（三个根目录共用）
-
-    const QStringList rootDirs = {qEnvironmentVariable("ProgramFiles"),
-                                  qEnvironmentVariable("ProgramFiles(x86)"),
-                                  qEnvironmentVariable("ProgramW6432")};
-
-    // 三个根目录共用一份预算：Program Files 和 Program Files (x86) 经常指到同一棵树。
-    QElapsedTimer clock;
-    clock.start();
-    const auto giveUp = [&] {
-        qWarning() << "扫描 Program Files 找 Java 用了" << clock.elapsed()
-                   << "ms 还没扫完，放弃这条兜底路径";
-        return QString();
-    };
-
-    for (const QString &rootDirPath : rootDirs) {
-        if (rootDirPath.isEmpty()) {
-            continue;
-        }
-        QDir rootDir(rootDirPath);
-        if (!rootDir.exists()) {
-            continue;
-        }
-
-        QDirIterator it(rootDir.absolutePath(), QDir::Files | QDir::NoDotAndDotDot,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            // 先查预算再取值：不带 nameFilter 这一条才有意义（见函数头那条 NOTE）。
-            if (clock.elapsed() > kMaxMs) {
-                return giveUp();
-            }
-            const QString candidate = it.next();
-            if (it.fileName().compare(QStringLiteral("java.exe"), Qt::CaseInsensitive) != 0) {
-                continue;
-            }
-            if (candidate.contains("Java", Qt::CaseInsensitive) ||
-                candidate.contains("jdk", Qt::CaseInsensitive) ||
-                candidate.contains("jre", Qt::CaseInsensitive) ||
-                candidate.contains("temurin", Qt::CaseInsensitive) ||
-                candidate.contains("adoptium", Qt::CaseInsensitive) ||
-                candidate.contains("corretto", Qt::CaseInsensitive) ||
-                candidate.contains("microsoft", Qt::CaseInsensitive) ||
-                candidate.contains("zulu", Qt::CaseInsensitive)) {
-                if (javaMatchesMajor(candidate, requiredMajor)) {
-                    return candidate;
-                }
-            }
-        }
-    }
-
-    return QString();
+QStringList commonJavaRoots() {
+    return {qEnvironmentVariable("ProgramFiles"), qEnvironmentVariable("ProgramFiles(x86)"),
+            qEnvironmentVariable("ProgramW6432")};
 }
 
 /**
@@ -851,12 +878,66 @@ bool downloadJavaRuntime(const QString &destinationDir, const QString &component
 }
 }  // namespace
 
-int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput) {
+/**
+ * @brief 文件头到底像不像一个 PE 映像：`MZ` → `e_lfanew` → `PE\0\0` + 机器类型。
+ *
+ * 只读两小段（64 字节 DOS 头 + 24 字节 PE 头），不加载、不起进程。判据故意放松到"这台机器
+ * 上可能跑得起来的三种机器类型"（i386 / x86_64 / ARM64）：一份 32 位 java.exe 在 64 位
+ * Windows 上是能跑的（WOW64），把机器类型对不上的那份交给系统去拒绝也来得及 ——
+ * 这里要挡的只是"根本不是映像"的那种文件。
+ */
+bool GlobalJavaSettings::looksLikeWindowsExecutableImage(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray dosHeader = file.read(64);
+    if (dosHeader.size() < 64 || dosHeader.at(0) != 'M' || dosHeader.at(1) != 'Z') {
+        return false;
+    }
+    const auto unsignedByte = [](const QByteArray &bytes, int index) {
+        return static_cast<quint32>(static_cast<quint8>(bytes.at(index)));
+    };
+    // e_lfanew 在偏移 0x3C，小端 4 字节。
+    const quint32 peOffset = unsignedByte(dosHeader, 0x3C) |
+                             (unsignedByte(dosHeader, 0x3D) << 8) |
+                             (unsignedByte(dosHeader, 0x3E) << 16) |
+                             (unsignedByte(dosHeader, 0x3F) << 24);
+    // 上限 1 MiB：再大就不像 e_lfanew 而像一段垃圾，没必要为它去 seek 一个离谱的位置。
+    if (peOffset < 64 || peOffset > 1024u * 1024u) {
+        return false;
+    }
+    if (static_cast<qint64>(peOffset) + 24 > file.size()) {
+        return false;
+    }
+    if (!file.seek(peOffset)) {
+        return false;
+    }
+    const QByteArray peHeader = file.read(24);
+    if (peHeader.size() < 24) {
+        return false;
+    }
+    if (peHeader.at(0) != 'P' || peHeader.at(1) != 'E' || peHeader.at(2) != '\0' ||
+        peHeader.at(3) != '\0') {
+        return false;
+    }
+    const quint32 machine = unsignedByte(peHeader, 4) | (unsignedByte(peHeader, 5) << 8);
+    return machine == 0x014cu   // IMAGE_FILE_MACHINE_I386
+           || machine == 0x8664u  // IMAGE_FILE_MACHINE_AMD64
+           || machine == 0xAA64u;  // IMAGE_FILE_MACHINE_ARM64
+}
+
+int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput,
+                                              int verifyTimeoutMs,
+                                              const JavaVersionVerify &verify) {
     if (!QFileInfo::exists(javaExe)) {
         return -1;
     }
     // 没有 release 的运行时只能起一次 java.exe 去问（冷启动几百毫秒）。按
     // “路径 + java.exe 的修改时间”缓存一次，避免每次打开设置/做升级评估都重付。
+    // NOTE: 缓存键里**没有** verifyTimeoutMs：一次超时也算失败，一样写进缓存，换个超时再问
+    // 也是这个结果（要那个结果就得等 java.exe 的修改时间变）。Program Files 扫描传 1.5 s
+    // —— 一趟要认好几个候选；别处用默认 5 s。
     struct CachedProbe {
         qint64 stamp = 0;
         int major = -1;
@@ -889,7 +970,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     if (major <= 0) {
         // 没有 release 文件（或者里面没有能认的 JAVA_VERSION）：只能真的问它一次。
         QString probed;
-        if (!verifyJavaExecutable(javaExe, &probed)) {
+        if (!verifyJavaExecutable(javaExe, &probed, verifyTimeoutMs, verify)) {
             const QMutexLocker locker(&cacheMutex);
             cache.insert(cacheKey, CachedProbe{stamp, -1, QString()});
             return -1;
@@ -905,9 +986,176 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     return major;
 }
 
+qint64 GlobalJavaSettings::javaVersionProbeSpawnCount() {
+    return g_javaVersionSpawnAttempts.load(std::memory_order_relaxed);
+}
+
+/**
+ * @brief 在给定的一组根目录下找 Java：只枚举目录、每个目录探一次 `java.exe`、根目录去重。
+ *
+ * 为什么只枚举目录：文件条目是目录条目的十几倍（本机 `C:\Program Files` 64438 条里只有
+ * 1517 条目录），真正要的东西只可能在一个叫 java.exe 的条目上。旧实现按文件枚举，那 20 s
+ * 的预算大半花在跟 Java 毫无关系的几万个文件上。换成目录枚举后条目数降到 5.8%（6007 条），
+ * 而候选集**完全不变**：每个 java.exe 都住在某个被枚举到的目录里。
+ *
+ * 为什么不再按关键词筛路径：旧实现那 8 个关键词（java/jdk/jre/temurin/adoptium/corretto/
+ * microsoft/zulu）判的是**完整路径**，而文件名本身就是 java.exe —— 任何候选的路径里必然含
+ * "java"，那 8 个条件恒为真，是一段从不生效的死代码。这里按实情处理：目录里有 java.exe
+ * 就是候选。
+ *
+ * NOTE: 认得出版本就不再起进程。候选的版本走 probeJavaMajorVersion()：先读运行时根下的
+ * release 文件（`JAVA_VERSION="21.0.5"`），读到就返回；读不到才真的跑一次 `java -version`
+ * （超时 perCandidateTimeoutMs）。它自带"路径 + 修改时间"缓存（失败也缓存），所以同一次安装里
+ * 反复扫、反复认同一个运行时都不再付钱 —— 原来每扫一次就要为每个候选冷启一次 JVM。
+ * 代价是：release 写着某个版本、而那份 java.exe 其实已经坏了时，这里会当它可用；起不来会在
+ * 启动那一步报出来，比在这条兜底路径上多冻 20 s 好。
+ *
+ * NOTE: 20 s 预算保留（所有根共用）。它跑在界面线程上，递归扫的是一棵我们控制不了深浅的树；
+ * 只要有一处成环的重解析点、几万个条目，或者一个爬不动的目录，这个循环就会一直转下去 ——
+ * 2026-11-18 ci-core 那次就卡在这儿十几分钟（`=== E. Java 运行时选择` 之后一个字都没有，
+ * 直到阶段的 900 s 上限把进程杀掉）。放弃时把"目录数 / 遍历 ms / 验证 ms / 起进程次数"
+ * 一起打进日志：下次再超时，一眼能看出是哪一半慢。
+ *
+ * NOTE: 预算管两头。①每探一个候选之前看一眼用了多久，用超了就收手；②**单个候选**的超时
+ * 不超过剩下的预算（`perCandidateTimeoutMs` 与剩余取小），所以预算快用完时不会再给一个
+ * 候选 1.5 s。最坏情况因此是"预算 + 一个候选"，而不是"预算 + 每个候选都满超时"。
+ * 起进程那一趟本身还套着一道线程级 deadline（见 runVersionProbeWithDeadline）：`CreateProcess`
+ * 在坏映像上不守 `waitForFinished` 的规矩，只有那道 deadline 拦得住。
+ *
+ * 限制：预算是在两个目录之间、以及每个候选之前检查的，单个 `QDirIterator::next()` 内部被卡住
+ * （网络盘、挂起的重解析点）时这里看不到 —— 那种情况得把搜索挪到工作线程，靠这个循环拦不住。
+ */
+QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int requiredMajor,
+                                            ScanStats *stats, const ScanOptions *optionsArg) {
+    const ScanOptions defaults;
+    const ScanOptions &options = optionsArg != nullptr ? *optionsArg : defaults;
+    ScanStats localCounters;
+    ScanStats &counters = stats != nullptr ? *stats : localCounters;
+    counters = ScanStats{};
+    const qint64 spawnsAtStart = javaVersionProbeSpawnCount();
+
+    QElapsedTimer clock;
+    clock.start();
+    const auto snapshot = [&](qint64 totalMs) {
+        counters.walkMs = qMax<qint64>(0, totalMs - counters.verifyMs);
+        counters.processSpawns = static_cast<int>(javaVersionProbeSpawnCount() - spawnsAtStart);
+    };
+    const auto statsText = [&counters] {
+        return QStringLiteral("目录 %1 个 / 遍历 %2 ms / 验证 %3 ms / 起进程 %4 次")  // i18n-ignore
+            .arg(counters.directories)
+            .arg(counters.walkMs)
+            .arg(counters.verifyMs)
+            .arg(counters.processSpawns);
+    };
+
+    // 三个根按真实路径去重：ProgramW6432 在 64 位进程里恒等于 ProgramFiles，
+    // 不去重就是同一棵树走两遍、两遍都从这份预算里扣。
+    QStringList roots;
+    QSet<QString> seenRoots;
+    for (const QString &raw : rootDirs) {
+        if (raw.isEmpty()) {
+            continue;
+        }
+        const QFileInfo info(raw);
+        if (!info.exists() || !info.isDir()) {
+            continue;
+        }
+        QString key = info.canonicalFilePath();
+        if (key.isEmpty()) {
+            key = info.absoluteFilePath();
+        }
+#ifdef Q_OS_WIN
+        key = key.toCaseFolded();
+#endif
+        if (seenRoots.contains(key)) {
+            continue;
+        }
+        seenRoots.insert(key);
+        roots.append(info.absoluteFilePath());
+    }
+
+    // 认得出版本、并且（不限版本 或 主版本对得上）就采用。
+    // 单个候选的超时不超过剩下的预算：预算只剩 200 ms 时不该再给一个候选 1.5 s。
+    const auto candidateTimeoutMs = [&] {
+        const qint64 remaining = options.budgetMs - clock.elapsed();
+        const qint64 planned = qMin<qint64>(options.perCandidateTimeoutMs, remaining);
+        return planned > 0 ? static_cast<int>(planned) : 1;
+    };
+    const auto accepts = [&](const QString &candidate) {
+        const qint64 verifyStarted = clock.elapsed();
+        const int major =
+            probeJavaMajorVersion(candidate, nullptr, candidateTimeoutMs(), options.verify);
+        counters.verifyMs += clock.elapsed() - verifyStarted;
+        if (major <= 0) {
+            return false;
+        }
+        return requiredMajor < 0 || major == requiredMajor;
+    };
+    // 预算用完：收手并说清慢在哪一半。返回空 = 这条兜底路径这次不参与。
+    const auto giveUpOverBudget = [&] {
+        snapshot(clock.elapsed());
+        qWarning() << "扫描 Program Files 找 Java 用了"  // i18n-ignore
+                   << clock.elapsed()
+                   << "ms 还没扫完，放弃这条兜底路径（"  // i18n-ignore
+                   << statsText() << "）";
+        return QString();
+    };
+
+    QString found;
+    for (const QString &root : roots) {
+        if (clock.elapsed() > options.budgetMs) {
+            return giveUpOverBudget();
+        }
+        // 根目录自己也看一眼（旧实现按文件枚举时，根下的散文件同样会被交出来）。
+        const QString atRoot = QDir(root).absoluteFilePath(QStringLiteral("java.exe"));
+        ++counters.directories;
+        if (QFileInfo::exists(atRoot) && accepts(atRoot)) {
+            found = atRoot;
+            break;
+        }
+
+        // 只枚举目录：每个目录探一次 `dir\java.exe`。Java 要么直接放在运行时根下
+        // （Oracle javapath 那种），要么在 `<运行时根>\bin` 下 —— 后者是在枚举到 `bin`
+        // 这个目录时命中的，所以"每个目录探一次"覆盖原来的整棵文件枚举，一个候选都不漏。
+        QDirIterator it(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            // 先查预算再取值（同旧实现）：`next()` 内部被挂住时这里看不见，见上面那条限制。
+            if (clock.elapsed() > options.budgetMs) {
+                return giveUpOverBudget();
+            }
+            const QString dir = it.next();
+            ++counters.directories;
+            const QString candidate = QDir(dir).absoluteFilePath(QStringLiteral("java.exe"));
+            if (!QFileInfo::exists(candidate)) {
+                continue;
+            }
+            if (accepts(candidate)) {
+                found = candidate;
+                break;
+            }
+            // 一个候选认完可能就把预算用光了（它自己就等满了超时）：下一个候选之前先看这一眼，
+            // 不然"预算"只管得住遍历，管不住一连串起不来的 JVM。
+            if (clock.elapsed() > options.budgetMs) {
+                return giveUpOverBudget();
+            }
+        }
+        if (!found.isEmpty()) {
+            break;
+        }
+    }
+
+    snapshot(clock.elapsed());
+    if (found.isEmpty()) {
+        qDebug() << "扫描 Program Files 找 Java 结束：没找到（" << statsText() << "）";  // i18n-ignore
+    } else {
+        qDebug() << "扫描 Program Files 找 Java 命中：" << found << "（" << statsText() << "）";  // i18n-ignore
+    }
+    return found;
+}
+
 GlobalJavaSettings::GlobalJavaSettings(QObject *parent)
     : QObject(parent),
-      m_xmx(kBuiltinXmxMb)  // 4GB
+      m_xmx(defaultXmxMb())  // 4GB
       ,
       m_xms(kBuiltinXmsMb)  // 1GB
       ,
@@ -1071,6 +1319,12 @@ void GlobalJavaSettings::setWarnVersionMismatch(bool warn) {
     save();
 }
 
+bool GlobalJavaSettings::usesDefaultMemory() const {
+    if (m_memoryAuto || m_xmx != kBuiltinXmxMb || m_xms != kBuiltinXmsMb) return false;
+    const QSettings settings;
+    return !settings.contains(kMemoryAuto) && !settings.contains(kXmx) && !settings.contains(kXms);
+}
+
 void GlobalJavaSettings::setAutoMemory(bool autoMemory) {
     // 只有"手动 → 自动"这一下要记现场。已经在自动档上再调一次 true 不能把现场覆盖成
     // 自动算出来的那个数 —— 用户切回手动时想拿回的是**开自动之前**的值。
@@ -1094,27 +1348,39 @@ void GlobalJavaSettings::restoreManualMemory() {
     save();
 }
 
-int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount) {
-    if (totalMb <= 0) {
-        // 读不到系统内存（非 Windows 平台、或者系统调用失败）：退回内置默认值。
-        // 这里**不**拿 availableMb 硬凑 —— 连总量都不知道，任何推算都是编的。
-        // 加成也不加：不知道这台机器有多少内存，"给整合包多点"就没有可加的基数。
-        return kBuiltinXmxMb;
-    }
+int GlobalJavaSettings::recommendedPackXmxMb(qint64 totalMb, int modCount,
+                                             int packRecommendedMb, int packMinimumMb) {
+    const bool largePack = modCount >= kLargePackModCount;
+    if (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0) return 0;
 
-    // 整合包规模那一档加在**基准**上（第 1 步），不是加在最后的结果上 —— 见上面
-    // kAutoXmxModsPerStep 那段：加成抬的是目标值，机器侧那两条硬顶照旧说了算。
-    qint64 budget = totalMb / 4 + modCountBonusMb(modCount);
-    // 先在"体面范围"里夹一次。三个参数都写成 qint64：常量是 int，混着传会让 qBound 的
-    // 重载解析变成二义的。
-    budget = qBound(qint64(kAutoXmxMinMb), budget, qint64(kAutoXmxMaxMb));
-    // 再套物理内存一半的硬顶。这一条**排在下限之后**是有意的：小机器上它会压过下限
-    // （2 GB 的机器给 1024 已经是一半了，1 GB 的机器只该给 512）—— 在一条本来就紧张的
-    // 机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来，比给个小值更糟。
-    budget = qMin(budget, totalMb / 2);
-    if (availableMb > 0) {
-        // 低可用内存也可以压过常规下限；末尾仍保留 JVM 能接受的最小值。
-        budget = qMin(budget, availableMb / 2);
+    qint64 budget = qMax<qint64>(0, totalMb) / 4 + (modCount >= 64 ? 512 : 0);
+    if (packRecommendedMb > 0) {
+        budget = packRecommendedMb;
+    } else if (largePack) {
+        budget = qMax(budget, kPackFitInterceptMb + qint64(kPackFitMbPerMod) * modCount);
+    }
+    if (packRecommendedMb <= 0) budget = qMin(budget, qint64(kAutoXmxMaxMb));
+    budget = qBound(qint64(MemoryBudget::minimumPackLaunchMb), qMax(budget, qint64(packMinimumMb)),
+                    qint64(MemoryBudget::maximumDeclaredPackHeapMb));
+    return roundDownToStep(budget + kAutoStepMb - 1);
+}
+
+int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount,
+                                      int packRecommendedMb, int packMinimumMb) {
+    const int packTarget = recommendedPackXmxMb(totalMb, modCount, packRecommendedMb, packMinimumMb);
+    if (totalMb <= 0 && (availableMb <= 0 || packTarget <= 0)) return kBuiltinXmxMb;
+
+    const qint64 measuredAvailable = totalMb > 0 ? qMin(totalMb, availableMb) : availableMb;
+    qint64 budget = packTarget;
+    if (packTarget > 0) {
+        const qint64 cap = measuredAvailable >= 0 ? MemoryBudget::packHeapLimitMb(measuredAvailable)
+                                                  : totalMb / 2;
+        budget = qMin(budget, cap);
+    } else {
+        budget = qBound(qint64(kAutoXmxMinMb), totalMb / 4 + (modCount >= 64 ? 512 : 0),
+                        qint64(kAutoXmxMaxMb));
+        budget = qMin(budget, totalMb / 2);
+        if (measuredAvailable > 0) budget = qMin(budget, measuredAvailable / 2);
     }
     // 但绝不小于 JVM 侧的下限（setXmx 会钳到 256）：返回一个会被 setter 悄悄改掉的值，
     // 就是"界面显示的和实际用的不一致"。
@@ -1233,18 +1499,14 @@ QString GlobalJavaSettings::pickMinimalJavaAtLeast(int requiredMajor,
 
 bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &configuredPath,
                                           QString *javaPathOut, QString *reasonOut) {
-    if (javaPathOut != nullptr) {
-        *javaPathOut = configuredPath;
-    }
+    const int minimumMajor = qMax(1, requiredMajor);
     const int configuredMajor = probeJavaMajorVersion(configuredPath);
-    if (requiredMajor <= 0 || configuredPath.isEmpty() || configuredMajor >= requiredMajor) {
+    if (configuredMajor >= minimumMajor) {
+        if (javaPathOut != nullptr) *javaPathOut = configuredPath;
         return true;
     }
 
     QMap<int, QString> candidates = scanLocalJavaVersions();
-    // NOTE: 刻意**不**翻 Program Files（findJavaInCommonLocations()）：它是递归扫整棵树、
-    // 而且每个 java.exe 都要跑一次 java -version，几百毫秒起步。真装在 Program Files
-    // 里的 Java 一般也在 PATH 上，上面那条就够。
     const auto addCandidate = [&candidates](const QString &path) {
         const int major = probeJavaMajorVersion(path);
         if (major > 0 && !candidates.contains(major)) {
@@ -1259,7 +1521,7 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
         }
     }
 
-    const QString picked = pickMinimalJavaAtLeast(requiredMajor, candidates);
+    const QString picked = pickMinimalJavaAtLeast(minimumMajor, candidates);
     if (picked.isEmpty()) {
         int highest = 0;
         for (auto it = candidates.cbegin(); it != candidates.cend(); ++it) {
@@ -1274,17 +1536,52 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
             const QString highestText = highest > 0
                 ? QStringLiteral("Java %1").arg(highest)
                 : QCoreApplication::translate("GlobalJavaSettings", "无");
-            *reasonOut =
-                QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1；当前使用：%2；检测到的最高版本：%3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
+            *reasonOut = requiredMajor > 0
+                ? QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1；当前使用：%2；检测到的最高版本：%3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
                     .arg(requiredMajor)
                     .arg(configured)
-                    .arg(highestText);
+                    .arg(highestText)
+                : QCoreApplication::translate("GlobalJavaSettings", "未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。");
         }
+        if (javaPathOut != nullptr) javaPathOut->clear();
         return false;
     }
     if (javaPathOut != nullptr) {
         *javaPathOut = picked;
     }
+    return true;
+}
+
+bool GlobalJavaSettings::serverJavaFor(int requiredMajor, const QString &configuredPath, bool automatic,
+                                       QString *javaPathOut, QString *reasonOut) {
+    if (javaPathOut) javaPathOut->clear();
+    if (reasonOut) reasonOut->clear();
+    if (!automatic) {
+        const int major = probeJavaMajorVersion(configuredPath);
+        if (major <= 0) {
+            if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+                "指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。");
+            return false;
+        }
+        if (major < requiredMajor) {
+            if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+                "此服务端需要 Java %1，指定的版本为 Java %2。请更换指定的 Java，或改为自动选择。")
+                .arg(requiredMajor).arg(major);
+            return false;
+        }
+        if (javaPathOut) *javaPathOut = configuredPath;
+        return true;
+    }
+    if (requiredMajor <= 0) return installerJavaFor(0, configuredPath, javaPathOut, reasonOut);
+
+    EffectiveJavaSettings settings;
+    settings.javaPath = configuredPath;
+    if (!ensureJavaForVersion(settings, requiredMajor, QString(), true, nullptr, false, false)) {
+        if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
+            "未找到 Java %1。请在「Java 管理」中下载，或在服务端启动设置中指定 Java。").arg(requiredMajor);
+        return false;
+    }
+    if (javaPathOut) *javaPathOut = settings.javaPath;
     return true;
 }
 
@@ -1561,7 +1858,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
         return true;
     }
 
-    candidate = findJavaInCommonLocations(majorVersion);
+    candidate = findJavaInRoots(commonJavaRoots(), majorVersion);
     if (!candidate.isEmpty()) {
         qDebug() << "Found matching Java in common locations:" << candidate;
         io.javaPath = candidate;

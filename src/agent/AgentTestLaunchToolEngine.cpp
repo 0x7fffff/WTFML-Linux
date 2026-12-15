@@ -6,6 +6,7 @@
 #include "AgentTestLaunchToolEngine.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentDiagnosticProjection.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -71,7 +72,9 @@ AgentToolSpec spec() {
 QJsonObject localEgress() {
     return QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
                        {QStringLiteral("decision"), QStringLiteral("auto")},
-                       {QStringLiteral("reason"), QStringLiteral("Test launch runs in the local workspace and never sends file contents")},
+                       {QStringLiteral("reason"),
+                        QCoreApplication::translate("AgentTestLaunchToolEngine",
+                                                    "试启动只在本机工作区进行，不发送文件内容")},
                        {QStringLiteral("redactionHits"), 0}};
 }
 
@@ -193,8 +196,30 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
     QJsonArray runs;
     QJsonArray evidence;
     int evidenceIndex = 1;
+    struct ResolvedRun {
+        QString failureSummary;
+        QJsonArray failureSignals;
+        AgentDiagnosticProjection::ModResolutionFindings findings;
+    };
+    auto resolveRun = [](const AgentTestLaunchRunResult &run) {
+        ResolvedRun resolved;
+        const AgentDiagnosticProjection::LaunchFailureFindings computed =
+            AgentDiagnosticProjection::launchFailureFindings(run.logTail);
+        resolved.failureSummary =
+            run.failureSummary.isEmpty() ? computed.summary : run.failureSummary;
+        resolved.failureSignals =
+            run.failureSignals.isEmpty() ? computed.failureSignals : run.failureSignals;
+        resolved.findings = AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+        return resolved;
+    };
     for (const AgentTestLaunchRunResult &run : summary.runs) {
         QJsonArray refs;
+        const ResolvedRun resolved = resolveRun(run);
+        // 证据片段优先用一眼结论；没有结论时回退 detail（再没有才用 loader 的冲突摘要）。
+        QString excerpt = !resolved.failureSummary.isEmpty() ? resolved.failureSummary
+                                                              : run.detail;
+        if (excerpt.isEmpty()) excerpt = resolved.findings.firstConflict();
+        excerpt = excerpt.left(400);
         for (const QString &ref : run.logRefs) {
             refs.append(ref);
             evidence.append(QJsonObject{
@@ -203,7 +228,7 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
                 {QStringLiteral("source"), ref},
                 {QStringLiteral("capturedAt"),
                  QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-                {QStringLiteral("excerpt"), run.detail.left(400)},
+                {QStringLiteral("excerpt"), excerpt},
             });
         }
         runs.append(QJsonObject{
@@ -217,16 +242,20 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             {QStringLiteral("stoppedAfterSettle"), run.stoppedAfterSettle},
             {QStringLiteral("durationMs"), run.durationMs},
             {QStringLiteral("detail"), run.detail},
+            {QStringLiteral("failureSummary"), resolved.failureSummary},
+            {QStringLiteral("failureSignals"), resolved.failureSignals},
             {QStringLiteral("logRefs"), refs},
             // 日志尾与 artifact 直接给：模型不用猜工作区路径。
             {QStringLiteral("logTail"), run.logTail},
             {QStringLiteral("logArtifactId"), run.logArtifactId},
+            {QStringLiteral("modResolution"), resolved.findings.toJson()},
         });
     }
     // 顶层给一份"一眼能读"的结论：最后一次运行的结果 + 它那一轮日志的 artifact。
     const AgentTestLaunchRunResult last = summary.runs.isEmpty()
                                               ? AgentTestLaunchRunResult{}
                                               : summary.runs.constLast();
+    const ResolvedRun lastResolved = resolveRun(last);
     return QJsonObject{
         {QStringLiteral("ok"), summary.ok},
         {QStringLiteral("success"), summary.ok},
@@ -238,8 +267,11 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         {QStringLiteral("milestoneReached"), last.milestoneReached},
         {QStringLiteral("exitCode"), last.exitCode},
         {QStringLiteral("crashDetected"), last.crashed || last.newCrashReport},
+        {QStringLiteral("failureSummary"), lastResolved.failureSummary},
+        {QStringLiteral("failureSignals"), lastResolved.failureSignals},
         {QStringLiteral("logArtifactId"), last.logArtifactId},
         {QStringLiteral("logTail"), last.logTail},
+        {QStringLiteral("modResolution"), lastResolved.findings.toJson()},
         {QStringLiteral("runs"), runs},
         {QStringLiteral("evidence"), evidence},
     };
@@ -263,47 +295,71 @@ bool AgentTestLaunchToolEngine::handles(const QString &internalName) const {
 }
 
 AgentToolResult AgentTestLaunchToolEngine::errorResult(Agent::ErrorKind kind,
-                                                       const QString &message) const {
+                                                       const QString &message,
+                                                       const QString &errorCode) const {
     AgentToolResult result;
     result.status = AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
+    // 标准错误码：`AgentToolError` 按码判可重试与封口，报告里的失败分类才分得开。
+    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
     return result;
 }
 
 AgentToolResult AgentTestLaunchToolEngine::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
-    if (!handles(internal)) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("未知工具。"));  // i18n-ignore
+    if (!handles(internal)) {
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("未知工具。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
+    }
     if (m_active) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有一个测试启动在运行。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有一个测试启动在运行。"),  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     const AgentToolSpec toolSpec = specs().constFirst();
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
     }
     AgentTestLaunchOptions options;
     if (!parseOptions(call.arguments, &options, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
     }
     if (m_host == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
     QString contextProblem;
     const AgentToolContext context =
         m_provider != nullptr ? m_provider(&contextProblem) : AgentToolContext{};
     if (!contextProblem.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, contextProblem);
+        return errorResult(Agent::ErrorKind::ToolError, contextProblem,
+                           QStringLiteral("missing_required_context"));
     }
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"),  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
     if (!workspaceId.isEmpty() &&
         (workspaceId.size() > 80 || workspaceId.contains(QLatin1Char('/')) ||
          workspaceId.contains(QLatin1Char('\\')))) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("workspaceId 不合法。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("workspaceId 不合法。"),  // i18n-ignore
+                           QStringLiteral("invalid_arguments"));
+    }
+
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
 
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -313,6 +369,9 @@ AgentToolResult AgentTestLaunchToolEngine::invoke(const Agent::ToolCall &call) {
     pending.options = options;
     pending.workspaceId = workspaceId;
     m_pending.insert(approvalId, pending);
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+        return resolveApproval(approvalId, true);
+    }
 
     const QString summary =
         QStringLiteral("在隔离工作区启动「%1」：最多 %2 秒，里程碑 %3，重复 %4 次。")  // i18n-ignore
@@ -341,20 +400,25 @@ AgentToolResult AgentTestLaunchToolEngine::invoke(const Agent::ToolCall &call) {
 AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approvalId,
                                                            bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("审批请求已失效。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("审批请求已失效。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
         AgentToolResult result = errorResult(
             Agent::ErrorKind::ApprovalDenied, QStringLiteral("用户拒绝了本次测试启动；未启动进程。"));  // i18n-ignore
-        result.data = QJsonObject{{QStringLiteral("denied"), true}};
+        result.data = QJsonObject{{QStringLiteral("denied"), true},
+                                  {QStringLiteral("errorCode"),
+                                   QStringLiteral("permission_denied")}};
         return result;
     }
     if (m_active) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有一个测试启动在运行。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有一个测试启动在运行。"),  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     if (m_host == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
 
     m_active = true;
@@ -381,6 +445,13 @@ AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approv
             if (!summary.ok) {
                 out.error.kind = Agent::ErrorKind::ToolError;
                 out.error.message = out.summary;
+                // 启动跑过但没达到目标：超时归 `timeout`，其余归 `verification_failed`，
+                // 不落回 `unknown`。
+                const bool timedOut =
+                    !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
+                out.data.insert(QStringLiteral("errorCode"),
+                                timedOut ? QStringLiteral("timeout")
+                                         : QStringLiteral("verification_failed"));
             }
             if (m_sink) m_sink(activeCall, out);
         },
@@ -389,7 +460,8 @@ AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approv
         m_active = false;
         m_activeCall = {};
         return errorResult(Agent::ErrorKind::ToolError,
-                           problem.isEmpty() ? QStringLiteral("测试启动没有开始。") : problem);  // i18n-ignore
+                           problem.isEmpty() ? QStringLiteral("测试启动没有开始。") : problem,  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;

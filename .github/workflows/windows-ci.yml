@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Check doc links, repo layout, surface registry and i18n guard
+      - name: Check doc links, repo layout, surface registry, agent release and i18n guard
         shell: pwsh
         run: |
           ./tools/check-doc-links.ps1
@@ -63,6 +63,9 @@ jobs:
           ./tools/check-repo-layout.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tools/check-surface-registry.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 提示词/知识文件预算、审批闸调用点、危险开关默认值
+          ./tools/check-agent-release.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 界面中文必须包在 tr() 里才翻得出来；基线见 tools/i18n-baseline.txt
           ./tools/check-i18n.ps1
@@ -78,7 +81,11 @@ jobs:
     if: ${{ needs.plan.outputs.run_tests == 'true' }}
     name: ${{ matrix.suite }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    # 45 分钟不够：改动面大（`src/manage/`、`src/util/` 这类被很多模块共用的文件）时，
+    # plan 会选中几乎全部模块，ci-integration 要现编 mw_check 全套再跑完（真机量过 40–55 分钟），
+    # 45 分钟的作业上限会在**跑完之前**把整份作业砍掉 —— 表现为 ci-integration 被 cancelled、
+    # 汇总的 build-and-test 跟着红。测试本身没失败。放宽到 90 分钟只给足时间，不放宽任何判据。
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

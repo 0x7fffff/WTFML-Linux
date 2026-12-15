@@ -51,6 +51,8 @@ struct VersionDisplayParts {
     /// 一个地方单独去读一次，实例树每一行就多一次文件打开。图标和显示名是同一次
     /// 读取的两半。
     QString icon;
+
+    bool operator==(const VersionDisplayParts &) const = default;
 };
 
 /**

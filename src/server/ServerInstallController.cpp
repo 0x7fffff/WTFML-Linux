@@ -654,8 +654,17 @@ void ServerInstallController::verifyInstall() {
     if (m_cancelling) {
         return;
     }
-    // 判据**复用列表那一份**（`ServerRegistry::describe()` 里最后那一段）—— 这里要是自己
-    // 另判一遍，就会出现"任务中心说装好了、列表那一行还写着未安装"，而两边都没报错。
+    // 工作区会接受改过名的入口。安装任务仍核对它本次计划生成的 JAR，避免将原有文件认作本次产物。
+    if (m_plan.launchTokens.value(0) == QLatin1String("-jar")) {
+        const QDir dir(m_dir);
+        for (const auto &marker : m_plan.installedMarkers) {
+            if (!QFileInfo(dir.filePath(marker)).isFile()) {
+                fail(QCoreApplication::translate("ServerInstallController", "安装校验失败：%1")
+                         .arg(QCoreApplication::translate("ServerRegistry", "安装不完整：缺少 %1").arg(marker)));
+                return;
+            }
+        }
+    }
     const ServerRegistry::Entry entry = ServerRegistry::describe(m_serverId, nullptr);
     if (!entry.installed) {
         fail(QCoreApplication::translate("ServerInstallController", "安装校验失败：%1")

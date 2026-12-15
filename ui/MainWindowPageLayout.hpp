@@ -56,14 +56,11 @@ inline constexpr int kSettingsLabelWidth = 148;
 /// 必须是同一个数，所以唯一的出处是 MainWindowUI::avatarSize()（见头文件）。
 inline const int kAvatarSize = MainWindowUI::avatarSize();
 
-/// 「启动游戏」按钮的高度。两行文字仍有足够呼吸空间，但不占掉启动卡近一半高度。
-inline constexpr int kStartButtonMinHeight = 76;
-
 /// 主窗口默认大小（首次启动、设置页「恢复默认」）：1024 宽刚好不触发导航轨的窄窗强制折叠。
 inline constexpr int kMainWindowDefaultWidth = 1024;
 inline constexpr int kMainWindowDefaultHeight = 620;
 /// 主窗口最小大小：工具箱目录页和各工具页、主页在这个大小下整页放得下、不出纵向滚动条，
-/// 设置四个页签没有横向溢出。高度看工具箱「旗帜」页：585 起整页放得下（584 差 1px），再留 5px 给 125% / 150% 缩放取整和字体回退。
+/// 设置五个页签没有横向溢出。高度看工具箱「旗帜」页：585 起整页放得下（584 差 1px），再留 5px 给 125% / 150% 缩放取整和字体回退。
 inline constexpr int kMainWindowMinWidth = 900;
 inline constexpr int kMainWindowMinHeight = 590;
 
@@ -74,13 +71,15 @@ inline constexpr int kHomeSkinViewerHeight = 322;
 /// 主页两栏的左右页边距（相等），和左栏里再往里缩的那一截：合起来是设计稿标题 / 启动区离页左 44。
 inline constexpr int kHomeHeroMargin = 36;
 inline constexpr int kHomeHeroInset = 8;
-/// 右上账号胶囊的宽（设计稿按内容约 180；名字长了在里面省略）。
-inline constexpr int kHomeAccountPillWidth = 184;
-inline constexpr int kHomeAccountPillHeight = 44;
+/// 右上账号入口：圆头像 36，按钮 44 见方（悬停 / 弹层开着时头像外圈那一圈淡底）。
+inline constexpr int kHomeAccountButtonSize = 44;
+inline constexpr int kHomeAccountAvatarSize = 36;
 /// 实例带等分可用宽度。放不下名称和版本时切换为图标加播放钮。
 inline constexpr int kHomeTileMinTextWidth = 160;
 inline constexpr int kHomeTileMaxWidth = 320;
 inline constexpr int kHomeTileHeight = 64;
+/// 实例带页签那一行到卡片顶的间距（卡片槽 = 它 + kHomeTileHeight，常年留着）。
+inline constexpr int kHomeStripCardsGap = 6;
 /// 主页启动区卡片底下给「启动游戏」柔光留的余量（光晕向下偏 10、模糊 30）。
 inline constexpr int kHomeLaunchGlowRoom = 24;
 
@@ -217,12 +216,16 @@ void markSurface(QWidget *widget, const QString &value);
 
 void markTextRole(QWidget *label, const QString &value);
 
-/// 搜索框左边那枚放大镜（跟着主题重新着色）。
-void addSearchIcon(QLineEdit *edit);
+/// 实例页 / 服务端页 / 预设管理页筛选行右端那个搜索框的宽度。
+inline constexpr int kListFilterSearchWidth = 280;
+/// 搜索 / 筛选框的**唯一入口**：左边一枚跟着主题着色的放大镜，默认带清除小叉，高度不写
+/// （应用级 QSS 给 `Theme::inputHeight()`，和同排的按钮、筛选片上下齐平）。页面别再自己
+/// `new QLineEdit` 当搜索框、别给它写高度；@p name 为空就不设 objectName。
+/// @p clearButton 只在页面有写明的理由时传 false（例如下载页：旁边已有「清空条件」）。
+QLineEdit *makeSearchEdit(QWidget *parent, const QString &name, const QString &placeholder, bool clearButton = true);
 /// 把搜索框的最小宽取成「占位字实测宽 + 图标与清除钮的留白」，夹在 [lo, hi]：中文占位短，落在 @p lo；
 /// 英文占位长，放宽到放得下（上限 @p hi），不再被省略号截断。
 void fitSearchWidth(QLineEdit *edit, int lo, int hi);
-QLineEdit *makeListFilterSearch(QWidget *parent, const QString &name, const QString &placeholder);
 
 void styleSidebarList(QListWidget *list);
 

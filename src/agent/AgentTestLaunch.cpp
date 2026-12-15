@@ -11,6 +11,7 @@
 
 #include "AgentKnowledgeRules.hpp"
 
+#include <QSet>
 #include <QStringList>
 
 bool AgentTestLaunchMilestones::isMainMenuLine(const QString &line) {
@@ -43,4 +44,42 @@ QString AgentTestLaunchMilestones::normalizeMilestone(const QString &value) {
 
 bool AgentTestLaunchMilestones::validMilestone(const QString &value) {
     return milestoneIds().contains(value.trimmed().toLower());
+}
+
+QString mergeTestLaunchLog(const QString &capturedLog, const QString &latestLog) {
+    constexpr int kMaxLogBytes = 512 * 1024;
+    auto normalized = [](QString text) {
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        return text;
+    };
+    auto capTail = [&normalized](const QString &text) {
+        QString value = normalized(text);
+        QByteArray bytes = value.toUtf8();
+        if (bytes.size() > kMaxLogBytes) bytes = bytes.right(kMaxLogBytes);
+        return QString::fromUtf8(bytes);
+    };
+
+    QString merged = capTail(capturedLog);
+    const QString latest = capTail(latestLog);
+    QSet<QString> seen;
+    for (const QString &line : merged.split(QLatin1Char('\n'))) {
+        QString key = line.trimmed();
+        if (key.startsWith(QStringLiteral("[stdout] "))) key.remove(0, 9);
+        if (key.startsWith(QStringLiteral("[stderr] "))) key.remove(0, 9);
+        key = key.trimmed();
+        if (!key.isEmpty()) seen.insert(key);
+    }
+    const bool needNewline = !merged.isEmpty() && !merged.endsWith(QLatin1Char('\n'));
+    if (needNewline) merged += QLatin1Char('\n');
+    for (const QString &line : latest.split(QLatin1Char('\n'))) {
+        QString key = line.trimmed();
+        if (key.isEmpty() || seen.contains(key)) continue;
+        seen.insert(key);
+        merged += line;
+        merged += QLatin1Char('\n');
+    }
+    QByteArray bytes = merged.toUtf8();
+    if (bytes.size() > kMaxLogBytes) bytes = bytes.right(kMaxLogBytes);
+    return QString::fromUtf8(bytes);
 }

@@ -18,6 +18,7 @@
 #include <QRecursiveMutex>
 #include <QMutexLocker>
 #include "util/StartupAcceptance.hpp"
+#include "util/Elevation.hpp"
 
 #include "MainWindow.hpp"
 #include "util/FileAssociations.hpp"
@@ -25,6 +26,7 @@
 #include "perf/PerfProbe.hpp"  // 测量构建专用；普通构建里 attach() 是内联空函数
 #include "../ui/ChromeDialog.hpp"
 #include "../ui/Animations.hpp"  // 按下按钮那一份动效（见下面那段 NOTE）
+#include "../ui/PreeditPlaceholderFilter.hpp"  // 多行输入框组字时让开占位提示
 #include "../ui/WheelFocusFilter.hpp"  // 下拉框、数字框没有焦点时不认滚轮
 #include "../ui/InlineMessage.hpp"
 #include "../ui/OverlayHost.hpp"
@@ -189,6 +191,34 @@ void openFileLog() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // 管理员副本：只给一个文件夹加一条写权限，做完立刻退出（见 src/util/Elevation.hpp）。
+    //
+    // 必须排在最前面：这个进程是用 `ShellExecuteEx(runas)` 拉起来的，如果走到下面的
+    // `installFileLog()` / 目录锁 / 建窗口，它会把**正在跑的那一份**的日志清掉、把目录锁
+    // 抢走。所以这里只看命令行、不建界面、不碰盘上任何状态。
+    {
+        QString grantRoot;
+        QString grantSid;
+        for (int index = 1; index < argc; ++index) {
+            const QString argument = QString::fromLocal8Bit(argv[index]);
+            const auto valueOf = [&argument](const char *prefix) {
+                const QString head = QLatin1String(prefix);
+                if (!argument.startsWith(head)) return QString();
+                QString value = argument.mid(int(head.size()));
+                if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) &&
+                    value.endsWith(QLatin1Char('"'))) {
+                    value = value.mid(1, value.size() - 2);
+                }
+                return value;
+            };
+            if (grantRoot.isEmpty()) grantRoot = valueOf("--fs-grant-acl=");
+            if (grantSid.isEmpty()) grantSid = valueOf("--fs-grant-sid=");
+        }
+        if (!grantRoot.isEmpty() && !grantSid.isEmpty()) {
+            return Elevation::runGrantAclChild(grantRoot, grantSid);
+        }
+    }
+
     // **handler 排在 QApplication 构造之前**。上面那段 NOTE 说设计动机正是
     // 要留住"字体库那几句"（它们比当前游戏文件夹还早）：那一句若排在 QApplication
     // 构造**之后**，那几句话发生在 handler 装上之前，既没进 state.pending 也没进日志文件，
@@ -362,6 +392,8 @@ int main(int argc, char *argv[]) {
     Anim::installScrollBarAnimation(app);
     // 下拉框、数字框没有焦点时不认滚轮（全局，一处处理）。
     WheelFocusFilter::install(app);
+    // 多行输入框组字时占位提示让开（全局，一处处理，#314）。
+    PreeditPlaceholderFilter::install(app);
 
 
     // 旧版把智能体与下载缓存放在 `<LOCALAPPDATA>/WTFML/WTFML/...` 三层下面；启动时搬一次到
@@ -373,16 +405,36 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    QElapsedTimer startupTimer;
+    startupTimer.start();
     MainWindow window;
+    qInfo() << "[startup] MainWindow ctor" << startupTimer.elapsed() << "ms";
     if (!firstRunRoot.isEmpty()) {
         window.setWindowTitle(QCoreApplication::translate("MainWindow", "WTFML · 首次使用测试"));
     }
     if (acceptance.enabled() && acceptance.windowWidth > 0) {
         window.resize(acceptance.windowWidth, acceptance.windowHeight);
     }
-    // 开程序「雾散开」：首帧画成起手样子（磨砂、四组内容藏着、品牌标空着），首帧之后才动。
-    WindowMotion::armOpening(&window);
-    window.show();
+    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
+    QString externalFile;
+    for (int i = 1; i < argc; ++i) {
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
+        if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
+            externalFile = argument;
+            break;
+        }
+    }
+    // 设置里「启动时打开」选了 HUD：只开 HUD。首次使用测试、验收档、带着文件打开时
+    // 仍开完整界面（那几条都要在完整界面里接着走）。
+    if (window.startsInHud() && firstRunRoot.isEmpty() && !acceptance.enabled() && externalFile.isEmpty()) {
+        window.showHud();
+    } else {
+        // 开程序「雾散开」：首帧画成起手样子（磨砂、四组内容藏着、品牌标空着），首帧之后才动。
+        WindowMotion::armOpening(&window);
+        window.show();
+    }
+    qInfo() << "[startup] window shown" << startupTimer.elapsed() << "ms";
 
     // 日志文件到这一刻才开：窗口立起来 = FolderManager 已经把「当前游戏文件夹」从
     // QSettings 里恢复好了，落点才是对的（见 installFileLog 的 NOTE）。
@@ -390,21 +442,8 @@ int main(int argc, char *argv[]) {
     qInfo() << "[WTFML] version" << app.applicationVersion();
     StartupAcceptance::attach(acceptance, window);
 
-    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
-    {
-        QString externalFile;
-        for (int i = 1; i < argc; ++i) {
-            const QString argument = QString::fromLocal8Bit(argv[i]);
-            if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
-            if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
-                externalFile = argument;
-                break;
-            }
-        }
-        if (!externalFile.isEmpty()) {
-            const QString file = externalFile;
-            QTimer::singleShot(0, &window, [&window, file] { window.openExternalFile(file); });
-        }
+    if (!externalFile.isEmpty()) {
+        QTimer::singleShot(0, &window, [&window, externalFile] { window.openExternalFile(externalFile); });
     }
 
     // 特供版（-DWTFML_DIAG_DOWNLOAD=ON）的下载明细：和 wtfml.log 同一个目录、同一份

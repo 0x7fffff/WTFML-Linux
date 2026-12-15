@@ -24,6 +24,7 @@ public:
     /// `closeEvent` 按"没有游戏在跑"放行 —— 于是窗口关了、启动却还在继续跑，
     /// 最后在用户看不见的地方把一个游戏/一个运行时下载留在那儿。
     bool isStarting() const { return m_startInProgress; }
+    QString startingVersionId() const { return m_startingVersionId; }
     /// 取消正在走的那一趟启动。**只是竖旗子**，真正的退出发生在下一个检查点
     /// （换令牌之后 / natives 之后 / 问完 Java 之后 / 下完 Java 之后 / `startGame()` 之前）——
     /// 那些正是嵌套事件循环把用户输入放进来过的地方。
@@ -43,10 +44,18 @@ public:
     bool abortRequestedForTest() const { return m_abortRequested; }
     StartCancelSource cancelSourceForTest() const { return m_cancelSource; }
 private:
- QString verifyStartupFiles(const QString &versionId, const QJsonObject &versionJson,
-                            Tasks::TaskId launchTask);
+ /// 启动前校验的结果：界面上那句（截断的）提示 + 转发给智能体要的全量事实。
+ struct StartupFilesResult {
+     QString problem;      ///< 非空 = 没通过（界面那句提示）
+     VersionIntegrity::Report report;  ///< 最后一次扫描的完整结论
+     QList<DownloadManager::FailedJob> failedJobs;  ///< 这一批补全失败的全部作业
+     QString blockedReason;  ///< 补全压根没跑起来的原因；空 = 跑过了
+ };
+ StartupFilesResult verifyStartupFiles(const QString &versionId, const QJsonObject &versionJson,
+                                       Tasks::TaskId launchTask);
  MainWindow *m_owner = nullptr;
  QString m_startupRepairVersion;
+ QString m_startingVersionId;
  /// 这一条启动路**此刻正在走**。判据在 `onStartButtonClicked()` 开头（见那儿的长注释）：
  /// 换令牌 / 下 Java 那两段同步等待里会转起嵌套事件循环，那个循环不排用户输入，
  /// 「启动」按钮照样点得动 —— 不挡的话同一条路会并行走两遍。

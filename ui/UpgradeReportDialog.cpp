@@ -4,6 +4,10 @@
  */
 
 #include "UpgradeReportDialog.hpp"
+#include "MainWindowPageLayout.hpp"
+
+#include "RowActivation.hpp"
+#include "Theme.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -12,15 +16,74 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
+#include <QStyledItemDelegate>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <QtMath>
 
 #include <utility>
 
-#include "Animations.hpp"
-#include "Theme.hpp"
+namespace {
+
+class ReportTree final : public QTreeWidget {
+public:
+    explicit ReportTree(QWidget *parent) : QTreeWidget(parent) {
+        connect(header(), &QHeaderView::sectionResized, this, [this] { scheduleDelayedItemsLayout(); });
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        // 只让左键手势进入列表的点击处理。
+        if (event->button() == Qt::LeftButton) QTreeWidget::mousePressEvent(event);
+    }
+};
+
+class ReportRowDelegate final : public QStyledItemDelegate {
+public:
+    explicit ReportRowDelegate(QTreeWidget *tree) : QStyledItemDelegate(tree), m_tree(tree) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        if (!index.parent().isValid()) return size;
+
+        QStyleOptionViewItem cell(option);
+        initStyleOption(&cell, index);
+        const int margin = m_tree->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &cell, m_tree) + 1;
+        const int indentation = index.column() == 0 ? 2 * m_tree->indentation() : 0;
+        const int width = qMax(1, m_tree->columnWidth(index.column()) - indentation - 2 * margin);
+        QString wrapped = cell.text;
+        wrapped.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+        wrapped.replace(QLatin1Char('\n'), QChar::LineSeparator);
+        QTextLayout layout(wrapped, cell.font);
+        QTextOption textOption;
+        textOption.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(textOption);
+        const qreal leading = qMax<qreal>(0.0, QFontMetricsF(cell.font).leading());
+        qreal textHeight = 0.0;
+        layout.beginLayout();
+        for (int lineIndex = 0;; ++lineIndex) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid()) break;
+            line.setLineWidth(width);
+            if (lineIndex > 0) textHeight += leading;
+            textHeight += line.height();
+        }
+        layout.endLayout();
+        const int height = qCeil(textHeight);
+        size.setHeight(qMax(size.height(), height + 2 * margin));
+        return size;
+    }
+
+private:
+    QTreeWidget *m_tree;
+};
+
+}  // namespace
 
 QString UpgradeReportDialog::searchName() { return QStringLiteral("upgradeReportSearch"); }
 QString UpgradeReportDialog::bucketFilterName() { return QStringLiteral("upgradeReportBucket"); }
@@ -39,10 +102,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->setSpacing(10);
 
     auto *tools = new QHBoxLayout;
-    m_search = new QLineEdit(this);
-    m_search->setObjectName(searchName());
-    m_search->setPlaceholderText(tr("搜索模组名或依据"));
-    m_search->setClearButtonEnabled(true);
+    m_search = MainWindowPageLayout::makeSearchEdit(this, searchName(), tr("搜索模组名或依据"));
     m_bucket = new QComboBox(this);
     m_bucket->setObjectName(bucketFilterName());
     m_bucket->addItem(tr("全部"), -1);
@@ -57,14 +117,26 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     tools->addWidget(m_showCompatible);
     root->addLayout(tools);
 
-    m_tree = new QTreeWidget(this);
+    m_tree = new ReportTree(this);
     m_tree->setObjectName(treeName());
     m_tree->setHeaderLabels({tr("项目"), tr("依据")});
     m_tree->setRootIsDecorated(true);
     m_tree->setFrameShape(QFrame::NoFrame);  // 不描框：列表那块淡底自己就是边界
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_tree->header()->setStretchLastSection(true);
-    Anim::animateExpansion(m_tree);
+    m_tree->header()->setSectionResizeMode(QHeaderView::Stretch);
+    m_tree->setWordWrap(true);
+    m_tree->setTextElideMode(Qt::ElideNone);
+    m_tree->setItemDelegate(new ReportRowDelegate(m_tree));
+    // 报告组头即时展开，避开自绘动画在展开信号中再次切换节点的路径（#253）。
+    m_tree->setAnimated(false);
+    const auto isGroup = [](QTreeWidgetItem *item) {
+        return item != nullptr && item->parent() == nullptr && item->childCount() > 0;
+    };
+    connectRowActivation(m_tree, [this, isGroup](QTreeWidgetItem *item) {
+        if (isGroup(item)) {
+            m_tree->setCurrentItem(item);
+            item->setExpanded(!item->isExpanded());
+        }
+    }, isGroup);
     root->addWidget(m_tree, 1);
 
     m_summary = new QLabel(this);
@@ -73,6 +145,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->addWidget(m_summary);
 
     auto *close = new QPushButton(tr("关闭"), this);
+    close->setAutoDefault(false);
     Theme::markButton(close, Theme::ButtonKind::Neutral);
     root->addWidget(close, 0, Qt::AlignRight);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
@@ -124,6 +197,8 @@ void UpgradeReportDialog::refresh() {
             auto *item = new QTreeWidgetItem(header);
             item->setText(0, row.name);
             item->setText(1, row.detail);
+            item->setToolTip(0, row.name.toHtmlEscaped());
+            item->setToolTip(1, row.detail.toHtmlEscaped());
         }
     }
 

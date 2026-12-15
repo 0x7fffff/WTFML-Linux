@@ -1,0 +1,22 @@
+{
+  "id": "mod-binary-incompatible",
+  "title": "模组与前置 API 二进制不兼容",
+  "rootCause": "MOD_BINARY_INCOMPATIBLE",
+  "phase": "mod_initialization",
+  "expectedAction": "check_mod_compatibility",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [main/ERROR]: java.lang.NoSuchMethodError: 'void examplelib.api.ExampleApi.register(java.lang.String)'\n\tat com.example.exampleaddon.ExampleAddon.onInitialize(ExampleAddon.java:42)\n\tat net.fabricmc.loader.impl.FabricLoaderImpl.invokeEntrypoints(FabricLoaderImpl.java:372)",
+  "filesBefore": {
+    "mods/exampleaddon-1.0.0.jar": "exampleaddon 1.0.0",
+    "mods/examplelib-2.0.0.jar": "examplelib 2.0.0"
+  },
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

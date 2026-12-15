@@ -165,6 +165,25 @@ int runUpgradeSelectionTests(const QString &) {
               "US9 取消截图之后合计只剩配置两行");
     }
 
+    {
+        using UpgradePageState::isOlderVersion;
+        check(isOlderVersion(QStringLiteral("26.4"), QStringLiteral("26.3"), {}) &&
+                  isOlderVersion(QStringLiteral("1.21.10"), QStringLiteral("1.21.9"), {}) &&
+                  !isOlderVersion(QStringLiteral("1.21.9"), QStringLiteral("1.21.10"), {}) &&
+                  !isOlderVersion(QStringLiteral("26.4"), QStringLiteral("26.4"), {}),
+              "US10 正式版按数字段比较，同版本仍可升级加载器");
+        const QStringList chronology{QStringLiteral("1.21.4"), QStringLiteral("24w46a"), QStringLiteral("1.21.3")};
+        check(isOlderVersion(QStringLiteral("24w46a"), QStringLiteral("1.21.3"), chronology) &&
+                  !isOlderVersion(QStringLiteral("24w46a"), QStringLiteral("1.21.4"), chronology) &&
+                  !isOlderVersion(QStringLiteral("custom"), QStringLiteral("1.21.3"), chronology),
+              "US10 快照使用清单顺序，未知版本保持可选");
+        UpgradePageState::State downgrade;
+        downgrade.targetOlder = true;
+        check(UpgradePageState::firstBlocker(downgrade) == UpgradePageState::Blocker::TargetOlder &&
+                  !UpgradePageState::blockerText(UpgradePageState::Blocker::TargetOlder).isEmpty(),
+              "US10 已识别的降级先于加载器选择拦截并说明原因");
+    }
+
     // US10：页面状态——目标/名字/选择/报告四道闸。
     {
         using UpgradePageState::Blocker;

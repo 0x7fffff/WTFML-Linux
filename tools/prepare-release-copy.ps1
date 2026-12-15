@@ -17,7 +17,7 @@
        再给副本挂上 debuglink（`.gnu_debuglink` 只是指个名字，几十字节）。
        这一步在部分 binutils 上不支持 PE 目标 —— 不支持就**跳过并写明**，不算失败：
        排查用的原件本来也留在构建目录里。
-    5. 写 `release-copy.json`：两份的字节数与 SHA-256、导入清单、原件路径。
+    5. 复制内嵌拼音数据的许可声明，并写 `release-copy.json`：两份的字节数与 SHA-256、导入清单、原件路径。
 
     原 exe 的 SHA-256 最后会再读一次核对一次：它要是变了，说明有人同时在构建，
     这一份副本的来路就说不清，脚本报错退出。
@@ -86,6 +86,8 @@ $imports = Get-Imports $exe
 
 $slim = Join-Path $out 'WTFMinecraftLauncher.exe'
 Copy-Item -LiteralPath $exe -Destination $slim
+Copy-Item -LiteralPath (Join-Path $repo 'assets/pinyin/LICENSE') `
+    -Destination (Join-Path $out 'Unicode-Pinyin-LICENSE.txt')
 $null = Invoke-Bounded 'strip.exe' @('--strip-unneeded', $slim)
 $slimImports = Get-Imports $slim
 if (@(Compare-Object $imports $slimImports).Count -ne 0) {

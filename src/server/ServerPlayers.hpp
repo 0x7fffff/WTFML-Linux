@@ -21,8 +21,7 @@
  *
  * 离线模式（`online-mode=false`）的服务端按 `OfflinePlayer:<名字>` 的 MD5 算 UUID
  * （把版本位改成 3、变体位改成 RFC 4122）。所以「按名字加一条」在离线服务器上是**确定的**，
- * 不用登录 Mojang；正版模式下名单里那个 UUID 是 Mojang 的，控制台 `whitelist add` 才会解析
- * 对 —— 界面上那句提醒写在 `MainWindow` 那边。
+ * 在线服务端的 UUID 由官方玩家档案提供，调用方先查询档案再写名单。
  */
 
 #pragma once
@@ -31,6 +30,8 @@
 #include <QDateTime>
 #include <QList>
 #include <QString>
+
+class QJsonObject;
 
 namespace ServerPlayers {
 
@@ -85,6 +86,11 @@ int indexOf(const QList<Entry> &entries, List list, const QString &identity);
 
 /// 离线服务端给 @p name 算的 UUID（带连字符、小写）。
 QString offlineUuid(const QString &name);
+
+/// 校验用于在线档案查询的 Java 玩家名称。
+bool validProfileName(const QString &name);
+/// 读取与请求名称一致的官方档案，成功时返回规范化 UUID 和名称。
+Entry onlineProfile(const QJsonObject &profile, const QString &requestedName);
 
 /// 造一条新记录：白名单 / op / 封禁玩家 按名字算离线 UUID；封禁 IP 直接收那个地址。
 /// @p now 用来写 `created`（封禁那两档）；`expires` 一律 `forever`。

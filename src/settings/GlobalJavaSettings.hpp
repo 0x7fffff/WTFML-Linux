@@ -207,9 +207,42 @@ public:
     static int majorVersionFromReleaseFile(const QString &releaseText);
 
     /**
+     * @brief 这份文件是不是一个**能交给 Windows 去跑的** PE 映像。
+     * @param path 待检查的文件。
+     * @return 文件头是 MZ、偏移 0x3C 那个 `e_lfanew` 指到 `PE\0\0`、机器类型是 i386 / x64 /
+     *         ARM64 时返回 true；其余（文本文件、空文件、截断的、`e_lfanew` 离谱的）返回 false。
+     *
+     * 为什么要先看一眼再起进程：`CreateProcess` 对**坏掉的映像**的行为跟着机器走 —— 本机（Windows 11
+     * 客户端）立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH，CI 的 Windows Server 上同一条测试
+     * 在走进这一趟之后再没出过一行输出，直到阶段的 900 s 上限把进程杀掉（2026-12-05 ci-core，
+     * 那条路上能无限期等下去的就只有 `QProcess::start()` 里那条 `CreateProcess`）。
+     * 真 java.exe 一定是 PE 映像，读两小段头的代价比让系统去试一趟低得多，也不会把界面拖住。
+     *
+     * 公开它是为了让验证工程能直接钉这张表：各种坏头的文件是造得出来的，
+     * 真跑去 `CreateProcess` 才知道结果的那种验法跟着机器变。
+     */
+    static bool looksLikeWindowsExecutableImage(const QString &path);
+
+    /**
+     * @brief 「真的问一次这份 java.exe 是什么版本」那一趟（默认实现是起一次 `java -version`）。
+     *
+     * 返回 true 表示它答了，`versionOutput` 接它说的原话（`java -version` 是写到 stderr 的）。
+     * 验证工程会把它换成自己的函数：只有这样才能把"起进程失败 / 起进程挂住"这两件事做成
+     * **确定的**用例 —— 真机上它们取决于操作系统对那份 exe 的处理，跟着机器变。
+     */
+    using JavaVersionVerify =
+        std::function<bool(const QString &exe, QString *versionOutput, int timeoutMs)>;
+
+    /**
      * @brief 认出一个 java.exe 的主版本：先读 release 文件，读不到才真的跑一次 java -version。
      * @param javaExe java.exe 的完整路径。
      * @param versionOutput 退回探测时用来接 java -version 的原始输出（可以传 nullptr）。
+     * @param verifyTimeoutMs 退回 `java -version` 那一趟的超时。默认 5 s；Program Files 扫描
+     *        传 1.5 s —— 一趟要认好几个候选，起不来的 JVM 不值得让界面等它 5 s。
+     * @param verify 起进程那一趟（空 = 真的起；验证工程换成自己的函数，见 JavaVersionVerify）。
+     *        它整趟都在**别的线程**上跑、主线程只等到 `verifyTimeoutMs + 收尸时间`：
+     *        `QProcess::start()` 里那条 `CreateProcess` 没有超时参数，那一条上挂住时
+     *        任何放在它**后面**的判断都来不及。
      * @return 主版本号；exe 不存在、或者两种办法都认不出来时返回 -1。
      *
      * NOTE: 不是每个运行时都有 release。原版启动器那份 jre-legacy（Java 8 的老布局）就只有
@@ -227,15 +260,76 @@ public:
      * javaMatchesMajor()：后者只回答"是不是这个版本"，而对话框里要写清"他钉的
      * 是哪个版本"，而且它总是冷启一个 JVM。
      */
-    static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr);
+    static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr,
+                                     int verifyTimeoutMs = 5000,
+                                     const JavaVersionVerify &verify = JavaVersionVerify());
+
+    /**
+     * @brief 一次 Program Files 兜底扫描的计数：进日志，也是"慢在遍历还是慢在验版本"的唯一凭据。
+     *
+     * NOTE: 这四个数就是那次 20 s 超时之后要回答的问题。没有它们，日志上只有"用了 22679 ms
+     * 还没扫完"一句话，看不出是目录太多、还是每个候选冷启 JVM 太慢 —— 而这两种情况要改的
+     * 地方完全不同。
+     */
+    struct ScanStats {
+        int directories = 0;    ///< 探过的目录数（含每个根自己）
+        qint64 walkMs = 0;      ///< 枚举目录花的时间（总耗时减去验证）
+        qint64 verifyMs = 0;    ///< 认版本花的时间（读 release + 起进程）
+        int processSpawns = 0;  ///< 真的（尝试）起了几次 `java -version`
+    };
+
+    /**
+     * @brief 一次 Program Files 兜底扫描的两道时限，以及"怎么问版本"那个可换的口子。
+     *
+     * 默认值就是生产值：整趟 20 s、单个候选 1.5 s。参数化的理由和 findJavaInRoots 的
+     * 根目录参数一样 —— 验证工程要在几百毫秒里验完"预算用完就收手"，不能真等 20 s。
+     *
+     * NOTE: `budgetMs` 是**两次检查之间**的上限：主线程在每个候选之前看一眼用了多久，
+     * 用超了就不再探下一个。所以整趟的真实上界是 `budgetMs` 加**一个**候选的
+     * `perCandidateTimeoutMs`（再加收尸那 2 s），不是严格等于 `budgetMs`。
+     */
+    struct ScanOptions {
+        qint64 budgetMs = 20000;           ///< 整趟扫描的耗时上限（所有根共用）
+        int perCandidateTimeoutMs = 1500;  ///< 单个候选 `java -version` 的超时
+        /// 起进程问版本那一趟（空 = 真的起，见 JavaVersionVerify）。验证工程用它替掉真进程。
+        JavaVersionVerify verify = JavaVersionVerify();
+    };
+
+    /**
+     * @brief 在这几个根目录下递归找 Java：只枚举目录，每个目录探一次 `dir\java.exe`。
+     *
+     * @param rootDirs 根目录列表，按真实路径去重（生产上就是 ProgramFiles /
+     *                 ProgramFiles(x86) / ProgramW6432，见 .cpp 里的 commonJavaRoots()）。
+     * @param requiredMajor 需要的 Java 主版本；< 0 表示不限版本（第一个认得出版本的就采用）。
+     * @param stats 计数器，可空。
+     * @param options 两道时限 + 可换的探针；空 = 用 ScanOptions 的默认值（生产值）。
+     * @return 命中那份 java.exe 的绝对路径；没找到、或者预算用完时返回空字符串。
+     *
+     * NOTE: 生产路径只从环境变量取根（ensureJavaForVersion 的最后一个兜底）。参数化的入口是
+     * 给验证工程用的：它要在临时目录里摆一棵假的 Program Files 树，否则这一段只能靠真机
+     * 上的程序目录去验 —— 那既不可重复，也验不到"根目录重复"这种情形。
+     *
+     * NOTE: 候选的版本走 probeJavaMajorVersion()（先读 release，读不到才起进程，带
+     * "路径 + 修改时间"缓存），所以这里不再调 javaMatchesMajor()：后者每次都会冷启一个 JVM。
+     */
+    static QString findJavaInRoots(const QStringList &rootDirs, int requiredMajor = -1,
+                                   ScanStats *stats = nullptr,
+                                   const ScanOptions *options = nullptr);
+
+    /**
+     * @brief 进程内尝试起过多少次 `java -version`（只增不减）。
+     *
+     * 给日志和验证工程用：扫描前后的差值就是"这一趟起了几个 JVM"。
+     */
+    static qint64 javaVersionProbeSpawnCount();
 
     /**
      * @brief 安装加载器要用的 Java。判据只要"够新"，不像启动那样要**精确**主版本。
      *
      * @param requiredMajor 版本 json 里 javaVersion.majorVersion 声明的主版本；
-     * <= 0 表示不知道（原版还没装、读不到那份 json），此时原样返回 configuredPath。
-     * @param configuredPath 「设置」里配的那份（空字符串 = 没指定，走 PATH 上的 java）。
-     * @param javaPathOut 这次安装该用的路径（可能 == configuredPath，也可能是空）。
+     * <= 0 时接受已识别的本机 Java。
+     * @param configuredPath 「设置」里配的那份（空字符串 = 查找本机运行时）。
+     * @param javaPathOut 这次安装该用的可执行文件路径。
      * @param reasonOut 失败原因（给用户看的一句话）。
      * @return 能定下来用哪份就返回 true；配的那份太老、本机又找不到够新的，返回 false。
      *
@@ -257,6 +351,10 @@ public:
      */
     static bool installerJavaFor(int requiredMajor, const QString &configuredPath,
                                  QString *javaPathOut, QString *reasonOut);
+
+    /// 自动模式使用匹配的主版本。手动模式校验指定路径，结果只用于本次服务端操作。
+    bool serverJavaFor(int requiredMajor, const QString &configuredPath, bool automatic,
+                       QString *javaPathOut, QString *reasonOut);
 
     /**
      * @brief 从候选里挑一份"够新"的 Java：主版本 >= requiredMajor 里**最小**的那个。
@@ -324,6 +422,9 @@ public:
     /// 老配置没有这个键时默认手动。
     bool autoMemory() const { return m_memoryAuto; }
 
+    /// 从未保存内存配置且仍使用出厂值。用于整合包的默认启动分配。
+    bool usesDefaultMemory() const;
+
     /// 设置自动档并立刻落盘。**不动** m_xmx/m_xms —— 值由 refreshSuggestedMemory() 管。
     ///
     /// 从手动切到自动的那一下会把当时的 Xmx/Xms 记成「上次手动档的现场」，
@@ -349,35 +450,23 @@ public:
     SystemMemory::Usage refreshSuggestedMemory();
 
     /**
-     * @brief 建议的最大内存（MB）。
+     * @brief 受机器当前预算限制的最大堆内存（MiB）。
      * @param totalMb 系统物理内存总量；<= 0 表示读不到。
      * @param availableMb 当前可用内存；<= 0 表示读不到。
-     * @param modCount 这个实例装了多个模组；<= 0（默认）表示"不知道 / 原版"。
-     * **全局那一档恒传默认值** —— 全局设置没有"哪个实例"这个概念，
-     * 能给这个数的只有实例那一层（见 MainWindow::resolveMemoryForLaunch()）。
+     * @param modCount 实例中启用的模组数；全局设置传默认值 0。
+     * @param packRecommendedMb 整合包为当前物理内存声明的推荐值，默认 0。
+     * @param packMinimumMb 整合包声明的客户端最低值，默认 0。
      *
-     * 规则（纯函数，验证工程直接钉这张表，不用去问真的系统），按这个先后顺序：
-     * 1. total/4 —— "这台机器该分多少给游戏"的经验值，**加上整合包规模那一档的加成**
-     * （每 64 个模组 +512 MB，最多 +4096；见 .cpp 里 kAutoXmxModsPerStep 那段）
-     * 2. available/2 —— "现在还剩多少能拿，留一半给别的程序"，和上面取小的
-     * 3. 夹进 [1024, 12288]
-     * 4. 再套物理内存一半的硬顶（小机器上这一步会压过下限，见下）
-     * 5. 向下取整到 256 的整数倍，但不小于 256（JVM 侧 setXmx 的下限）
-     *
-     * 为什么是这几个数：
-     * - 上限 12288：**只给自动档**（手动档能填到 65536）—— 自动算出来的数不该比用户
-     * 自己敢填的更激进。整合包那档加成的天花板是 +4096；32 GB 机器上 base 8192
-     * 加上满额加成正好到这个上限。
-     * - 下限 1024：再小的 Xmx 连原版 1.20 都紧张。
-     * - 4 排在 3 之后是有意的：2 GB 的机器给 1024 已经是一半内存了，1 GB 的机器只该给
-     * 512 —— 在一条本来就紧张的机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来。
-     * - 256 的整数倍：和界面那两个框的步长一致，免得框里出现 3071 这种数。
-     *
-     * NOTE: 加成排在**第 1 步**而不是最后：它抬的是"目标值"，第 2、4 步那两条机器侧的
-     * 硬顶（半个可用内存、半个物理内存）照旧说了算。把加成加在最后，等于让一个
-     * 整合包把"留一半给别的程序"这条规矩踩过去。
+     * 原版和小型实例按可用量的一半限制。大包或声明了建议值的包按实测可用量分配，
+     * 保留 20%，余量允许时也保留 2 GiB。查不到可用量时使用物理内存的一半。
+     * 最终向下取整到 256 MiB，最低为 JVM 所需的 256 MiB。
      */
-    static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0);
+    static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0,
+                            int packRecommendedMb = 0, int packMinimumMb = 0);
+
+    /// 整合包目标堆内存，未计入机器当前的可用余量。没有包级建议时返回 0。
+    static int recommendedPackXmxMb(qint64 totalMb, int modCount, int packRecommendedMb = 0,
+                                    int packMinimumMb = 0);
 
     /**
      * @brief 建议的最小内存（MB）：Xmx 的四分之一，夹在 [512, Xmx]。
@@ -388,6 +477,15 @@ public:
      * 256 那档就返回 256）—— 返回值**永远不会**大于 xmxMb。
      */
     static int suggestXmsMb(int xmxMb);
+
+    /**
+     * @brief 出厂默认值：没配过内存的实例按这一份读。
+     *
+     * `xmx()` 的初值与自动档算不出结果时的兜底值都是它，这里给出**纯值**、不读盘。
+     * 读的是「没写过这个键时启动器会填什么」，不是用户当前配置。
+     */
+    static constexpr int defaultXmxMb() { return 4096; }
+    static constexpr bool defaultAutoMemory() { return false; }
 
     /**
      * @brief Returns extra JVM arguments configured by the user.

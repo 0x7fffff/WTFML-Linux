@@ -101,8 +101,9 @@ void runAgentDiagnosticProjectionTests() {
     const QJsonObject crashJson =
         AgentDiagnosticProjection::crash(crash, hints, sampleFacts(), &crashEvidence);
     check(crashJson.value(QStringLiteral("crashed")).toBool(), "投影：崩溃标记保留");
-    check(crashJson.value(QStringLiteral("exitCode")).toInt() == -1073741819,
-          "投影：退出码保留");
+    check(crashJson.value(QStringLiteral("exitCode")).toInt() == -1073741819 &&
+              crashJson.value(QStringLiteral("exitCodeKnown")).toBool(),
+          "投影：退出码保留且标为已知");
     check(crashJson.value(QStringLiteral("sawOutOfMemory")).toBool(),
           "投影：OOM 事实保留");
     check(crashJson.value(QStringLiteral("requiredJavaMajor")).toInt() == 17,
@@ -115,6 +116,18 @@ void runAgentDiagnosticProjectionTests() {
           "投影：Java 路径不出现");
     check(!jsonContains(crashJson, QStringLiteral("张三")), "投影：用户名不出现");
     check(crashEvidence.size() == 1, "投影：崩溃诊断带证据");
+    {
+        GameExitDiagnosis::Facts unknownExit = crash;
+        unknownExit.exitCodeKnown = false;
+        unknownExit.exitCode = 0;
+        const QJsonObject unknownJson =
+            AgentDiagnosticProjection::crash(unknownExit, {}, sampleFacts(), nullptr);
+        check(!unknownJson.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  unknownJson.value(QStringLiteral("exitText")).toString() != QStringLiteral("0") &&
+                  GameExitDiagnosis::summary(unknownExit).contains(QStringLiteral("退出码未知")),
+              "投影：退出码未知时不写成退出码 0",
+              GameExitDiagnosis::summary(unknownExit));
+    }
 
     // ---------- 完整性 ----------
     VersionIntegrity::Report integrity;
@@ -134,6 +147,22 @@ void runAgentDiagnosticProjectionTests() {
     check(!jsonContains(integrityJson, QStringLiteral("D:/mc")), "投影：体检结果不含绝对路径");
     check(integrityJson.value(QStringLiteral("groups")).toArray().size() == 4,
           "投影：四组都列出来");
+    {
+        VersionIntegrity::Report withProfile = integrity;
+        withProfile.profile.ok = false;
+        withProfile.profile.issues.append(
+            {QStringLiteral("declaration_missing"),
+             QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+             QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                            "client-1.20.1-20230612.114412-srg.jar")});
+        const QJsonObject projected =
+            AgentDiagnosticProjection::integrity(withProfile, sampleFacts(), nullptr);
+        const QJsonObject profile = projected.value(QStringLiteral("profile")).toObject();
+        check(!profile.value(QStringLiteral("ok")).toBool() &&
+                  profile.value(QStringLiteral("issues")).toArray().size() == 1 &&
+                  !jsonContains(projected, QStringLiteral("D:/mc")),
+              "投影：integrity 带 profile 且不含绝对路径");
+    }
 
     // ---------- 空结果 ----------
     StartupDiagnosis::Report empty;
@@ -195,4 +224,123 @@ void runAgentDiagnosticProjectionTests() {
           "投影：scrubLogText 先换路径再过字段规则", logText);
     check(!AgentDiagnosticProjection::localAccountNames().isEmpty(),
           "投影：本机账户名候选读得到（测试环境至少有一个）");
+
+    // ---------------------------------------------------------------- loader 的模组解析结论
+    {
+        const QString log = QStringLiteral(
+            "[23:52:58] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "[23:52:58] [main/WARN]: Mod resolution failed\n"
+            "[23:52:58] [main/INFO]: Immediate reason: [HARD_DEP betterblockentities 1.3.9+mc26.2 "
+            "{depends sodium @ [>=0.9.0]}, NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}, "
+            "ROOT_FORCELOAD_SINGLE moreculling 1.8.4]\n"
+            "[23:52:58] [main/INFO]: Reason: [NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}, "
+            "HARD_DEP gca 2.12.8-mc26.3-snapshot-9+build.97 {depends minecraft @ [>=26.3-]}]\n"
+            "[23:52:58] [main/INFO]: Fix: add [], remove [moreculling 1.8.4], replace []\n");
+        const AgentDiagnosticProjection::ModResolutionFindings findings =
+            AgentDiagnosticProjection::modResolutionFindings(log);
+        check(!findings.isEmpty(), "解析结论：三行都抽得到");
+        check(findings.firstConflict() ==
+                  QStringLiteral("NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}"),
+              "解析结论：第一条冲突取 Reason 的第一项", findings.firstConflict());
+        check(findings.remove == QStringList{QStringLiteral("moreculling 1.8.4")} &&
+                  findings.add.isEmpty() && findings.replace.isEmpty(),
+              "解析结论：Fix 的 add / remove / replace 各自成列表",
+              findings.remove.join(QLatin1Char('|')));
+        const QJsonObject json = findings.toJson();
+        check(json.value(QStringLiteral("firstConflict")).toString() == findings.firstConflict() &&
+                  json.value(QStringLiteral("remove")).toArray().size() == 1,
+              "解析结论：toJson 带结论与列表");
+
+        // 真机 12-04 的 `Fix:` 行：版本区间写成 `[0.20.1,∞)`，整行方括号不配平
+        // （11 个 `[` 10 个 `]`），嵌套的方括号与逗号都不能把它切碎。
+        const QString nested = QStringLiteral(
+            "Fix: add [], remove [], replace [[voxy 0.2.19-beta] -> add:voxy 1 ([(-\u221e,\u221e)]), "
+            "[fabricloader 0.19.5] -> add:fabricloader 0.20.1 ([[0.20.1,\u221e)])]\n");
+        const AgentDiagnosticProjection::ModResolutionFindings nestedFindings =
+            AgentDiagnosticProjection::modResolutionFindings(nested);
+        check(nestedFindings.replace.size() == 2 &&
+                  nestedFindings.replace.constFirst() ==
+                      QStringLiteral("[voxy 0.2.19-beta] -> add:voxy 1 ([(-\u221e,\u221e)])") &&
+                  nestedFindings.replace.constLast().startsWith(
+                      QStringLiteral("[fabricloader 0.19.5] -> add:fabricloader 0.20.1")),
+              "解析结论：replace 里的嵌套方括号与逗号不拆，不配平时按行尾收",
+              nestedFindings.replace.join(QLatin1Char('|')));
+        const auto firstGroup = AgentDiagnosticProjection::modResolutionFindings(
+            QStringLiteral("Fix: add [add:fabricloader 0.20.1 ([[0.20.1,\u221e)])], "
+                           "remove [oldmod 1.0], replace []"));
+        check(firstGroup.add.size() == 1 &&
+                  firstGroup.remove == QStringList{QStringLiteral("oldmod 1.0")} &&
+                  firstGroup.replace.isEmpty(),
+              "解析结论：第一组的半开区间不吞掉后续操作");
+
+        check(nestedFindings.immediateReason.isEmpty() && nestedFindings.reason.isEmpty(),
+              "解析结论：没有那两行时留空，不编");
+
+        check(AgentDiagnosticProjection::modResolutionFindings(QString()).isEmpty() &&
+                  AgentDiagnosticProjection::modResolutionFindings(
+                      QStringLiteral("nothing to see here")).isEmpty(),
+              "解析结论：空文本与无关文本都回空结构");
+    }
+
+    // ---------------------------------------------------------------- 启动失败信号（M1）
+    {
+        const QString log = QStringLiteral(
+            "[19:47:52] [main/INFO]: ModLauncher running\n"
+            "[19:47:58] [main/INFO]: Exception in thread main (normal info, ignored)\n"
+            "[Game Error] 落幕曲 Exception in thread \"main\"\n"
+            "[Game Error] 落幕曲 java.io.UncheckedIOException: java.io.IOException: "
+            "Invalid paths argument, contained no existing paths: "
+            "[D:\\WTFtest\\.minecraft\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-srg.jar, "
+            "D:\\WTFtest\\.minecraft\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\client-1.20.1-20230612.114412-extra.jar, "
+            "D:\\WTFtest\\.minecraft\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\forge-1.20.1-47.3.22-client.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(log);
+        check(findings.summary.contains(QStringLiteral("核心库缺失")) &&
+                  findings.summary.contains(QStringLiteral("Invalid paths argument")) &&
+                  findings.summary.contains(QStringLiteral("client-1.20.1-20230612.114412-srg.jar")),
+              "失败信号：识别 Invalid paths argument 并给出核心库摘要", findings.summary);
+        check(!findings.failureSignals.isEmpty(), "失败信号：至少输出一条 signal");
+        const QJsonObject first = findings.failureSignals.first().toObject();
+        check(first.value(QStringLiteral("kind")).toString() ==
+                  QStringLiteral("missing_loader_libraries"),
+              "失败信号：kind=missing_loader_libraries",
+              first.value(QStringLiteral("kind")).toString());
+        const QJsonArray missingPaths = first.value(QStringLiteral("missingPaths")).toArray();
+        check(missingPaths.size() == 3, "失败信号：提取出 3 个缺失路径",
+              QString::number(missingPaths.size()));
+        const QString signalText = QString::fromUtf8(
+            QJsonDocument(findings.failureSignals).toJson(QJsonDocument::Compact));
+        check(!signalText.contains(QStringLiteral("D:\\\\")) &&
+                  !signalText.contains(QStringLiteral("WTFtest")) &&
+                  !signalText.contains(QStringLiteral("Users")),
+              "失败信号：信号里不含盘符/本机目录", signalText.left(300));
+        check(missingPaths.first().toString().startsWith(QStringLiteral("libraries/net/minecraft/client/")),
+              "失败信号：缺失路径归一成 libraries/ 相对路径",
+              missingPaths.first().toString());
+
+        const AgentDiagnosticProjection::LaunchFailureFindings clean =
+            AgentDiagnosticProjection::launchFailureFindings(QStringLiteral(
+                "[12:00:00] [main/INFO]: Loaded 10 advancements\n"
+                "[12:00:01] [main/INFO]: Sound engine started\n"));
+        check(clean.summary.isEmpty() && clean.failureSignals.isEmpty(),
+              "失败信号：正常无异常日志返回空 summary/signals", clean.summary);
+
+        const QString resolutionLog = QStringLiteral(
+            "[23:52:58] [main/INFO]: Mod resolution failed\n"
+            "[23:52:58] [main/INFO]: Reason: [NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}]\n"
+            "[23:52:58] [main/INFO]: Fix: add [], remove [moreculling 1.8.4], replace []\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings resolution =
+            AgentDiagnosticProjection::launchFailureFindings(resolutionLog);
+        check(resolution.summary.contains(QStringLiteral("mod_resolution")) == false &&
+                  resolution.summary.contains(QStringLiteral("模组解析失败")),
+              "失败信号：模组解析冲突生成 mod_resolution 摘要", resolution.summary);
+        bool sawModResolution = false;
+        for (const QJsonValue &value : resolution.failureSignals) {
+            if (value.toObject().value(QStringLiteral("kind")).toString() ==
+                QStringLiteral("mod_resolution")) {
+                sawModResolution = true;
+            }
+        }
+        check(sawModResolution, "失败信号：模组解析冲突 kind=mod_resolution");
+    }
 }

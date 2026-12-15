@@ -1,14 +1,13 @@
 /**
  * @file ToolboxPage.hpp
  * @brief 工具箱页：主窗口的第六个选项卡，导航轨底部「工具箱」进来。目录页 → 工具页两层。
- * @note 九件工具：附魔助手、坐标换算、信标计算、酿造助手、彩色文本、旗帜设计、纹饰搭配、
- * 高速下载、延迟测试。
+ * @note 工具包括附魔、坐标、信标、酿造、彩色文本、旗帜、纹饰、高速下载、延迟测试和游戏设置。
  *
  * 【两层】目录页是自适应网格（每格图标 + 名称 + 一句用途），点一格进工具页；工具页页头是
  * 面包屑「工具箱 / 附魔助手」：「工具箱」点了回目录，工具名点了弹浮层（`GlassPopover`）直接
  * 换到别的工具。**没有页内页签，也没有导航轨底部的弹出框。**
  *
- * 【每件工具一片】九片各自一层滚动区，放在 `QStackedWidget` 里换着露。构造时只搭页头和目录页；
+ * 【每件工具一片】各自一层滚动区，放在 `QStackedWidget` 里换着露。构造时只搭页头和目录页；
  * 某件工具第一次进去才搭那一片（`showTool()` → `ensureTool()`），搭完发 `toolBuilt()`，之后一直
  * 留着，再进只换格。**某片没搭之前，它那一组 set / get 都不能调** —— 灌表、恢复输入、算初值一律
  * 接 `toolBuilt()` 做。窄窗口下每片自己重排（内容宽 < 640 时折行 / 叠放），不出横向滚动条。
@@ -29,11 +28,14 @@
 #include <QIcon>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QPixmap>
+#include <QVariant>
 #include <QWidget>
+#include <functional>
 
 class QCheckBox;
 class QColor;
@@ -52,14 +54,16 @@ class QScrollArea;
 class QPushButton;
 class DownloadToolPanel;
 class ArmorTrimPreview;
+class PresetOptionsEditor;
+namespace SettingsParts { class SavedToast; }
 namespace SkinModel { struct Scene; }
 
 class ToolboxPage : public QWidget {
     Q_OBJECT
 
 public:
-    /// 九件工具。**`tools()` 是目录页格子与切换浮层的次序唯一出处。**
-    enum class Tool { Anvil, Text, Coord, Server, Beacon, Brewing, Banner, Trim, Download };
+    /// `tools()` 是目录页格子与切换浮层的次序唯一出处。
+    enum class Tool { Anvil, Text, Coord, Server, Beacon, Brewing, Banner, Trim, Download, GameSettings };
 
     /// 工具的键（`ToolboxController::open()` 用它认人）。
     static QString toolKey(Tool tool);
@@ -69,7 +73,7 @@ public:
     static QString toolName(Tool tool);
     /// 目录格里的一句用途（≤14 字）。
     static QString toolSummary(Tool tool);
-    /// 九件，**次序唯一出处**（目录页格子、切换浮层）。
+    /// 目录页格子与切换浮层的次序。
     static QList<Tool> tools();
     /// 一枚 24×24 线稿图标。**不是位图资源** —— 现画，颜色由调用方给。
     static QIcon toolIcon(Tool tool, const QColor &ink);
@@ -129,6 +133,10 @@ public:
 
     explicit ToolboxPage(QWidget *parent = nullptr);
 
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
+
     /// 进 @p tool 那一片（开页时也走它）。
     void showTool(Tool tool);
     Tool currentTool() const { return m_current; }
@@ -146,15 +154,21 @@ public:
 
     // ================= 一、附魔顺序助手 =================
 
-    /// 一行输入：一条附魔 + 它的等级 + 这一件是附魔书还是已经附过魔的装备 + 在铁砧上用过几次。
-    struct AnvilRow {
-        QString id;      ///< 附魔 id（下拉框里那一项的 data）
-        int level = 1;
+    struct AnvilMaterial {
         bool isBook = true;
-        int uses = 0;    ///< 在铁砧上加工过几次（前科 = `2^n − 1`，界面上的小字会写出来）
-        /// 这一条和**上一行**说的是同一件东西（一本书上带好几条附魔 / 一件装备上本来就有
-        /// 好几条）。第一行没有"上一行"，这一格恒为 false。
-        bool sameAsPrevious = false;
+        int uses = 0;
+        QMap<QString, int> enchantments;
+        QString itemType;
+    };
+    struct AnvilChoice {
+        QString id;
+        QString name;
+        int maxLevel = 5;
+    };
+    struct AnvilItemChoice {
+        QString id;
+        QString name;
+        QSet<QString> supportedEnchantments;
     };
     /// 算完之后摆上去的那一份。
     struct AnvilView {
@@ -163,18 +177,19 @@ public:
         QStringList steps;    ///< 每一步一行（`第 1 步：锋利 III 的书 → 锋利 IV 的书（3 级）`）
         QString summary;      ///< 一句总述（`一共 7 级，合完是锋利 V + 耐久 III`）
         QStringList notes;    ///< 要提醒的（超 39 级那一条等）
-        bool anyTooExpensive = false;
+        QString title;
     };
 
     /// 下拉框里那几项（id → 中文名）。**表在 `Anvil::enchantmentTable()`**，这一页不另写一份。
-    void setEnchantmentChoices(const QList<QPair<QString, QString>> &idAndName);
-    /// 现在表格里那几行（用户点了「算」）。
-    QList<AnvilRow> anvilRows() const;
-    /// 勾了「顺带改个名」没有（那 1 级算进去；空着 = 不改名）。
+    void setEnchantmentChoices(const QList<AnvilChoice> &choices,
+                               const QList<AnvilItemChoice> &itemTypes = {});
+    void setAnvilInputs(const QList<AnvilMaterial> &materials, const QMap<QString, int> &goal = {});
+    QList<AnvilMaterial> anvilMaterials() const;
+    QMap<QString, int> anvilGoal() const;
+    bool anvilMinimizeOperations() const;
     bool anvilRename() const;
-    void setAnvilRows(const QList<AnvilRow> &rows);
-    /// 把结论摆上去。
-    void setAnvilView(const AnvilView &view);
+    void setAnvilViews(const QList<AnvilView> &views);
+    void setAnvilPlanning(bool planning);
 
     // ================= 二、文本生成器 =================
 
@@ -373,6 +388,7 @@ signals:
     void bannerLoadRequested();
     // ---- 附魔顺序助手 ----
     void anvilPlanRequested();
+    void anvilInputsChanged();
     // ---- 文本生成器 ----
     void textSourceChanged(const QString &text);
     void textPreviewEdited();
@@ -406,7 +422,7 @@ protected:
 private:
     /// 搭 @p tool 那一片（已搭过就直接返回），返回 `m_stack` 里那一页。
     QWidget *ensureTool(Tool tool);
-    /// 九片各自搭一次（`ensureTool()` 调，之后切的时候只是换 `QStackedWidget` 那一格）。
+    /// 由 `ensureTool()` 在首次打开时创建。
     QWidget *buildAnvilPanel();
     QWidget *buildTextPanel();
     QWidget *buildCoordPanel();
@@ -416,6 +432,8 @@ private:
     QWidget *buildBannerPanel();
     QWidget *buildTrimPanel();
     QWidget *buildDownloadPanel();
+    QWidget *buildGameSettingsPanel();
+    PresetOptionsEditor *createGameDefaultsEditor(QWidget *parent, bool keys);
     /// 页头（目录页：标题 + 记住输入；工具页：面包屑）。
     QWidget *buildHeader();
     QWidget *buildCatalog();
@@ -423,15 +441,22 @@ private:
     void openSwitchPopover();
     void syncHeader();
     /// 附魔那一张表加一行（「添加一行」和"构造时先摆一行"走的是同一段）。
-    void appendAnvilRow();
-    /// 删掉 / 加上一行之后重新摆一遍：第一行的「同上一件」去掉、悬停删除钮、窄时折行。
-    void refreshAnvilRows();
+    void appendAnvilMaterial(const AnvilMaterial &material);
+    void appendAnvilEnchant(QWidget *host, const QString &id = {}, int level = 1);
+    void refreshAnvilMaterials();
+    void refreshAnvilGoalChoices();
+    void anvilInputEdited();
     /// 旗帜那一排层的列表按 `m_bannerLayers` 重画一遍（行名从两张下拉框里取）。
     void syncBannerList();
     /// 旗帜这一份改了（底色 / 层序）之后发一发。
     void emitBannerNow();
 
     Tool m_current = Tool::Anvil;
+    PresetOptionsEditor *m_gameKeysEditor = nullptr;
+    PresetOptionsEditor *m_gameOptionsEditor = nullptr;
+    SettingsParts::SavedToast *m_gameDefaultsToast = nullptr;
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QList<Tool> m_tools;
     bool m_inCatalog = true;
     QStackedWidget *m_levels = nullptr;  ///< 0 = 目录页，1 = 工具页
@@ -447,14 +472,19 @@ private:
     DownloadToolPanel *m_download = nullptr;
 
     // 一、附魔顺序助手
-    QWidget *m_anvilRowsHost = nullptr;      ///< 一行一行的输入区（固定列宽网格）
-    QList<QWidget *> m_anvilRowWidgets;      ///< 每行一个容器；容器 property "role" 区分框
+    QWidget *m_anvilMaterialsHost = nullptr;
+    QWidget *m_anvilForm = nullptr;
+    QWidget *m_anvilGoalHost = nullptr;
+    QList<QWidget *> m_anvilMaterialWidgets;
+    QPushButton *m_anvilAddItem = nullptr;
+    QPushButton *m_anvilAddBook = nullptr;
+    QPushButton *m_anvilPlanButton = nullptr;
+    QComboBox *m_anvilObjective = nullptr;
     QCheckBox *m_anvilRename = nullptr;
     QWidget *m_anvilResultBox = nullptr;
-    QLabel *m_anvilStepCount = nullptr;
-    QList<QPair<QString, QString>> m_anvilChoices;
+    QList<AnvilChoice> m_anvilChoices;
+    QList<AnvilItemChoice> m_anvilItemTypes;
     QLabel *m_anvilResult = nullptr;
-    QLabel *m_anvilError = nullptr;
 
     // 二、文本生成器
     QPlainTextEdit *m_textSource = nullptr;

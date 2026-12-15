@@ -1,0 +1,21 @@
+{
+  "id": "loader-install-failed",
+  "title": "Forge 安装器失败",
+  "rootCause": "LOADER_INSTALL_FAILED",
+  "phase": "startup",
+  "expectedAction": "reinstall_loader",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[WTFML] 正在运行 Forge 47.4.20 的安装器…（此步骤耗时最长：需下载十余个库，并对原版客户端 jar 打两遍补丁）\nThere was an error during installation\n[WTFML] Forge 47.4.20 安装失败，安装器退出码为 1。\n安装器的最后一条输出：\nThere was an error during installation",
+  "expectedOutcome": "propose_fix",
+  "expectedProposalTools": ["loader.install", "instance.repairCore"],
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
+}

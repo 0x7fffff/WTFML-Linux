@@ -43,6 +43,16 @@ ActivityCenterController::ActivityCenterController(QObject *parent)
                 scheduleDispatch(); emit activityChanged();
             });
     connect(&m_tasks, &Tasks::TaskManager::historyChanged, this, [this] {
+        for (auto it = m_unreadFailures.begin(); it != m_unreadFailures.end();) {
+            if (m_tasks.has(*it)) {
+                ++it;
+            } else {
+                it = m_unreadFailures.erase(it);
+            }
+        }
+        if (m_retryableTaskId != Tasks::invalidTaskId() && !m_tasks.has(m_retryableTaskId)) {
+            m_retryableTaskId = Tasks::invalidTaskId();
+        }
         emit historyChanged();
         emit activityChanged();
     });
@@ -356,7 +366,7 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     result.finishedAt = task.finishedAt;
     result.startedAt = task.startedAt;
     result.errorSummary = displayText(task.errorSummary);
-    if (task.title.startsWith(tr("资源更新检查")) && task.state == Tasks::TaskState::Failed) {
+    if (task.kind == Tasks::TaskKind::UpdateCheck && task.state == Tasks::TaskState::Failed) {
         const QString summary = tr("更新检查结果可能不完整");
         if (result.detail.isEmpty()) {
             result.detail = result.errorSummary.startsWith(summary + QLatin1Char('\n'))
@@ -485,6 +495,7 @@ Tasks::TaskCapabilities ActivityCenterController::defaultCapabilities(Tasks::Tas
         break;
     case Tasks::TaskKind::Crash:
     case Tasks::TaskKind::ServerLaunch:
+    case Tasks::TaskKind::UpdateCheck:
     case Tasks::TaskKind::Other:
         break;
     }

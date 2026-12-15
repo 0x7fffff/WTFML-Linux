@@ -222,6 +222,7 @@ static QJsonArray recordsArray(const QList<Record> &records) {
         // 一眼看得出"这一条没结束"，比"字段不在"少一层歧义。
         item.insert(QStringLiteral("durationSeconds"), record.durationSeconds);
         item.insert(QStringLiteral("result"), resultKey(record.result));
+        item.insert(QStringLiteral("exitCode"), record.exitCode);
         array.append(item);
     }
     return array;
@@ -266,6 +267,7 @@ QList<Record> fromJson(const QByteArray &bytes, bool *ok) {
             item.value(QStringLiteral("startedAt")).toString(), Qt::ISODateWithMs);
         record.durationSeconds = qint64(item.value(QStringLiteral("durationSeconds")).toDouble(-1));
         record.result = resultFromKey(item.value(QStringLiteral("result")).toString());
+        record.exitCode = item.value(QStringLiteral("exitCode")).toInt(-1);
         // 认不出是谁（没有实例 id）或者没有时间的那一条**当它不在**：卡片上那两样都得有，
         // 留着只会让下面每一处都得判一次"这条是不是空的"。
         if (record.isValid()) {

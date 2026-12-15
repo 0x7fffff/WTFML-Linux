@@ -1,8 +1,11 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "AgentPage.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "util/AppPaths.hpp"
 /**
  * @file MainWindow.cpp
@@ -246,9 +249,10 @@
 // 纯函数，`verify` 的 ZY 一节直接钉它。这里只用到那几个翻译。
 #include "server/ServerInstallRun.hpp"
 #include "server/ServerRun.hpp"  // 服务端"跑"的那几条判据（纯头，见它的文件头）
+// 装的整合包要求多少内存（包里 Memory Settings 的最低值，装完那一刻据此写实例设置）。
+#include "util/MemoryBudget.hpp"
 // 同一页的「刷新」：真的连上去问一遍每台现在什么样（图标 / MOTD / 人数 / 延迟）。
 #include "util/ServerPing.hpp"
-#include "util/SystemMemory.hpp"
 // 「导入整合包…」要读压缩包根目录里的 modrinth.index.json（ZipUtil::readEntry）。
 #include "util/ZipUtil.hpp"
 
@@ -330,6 +334,11 @@ MainWindow::MainWindow(QWidget *parent)
         // Stage 2：启动器工具（诊断/设置/模组/备份/升级检查）走这一层；智能体核心只认
         // `AgentLauncherHost` 那张纯虚表，不认识 VersionManager / MainWindow。
         m_agentLauncherHost = std::make_unique<AgentLauncherHostImpl>(this);
+        // 启动时后台清掉 30 天前已结束事务的 `backups/`（玩家用不了那只占空间；
+        // `audit.json` 和事务记录留着）。只看事务记录的状态和时间，不拖慢启动。
+        (void)QtConcurrent::run([] {
+            AgentRepairTransactionStore().pruneOldBackupDirs();
+        });
         m_agentController->setLauncherHost(m_agentLauncherHost.get());
         m_agentController->setInstanceContextProvider([this] {
             AgentInstanceInfo info;
@@ -337,27 +346,65 @@ MainWindow::MainWindow(QWidget *parent)
             if (combo == nullptr || combo->currentIndex() < 0) return info;
             info.id = combo->currentData().toString();
             if (info.id.isEmpty()) return info;
-            info.name = instanceDisplayName(info.id);
+            // 名字统一成「玩家起的那个名字」（HUD 修复 #8）：有名称就只用名称，
+            // 没有才是「版本-加载器」。下拉框那边照旧带版本号区分同名实例，是另一件事。
+            info.name = launchStatusName(m_versionManager->displayParts(info.id));
             info.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
             info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
             return info;
         });
-        // 「实例」下拉的选项：主页实例下拉里那一份清单（当前游戏目录下的全部实例）。
+        // 「实例」下拉的选项，也是「锁定的实例还在不在」的判据：当前游戏目录下的全部实例，
+        // 按**扫盘**那份清单算（与 `play.instances`、`AgentLauncherHostImpl::instanceList` 同一口径）。
+        //
+        // NOTE: 这里不能读主页那个「已安装版本」下拉框：它按 `installingVersionIds()` 滤掉了
+        // 正在安装 / 导入 / 补全的实例（见 `applyInstalledVersions()`），而智能体自己发起的
+        // `instance.repairCore` 正好把锁定实例放进那一份 —— 补全期间每一个实例级工具都会报
+        // 「锁定实例不在当前游戏目录或已被删除」，右上角却还显示已绑定。
+        // 服务端只读登记信息，选择器无需扫描 JAR。
         m_agentController->setInstanceListProvider([this] {
             QList<AgentInstanceInfo> list;
-            QComboBox *combo = m_ui->getInstalledVersionCombo();
             const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
-            for (int i = 0; combo != nullptr && i < combo->count(); ++i) {
+            QHash<QString, qint64> recent;
+            if (m_launchHistory) {
+                for (const auto &record : m_launchHistory->records()) {
+                    if (!record.isValid()) continue;
+                    const auto ms = record.startedAt.toMSecsSinceEpoch();
+                    recent[record.instanceId] = qMax(recent.value(record.instanceId), ms);
+                }
+            }
+            const QStringList ids = m_versionManager->installedVersions();
+            for (const QString &id : ids) {
                 AgentInstanceInfo info;
-                info.id = combo->itemData(i).toString();
-                if (info.id.isEmpty()) continue;
-                info.name = instanceDisplayName(info.id);
+                info.id = id;
+                const auto part = m_versionManager->displayParts(info.id);
+                info.name = launchStatusName(part);
                 info.gameRootId = root;
                 info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
+                info.searchText = formatVersionName(part);
+                info.lastStartedAt = recent.value(info.id);
                 list.append(info);
             }
             return list;
         });
+        m_agentController->setServerListProvider([] {
+            QList<AgentInstanceInfo> list;
+            const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+            for (const QString &id : ServerRegistry::serverIds()) {
+                const QFileInfo folder(AppPaths::serverDir(id));
+                if (folder.isSymLink() || folder.isJunction()) continue;
+                const auto meta = ServerRegistry::readMeta(id);
+                AgentInstanceInfo info{id, meta.name.isEmpty() ? id : meta.name, root, folder.isDir()};
+                info.server = true;
+                info.searchText = QStringList{meta.gameVersion, meta.loaderVersion,
+                    meta.flavorKnown ? ServerInstall::flavorName(meta.flavor) : QString()}.join(QLatin1Char(' '));
+                info.lastStartedAt = ServerRunController::lastLaunchMs(id);
+                list.append(info);
+            }
+            return list;
+        });
+        // #317 E5：「已自动执行」卡的「删除此实例」必须走启动器现有删除流程（含确认框与占用闸）。
+        m_agentController->setDeleteInstanceHandler(
+            [this](const QString &instanceId) { return confirmDeleteInstance(instanceId); });
         connect(m_ui->getTabWidget(), &QTabWidget::currentChanged, m_agentController,
                 [this](int index) {
                     if (index != MainWindowUI::agentTabIndex()) {
@@ -400,6 +447,54 @@ MainWindow::MainWindow(QWidget *parent)
     m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
+    // play 技能（「启动游戏」，HUD 输入框交给它）：宿主接到实例清单、启动与那两条安装入口上；
+    // 「确认一次就装完再启动」那一条只放内存（方案 §6.1、§6.3）。
+    m_playAfterInstall = new PlayAfterInstall(this);
+    m_playAfterInstall->setTaskManager(m_activityCenter->tasks());
+    // 结果回到对话（HUD 修复 #1）：装好/装失败/启动不起来都写进当时那条会话，下一轮随历史发给模型。
+    if (m_agentController != nullptr) {
+        connect(m_playAfterInstall, &PlayAfterInstall::conversationNote, m_agentController,
+                &AgentController::notePlayOutcome);
+        m_playAfterInstall->setSessionProbe(
+            [this] { return m_agentController->currentSessionId(); });
+    }
+    // 没登录就不启动（#2）：判据和启动那条路一致（离线账号也算就绪；要重新登录的不算）。
+    m_playAfterInstall->setAccountReadyProbe([this] {
+        return offlineIdentity() || (m_authManager->loggedIn() && !m_authManager->needsRelogin());
+    });
+    // 内存（#2）：要求值 = 包里 Memory Settings 的客户端最低值，没有才用清单的建议值；生效值
+    // 按「每实例覆盖 + 全局」合一份；可用内存读现在这一刻的，和启动检查同一口径。
+    m_playAfterInstall->setMemoryProbe([this](const QString &instanceId) {
+        PlayAfterInstall::MemoryFacts facts;
+        const QString gameDir = AppPaths::versionDir(instanceId);
+        facts.recommendedMb = ModpackImport::readRecommendedMemoryMb(gameDir);
+        facts.minimumMb = MemoryBudget::modpackMinimumMb(gameDir);
+        if (facts.recommendedMb <= 0 && facts.minimumMb <= 0) return facts;  // 包里没声明：不动
+        const JavaSettingsOverride override =
+            javaOverrideFromJson(m_versionManager->versionMeta(instanceId));
+        const EffectiveJavaSettings java =
+            resolveJavaSettings(m_javaSettings->effective(), override);
+        facts.autoMemory = java.autoMemory;
+        facts.effectiveMb = java.xmx;
+        facts.availableMb = MemoryBudget::availablePhysicalMb();
+        return facts;
+    });
+    // 放得下就把要求值写成这个实例的内存覆盖（全局不动，可在实例设置里改回去）。
+    m_playAfterInstall->setMemoryApply([this](const QString &instanceId, int mb) {
+        setInstanceHeapMb(instanceId, mb);
+    });
+    m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
+        // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
+        QTimer::singleShot(0, this, [this, instanceName] {
+            launchInstance(instanceName);
+            m_playAfterInstall->launchReturned(instanceName);  // 早退没建任务：HUD 那一行按失败收尾
+        });
+    });
+    if (m_agentController != nullptr) {
+        m_agentPlayHost = std::make_unique<AgentPlayHostImpl>(this);
+        m_agentPlayHost->setAfterInstall(m_playAfterInstall);
+        m_agentController->setPlayHost(m_agentPlayHost.get());
+    }
     m_serverSettingsController = new ServerSettingsController(m_serverWorkspace);
     // 「服务端设置」那一页：页对象 + 现在说的是谁 + 能不能改 + 端口那一次的结论全在这一层
     // （构造里就建，页面仍然懒建 —— 理由同上面 `m_resourcePage` 那段）。
@@ -413,17 +508,16 @@ MainWindow::MainWindow(QWidget *parent)
     // 以及实例页第三档那个宿主（页面由 controller 自己塞进去）。
     // 兼容性提供方在构造时就固定端点；不能等后面的 applySettingsToUi() 才注入。
     m_versionManager->setModrinthApiBaseOverride(m_settings->modrinthApiBaseOverride());
-    // 后台扫盘的回复。接在版本管理器上（不是某个控制器）：实例下拉框、实例树、服务端页、
-    // 预设页的实例下拉框、主页"最近运行"都由 `applyInstalledVersions()` 一次收尾。
+    // 后台扫描返回后，实例下拉框、实例树、预设页和主页共用 `applyInstalledVersions()`。
     connect(m_versionManager, &VersionManager::installedVersionsScanned, this,
             [this](const QStringList &installed, const QStringList &warnings) {
                 if (m_installedRefreshToken != m_pendingInstalledRefreshToken) {
                     return;  // 这之后又有人同步刷过一遍，这份比屏幕上那份旧
                 }
-                applyInstalledVersions(installed, warnings);
+                applyInstalledVersions(installed, warnings, /*background=*/true);
             });
     m_presetController = new PresetController(
-        m_versionManager, m_ui->getInstancePresetPage(),
+        m_versionManager, nullptr,
         PresetController::Host{
             [this](const QString &id) { return instanceDisplayName(id); },
             [this](const QString &id) { return m_launcherManager->isVersionRunning(id); },
@@ -455,49 +549,7 @@ MainWindow::MainWindow(QWidget *parent)
             // 收尾之后重灌实例清单：这一趟期间别的刷新（下载收尾、改设置）会把这一份
             // 按 `installingVersionIds()` 滤掉，不重刷它就一直不在列表里。
             [this]() { refreshInstalledVersions(); },
-            // 预设编辑器那一页铺在内容区上（和实例设置同一条路，见 OverlayHost::showPage：
-            // 摆上去就返回，收页之后才叫 onClosed）。
-            // 归属传 -1 = 现在这一颗选项卡：这一页只从实例页「预设」那一档开得出来。
-            [this](QDialog *dialog, const QString &title, int ownerTab,
-                   std::function<void(int)> onClosed) {
-                OverlayHost *overlay = m_ui->overlay();
-                if (!overlay->showPage(dialog, title, ownerTab)) {  // surface-registry-ignore: 转发口，页面在各调用方的入口登记
-                    return false;
-                }
-                // 收页结果接在 `pageClosed()` 上：确定 / 取消 / 返回箭头 / Esc /
-                // 被别的页顶掉 —— 全汇到那一处；结果从对话框自己那份 `result()` 读
-                // （确定 = Accepted，和原来 `execPage()` 的返回值同一套）。
-                //
-                // NOTE: 接在 `dialog` 上（不是 `this` 上）当上下文：这一页收掉之后
-                // 对话框就 `deleteLater()` 了，连接跟着一起没；接在 this 上的话，每开
-                // 一次就多留一条永远匹配不上的连接。
-                connect(
-                    overlay, &OverlayHost::pageClosed, dialog,
-                    [dialog, onClosed](QWidget *page) {
-                        if (page == dialog && onClosed) {
-                            onClosed(dialog->result());
-                        }
-                    },
-                    Qt::SingleShotConnection);
-                return true;
-            },
-            // 页头那句「N 份预设」：和「当前文件夹：…（N 个实例）」是页头同一格，
-            // 换档时由 MainWindowUI 自己换着写（见 setInstanceMode）。
-            [this](const QString &text) { m_ui->setPresetSubtitle(text); },
-            [this](bool visible) { m_ui->setPresetDetailVisible(visible); },
-            [this] {
-                QHash<QString, QPair<bool, int>> priorities;
-                for (const auto &row : currentFolderInstancePickerRows({}))
-                    priorities.insert(row.id, qMakePair(row.favorite, row.recentRank));
-                return priorities;
-            }},
-        this);
-    m_presetController->setEditorPrompt([this](const QString &title, const QString &text,
-                                                const QStringList &buttons, int destructiveIndex) {
-        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons,
-                                  buttons.size() - 1, destructiveIndex);
-    });
-    m_ui->navigationGuard = [this] { return !m_presetController || m_presetController->leaveEditor(); };
+        }, this);
     // 模组兼容检查里 CurseForge 那一侧要用同一个 key（设置里填过才算可用）。
     m_presetController->setCurseForgeApiKey(m_settings->curseForgeApiKey());
     m_launcherPreferences = new LauncherPreferencesController(
@@ -510,12 +562,11 @@ MainWindow::MainWindow(QWidget *parent)
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{
             [this](const QString &text) { appendLog(text); },
-            [this](const QString &context, const QString &instanceId) {
-                askAgentAboutCrash(context, instanceId);
+            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
+                askAgentAboutCrash(context, instanceId, crashKey);
             }},
         this);
-    // 工具箱那九件小工具：页面、算术、线程全在那个 controller 里，这儿只有
-    // "建它"和"把导航轨底部那颗『工具箱』接到它身上"两句话。
+    // 工具箱负责工具页的构建与切换，导航入口只传工具键。
     m_toolboxController = new ToolboxController(
         m_ui->overlay(), m_ui->toolboxTab(),
         ToolboxController::Host{
@@ -529,7 +580,10 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &id) { return instanceDisplayName(id); },
             [this](const QString &text) { appendLog(text); },
             [this](std::function<void()> open) { openPageWhenIdle(open); },
-            [this](const QString &id) { repairInstanceFiles(id); }},
+            [this](const QString &id) { repairInstanceFiles(id); },
+            [this](const QString &context, const QString &id) {
+                askAgentAboutMissingFiles(context, id);
+            }},
         this);
     m_backupController = new BackupController(
         m_versionManager, m_activityCenter, m_ui->overlay(),
@@ -561,6 +615,19 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &id, bool busy) {
                 m_serverRun->setFileBusy(id, busy);
                 m_serverSettings->refreshRunStateIfShowing(id);
+            },
+            // 还原修复备份后把启动设置改回旧值：读和写都走智能体那一套
+            // （`AgentLauncherHostImpl::settings/applySetting`），备份页不另复制一份白名单。
+            [this](const QString &key) -> QJsonValue {
+                if (m_agentLauncherHost == nullptr) return QJsonValue();
+                AgentHostSettings settings;
+                QString problem;
+                if (!m_agentLauncherHost->settings(&settings, &problem)) return QJsonValue();
+                return settings.values.value(key);
+            },
+            [this](const QString &key, const QJsonValue &value, QString *problem) {
+                return m_agentLauncherHost != nullptr &&
+                       m_agentLauncherHost->applySetting(key, value, nullptr, problem);
             }},
         this);
     m_serverPingController = new ServerPingController(
@@ -623,6 +690,39 @@ MainWindow::MainWindow(QWidget *parent)
                 if (m_launcherManager != nullptr && m_launcherManager->isVersionRunning(id)) {
                     return tr("「%1」正在运行。请退出游戏后再修改此文件。")
                         .arg(instanceDisplayName(id));
+                }
+                // 资源下载（装一个模组 / 更新一批模组）只写它自己那几个目标文件；
+                // 同实例的其它模组可以照常启用/禁用（#350）。实例级安装、复制、
+                // 备份、还原仍然整目录锁死 —— 「还原」那一档连还没轮到的批次也算
+                // （`isRestoring()` 时整份名单都是忙的），不能只按现在在跑的那一批放行。
+                const bool instanceLevelCheck =
+                    m_installOccupancy.modifying(id) || m_fileOperationOccupancy.contains(id) ||
+                    (m_downloadBatches != nullptr && m_downloadBatches->isRestoring());
+                const QSet<QString> activeTargets =
+                    m_versionManager != nullptr ? m_versionManager->activeResourceDownloadPaths()
+                                                : QSet<QString>();
+                if (!instanceLevelCheck && !activeTargets.isEmpty() &&
+                    m_versionManager->busyVersionId() == id) {
+                    const auto identity = [](QString value) {
+                        value = QDir::cleanPath(value);
+                        if (value.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) {
+                            value.chop(QStringLiteral(".disabled").size());
+                        }
+                        return value;
+                    };
+                    const QString target = identity(path);
+                    bool hitsTarget = false;
+                    for (const QString &active : activeTargets) {
+                        // 大小写不敏感：Windows 上 `Sodium.jar` 和 `sodium.jar` 是同一个文件
+                        // （盘上那个名字可能是用户改过的，而目标路径用的是接口给的那一串）。
+                        if (identity(active).compare(target, Qt::CaseInsensitive) == 0) {
+                            hitsTarget = true;
+                            break;
+                        }
+                    }
+                    if (!hitsTarget) {
+                        return QString();
+                    }
                 }
                 if (installingVersionIds().contains(id)) {
                     return tr("「%1」正在被另一项文件操作占用（复制 / 备份 / 还原 / 安装），"
@@ -736,6 +836,26 @@ MainWindow::MainWindow(QWidget *parent)
     // 上一次会话留下的、已经没有报告在用的本模块暂存，启动时收掉（只碰自己的目录名）。
     m_fileRecovery->cleanupStaleStaging(AppPaths::minecraftDir());
     m_instanceDialogController = new InstanceDialogController(this);
+    m_toolboxController->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
+        [this](bool keys, const QVariantMap &edits) {
+            if (!InstanceDialogController::editGameDefaults(keys, edits)) {
+                QTimer::singleShot(0, this, [this, keys] {
+                    m_toolboxController->reloadGameDefaults(keys);
+                    const auto title = keys ? QCoreApplication::translate("MainWindowSettingsPage", "按键绑定")
+                                            : QCoreApplication::translate("MainWindowSettingsPage", "游戏选项");
+                    InlineMessage::warning(m_ui->overlay(), title,
+                        QCoreApplication::translate("InstanceDialogController", "自定义设置保存失败，请重试。"));
+                });
+                return false;
+            }
+            m_installPage->refreshGameDefaultChoices();
+            return true;
+        });
+    connect(m_instanceDialogController, &InstanceDialogController::gameDefaultsCaptured,
+            this, [this](bool keys) {
+                m_toolboxController->reloadGameDefaults(keys);
+                m_installPage->refreshGameDefaultChoices();
+            });
     m_instanceEditorController = new InstanceEditorController(this);
     m_importController = new ImportController(this);
     // GameSessionController 要写启动历史，所以必须等 m_launchHistory 就位后再创建。
@@ -798,12 +918,9 @@ MainWindow::MainWindow(QWidget *parent)
             },
             [this](int sessionId) { exportGameLog(sessionId); },
             [this](int sessionId) { exportGameErrorReport(sessionId); },
-            [this] { return frameGeometry(); },
-            [this] {
-                showNormal();
-                raise();
-                activateWindow();
-            }},
+            // 「启动后」作用在当前形态上（HUD 或完整界面），恢复也回到藏起来之前那个。
+            [this] { return activeSurface()->frameGeometry(); },
+            [this] { restoreFromTray(); }},
         this);
     m_taskDetail = new TaskDetailController(
         m_activityCenter, m_crashReports, m_versionManager, m_gameSessionController,
@@ -850,9 +967,9 @@ MainWindow::MainWindow(QWidget *parent)
                 else if (m_presetController && m_presetController->ownsModTask(id)) m_presetController->pauseModDownload(id);
                 else if (m_toolboxController) m_toolboxController->pauseDownloadTask(id);
             },
-            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（另起会话 / 崩溃急救 / 锁实例）。
-            [this](const QString &context, const QString &instanceId) {
-                askAgentAboutCrash(context, instanceId);
+            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（同崩溃判重 / 另起会话 / 崩溃急救 / 锁实例）。
+            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
+                askAgentAboutCrash(context, instanceId, crashKey);
             },
             [this](const QString &key) {
                 // 会话已删除时 openTaskSession() 自己弹「会话不存在」，详情页留着。
@@ -1017,12 +1134,10 @@ MainWindow::MainWindow(QWidget *parent)
                 openInstanceSettings(key);
                 return;
             }
-            // Select = 设为当前实例；Launch = 设为当前再启动（主按钮与实例带上那颗 ▶ 都走这里）。
-            QComboBox *combo = m_ui->getInstalledVersionCombo();
-            const int row = combo == nullptr ? -1 : combo->findData(key);
-            if (row >= 0) {
-                combo->setCurrentIndex(row);
-                if (action == MainWindowUI::HomeQuickAction::Launch) onStartButtonClicked();
+            // Launch = 设为当前再启动（主按钮与实例带上那颗 ▶ 都走这里，HUD 的 ▷ 也是这一条）。
+            if (action == MainWindowUI::HomeQuickAction::Launch) {
+                launchInstance(key);
+                return;
             }
         });
     // ---------- 主页「每日一言」 ----------
@@ -1188,7 +1303,8 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 QList<MainWindowUI::PanelRow> rows =
                     recentAccountPanelRows(saved, kAccountPanelLimit, faces);
-                // 末尾两行菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 末尾的菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 「添加账号」不在这里摆 —— 它和「管理账号与皮肤」进的是同一页，只留后者。
                 const QColor ink = QApplication::palette().color(QPalette::PlaceholderText);
                 const auto menuRow = [&ink](const QString &key, const QString &title, const QString &icon) {
                     MainWindowUI::PanelRow row;
@@ -1201,7 +1317,6 @@ MainWindow::MainWindow(QWidget *parent)
                 if (saved.isEmpty()) {
                     rows.append(menuRow(kAccountPanelLoginKey, tr("登录"), QString()));
                 } else {
-                    rows.append(menuRow(kAccountPanelAddKey, MainWindowUI::accountAddText(), QStringLiteral("plus")));
                     rows.append(menuRow(kAccountPanelManageKey, MainWindowUI::accountSkinButtonText(),
                                         QStringLiteral("user")));
                     // 登出只有这一个入口（「管理账号与皮肤」里只有删除）：有当前身份时才摆。
@@ -1238,6 +1353,7 @@ MainWindow::MainWindow(QWidget *parent)
     Theme::follow(m_ui->getBottomBar(), [this]() { updateBottomBar(); });
 
     m_versionManager->fetchAvailableVersions();
+    setupHud();
 }
 
 // ---------- 窗口的生命周期（析构里的四趟后台活 / 外框消息 / 关窗那一刻）----------
@@ -1517,16 +1633,6 @@ void MainWindow::rememberProjectTitles(const QList<ResourceCatalog::Hit> &hits,
 void MainWindow::onInstallNameEdited() {
     m_installPage->noteNameEdited();
 }
-
-// ---------------------------------------------------------------------------
-// 安装页：实例预设
-// ---------------------------------------------------------------------------
-
-void MainWindow::openInstallPresetPicker() {
-    // 薄壳：「预设」那一行的选择、弹窗、摘要都在 `InstallPageController`（见那边）。
-    m_installPage->openPresetPicker();
-}
-
 
 // ---------- 「设置」选项卡那一片接线 ----------
 // `applySettingsToUi()` 与各颗 `on…Changed()` 在 `src/MainWindowSettings.cpp`（同一个类，另一个翻译单元）。

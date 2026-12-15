@@ -16,6 +16,7 @@
 
 #include "AgentKnowledgeRules.hpp"
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -50,6 +51,9 @@ struct Parsed {
     QList<ModEntry> modList;
     QStringList mixinMods;     ///< `Mixin apply for mod X failed`
     QStringList mixinConfigs;  ///< 文本里点名的 `xxx.mixins.json`
+    /// `Invalid paths argument, contained no existing paths: [...]` 里的缺失路径，
+    /// 归一成 `libraries/...` 相对路径或 maven 坐标（不含盘符、用户名、绝对路径）。
+    QStringList missingPaths;
     QStringList stackClasses;  ///< 失败区栈帧的类名（去重，最多 40）
     QString failureRegion;     ///< 首处异常行起的一小段文本（给“被提到”判定用，已截断）
     int totalLines = 0;
@@ -72,6 +76,7 @@ struct SnapshotInput {
     QString sourceKind;    ///< 传给报告的 `source.kind`
     QString sourceLabel;   ///< 相对标签（不含盘符）
     QString reportId;
+    QDateTime sourceModifiedAt;
     qint64 bytes = 0;
     /// 证据 id 从 E<n+1> 开始（同一工具里前面已经有证据时用）。
     int firstEvidenceIndex = 0;
@@ -84,5 +89,14 @@ struct Snapshot {
 };
 
 Snapshot build(const SnapshotInput &input);
+
+/// 一次崩溃的去重键：`instanceId + "|" + 报告标识`。
+/// 有崩溃报告文件名（@p reportId）时用文件名；没有报告时用 `"exit@" + 退出时间（UTC，秒）`。
+/// 卡片转发和会话内检测统一调它，确保同一崩溃算出同一个值；缺实例 id 或两项都拿不到时回空串。
+QString crashKey(const QString &instanceId, const QString &reportId,
+                 const QDateTime &exitedAt = QDateTime());
+
+/// 该 crashKey 是否是拿不到崩溃报告时的 `exit@<epoch>` 兜底形式。
+bool isExitFallbackKey(const QString &key);
 
 }  // namespace AgentCrashSnapshot

@@ -27,6 +27,9 @@ static constexpr const char kHomeQuickCollapsed[] = "Home/QuickCollapsed";
 // （「版本名格式」那四个开关）。UI 问题 #14 删掉了那一组设置，这四个键**不再读也不再写**；
 // 盘上留着的旧值没人看，显示名一律按出厂那一份拼。
 static constexpr const char kAfterLaunch[] = "Launcher/AfterLaunch";
+// 启动时开哪个窗口（`full` / `hud`）。和 AfterLaunch 同一个前缀：都是"启动时怎么摆"。
+static constexpr const char kStartupView[] = "Launcher/StartupView";
+static constexpr const char kHudAnchor[] = "Launcher/HudAnchor";
 static constexpr const char kFolders[] = "Launcher/Folders";
 static constexpr const char kCurrentFolder[] = "Launcher/CurrentFolder";
 static constexpr const char kFolderNames[] = "Launcher/FolderNames";
@@ -61,6 +64,9 @@ static constexpr const char kGameWindowHeight[] = "Launcher/WindowHeight";
 // 另一处静默退回默认档"的典型写法。
 static constexpr const char kGameWindowMode[] = "Launcher/WindowMode";
 static constexpr const char kProcessPriority[] = "Launcher/ProcessPriority";
+// 启动包装器（见 .hpp 的 launchWrapper()）。存在这一层是因为它是**全局**那一份，
+// 每个实例的覆盖在 wtfml.meta 里。
+static constexpr const char kLaunchWrapper[] = "Launcher/LaunchWrapper";
 // NOTE: 原先还有一条 `Launcher/TitleText`（条上那行字）。这一项在 UI 问题 #3 里撤掉了：
 // 商标固定，**不再读也不写**。老用户盘上那份值就那么留着（没人读它，界面一律显示 WTFML），
 // 刻意不在 load() 里抹掉它 —— 抹掉是"替用户改盘"，而没有读者时它和不存在没有区别。
@@ -90,6 +96,8 @@ static constexpr const char kBehaviourUnchanged[] = "unchanged";
 static constexpr const char kBehaviourMinimize[] = "minimize";
 static constexpr const char kBehaviourClose[] = "close";
 static constexpr const char kBehaviourCloseAndRestore[] = "closeAndRestore";
+static constexpr const char kStartupViewFull[] = "full";
+static constexpr const char kStartupViewHud[] = "hud";
 static constexpr const char kSourceOfficial[] = "official";
 static constexpr const char kSourceMirror[] = "mirror";
 static constexpr const char kPriorityLow[] = "low";
@@ -230,6 +238,23 @@ void LauncherSettings::setLauncherBehaviour(LauncherBehaviour behaviour) {
     save();
 }
 
+void LauncherSettings::setStartupView(StartupView view) {
+    if (m_startupView == view) {
+        return;
+    }
+    m_startupView = view;
+    save();
+}
+
+void LauncherSettings::setHudAnchor(const QPoint &anchor) {
+    if (m_hasHudAnchor && m_hudAnchor == anchor) {
+        return;
+    }
+    m_hasHudAnchor = true;
+    m_hudAnchor = anchor;
+    save();
+}
+
 void LauncherSettings::setDownloadSource(DownloadSource source) {
     if (m_downloadSource == source) {
         return;
@@ -367,6 +392,15 @@ void LauncherSettings::setProcessPriority(ProcessPriority priority) {
     save();
 }
 
+void LauncherSettings::setLaunchWrapper(const QString &command) {
+    const QString trimmed = command.trimmed();
+    if (m_launchWrapper == trimmed) {
+        return;
+    }
+    m_launchWrapper = trimmed;
+    save();
+}
+
 void LauncherSettings::setLanguage(const QString &value) {
     const QString normalized = UiLanguage::normalizedSetting(value);
     if (m_language == normalized) return;
@@ -428,6 +462,19 @@ LauncherBehaviour LauncherSettings::behaviourFromKey(const QString &key) {
     return LauncherBehaviour::Unchanged;
 }
 
+QString LauncherSettings::startupViewKey(StartupView view) {
+    return QString::fromLatin1(view == StartupView::Hud ? kStartupViewHud : kStartupViewFull);
+}
+
+StartupView LauncherSettings::startupViewFromKey(const QString &key) {
+    if (key == QLatin1String(kStartupViewHud)) {
+        return StartupView::Hud;
+    }
+    // 认不出来（别的名字写下的值、用户手改的注册表）就当完整界面：那一档是加这一项之前
+    // 所有人都在用的行为，猜错的代价只是"又开了一次完整界面"。
+    return StartupView::Full;
+}
+
 QString LauncherSettings::downloadSourceKey(DownloadSource source) {
     return QString::fromLatin1(source == DownloadSource::Mirror ? kSourceMirror : kSourceOfficial);
 }
@@ -479,8 +526,11 @@ void LauncherSettings::load() {
     QSettings settings;
     m_lastLaunchedVersion = settings.value(kLastLaunched, m_lastLaunchedVersion).toString();
     m_lastSelectedVersion = settings.value(kLastSelected, m_lastSelectedVersion).toString();
-    m_homeFavoriteCount = qBound(0, settings.value(kHomeFavoriteCount, 3).toInt(), kHomeQuickMaxCount);
-    m_homeRecentCount = qBound(0, settings.value(kHomeRecentCount, 3).toInt(), kHomeQuickMaxCount);
+    // 默认值取当前成员（构造时 = 出厂那一档 0 = 隐藏）：load() 被调第二次而盘上是空的时值留着。
+    m_homeFavoriteCount =
+        qBound(0, settings.value(kHomeFavoriteCount, m_homeFavoriteCount).toInt(), kHomeQuickMaxCount);
+    m_homeRecentCount =
+        qBound(0, settings.value(kHomeRecentCount, m_homeRecentCount).toInt(), kHomeQuickMaxCount);
     m_homeQuickCollapsed = settings.value(kHomeQuickCollapsed, false).toBool();
     // 默认值同样取当前成员：load() 被调第二次而盘上是空的时，值应该留着而不是被抹掉。
     m_folders = settings.value(kFolders, m_folders).toStringList();
@@ -494,6 +544,12 @@ void LauncherSettings::load() {
     m_folderNames = settings.value(kFolderNames, m_folderNames).toStringList();
     m_launcherBehaviour = behaviourFromKey(
         settings.value(kAfterLaunch, behaviourKey(m_launcherBehaviour)).toString());
+    m_startupView = startupViewFromKey(
+        settings.value(kStartupView, startupViewKey(m_startupView)).toString());
+    if (const QVariant anchor = settings.value(kHudAnchor); anchor.canConvert<QPoint>() && !anchor.toPoint().isNull()) {
+        m_hasHudAnchor = true;
+        m_hudAnchor = anchor.toPoint();
+    }
     m_downloadSource = downloadSourceFromKey(
         settings.value(kDownloadSource, downloadSourceKey(m_downloadSource)).toString());
     // 默认值取当前成员（构造时 = 判据层那个出厂值）：load() 被调第二次而盘上是空的时值留着。
@@ -540,6 +596,8 @@ void LauncherSettings::load() {
     }
     m_processPriority = processPriorityFromKey(
         settings.value(kProcessPriority, processPriorityKey(m_processPriority)).toString());
+    // 包装器那一行原样读回来（引号也原样留着）：解释它的是 LaunchWrapper::parse()。
+    m_launchWrapper = settings.value(kLaunchWrapper, m_launchWrapper).toString().trimmed();
     // 主窗口大小同样读回来就收拾（认不出来的值 toInt() 给 0 = 没记过）。
     m_mainWindowSize = clampMainWindowSize(QSize(settings.value(kMainWindowWidth, m_mainWindowSize.width()).toInt(),
                                                  settings.value(kMainWindowHeight, m_mainWindowSize.height()).toInt()));
@@ -604,6 +662,8 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kCurrentFolder), m_currentFolder);
     values.insert(QString::fromLatin1(kFolderNames), m_folderNames);
     values.insert(QString::fromLatin1(kAfterLaunch), behaviourKey(m_launcherBehaviour));
+    values.insert(QString::fromLatin1(kStartupView), startupViewKey(m_startupView));
+    if (m_hasHudAnchor) values.insert(QString::fromLatin1(kHudAnchor), QVariant(m_hudAnchor));
     values.insert(QString::fromLatin1(kDownloadSource), downloadSourceKey(m_downloadSource));
     values.insert(QString::fromLatin1(kDownloadConcurrency), QVariant(m_downloadConcurrency));
     values.insert(QString::fromLatin1(kDownloadSpeedLimit), QVariant(m_downloadSpeedLimit));
@@ -622,6 +682,7 @@ QVariantMap LauncherSettings::persistedValues() const {
                   QVariant(clampWindowHeight(m_gameWindowHeight)));
     values.insert(QString::fromLatin1(kGameWindowMode), gameWindowModeToken(m_gameWindowMode));
     values.insert(QString::fromLatin1(kProcessPriority), processPriorityKey(m_processPriority));
+    values.insert(QString::fromLatin1(kLaunchWrapper), m_launchWrapper);
     values.insert(QString::fromLatin1(kMainWindowWidth), QVariant(clampMainWindowSize(m_mainWindowSize).width()));
     values.insert(QString::fromLatin1(kMainWindowHeight), QVariant(clampMainWindowSize(m_mainWindowSize).height()));
     values.insert(QString::fromLatin1(UiLanguage::kSettingsKey), UiLanguage::normalizedSetting(m_language));

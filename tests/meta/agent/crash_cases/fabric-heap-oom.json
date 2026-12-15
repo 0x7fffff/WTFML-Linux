@@ -1,0 +1,28 @@
+{
+  "id": "fabric-heap-oom",
+  "title": "Fabric 堆内存不足",
+  "rootCause": "HEAP_OOM",
+  "phase": "runtime",
+  "expectedAction": "raise_memory",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "0.15.11",
+    "java": 17,
+    "loader": "fabric",
+    "minecraft": "1.20.1"
+  },
+  "report": "fabric-heap-oom.txt",
+  "expectedOutcome": "repair",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsBefore": {
+    "memory.auto": false,
+    "memory.xmx": 4096
+  },
+  "settingsAfter": {
+    "memory.xmx": {
+      "min": 6144,
+      "max": 16384
+    }
+  }
+}

@@ -107,6 +107,18 @@ void GameSessionController::beginSession(int sessionId, const QString &displayNa
     }
 }
 
+bool GameSessionController::keepLiveLogsOnClose() {
+    for (const auto &game : m_launcherManager->runningGames()) {
+        if (auto *window = m_gameLogWindows.value(game.sessionId); window && window->isVisible()) {
+            // 保留 Qt 事件循环来读取游戏进程的输出，最后一扇日志关闭时再退出。
+            window->setAttribute(Qt::WA_QuitOnClose);
+            m_keepLiveLogs = true;
+        }
+    }
+    if (m_keepLiveLogs) m_hiddenForGame = false;
+    return m_keepLiveLogs;
+}
+
 void GameSessionController::closeAllGameLogWindows() {
     // NOTE: 先把表清空再逐个 delete。窗的 finished 处理函数会来动这张表
     // （m_gameLogWindows.remove），一边删一边被删的容器是未定义行为。
@@ -211,6 +223,14 @@ void GameSessionController::onProcessError(int sessionId, const QString &rawText
     launchOutputSeen(sessionId);
 }
 
+QSet<QString> GameSessionController::startingVersionIds() const {
+    QSet<QString> versions;
+    for (int id : m_launchingSessions) versions.insert(m_launcherManager->session(id).versionId);
+    for (int id : m_awaitingWindow.keys()) versions.insert(m_launcherManager->session(id).versionId);
+    versions.remove(QString());
+    return versions;
+}
+
 void GameSessionController::launchOutputSeen(int sessionId) {
     if (!m_launchingSessions.remove(sessionId)) return;
     // 这一份出话了：底栏那格「正在启动」到此为止。账本上那件「启动 X」要等**游戏窗口**出来才算成
@@ -250,6 +270,7 @@ void GameSessionController::finishLaunchSucceeded(int sessionId) {
     const Tasks::TaskId launchTask = m_launchTaskIds.take(sessionId);
     m_host.launchTaskStepDone(launchTask);
     m_host.finishLaunchTask(launchTask, true, QString());
+    m_host.updateInstanceTreeRunState();
 }
 
 void GameSessionController::onSessionDiscarded(int sessionId) {
@@ -353,6 +374,7 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     if (window != nullptr) {
         return window;
     }
+    if (m_keepLiveLogs) return nullptr;
     // 用户关掉过这一份的窗就不再**自动**开（见 m_gameLogDismissedSessions 的说明）。
     // 用户自己点名要的那一发例外，而且顺手把那一笔记号撤了。
     if (m_gameLogDismissedSessions.contains(sessionId)) {
@@ -568,7 +590,7 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
     m_launchHistory->recordFinish(
         sessionLaunch.startedAtMs,
         LaunchHistoryController::resultFor(abnormalExit, neverStarted),
-        QDateTime::currentMSecsSinceEpoch(), neverStarted ? -1 : played.lastMs);
+        QDateTime::currentMSecsSinceEpoch(), neverStarted ? -1 : played.lastMs, exitCode);
 
     // 进程没了，它那一份的"启动中"要收掉；左下角那条"实例运行中"由 runningGames() 现算，
     // 这里只管重画（那一份在 LauncherManager 里已经从表里摘掉了）。
@@ -634,9 +656,8 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
 }
 
 QString GameSessionController::launchingInstanceName() const {
-    // 启动那一下是**同步**的（startGame() 在 UI 线程上等进程起来，见 enterSyncWait），
-    // 所以真正卡在同步等待里时最多只有一份。能同时有两份以上的只有"进程起来了、游戏还
-    // 没出话"那段异步进度 —— 那时报其中一个名字是错的，报个数才诚实。
+    // startGame() 之前底栏那一句针对的是单个正在启动的实例；能同时有两份以上的只有
+    // "进程起来了、游戏还没出话"那段异步进度 —— 那时报其中一个名字是错的，报个数才诚实。
     if (m_launchingSessions.size() == 1) {
         const LauncherManager::GameSession game =
             m_launcherManager->session(*m_launchingSessions.constBegin());

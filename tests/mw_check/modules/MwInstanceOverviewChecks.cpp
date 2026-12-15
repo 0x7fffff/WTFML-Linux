@@ -1,6 +1,8 @@
 #include "Support.hpp"
 
 #include "InstanceUpgradePage.hpp"
+#include "manage/VersionManager.hpp"
+#include <QTemporaryFile>
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
     // ------------------------------------------------------------------
     // 要求：「第一行 图标 名称 / 第二行 更改图标 分组… / 第三行 显示在置顶组
@@ -34,7 +36,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
     // 写侧（挑一张 → 拷进实例目录 → meta 写 local）只有人工过一遍才算验过。
     {
         const QString kId = QStringLiteral("1.20.1");
-        const QString kModdable = QStringLiteral("default-moddable");  // 「可安装mod」
+        const QString kModdable = QStringLiteral("default-moddable");  // 「可装模组」
         const QString kVanilla = QStringLiteral("default-vanilla");    // 「原版」
         const QString kSnapshot = QStringLiteral("default-snapshot");  // 「快照版」
         const QString kPin = QStringLiteral("default-pinned");         // 「置顶」
@@ -45,7 +47,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(!metaBefore.isEmpty() && !QFile::exists(iconPath),
               "T18 前提：1.20.1 有一份 meta（里面写着 loaderName=Forge）、而且还没挑过图标");
 
-        // 一份**五个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
+        // 一份**六个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
         // （文件不存在 ⇒ seedDefaultGroups()，T1 走的就是这条）。于是下面验的是**真的那一份**
         // 默认表，而不是这个文件里抄一遍的常量。
         const QString groupFile = AppPaths::instanceGroupFilePath();
@@ -56,7 +58,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             QApplication::processEvents();
         }
         check(QFile::exists(groupFile),
-              "T18 前提：五个默认组种下去了（下面那个实例是**自动归类**进去的）");
+              "T18 前提：六个默认组种下去了（下面那个实例是**自动归类**进去的）");
 
         // 读盘那两把小尺子和 T17 里那两把逐字同款：**按值数、不按键找** —— 键是
         // instanceKey() 给的（有稳定 id 的按 id 存、没有的按目录名存），而"哪个实例已经有
@@ -213,7 +215,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(g_modalTitle.isEmpty(), "T18 ① 只有这一页，没有别的框跟着冒出来", g_modalTitle);
         check(comboValue == kModdable,
               "★ T18 ① 「分组…」那一格的初值是这个实例**此刻显示**在的那一组 —— 它 meta 里写着 "
-              "loaderName=Forge，显示层把它归进了「可安装mod」，而文件里**一条归属都没有**。"
+              "loaderName=Forge，显示层把它归进了「可装模组」，而文件里**一条归属都没有**。"
               "这一格要是取了 groupIdOf()（存的那一格），用户点进设置页什么都不动（连离开那一格"
               "都没做），就被替他说了一句「我就想待在未分组」，从此再也不会被自动归类",
               comboValue);
@@ -234,7 +236,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             QStringList headers;
             const QImage afterMove = treeInNewWindow(&headers);
             check(headers == QStringList({QStringLiteral("原版 (3)")}),
-                  "★ T18 ② 树上它真的挪到「原版」下面了（原来那个「可安装mod」空了、不占行）",
+                  "★ T18 ② 树上它真的挪到「原版」下面了（原来那个「可装模组」空了、不占行）",
                   headers.join(QLatin1Char('|')));
             check(afterMove == forgeMark, "T18 ② 换组不动图标（行首还是那把铁砧）");
         }
@@ -674,6 +676,18 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         MainWindow w;
         w.show();
         QApplication::processEvents();
+        auto *versions = w.findChild<VersionManager *>();
+        QTemporaryFile manifest(root.filePath(QStringLiteral("client-upgrade-manifest-XXXXXX")));
+        const QByteArray data = R"({"versions":[
+          {"id":"client-preview-fixture","type":"snapshot","url":"https://example.invalid/upgrade-preview.json"},
+          {"id":"1.20.1","type":"release","url":"https://example.invalid/upgrade-current.json"}
+        ]})";
+        const bool manifestReady = manifest.open() && manifest.write(data) == data.size();
+        manifest.close();
+        if (versions && manifestReady) {
+            versions->setVersionManifestUrlOverride(QUrl::fromLocalFile(manifest.fileName()).toString());
+            versions->fetchAvailableVersions();
+        }
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
                                   Q_ARG(QString, QStringLiteral("1.20.1")));
         QApplication::processEvents();
@@ -687,6 +701,26 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         }
         auto *upgrade = page != nullptr ? page->findChild<InstanceUpgradePage *>() : nullptr;
         check(upgrade != nullptr, "UG6 维护页里有新版升级页（不是只剩旧向导入口）");
+        auto *game = upgrade ? upgrade->findChild<QComboBox *>(InstanceUpgradePage::targetVersionName()) : nullptr;
+        auto *snapshots = upgrade ? upgrade->findChild<QAbstractButton *>(QStringLiteral("upgradeShowSnapshots")) : nullptr;
+        const auto preview = QStringLiteral("client-preview-fixture");
+        check(versions && manifestReady && game && snapshots &&
+                  pumpUntil([&] { return versions->availableVersions().contains(preview); }, 4000),
+              "Client upgrade receives a fixture catalog with a snapshot");
+        if (game && snapshots) {
+            check(!snapshots->isChecked() && game->findText(preview) == -1,
+                  "Client upgrade hides manifest snapshots by default");
+            game->setCurrentIndex(game->findText(QStringLiteral("1.20.1")));
+            snapshots->setChecked(true);
+            check(game->findText(preview) >= 0 && game->currentText() == QStringLiteral("1.20.1"),
+                  "Showing client snapshots preserves the selected release");
+            game->setCurrentIndex(game->findText(preview));
+            check(upgrade->state().target.gameVersion == preview, "Client snapshot is a selectable upgrade target");
+            snapshots->setChecked(false);
+            check(game->findText(preview) == -1 && game->currentIndex() == -1 &&
+                      upgrade->state().target.gameVersion.isEmpty(),
+                  "Hiding snapshots clears the visible and internal client target");
+        }
         QStringList roots =
             page != nullptr ? page->property("upgradeCopyRoots").toStringList() : QStringList();
         check(roots.contains(QStringLiteral("saves")) && roots.contains(QStringLiteral("mods"))

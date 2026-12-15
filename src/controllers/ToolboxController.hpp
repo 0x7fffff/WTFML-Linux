@@ -71,6 +71,9 @@ public:
      * 页只在首次打开时创建，避免未使用的控件参与主窗口首次布局。
      */
     void open(const QString &toolKey);
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
 
     /// 收线程（析构会调一次；`MainWindow` 收尾时也调一次）。
     void shutdown();
@@ -86,6 +89,8 @@ private:
     void ensurePage();
     /// 某件工具那一片刚搭出来（`ToolboxPage::toolBuilt`）：灌它的下拉表、摆回记住的输入、算初值。
     void setupTool(ToolboxPage::Tool tool);
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QHash<QString, QImage> m_bannerTextures;
     bool m_bannerTextureLoading = false;
     // ---------- 附魔顺序助手 ----------

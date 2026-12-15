@@ -25,7 +25,8 @@ void runAgentSessionCryptoTests() {
     session.messages.append(message);
     check(store.save(session, false, &problem), "会话加密：先写明文", problem);
 
-    check(store.setEncrypted(session.meta.id, true, &problem), "会话加密：开启整会话加密", problem);
+    session.meta.encrypted = true;
+    check(store.save(session, false, &problem), "会话加密：开启整会话加密", problem);
     const QString plain = fixture.path() + "/sessions/" + session.meta.id + ".json";
     const QString encrypted = fixture.path() + "/sessions/" + session.meta.id + ".enc";
     check(!QFileInfo::exists(plain) && QFileInfo::exists(encrypted),
@@ -64,8 +65,10 @@ void runAgentSessionCryptoTests() {
     store.create(&second, &problem);
     second.messages.append(message);
     store.save(second, false);
-    check(store.setEncrypted(second.meta.id, true, &problem), "会话加密：第二份开启加密");
-    check(store.setEncrypted(second.meta.id, false, &problem), "会话加密：关闭加密");
+    second.meta.encrypted = true;
+    check(store.save(second, false, &problem), "会话加密：第二份开启加密", problem);
+    second.meta.encrypted = false;
+    check(store.save(second, false, &problem), "会话加密：关闭加密", problem);
     check(QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".json") &&
               !QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".enc"),
           "会话加密：关闭后恢复明文并删掉 .enc");

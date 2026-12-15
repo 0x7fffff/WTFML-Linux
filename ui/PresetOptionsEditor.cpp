@@ -1,7 +1,10 @@
 #include "PresetOptionsEditor.hpp"
+#include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
 #include "DesignDefaults.hpp"
+#include "InputSizing.hpp"
 #include "Theme.hpp"
+#include "WheelForward.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -21,6 +24,7 @@
 #include <QLineEdit>
 #include <QSignalBlocker>
 #include <QApplication>
+#include <QRegularExpression>
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -28,6 +32,7 @@
 namespace {
 using namespace PresetOptionCatalog;
 constexpr int kFiltered = Qt::UserRole + 1;
+constexpr int kOptionLabel = Qt::UserRole + 2;
 
 // 原版 Java 1.21.1 的选项槽位。空槽对应预设目录中没有的游戏选项。
 using Pair = std::pair<const char *, const char *>;
@@ -53,6 +58,7 @@ const auto accessibilityRows = {
     Pair{"screenEffectScale", "fovEffectScale"}, Pair{"darknessEffectScale", "damageTiltStrength"},
     Pair{"glintSpeed", "glintStrength"}, Pair{"hideLightningFlash", "darkMojangStudiosBackground"},
     Pair{"panoramaScrollSpeed", "hideSplashTexts"}, Pair{"narratorHotkey", "rotateWithMinecart"},
+    Pair{"forceUnicodeFont", nullptr},
 };
 const auto chatRows = {
     Pair{"chatVisibility", "chatColors"}, Pair{"chatLinks", "chatLinksPrompt"},
@@ -133,6 +139,7 @@ public:
         layout->addWidget(m_label);
         setFocusProxy(m_slider);
         connect(m_slider, &QSlider::valueChanged, this, [this] { updateLabel(); });
+        connect(m_slider, &QSlider::sliderPressed, this, [this] { m_dragStart = m_slider->value(); });
         fitLabelWidth();
     }
 
@@ -150,6 +157,7 @@ public:
     }
 
     QSlider *slider() const { return m_slider; }
+    bool dragChanged() const { return m_slider->value() != m_dragStart; }
 
 protected:
     void changeEvent(QEvent *event) override {
@@ -231,9 +239,20 @@ private:
     const double m_scale;
     QSlider *m_slider;
     QLabel *m_label;
+    int m_dragStart = 0;
 };
 
 QString keyLabel(const QString &value) {
+    const qsizetype modifier = value.indexOf(QLatin1Char(':'));
+    if (modifier > 0 && modifier == value.lastIndexOf(QLatin1Char(':'))) {
+        const auto suffix = value.mid(modifier + 1).toUpper();
+        if (suffix == QLatin1String("NONE")) return keyLabel(value.left(modifier));
+        if (suffix == QLatin1String("SHIFT") || suffix == QLatin1String("CONTROL") || suffix == QLatin1String("ALT")) {
+            const auto label = suffix == QLatin1String("CONTROL") ? QStringLiteral("Ctrl")
+                : suffix.left(1) + suffix.mid(1).toLower();
+            return label + QStringLiteral(" + ") + keyLabel(value.left(modifier));
+        }
+    }
     static const QHash<QString, QString> names{
         {"key.keyboard.space", QCoreApplication::translate("PresetOptionsEditor", "空格")},
         {"key.keyboard.left.shift", QCoreApplication::translate("PresetOptionsEditor", "左Shift")},
@@ -303,6 +322,34 @@ QString keyLabel(const QString &value) {
     }
     if (value.startsWith("key.keyboard.")) return value.mid(13).toUpper();
     return value;
+}
+
+QString importedOptionLabel(const QString &key) {
+    static const QHash<QString, QString> labels{
+        {"lang", QCoreApplication::translate("PresetOptionsEditor", "游戏语言")},
+        {"useNativeTransport", QCoreApplication::translate("PresetOptionsEditor", "使用原生网络传输")},
+        {"skipMultiplayerWarning", QCoreApplication::translate("PresetOptionsEditor", "跳过多人游戏警告")},
+        {"syncChunkWrites", QCoreApplication::translate("PresetOptionsEditor", "同步写入区块")},
+        {"allowServerListing", QCoreApplication::translate("PresetOptionsEditor", "允许服务器列表显示玩家名")},
+        {"soundCategory_ui", QCoreApplication::translate("PresetOptionsEditor", "界面音量")},
+    };
+    return labels.value(key);
+}
+
+QString readableOptionLabel(QString key) {
+    if (const auto label = importedOptionLabel(key); !label.isEmpty()) return label;
+    if (key.startsWith(QLatin1String("key_"))) key.remove(0, 4);
+    if (key.startsWith(QLatin1String("key."))) key.remove(0, 4);
+    static const QRegularExpression camel(QStringLiteral("([a-z0-9])([A-Z])"));
+    auto readable = [&](QString text) {
+        text.replace(camel, QStringLiteral("\\1 \\2"));
+        text.replace(QLatin1Char('_'), QLatin1Char(' '));
+        text.replace(QLatin1Char('.'), QLatin1Char(' '));
+        return text.simplified();
+    };
+    const auto separator = key.indexOf(QLatin1Char('.'));
+    return separator < 0 ? readable(key)
+                         : readable(key.mid(separator + 1)) + QStringLiteral(" · ") + readable(key.left(separator));
 }
 class KeyCapture : public QPushButton {
 public:
@@ -385,10 +432,17 @@ private:
 };
 // 从默认行代理派生：格里的字和表头从同一条竖线起，悬停 / 选中也是那块内缩圆角底。
 class OptionValueDelegate : public DesignDefaults::RowDelegate {
+    const bool m_showHover;
+
 public:
-    using DesignDefaults::RowDelegate::RowDelegate;
+    OptionValueDelegate(QWidget *parent, bool showHover)
+        : DesignDefaults::RowDelegate(parent), m_showHover(showHover) {}
+
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        if (!index.data(kFiltered).toBool()) DesignDefaults::RowDelegate::paint(painter, option, index);
+        if (index.data(kFiltered).toBool()) return;
+        auto row = option;
+        if (!m_showHover) row.state &= ~QStyle::State_MouseOver;
+        DesignDefaults::RowDelegate::paint(painter, row, index);
     }
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
                      const QModelIndex &index) override {
@@ -405,6 +459,11 @@ public:
     }
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         const auto *spec = PresetOptionCatalog::find(index.siblingAtColumn(index.column() - 1).data().toString());
+        if (index.column() % 2 == 1 && !spec && index.siblingAtColumn(index.column() - 1).data().toString().startsWith("key_")) {
+            const auto value = index.data().toString();
+            if (value.startsWith("key.keyboard.") || value.startsWith("key.mouse."))
+                return new KeyCapture(parent);
+        }
         if (index.column() % 2 == 1 && spec) {
             if (spec->kind == Kind::Key) return new KeyCapture(parent);
             if (spec->kind == Kind::Boolean || spec->kind == Kind::Choice || spec->key == "guiScale") {
@@ -443,7 +502,10 @@ public:
     }
     void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override {
         if (auto *slider = dynamic_cast<OptionSlider *>(editor)) { model->setData(index, slider->value()); return; }
-        if (auto *combo = qobject_cast<QComboBox *>(editor)) { model->setData(index, combo->currentData().toString()); return; }
+        if (auto *combo = qobject_cast<QComboBox *>(editor)) {
+            model->setData(index, combo->currentData().toString());
+            return;
+        }
         if (dynamic_cast<KeyCapture *>(editor)) return;
         QStyledItemDelegate::setModelData(editor, model, index);
     }
@@ -454,25 +516,48 @@ protected:
             // 右栏的输入控件负责显示设置值。透明底下只画行底，原始值留在模型里供搜索和保存。
             option->text.clear();
             option->features.setFlag(QStyleOptionViewItem::HasDisplay, false);
-        } else if (const auto *spec = PresetOptionCatalog::find(index.data().toString())) {
-            option->text = spec->name;
+        } else if (const auto label = index.data(kOptionLabel).toString(); !label.isEmpty()) {
+            option->text = label;
         }
     }
 };
 }
 
-PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *parent, Mode mode)
-    : QDialog(parent), m_mode(mode) {
-    setWindowTitle(QCoreApplication::translate("PresetOptionsEditor", "编辑游戏设置预设")); resize(600, 440);
+PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, Mode mode, Presentation presentation)
+    : QDialog(parent), m_mode(mode), m_presentation(presentation) {
+    const bool inlineVanilla = presentation == Presentation::InlineVanilla;
+    if (inlineVanilla) {
+        setWindowFlags(Qt::Widget);
+        entries.removeIf([mode](const Entry &entry) {
+            const auto *spec = PresetOptionCatalog::find(entry.key);
+            return !spec || (mode != Mode::All && (spec->kind == Kind::Key) != (mode == Mode::Keys));
+        });
+    } else {
+        setWindowTitle(QCoreApplication::translate("PresetOptionsEditor", "编辑游戏设置预设"));
+        resize(600, 440);
+    }
     auto *layout = new QVBoxLayout(this);
-    auto *search = new QLineEdit(this);
-    search->setObjectName("presetOptionsSearch");
-    search->setPlaceholderText(mode == Mode::Keys
-        ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
-        : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
-    search->setClearButtonEnabled(true);
-    layout->addWidget(search);
+    if (inlineVanilla) layout->setContentsMargins(0, 0, 0, 0);
+    auto *search = MainWindowPageLayout::makeSearchEdit(this, QStringLiteral("presetOptionsSearch"),
+        mode == Mode::Keys ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
+                           : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
+    InputSizing::longValue(search, "Searches option names and key bindings");
     const bool paired = mode == Mode::Options;
+    QPushButton *resetAll = nullptr;
+    if (inlineVanilla) {
+        resetAll = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "恢复默认"), this);
+        resetAll->setObjectName(QStringLiteral("presetOptionsResetAll"));
+        resetAll->setAutoDefault(false);
+        Theme::markButton(resetAll, Theme::ButtonKind::Neutral);
+    }
+    if (resetAll && !paired) {
+        auto *toolbar = new QHBoxLayout;
+        toolbar->addWidget(search, 1);
+        toolbar->addWidget(resetAll);
+        layout->addLayout(toolbar);
+    } else {
+        layout->addWidget(search);
+    }
     auto *pairedTable = paired ? new PairedOptionsTable(this) : nullptr;
     m_table = pairedTable ? pairedTable : new QTableWidget(0, 2, this);
     m_table->setObjectName(QStringLiteral("presetOptionsEditorTable"));
@@ -494,7 +579,7 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
     m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setItemDelegate(new OptionValueDelegate(m_table));
+    m_table->setItemDelegate(new OptionValueDelegate(m_table, !inlineVanilla));
     layout->addWidget(m_table, 1);
     QHash<QString, int> remaining;
     for (int index = 0; index < entries.size(); ++index) {
@@ -539,7 +624,17 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         }
     };
     if (paired) {
-        place(*PresetOptionCatalog::find(QStringLiteral("fov")), newRow(), 0);
+        const int firstRow = newRow();
+        place(*PresetOptionCatalog::find(QStringLiteral("fov")), firstRow, 0);
+        if (resetAll) {
+            auto *actions = new QWidget(m_table);
+            auto *line = new QHBoxLayout(actions);
+            line->setContentsMargins(0, 0, 4, 0);
+            line->addStretch();
+            line->addWidget(resetAll);
+            m_table->setSpan(firstRow, 2, 1, 2);
+            m_table->setCellWidget(firstRow, 2, actions);
+        }
         addGroup(PresetOptionCatalog::find(QStringLiteral("graphicsMode"))->group);
         addPairs(videoRows);
         addGroup(PresetOptionCatalog::find(QStringLiteral("autoJump"))->group);
@@ -566,32 +661,60 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         }
     }
     const int groupedEnd = m_table->rowCount();
+    int extraRow = -1;
+    int extraColumn = 0;
+    const auto nextExtraCell = [&] {
+        if (extraColumn == 0) extraRow = newRow();
+        const auto cell = std::pair{extraRow, extraColumn};
+        extraColumn = paired && extraColumn == 0 ? 2 : 0;
+        return cell;
+    };
     for (int index = 0; index < entries.size(); ++index) {
         if (existing.at(index)) continue;
         const auto &entry = entries.at(index);
-        existing[index] = append(entry, newRow(), 0);
+        const auto [row, column] = nextExtraCell();
+        existing[index] = append(entry, row, column);
         remaining.remove(entry.key);
         placed.insert(entry.key);
     }
     for (const auto &spec : PresetOptionCatalog::all()) {
         if (placed.contains(spec.key) || (mode == Mode::Keys && spec.kind != Kind::Key) ||
             (mode == Mode::Options && spec.kind == Kind::Key)) continue;
-        place(spec, newRow(), 0);
+        const auto [row, column] = nextExtraCell();
+        place(spec, row, column);
     }
     m_options = existing + m_options;
     if (pairedTable) pairedTable->fitLabels(pairedTable->viewport()->width());
-    connect(search, &QLineEdit::textChanged, this, [this, groupedEnd](const QString &text) {
+    const auto fitInlineTable = [this, inlineVanilla] {
+        if (inlineVanilla)
+            m_table->setFixedHeight(m_table->verticalHeader()->length() + 2 * m_table->frameWidth());
+    };
+    if (inlineVanilla) {
+        m_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_table->viewport()->installEventFilter(this);
+    }
+    fitInlineTable();
+    const auto filterRows = [this, groupedEnd, fitInlineTable, inlineVanilla,
+                             keepFirstRow = resetAll && paired](const QString &text) {
         const QString query = text.trimmed();
         QSet<int> matches;
+        if (keepFirstRow) matches.insert(0);
         for (auto *item : std::as_const(m_options)) {
             auto *value = m_table->item(item->row(), item->column() + 1);
             const auto *spec = PresetOptionCatalog::find(item->text());
-            const QString haystack = item->text() + " " + (spec ? spec->name + " " + spec->group : QString())
-                + " " + value->text();
+            const QString haystack = item->text() + " " + item->data(kOptionLabel).toString() +
+                " " + (spec ? spec->group : QString()) + " " + value->text() + " " + keyLabel(value->text());
             const bool match = haystack.contains(query, Qt::CaseInsensitive);
             item->setData(kFiltered, !match);
             value->setData(kFiltered, !match);
-            m_table->cellWidget(item->row(), value->column())->setVisible(match);
+            auto *cell = m_table->cellWidget(item->row(), value->column());
+            if (inlineVanilla) {
+                // 视图重新计算单元格几何时会重新显示单元格外壳，过滤状态由里面的控件保留。
+                auto *controls = cell->layout();
+                for (int i = 0; i < controls->count(); ++i) controls->itemAt(i)->widget()->setVisible(match);
+            } else {
+                cell->setVisible(match);
+            }
             if (match) matches.insert(item->row());
         }
         for (int i = 0; i < m_groups.size(); ++i) {
@@ -604,12 +727,28 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         for (int row = 0; row < m_table->rowCount(); ++row) {
             m_table->setRowHidden(row, !matches.contains(row));
         }
-    });
+        fitInlineTable();
+    };
+    connect(search, &QLineEdit::textChanged, this, filterRows);
+    if (resetAll) {
+        connect(resetAll, &QPushButton::clicked, this, [this, search, filterRows] {
+            QVariantMap edits;
+            for (auto *key : std::as_const(m_options)) {
+                const auto *spec = PresetOptionCatalog::find(key->text());
+                resetValue(m_table->item(key->row(), key->column() + 1), spec->initial);
+                key->setData(Qt::UserRole, spec->initial);
+                edits.insert(key->text(), QVariant());
+            }
+            if (!search->text().isEmpty()) filterRows(search->text());
+            if (m_vanillaEdits) m_vanillaEdits(edits);
+        });
+    }
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
         if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) return;
         if (auto *editor = m_table->cellWidget(item->row(), item->column() + 1))
             editor->setEnabled(item->checkState() == Qt::Checked);
     });
+    if (inlineVanilla) return;
     auto *problem = new QLabel(this); problem->setWordWrap(true); layout->addWidget(problem);
     // 不用标准钮（QDialogButtonBox::Save/Cancel/…）：它的字在 LanguageChange 时会被 Qt 刷回自带的英文，
     // 装没装 Qt 中文翻译都一样不稳。自己 addButton(字, 角色)，accepted/rejected 照常发。
@@ -637,9 +776,24 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         accept();
     });
 }
+
+void PresetOptionsEditor::reject() {
+    if (m_presentation == Presentation::Dialog) QDialog::reject();
+}
+
+bool PresetOptionsEditor::eventFilter(QObject *watched, QEvent *event) {
+    // 内嵌表格完整铺开，控件防护转来的滚轮和落在表格空白处的滚轮都交给页面。
+    if (event->type() == QEvent::Wheel && watched == m_table->viewport() &&
+        WheelForward::toScrollArea(m_table, static_cast<QWheelEvent *>(event))) {
+        return true;
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
 QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int column, bool included) {
     using namespace PresetOptionCatalog;
     auto *key = new QTableWidgetItem(entry.key);
+    if (!included) key->setData(Qt::UserRole, entry.value);
     const bool chooseIndividually = m_mode == Mode::All;
     key->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     if (chooseIndividually) {
@@ -647,7 +801,10 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
         key->setCheckState(included ? Qt::Checked : Qt::Unchecked);
     }
     const auto *spec = PresetOptionCatalog::find(entry.key);
-    key->setToolTip(spec ? spec->name + QLatin1Char('\n') + spec->group + " / " + entry.key : entry.key);
+    const auto label = spec ? spec->name : readableOptionLabel(entry.key);
+    key->setData(kOptionLabel, label);
+    key->setToolTip(spec ? label + QLatin1Char('\n') + spec->group + " / " + entry.key
+                        : label == entry.key ? entry.key : label + QLatin1Char('\n') + entry.key);
     auto *value = new QTableWidgetItem(entry.value);
     value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     m_table->setItem(row, column, key);
@@ -671,20 +828,18 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
             const double number = raw.toDouble(&numeric);
             return !numeric || number != spec->initial.toDouble();
         };
-        reset->setEnabled(canReset(entry.value));
+        const auto hasOverride = [this, key] {
+            return m_presentation == Presentation::InlineVanilla && !key->data(Qt::UserRole).isValid();
+        };
+        reset->setEnabled(canReset(entry.value) || hasOverride());
         layout->addWidget(reset);
-        connect(m_table, &QTableWidget::itemChanged, reset, [value, reset, canReset](const QTableWidgetItem *changed) {
-            if (changed == value) reset->setEnabled(canReset(value->text()));
+        connect(m_table, &QTableWidget::itemChanged, reset, [key, value, reset, canReset, hasOverride](const QTableWidgetItem *changed) {
+            if (changed == value || changed == key) reset->setEnabled(canReset(value->text()) || hasOverride());
         });
-        connect(reset, &QPushButton::clicked, this, [this, cell, layout, value, spec] {
-            value->setText(spec->initial);
-            auto *editor = layout->itemAt(0)->widget();
-            if (qobject_cast<QLineEdit *>(editor)) {
-                delete editor;
-                layout->insertWidget(0, createValueEditor(value, cell), 1);
-            } else {
-                m_table->itemDelegate()->setEditorData(editor, m_table->indexFromItem(value));
-            }
+        connect(reset, &QPushButton::clicked, this, [this, key, value, spec] {
+            resetValue(value, spec->initial);
+            if (m_presentation == Presentation::InlineVanilla) key->setData(Qt::UserRole, spec->initial);
+            if (m_vanillaEdits) m_vanillaEdits({{spec->key, QVariant()}});
         });
     } else {
         cell = createValueEditor(value, m_table);
@@ -692,6 +847,24 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
     cell->setEnabled(!chooseIndividually || included);
     m_table->setCellWidget(row, column + 1, cell);
     return key;
+}
+
+void PresetOptionsEditor::resetValue(QTableWidgetItem *value, const QString &initial) {
+    if (value->text() == initial) return;
+    value->setText(initial);
+    auto *cell = m_table->cellWidget(value->row(), value->column());
+    auto *layout = static_cast<QHBoxLayout *>(cell->layout());
+    auto *editor = layout->itemAt(0)->widget();
+    if (qobject_cast<QLineEdit *>(editor)) {
+        delete editor;
+        layout->insertWidget(0, createValueEditor(value, cell), 1);
+    } else {
+        m_table->itemDelegate()->setEditorData(editor, m_table->indexFromItem(value));
+    }
+}
+
+void PresetOptionsEditor::setVanillaEditsHandler(std::function<void(const QVariantMap &)> handler) {
+    m_vanillaEdits = std::move(handler);
 }
 
 QWidget *PresetOptionsEditor::createValueEditor(QTableWidgetItem *value, QWidget *parent) {
@@ -702,31 +875,82 @@ QWidget *PresetOptionsEditor::createValueEditor(QTableWidgetItem *value, QWidget
     bool valid = true;
     const double number = value->text().toDouble(&valid);
     const double display = key == "fov" ? 70 + 40 * number : number;
-    bool supported = spec != nullptr;
+    const bool binding = key.startsWith("key_") && (value->text().startsWith("key.keyboard.") || value->text().startsWith("key.mouse."));
+    const bool boolean = !spec && !binding && key != QLatin1String("lang") &&
+                         (value->text() == "true" || value->text() == "false");
+    bool supported = spec != nullptr || binding;
     if (spec && (spec->kind == Kind::Integer || spec->kind == Kind::Fraction))
         supported = valid && display >= spec->minimum && display <= spec->maximum;
-    QWidget *editor = supported ? m_table->itemDelegate()->createEditor(parent, {}, index)
-                                : new QLineEdit(parent);
+    QWidget *editor = nullptr;
+    if (boolean) {
+        auto *combo = new QComboBox(parent);
+        combo->addItem(QCoreApplication::translate("OptionValueDelegate", "关"), "false");
+        combo->addItem(QCoreApplication::translate("OptionValueDelegate", "开"), "true");
+        editor = combo;
+        supported = true;
+    } else {
+        editor = supported ? m_table->itemDelegate()->createEditor(parent, {}, index) : new QLineEdit(parent);
+    }
     if (supported) m_table->itemDelegate()->setEditorData(editor, index);
     else qobject_cast<QLineEdit *>(editor)->setText(value->text());
     editor->setObjectName(QStringLiteral("presetValue_") + key);
+    const auto notify = [this, key, value] {
+        if (!m_vanillaEdits) return;
+        m_table->item(value->row(), value->column() - 1)->setData(Qt::UserRole, QVariant());
+        m_vanillaEdits({{key, value->text()}});
+    };
     const auto commit = [this, editor, value, supported] {
-        if (supported) m_table->itemDelegate()->setModelData(editor,m_table->model(),m_table->indexFromItem(value));
+        if (supported) m_table->itemDelegate()->setModelData(editor, m_table->model(), m_table->indexFromItem(value));
         else value->setText(qobject_cast<QLineEdit *>(editor)->text());
     };
-    if (auto *capture = dynamic_cast<KeyCapture *>(editor))
-        capture->changed = [value](const QString &binding) { value->setText(binding); };
-    else if (auto *slider = dynamic_cast<OptionSlider *>(editor)) connect(slider->slider(), &QSlider::valueChanged, this, commit);
-    else if (auto *combo = qobject_cast<QComboBox *>(editor)) connect(combo,qOverload<int>(&QComboBox::currentIndexChanged),this,commit);
-    else if (auto *line = qobject_cast<QLineEdit *>(editor)) connect(line,&QLineEdit::textChanged,this,commit);
+    const auto edit = [value, commit, notify] {
+        const QString before = value->text();
+        commit();
+        if (value->text() != before) notify();
+    };
+    if (auto *capture = dynamic_cast<KeyCapture *>(editor)) {
+        capture->changed = [value, notify](const QString &binding) {
+            if (value->text() == binding) return;
+            value->setText(binding);
+            notify();
+        };
+    } else if (auto *optionSlider = dynamic_cast<OptionSlider *>(editor)) {
+        auto *slider = optionSlider->slider();
+        connect(slider, &QSlider::valueChanged, this, [slider, commit, edit] {
+            if (slider->isSliderDown()) commit();
+            else edit();
+        });
+        connect(slider, &QSlider::sliderReleased, this, [optionSlider, notify] {
+            if (optionSlider->dragChanged()) notify();
+        });
+    } else if (auto *combo = qobject_cast<QComboBox *>(editor)) {
+        connect(combo, &QComboBox::currentIndexChanged, this, edit);
+    } else if (auto *line = qobject_cast<QLineEdit *>(editor)) {
+        connect(line, &QLineEdit::textChanged, this, edit);
+    }
     return editor;
 }
-QList<PresetOptionsEditor::Entry> PresetOptionsEditor::entries() const {
+
+void PresetOptionsEditor::setOptionLabels(const QHash<QString, QString> &labels) {
+    for (auto *item : std::as_const(m_options)) {
+        const QString key = item->text();
+        if (PresetOptionCatalog::find(key) || !importedOptionLabel(key).isEmpty()) continue;
+        const QString translationKey = key.startsWith("key_") ? key.mid(4) : key;
+        const QString label = labels.value(translationKey, labels.value(QStringLiteral("options.") + translationKey));
+        if (label.isEmpty() || label == translationKey) continue;
+        item->setData(kOptionLabel, label);
+        item->setToolTip(label + QLatin1Char('\n') + key);
+    }
+    m_table->viewport()->update();
+}
+QList<PresetOptionsEditor::Entry> PresetOptionsEditor::entries(bool includeUntouchedDefaults) const {
     QList<Entry> result;
     for (const auto *item : m_options) {
-        if (m_mode != Mode::All || item->checkState() == Qt::Checked) {
-            result.append({item->text().trimmed(), m_table->item(item->row(), item->column() + 1)->text()});
-        }
+        if (m_mode == Mode::All && item->checkState() != Qt::Checked) continue;
+        const auto value = m_table->item(item->row(), item->column() + 1)->text();
+        const auto fallback = item->data(Qt::UserRole);
+        if (!includeUntouchedDefaults && fallback.isValid() && value == fallback.toString()) continue;
+        result.append({item->text().trimmed(), value});
     }
     return result;
 }
