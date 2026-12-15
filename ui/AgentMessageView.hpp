@@ -40,6 +40,8 @@ protected:
 
 private:
     void refresh();
+    /// 气泡底部那一排附件小卡（#389）：缩略图（文本附件用文件图标）+ 文件名 + detail 悬停提示。
+    void refreshAttachments();
     /// 「思考过程」那颗按钮的字与提示：收起时把字数写进去（看得出有多长）。
     void refreshReasoningToggle();
 
@@ -47,6 +49,7 @@ private:
     QWidget *m_bubble = nullptr;  ///< 内容那一块；自己的话时它靠右、定宽，底色画在它下面
     QLabel *m_role = nullptr;
     QLabel *m_body = nullptr;
+    QWidget *m_attachmentRow = nullptr;
     /// 上一次排进 QLabel 的正文与思考（原文）：没变就不再转一次 Markdown、不再重排。
     /// 流式时必须留着：同一段正文的每一次刷新都重转会把长会话的界面线程吃满。
     QString m_bodyMarkdown;

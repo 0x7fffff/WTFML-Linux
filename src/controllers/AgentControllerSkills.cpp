@@ -52,6 +52,22 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    // #389：附件 → 请求里那一份。读不到（文件被删、解密失败）就留空，请求构造时降级成占位文本。
+    m_attachmentReadNotified = false;
+    config.resolveAttachment = [this](const Agent::Attachment &attachment, QString *payload,
+                                      QString *problem) {
+        const bool ok = attachment.isText()
+                            ? m_attachments.text(m_session.meta.id, attachment, payload, problem)
+                            : m_attachments.dataUrl(m_session.meta.id, attachment, payload, problem);
+        if (!ok && !m_attachmentReadNotified) {
+            m_attachmentReadNotified = true;
+            if (m_page != nullptr) {
+                m_page->showNotice(QCoreApplication::translate(
+                    "AgentController", "有附件读不到，本轮没有发给模型。"));
+            }
+        }
+        return ok;
+    };
     // 已核实内置声明的单次输出硬上限（0 = 未知）。只认当前 baseUrl 精确匹配到的厂商目录条目；
     // length 重发用它当候选上限，用户手调、接口给过或目录没有时按 profile.maxOutput（AgentLoop 内部判断）。
     const AgentCatalogProvider matchedProvider = AgentProviderCatalog::matchBaseUrl(m_profile.baseUrl);

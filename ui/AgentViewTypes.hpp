@@ -10,11 +10,31 @@
 #pragma once
 
 #include <QDateTime>
+#include <QImage>
+#include <QList>
 #include <QString>
 
 namespace AgentView {
 
 enum class MessageStatus { Complete, Streaming, Interrupted, Error, ToolPending, AwaitingApproval };
+
+/// 输入框里还没发的附件（#389）。`image` 与 `text` 只有一个有值。
+struct PendingAttachment {
+    QString name;
+    QImage image;
+    QString text;
+    /// 来自磁盘时才有：预检按它判凭据形态与数据目录内路径；落盘副本不留这个路径。
+    QString sourcePath;
+
+    bool isText() const { return !text.isEmpty() || image.isNull(); }
+};
+
+/// 消息气泡下的附件小卡。文本附件没有缩略图。
+struct AttachmentChip {
+    QString name;
+    QImage thumb;
+    QString detail;
+};
 
 struct Message {
     QString id;
@@ -25,6 +45,7 @@ struct Message {
     QString reasoning;
     MessageStatus status = MessageStatus::Complete;
     QString errorText;
+    QList<AttachmentChip> attachments;
 };
 
 struct SessionMeta {
@@ -101,6 +122,8 @@ struct ProviderDraft {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
+    /// 图片输入：auto / yes / no（#389）。
+    QString imageInput = QStringLiteral("auto");
 };
 
 /// Cancelled：用户在确认卡上点了「取消」，没执行、不算失败。

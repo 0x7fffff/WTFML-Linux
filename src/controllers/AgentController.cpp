@@ -457,6 +457,8 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::newSessionRequested, this, &AgentController::onNewSession);
     connect(m_page, &AgentPage::sessionSelected, this, &AgentController::selectSession);
     connect(m_page, &AgentPage::sendRequested, this, &AgentController::onSend);
+    connect(m_page, &AgentPage::attachmentsPickRequested, this, &AgentController::onAttachmentsPick);
+    connect(m_page, &AgentPage::attachmentFilesProvided, this, &AgentController::onAttachmentFiles);
     connect(m_page, &AgentPage::stopRequested, this, &AgentController::onStop);
     connect(m_page, &AgentPage::settingsRequested, this, &AgentController::openSettings);
     connect(m_page, &AgentPage::retryRequested, this, &AgentController::onRetry);
@@ -531,7 +533,7 @@ void AgentController::wirePage() {
                                                            "早先的对话已压缩为摘要。");
                 m_session.messages.append(note);
                 if (m_page != nullptr) {
-                    upsertPageMessage(viewMessage(note));
+                    upsertPageMessage(viewMessageOf(note));
                     m_page->showNotice(QString());
                 }
                 AgentSessionLog::append(
@@ -638,6 +640,7 @@ void AgentController::shutdown() {
     if (!m_session.meta.id.isEmpty()) {
         m_store.save(m_session, false, nullptr);
     }
+    m_attachments.clearCaches();
     if (m_settingsPage != nullptr) {
         m_settingsPage->close();
     }
@@ -801,7 +804,7 @@ void AgentController::continueAfterElevation(bool granted, const QString &proble
 void AgentController::flushElevationRetry() {
     if (m_pendingElevationRetry.isEmpty() || m_loop == nullptr || m_loop->busy()) return;
     const QString text = std::exchange(m_pendingElevationRetry, QString());
-    onSend(text);
+    onSend(text, {});
 }
 
 void AgentController::commitApproval(bool approved) {

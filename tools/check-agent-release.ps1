@@ -295,6 +295,29 @@ if (Test-Path -LiteralPath $corePrompt) {
     }
 }
 
+# --- 3e. 使用条款（#389）：两份都在、都登记进 qrc、非空、无 BOM ---------------
+$termsDir = Join-Path $repo 'assets/agent/legal'
+foreach ($name in @('terms.zh-CN.txt', 'terms.en.txt')) {
+    $path = Join-Path $termsDir $name
+    if (-not (Test-Path -LiteralPath $path)) {
+        $violations.Add("缺少使用条款：assets/agent/legal/$name")
+        continue
+    }
+    $qrcText = if (Test-Path -LiteralPath $promptQrc) { Get-Content -LiteralPath $promptQrc -Raw } else { '' }
+    if ($qrcText -notmatch [regex]::Escape("legal/$name")) {
+        $violations.Add("使用条款没有登记进 agent.qrc：$name")
+    }
+    $bytes = [IO.File]::ReadAllBytes($path)
+    if ($bytes.Length -eq 0) { $violations.Add("使用条款为空：$name") }
+    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+        $violations.Add("使用条款带 UTF-8 BOM：$name")
+    }
+    $firstLine = ([Text.Encoding]::UTF8.GetString($bytes) -split "`n")[0].Trim()
+    if ($firstLine -notmatch '^Version:\s*[1-9][0-9]*$') {
+        $violations.Add("使用条款首行不是 `Version: N`：$name")
+    }
+}
+
 # --- 4. `command.run` 不许出现在产品里 ----------------------------------------
 $registry = Join-Path $repo 'src/agent/AgentToolRegistry.cpp'
 if (Test-Path -LiteralPath $registry) {

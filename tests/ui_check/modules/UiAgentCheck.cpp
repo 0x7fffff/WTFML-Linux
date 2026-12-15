@@ -7,6 +7,7 @@
 #include "Support.hpp"
 
 #include "AgentMarkdown.hpp"
+#include "AgentAttachmentStrip.hpp"
 #include "AgentComposer.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentMcpPage.hpp"
@@ -25,18 +26,21 @@
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontDatabase>
 #include <QComboBox>
 #include <QGroupBox>
 #include <QHoverEvent>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QFormLayout>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -48,6 +52,7 @@
 #include <QThread>
 #include <QTest>
 #include <QToolButton>
+#include <QUrl>
 
 namespace {
 AgentView::Message messageFor(bool user, const QString &text, AgentView::MessageStatus status) {
@@ -58,6 +63,11 @@ AgentView::Message messageFor(bool user, const QString &text, AgentView::Message
     message.status = status;
     return message;
 }
+
+/// `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
+struct ComposerProbe : AgentComposer {
+    using AgentComposer::insertFromMimeData;
+};
 }  // namespace
 
 int UiAgentCheck() {
@@ -259,6 +269,76 @@ int UiAgentCheck() {
               QStringLiteral("圆内 %1 / 钮外 %2").arg(inside.name(), outside.name()));
     }
     page->setStreaming(false);
+
+    // ---------- #389：粘贴图片 / 长文本、拖入文件、附件条与删除 ----------
+    {
+        ComposerProbe probe;
+        int provided = 0;
+        QList<AgentView::PendingAttachment> got;
+        QStringList dropped;
+        QObject::connect(&probe, &AgentComposer::attachmentsProvided, &probe,
+                         [&](const QList<AgentView::PendingAttachment> &list) {
+                             provided += list.size();
+                             got = list;
+                         });
+        QObject::connect(&probe, &AgentComposer::filesProvided, &probe,
+                         [&](const QStringList &paths) { dropped = paths; });
+
+        QImage pasted(320, 240, QImage::Format_RGB32);
+        pasted.fill(QColor(20, 120, 200));
+        QMimeData imageMime;
+        imageMime.setImageData(pasted);
+        probe.insertFromMimeData(&imageMime);
+        check(provided == 1 && !got.isEmpty() && !got.constFirst().image.isNull() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：粘贴图片变附件，不插文本");
+
+        QMimeData shortText;
+        shortText.setText(QString(AgentComposer::pasteAttachmentChars() - 1, QLatin1Char('a')));
+        probe.insertFromMimeData(&shortText);
+        check(provided == 1 && probe.toPlainText().size() == AgentComposer::pasteAttachmentChars() - 1,
+              "#389 输入框：1999 字符照常插入");
+        probe.clear();
+
+        QMimeData longText;
+        longText.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('b')));
+        probe.insertFromMimeData(&longText);
+        check(provided == 2 && probe.toPlainText().isEmpty() &&
+                  got.constFirst().name == QStringLiteral("pasted-text-1.txt") &&
+                  !got.constFirst().text.isEmpty(),
+              "#389 输入框：2000 字符转成文本附件");
+
+        QMimeData fileMime;
+        fileMime.setUrls({QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("dropped.png")))});
+        probe.insertFromMimeData(&fileMime);
+        check(dropped.size() == 1 && dropped.constFirst().endsWith(QStringLiteral("dropped.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：本地文件只发路径，不读盘");
+
+        // 页面那一侧：附件条、发送按钮与删除。
+        page->composer()->clear();
+        page->clearPendingAttachments();
+        QApplication::processEvents();
+        AgentAttachmentStrip *strip = page->attachmentStrip();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty(),
+              "#389 附件条：空表时整条收着");
+
+        AgentView::PendingAttachment pending;
+        pending.name = QStringLiteral("截图.png");
+        pending.image = pasted;
+        page->addPendingAttachments({pending});
+        QApplication::processEvents();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1 &&
+                  page->composer()->toPlainText().isEmpty() && send != nullptr && send->isEnabled(),
+              "#389 附件条：只带附件时发送可用");
+
+        auto *remove = page->findChild<QPushButton *>(QStringLiteral("agentAttachmentRemove"));
+        if (remove != nullptr) remove->click();
+        QApplication::processEvents();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty() &&
+                  send != nullptr && !send->isEnabled(),
+              "#389 附件条：删掉最后一份后条子收起、发送灰");
+    }
 
     QList<AgentView::SessionMeta> sessions;
     for (int i = 0; i < 2; ++i) {

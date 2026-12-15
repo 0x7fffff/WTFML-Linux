@@ -10,6 +10,7 @@
 #include "AgentPageParts.hpp"
 
 #include "AgentComposer.hpp"
+#include "AgentAttachmentStrip.hpp"
 #include "ElidedLabel.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
@@ -380,11 +381,26 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     m_composer->setFrameShape(QFrame::NoFrame);
     m_composer->setStyleSheet(QStringLiteral("QPlainTextEdit { background: transparent; border: none; padding: 0; }"));
     m_composer->viewport()->setAutoFillBackground(false);
+
+    // #389：待发附件条摆在输入框上面（空表时整条收着）。
+    m_strip = new AgentAttachmentStrip(composerRow);
+    composerLayout->addWidget(m_strip);
     composerLayout->addWidget(m_composer, 1);
 
     auto *composerBar = new QHBoxLayout;
     composerBar->setContentsMargins(0, 0, 0, 0);
     composerBar->setSpacing(6);
+
+    // 「添加图片」（#389）：输入框底栏左侧、权限档按钮之前。
+    m_attach = new QPushButton(composerRow);
+    m_attach->setObjectName(QStringLiteral("agentAttachButton"));
+    m_attach->setFocusPolicy(Qt::StrongFocus);
+    m_attach->setAutoDefault(false);
+    m_attach->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    markRoundButton(m_attach, QStringLiteral("upload"),
+                    QCoreApplication::translate("AgentPage", "添加图片"), Theme::ButtonKind::Ghost);
+    composerBar->addWidget(m_attach);
+    composerBar->addSpacing(4);
 
     // 权限档选择器（#317 E5）：输入框底栏左侧，与页头胶囊同一套尺寸和圆角。
     m_permissionButton = new QPushButton(composerRow);
@@ -555,13 +571,23 @@ void AgentPage::wire() {
     connect(m_send, &QPushButton::clicked, this, [this] {
         if (!m_configured) return;
         scrollToLatest();
-        emit sendRequested(m_composer->toPlainText());
+        emit sendRequested(m_composer->toPlainText(), m_pending);
     });
     connect(m_stop, &QPushButton::clicked, this, &AgentPage::stopRequested);
     connect(m_composer, &AgentComposer::sendRequested, this, [this] {
         if (!m_configured || m_streaming) return;
         scrollToLatest();
-        emit sendRequested(m_composer->toPlainText());
+        emit sendRequested(m_composer->toPlainText(), m_pending);
+    });
+    connect(m_composer, &AgentComposer::attachmentsProvided, this,
+            &AgentPage::addPendingAttachments);
+    connect(m_composer, &AgentComposer::filesProvided, this, &AgentPage::attachmentFilesProvided);
+    connect(m_attach, &QPushButton::clicked, this, &AgentPage::attachmentsPickRequested);
+    connect(m_strip, &AgentAttachmentStrip::removeRequested, this, [this](int index) {
+        if (index < 0 || index >= m_pending.size()) return;
+        m_pending.removeAt(index);
+        m_strip->setAttachments(m_pending);
+        updateSendEnabled();
     });
     connect(m_composer, &QPlainTextEdit::textChanged, this, [this] {
         updateSendEnabled();

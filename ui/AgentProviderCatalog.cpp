@@ -51,13 +51,15 @@ bool isLocalOrLanAddress(const QHostAddress &address) {
 }
 
 AgentCatalogModel model(const QString &id, int contextWindow, int maxOutput,
-                        bool reasoning = false, const QString &name = QString()) {
+                        bool reasoning = false, const QString &name = QString(),
+                        bool images = false) {
     AgentCatalogModel entry;
     entry.id = id;
     entry.name = name;
     entry.contextWindow = contextWindow;
     entry.maxOutput = maxOutput;
     entry.supportsReasoning = reasoning;
+    entry.supportsImages = images;
     return entry;
 }
 
@@ -73,12 +75,12 @@ QList<AgentCatalogProvider> providers() {
         p.id = QStringLiteral("openai");
         p.name = QStringLiteral("OpenAI");
         p.baseUrl = QStringLiteral("https://api.openai.com/v1");
-        p.models = {model(QStringLiteral("gpt-4.1"), 1047576, 32768),
-                    model(QStringLiteral("gpt-4.1-mini"), 1047576, 32768),
-                    model(QStringLiteral("gpt-4o"), 128000, 16384),
-                    model(QStringLiteral("gpt-4o-mini"), 128000, 16384),
-                    model(QStringLiteral("o4-mini"), 200000, 100000, true),
-                    model(QStringLiteral("o3"), 200000, 100000, true)};
+        p.models = {model(QStringLiteral("gpt-4.1"), 1047576, 32768, false, QString(), true),
+                    model(QStringLiteral("gpt-4.1-mini"), 1047576, 32768, false, QString(), true),
+                    model(QStringLiteral("gpt-4o"), 128000, 16384, false, QString(), true),
+                    model(QStringLiteral("gpt-4o-mini"), 128000, 16384, false, QString(), true),
+                    model(QStringLiteral("o4-mini"), 200000, 100000, true, QString(), true),
+                    model(QStringLiteral("o3"), 200000, 100000, true, QString(), true)};
         list.append(p);
     }
     {

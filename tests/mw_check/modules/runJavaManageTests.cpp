@@ -194,12 +194,16 @@ void runJavaManageTests() {
 
             // 开页后的扫描现在在后台线程跑。先等这一趟把结果灌回来再量四行；等待期间
             // Qt 事件循环照常工作，正是要验证的「界面不冻结」。
+            //
+            // NOTE: 等待上限给到 60 秒。常见安装位置（Program Files 那一整棵）走
+            // `findJavaInRoots()`，它自己的预算是 20 秒；缓存冷的时候这一趟在装了 Android SDK
+            // 这类大目录的机器上能跑满预算，等 5 秒只会量到「还没扫完」的半张表。
             QElapsedTimer initialScanWait;
             initialScanWait.start();
             auto *initialDetect =
                 byObjectName<QPushButton>(dialog, JavaManageDialog::detectButtonName());
             while (initialDetect != nullptr && !initialDetect->isEnabled() &&
-                   initialScanWait.elapsed() < 5000) {
+                   initialScanWait.elapsed() < 60000) {
                 QApplication::processEvents(QEventLoop::AllEvents, 20);
                 QThread::msleep(2);
             }
@@ -339,7 +343,9 @@ void runJavaManageTests() {
                 detect->click();
                 QElapsedTimer detectionWait;
                 detectionWait.start();
-                while (!detect->isEnabled() && detectionWait.elapsed() < 5000) {
+                // 「检测已有 Java」按 `refresh=true` 走：常见安装位置那份 120 秒缓存作废，
+                // 整棵 Program Files 重扫一遍（预算 20 秒）。等待上限与开页那一趟同口径。
+                while (!detect->isEnabled() && detectionWait.elapsed() < 60000) {
                     QApplication::processEvents(QEventLoop::AllEvents, 20);
                     QThread::msleep(2);
                 }
@@ -465,7 +471,7 @@ void runJavaManageTests() {
                 controller->addJava(externalJava);
                 const bool added = pumpUntil([&] {
                     return !dialog->isBusy() && GlobalJavaSettings::addedJavaPaths().contains(externalJava);
-                }, 8000);
+                }, 60000);
                 check(added && GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath() == previous &&
                           javaLabel->text() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
                       "T26.8 添加外部 Java 保留自动模式和原路径");
@@ -510,7 +516,7 @@ void runJavaManageTests() {
                           .arg(afterBadPick.javaPath()));
                 auto *remove = action(QStringLiteral("javaRemoveButton"), externalJava);
                 if (remove) remove->click();
-                check(remove && pumpUntil([&] { return !dialog->isBusy(); }, 8000) &&
+                check(remove && pumpUntil([&] { return !dialog->isBusy(); }, 60000) &&
                           GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath().isEmpty() &&
                           GlobalJavaSettings::addedJavaPaths().isEmpty() && QFileInfo::exists(externalJava) &&
                           rowLabel.at(i25)->text() == JavaManageDialog::rowText(25, sandboxJava(25)),

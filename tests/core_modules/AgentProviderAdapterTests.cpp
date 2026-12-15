@@ -250,4 +250,81 @@ void runAgentProviderAdapterTests() {
     legacy.insert(QStringLiteral("contextWindow"), 60000);
     check(AgentProviderProfile::fromJson(legacy).modelLimitsManual,
           "模型上限：无来源的旧自定义值按手动保留");
+
+    // ---------- #389：附件的请求形态 ----------
+    {
+        AgentProviderProfile plain;
+        plain.id = QStringLiteral("p");
+        plain.baseUrl = QStringLiteral("https://api.example.com/v1");
+        plain.model = QStringLiteral("m");
+
+        Agent::Message bare;
+        bare.id = QStringLiteral("u0");
+        bare.role = Agent::Role::User;
+        bare.content = QStringLiteral("hello");
+        const QJsonArray before =
+            AgentProviderAdapters::buildMessages(plain, {bare}, QStringLiteral("sys"));
+        check(before.size() == 2 && before.at(1).toObject().value(QStringLiteral("content")).isString(),
+              "#389 附件：无附件时 content 仍是字符串");
+
+        Agent::Attachment image;
+        image.id = QStringLiteral("a1");
+        image.fileName = QStringLiteral("shot.png");
+        image.mimeType = QStringLiteral("image/png");
+        image.bytes = 2048;
+        image.width = 1200;
+        image.height = 800;
+        Agent::Message withImage = bare;
+        withImage.attachments = {image};
+        withImage.inlinePayloads = {QStringLiteral("data:image/png;base64,AAAA")};
+        const QJsonArray parts =
+            AgentProviderAdapters::buildMessages(plain, {withImage}, QStringLiteral("sys"));
+        const QJsonObject user = parts.at(1).toObject();
+        const QJsonArray content = user.value(QStringLiteral("content")).toArray();
+        check(content.size() == 2 && content.at(0).toObject().value(QStringLiteral("type")) ==
+                                        QLatin1String("text") &&
+                  content.at(1).toObject().value(QStringLiteral("image_url")).toObject()
+                          .value(QStringLiteral("url")).toString()
+                          .startsWith(QStringLiteral("data:image/png;base64,")),
+              "#389 附件：一张图时 content 是数组，先文本后图片");
+
+        Agent::Attachment file;
+        file.id = QStringLiteral("a2");
+        file.fileName = QStringLiteral("pasted-text-1.txt");
+        file.mimeType = QStringLiteral("text/plain");
+        file.bytes = 3000;
+        Agent::Message withText = bare;
+        withText.attachments = {file};
+        withText.inlinePayloads = {QStringLiteral("正文内容")};
+        const QJsonArray textOnly =
+            AgentProviderAdapters::buildMessages(plain, {withText}, QStringLiteral("sys"));
+        const QJsonValue textContent = textOnly.at(1).toObject().value(QStringLiteral("content"));
+        check(textContent.isString() &&
+                  textContent.toString().contains(QStringLiteral("[Attached file: pasted-text-1.txt")) &&
+                  textContent.toString().contains(QStringLiteral("正文内容")),
+              "#389 附件：只带文本附件时 content 仍是字符串");
+
+        Agent::Message unresolved = bare;
+        unresolved.attachments = {image};
+        const QJsonArray fallback =
+            AgentProviderAdapters::buildMessages(plain, {unresolved}, QStringLiteral("sys"));
+        const QJsonValue fallbackContent = fallback.at(1).toObject().value(QStringLiteral("content"));
+        check(fallbackContent.isString() &&
+                  fallbackContent.toString().contains(QStringLiteral("[Image attachment not sent:")),
+              "#389 附件：inlinePayloads 尺寸不齐时降级成占位文本");
+
+        // 前缀诊断：data URL 换成摘要后哈希稳定，换一张图哈希跟着变（摘要对内容敏感）。
+        const QJsonObject payload = AgentProviderAdapters::buildRequest(
+            plain, {withImage}, QStringLiteral("sys"), {});
+        const auto snapshot = AgentProviderAdapters::snapshotPrefix(payload, 0, true);
+        const auto again = AgentProviderAdapters::snapshotPrefix(payload, 0, true);
+        Agent::Message otherImage = withImage;
+        otherImage.inlinePayloads = {QStringLiteral("data:image/png;base64,BBBB")};
+        const QJsonObject otherPayload = AgentProviderAdapters::buildRequest(
+            plain, {otherImage}, QStringLiteral("sys"), {});
+        const auto other = AgentProviderAdapters::snapshotPrefix(otherPayload, 0, true);
+        check(snapshot.hashes == again.hashes && !snapshot.messageHashes.isEmpty() &&
+                  snapshot.messageHashes != other.messageHashes,
+              "#389 附件：带图的快照哈希稳定且对图片内容敏感");
+    }
 }

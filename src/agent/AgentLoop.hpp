@@ -63,6 +63,10 @@ public:
         /// 已核实内置声明（`AgentProviderCatalog`）给出的单次输出硬上限（token）；0 = 未知。
         /// 用户手调、保存过接口上限或内置声明未知时，硬上限取 `profile.maxOutput`。
         int declaredMaxOutput = 0;
+        /// #389：附件 → 请求里那一份（图片 = data URL，文本 = 正文）。空 = 不支持附件。
+        /// 读不到（文件被删、解密失败）就留空，请求构造时降级成一句占位文本，这一轮照发。
+        std::function<bool(const Agent::Attachment &, QString *payload, QString *problem)>
+            resolveAttachment;
     };
 
     explicit AgentLoop(AgentModelClient *client, QObject *parent = nullptr);

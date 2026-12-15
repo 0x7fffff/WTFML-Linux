@@ -72,6 +72,9 @@ void runAgentReliabilityTests();
 void runAgentTaskStateTests();
 void runAgentIntelligenceTests();
 void runAgentRescueRegressionTests();
+void runAgentAttachmentStoreTests();
+void runAgentAttachmentPolicyTests();
+void runAgentTermsTests();
 
 
 // ---------------------------------------------------------------------------
@@ -278,6 +281,9 @@ int main(int argc, char **argv) {
     runAgentRescueRegressionTests();
     runAgentSkillLibraryTests();
     runAgentSkillAttachTests();
+    runAgentAttachmentStoreTests();
+    runAgentAttachmentPolicyTests();
+    runAgentTermsTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;

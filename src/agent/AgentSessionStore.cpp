@@ -19,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QPair>
 #include <QSaveFile>
 #include <QUuid>
 
@@ -70,6 +71,9 @@ QString AgentSessionStore::recoveryDir(const QString &id) const {
 }
 QString AgentSessionStore::artifactDir(const QString &id) const {
     return m_root + QStringLiteral("/artifacts/") + id;
+}
+QString AgentSessionStore::attachmentDir(const QString &id) const {
+    return m_root + QStringLiteral("/attachments/") + id;
 }
 
 bool AgentSessionStore::writeAtomic(const QString &path, const QByteArray &bytes,
@@ -398,13 +402,16 @@ bool AgentSessionStore::completeDeletion(const QString &sessionId, QString *prob
             return false;
         }
     }
-    for (const QString &path : {recoveryDir(sessionId), artifactDir(sessionId)}) {
-        QDir dir(path);
+    // 档名按路径配，不靠 `endsWith` 猜：加一个附件目录就多一档，猜错会把别的东西报成别的档。
+    const QList<QPair<QString, QString>> directories{
+        {recoveryDir(sessionId), QStringLiteral("snapshots")},
+        {artifactDir(sessionId), QStringLiteral("artifacts")},
+        {attachmentDir(sessionId), QStringLiteral("attachments")}};
+    for (const QPair<QString, QString> &entry : directories) {
+        QDir dir(entry.first);
         if (dir.exists() && !dir.removeRecursively()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话附属文件删除失败：%1").arg(path);
-            if (stageOut != nullptr) *stageOut = path.endsWith(QStringLiteral("artifacts"))
-                                                    ? QStringLiteral("artifacts")
-                                                    : QStringLiteral("snapshots");
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话附属文件删除失败：%1").arg(entry.first);
+            if (stageOut != nullptr) *stageOut = entry.second;
             return false;
         }
     }

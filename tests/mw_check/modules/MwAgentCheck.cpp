@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
+#include "AgentComposer.hpp"
 #include "AgentMcpPage.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentPage.hpp"
@@ -24,6 +25,8 @@
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSettings.hpp"
+#include "agent/AgentTerms.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -54,6 +57,7 @@
 #include <QDialog>
 #include <QComboBox>
 #include <QHostAddress>
+#include <QImage>
 #include <QTcpSocket>
 #include <QTcpServer>
 #include <QLabel>
@@ -311,6 +315,8 @@ int MwAgentChecks(QApplication &app) {
     profile.model = QStringLiteral("fake-model");
     const QString secret = QStringLiteral("sk-mw-secret-1234567890");
     controller->applyProfileForTest(profile, secret);
+    // #389：已有用例先把条款版本写成当前值，否则全卡在条款弹窗上；条款用例再单独写回 0。
+    AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
 
     check(page != nullptr && page->composer() != nullptr, "真窗口：输入框在");
     controller->sendForTest(QStringLiteral("启动就崩溃，帮我看看"));
@@ -3584,6 +3590,152 @@ int MwAgentChecks(QApplication &app) {
             }
             states.remove(id, nullptr);
         }
+    }
+
+    // ---------- #389：使用条款闸门 ----------
+    {
+        // 前面几节可能留着一层覆盖层；提示叠提示时弹不出来，先收干净。
+        if (OverlayHost *open = currentOverlay()) open->closeOverlay();
+        AgentSettings::setUserTermsAcceptedVersion(0);
+        page->composer()->setPlainText(QStringLiteral("条款拦截这一句"));
+        const int startsBefore = fake.starts;
+        PromptAnswerer decline({1});
+        decline.start();
+        controller->sendForTest(QStringLiteral("条款拦截这一句"));
+        decline.stop();
+        check(fake.starts == startsBefore && decline.answered.size() == 1 &&
+                  decline.answered.constFirst().title == QStringLiteral("使用条款") &&
+                  decline.answered.constFirst().defaultButton == 1,
+              "#389 条款：未同意时不发请求并弹出条款，默认按钮是「不同意」",
+              QString::number(decline.answered.size()));
+        check(page->composer()->toPlainText() == QStringLiteral("条款拦截这一句"),
+              "#389 条款：不同意后输入框内容还在");
+
+        PromptAnswerer accept({0});
+        accept.start();
+        controller->sendForTest(QStringLiteral("条款放行这一句"));
+        accept.stop();
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == startsBefore + 1 && accept.answered.size() == 1,
+              "#389 条款：同意后发出请求", QString::number(fake.starts));
+
+        const int acceptedStarts = fake.starts;
+        controller->sendForTest(QStringLiteral("第二次不再弹"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == acceptedStarts + 1,
+              "#389 条款：第二次发送不再弹");
+
+        AgentSettings::setUserTermsAcceptedVersion(0);
+        PromptAnswerer again({1});
+        again.start();
+        const int upgradeStarts = fake.starts;
+        controller->sendForTest(QStringLiteral("版本回退后重新确认"));
+        again.stop();
+        check(again.answered.size() == 1 && fake.starts == upgradeStarts,
+              "#389 条款：版本号回退后重新弹一次");
+
+        QString hudFailure;
+        const QMetaObject::Connection hudHit = QObject::connect(
+            controller, &AgentController::hudFailed, &window,
+            [&](const QString &reason) { hudFailure = reason; });
+        const int hudStarts = fake.starts;
+        controller->sendFromHud(QStringLiteral("HUD 这一句"));
+        QObject::disconnect(hudHit);
+        check(!hudFailure.isEmpty() && fake.starts == hudStarts,
+              "#389 条款：HUD 未同意时只报失败，不弹提示");
+        AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
+    }
+
+    // ---------- #389：附件预检、落盘与删除 ----------
+    {
+        if (OverlayHost *open = currentOverlay()) open->closeOverlay();
+        controller->setStrictEgressForTest(false);
+        QImage sample(320, 240, QImage::Format_RGB32);
+        sample.fill(QColor(30, 140, 90));
+        AgentView::PendingAttachment image;
+        image.name = QStringLiteral("截图.png");
+        image.image = sample;
+
+        AgentProviderProfile blocked = profile;
+        blocked.imageInput = QStringLiteral("no");
+        controller->applyProfileForTest(blocked, secret);
+        page->composer()->setPlainText(QStringLiteral("带图的一句"));
+        const int blockedStarts = fake.starts;
+        PromptAnswerer blockedAnswerer({0});
+        blockedAnswerer.start();
+        controller->sendForTest(QStringLiteral("带图的一句"), {image});
+        blockedAnswerer.stop();
+        check(fake.starts == blockedStarts && blockedAnswerer.answered.size() == 1 &&
+                  blockedAnswerer.answered.constFirst().title == QStringLiteral("附件不能发送"),
+              "#389 附件：模型不支持图片时拦下并弹窗",
+              QString::number(blockedAnswerer.answered.size()));
+        check(page->composer()->toPlainText() == QStringLiteral("带图的一句"),
+              "#389 附件：拦下后输入框内容还在");
+
+        AgentProviderProfile allowed = profile;
+        allowed.imageInput = QStringLiteral("yes");
+        allowed.deployment = QStringLiteral("local");
+        allowed.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
+        controller->applyProfileForTest(allowed, secret);
+        const int allowStarts = fake.starts;
+        controller->sendForTest(QStringLiteral("看这张图"), {image});
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == allowStarts + 1,
+              "#389 附件：本地部署 + 声明支持时发出请求", QString::number(fake.starts));
+        {
+            const QJsonArray built = AgentProviderAdapters::buildMessages(
+                allowed, fake.lastRequest.messages, fake.lastRequest.systemPrompt);
+            QJsonObject userJson;
+            for (const QJsonValue &value : built) {
+                const QJsonObject object = value.toObject();
+                if (object.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                    userJson = object;
+                }
+            }
+            const QJsonArray content = userJson.value(QStringLiteral("content")).toArray();
+            check(content.size() == 2 &&
+                      content.at(0).toObject().value(QStringLiteral("type")) ==
+                          QLatin1String("text") &&
+                      content.at(1).toObject().value(QStringLiteral("image_url")).toObject()
+                              .value(QStringLiteral("url")).toString()
+                              .startsWith(QStringLiteral("data:image/")),
+                  "#389 附件：图片以 content-parts 发出");
+        }
+        const QString imageSession = controller->currentSessionId();
+        const QString attachmentDir = AgentPaths::attachmentDir(imageSession);
+        check(QDir(attachmentDir).entryList(QDir::Files).size() == 1,
+              "#389 附件：发送后落盘一份",
+              QDir(attachmentDir).entryList(QDir::Files).join(QLatin1Char(',')));
+
+        AgentView::PendingAttachment text;
+        text.name = QStringLiteral("pasted-text-1.txt");
+        text.text = QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('c'));
+        page->composer()->clear();
+        const int textStarts = fake.starts;
+        controller->sendForTest(QString(), {text});
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == textStarts + 1,
+              "#389 附件：只带附件也能发出", QString::number(fake.starts));
+        {
+            const QJsonArray built = AgentProviderAdapters::buildMessages(
+                allowed, fake.lastRequest.messages, fake.lastRequest.systemPrompt);
+            QJsonObject userJson;
+            for (const QJsonValue &value : built) {
+                const QJsonObject object = value.toObject();
+                if (object.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                    userJson = object;
+                }
+            }
+            const QJsonValue content = userJson.value(QStringLiteral("content"));
+            check(content.isString() &&
+                      content.toString().contains(QStringLiteral("[Attached file: pasted-text-1.txt")) &&
+                      content.toString().contains(QStringLiteral("ccc")),
+                  "#389 附件：只带文本附件时 content 仍是字符串");
+        }
+
+        check(controller->deleteSessionForTest(imageSession) && !QDir(attachmentDir).exists(),
+              "#389 附件：删会话后附件目录没了");
+        controller->applyProfileForTest(profile, secret);
     }
 
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
