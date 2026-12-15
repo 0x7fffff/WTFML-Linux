@@ -91,7 +91,7 @@
 
 | 展示类别 | 键 | 内容与约束 |
 | --- | --- | --- |
-| 游戏存档 | `saves` | 有效用户目录下整个 `saves/`；世界内 `datapacks/` 随世界走 |
+| 游戏存档 | `saves` | 有效用户目录下整个 `saves/`；世界内 `datapacks/` 随世界走，可在实例设置的数据包页按存档查看 |
 | Mod 文件 | `mods` | 按逐文件保留/禁用/替换和前置计划处理，含父 JAR 与嵌套内容关系 |
 | Mod 配置 | `config` | `config/` 与 `defaultconfigs/` 同一展示类别（`defaultconfigs`→配置）；归属不能按 JAR 文件名猜 |
 | 游戏设置 | `options` | `options.txt`；资源包启用列表与实际迁入文件共同决定，避免引用未迁入包 |

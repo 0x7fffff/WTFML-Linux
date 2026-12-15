@@ -2734,6 +2734,48 @@ void runInstanceFilesPagesTests() {
                   "★★ T20.11 反过来：mods/ 里有 jar **不等于**能开光影包 / 原理图 —— "
                   "那两条另有判据（认得出 Iris/Oculus/OptiFine / 装没装 litematica）");
 
+            const QString worldA = dirN + QStringLiteral("/saves/生存");
+            const QString worldB = dirN + QStringLiteral("/saves/创造");
+            const QString packsA = worldA + QStringLiteral("/datapacks/");
+            const QString packsB = worldB + QStringLiteral("/datapacks/");
+            writeFileAt(worldA + QStringLiteral("/level.dat"), QByteArrayLiteral("level"));
+            writeFileAt(worldB + QStringLiteral("/level.dat"), QByteArrayLiteral("level"));
+            writeFileAt(packsA + QStringLiteral("shared.ZIP"), QByteArrayLiteral("first"));
+            writeFileAt(packsB + QStringLiteral("shared.ZIP"), QByteArrayLiteral("second"));
+            writeFileAt(packsB + QStringLiteral("folder-pack/pack.mcmeta"), QByteArrayLiteral("{}"));
+            writeFileAt(packsB + QStringLiteral("unrelated.txt"), QByteArrayLiteral("text"));
+            writeFileAt(dirN + QStringLiteral("/saves/无效目录/datapacks/ignored.zip"), QByteArrayLiteral("zip"));
+            const QString rootPack = dirN + QStringLiteral("/datapacks/from-download.zip");
+            bool dataPackPageOpened = false;
+            withPage(idN, [&](InstanceSettingsDialog *page) {
+                const QString key = QStringLiteral("datapack");
+                page->showPage(key);
+                auto *files = page->filesPage(key);
+                if (!files) return;
+                dataPackPageOpened = true;
+                const auto listed = [files] {
+                    QHash<QString, QString> rows;
+                    for (int row = 0; row < files->list()->count(); ++row) {
+                        const auto *item = files->list()->item(row);
+                        rows.insert(item->data(InstanceFilesPage::pathRole()).toString(),
+                                    item->data(Qt::AccessibleDescriptionRole).toString());
+                    }
+                    return rows;
+                };
+                const auto worlds = listed();
+                check(!QFileInfo::exists(QFileInfo(rootPack).absolutePath()) && worlds.size() == 3 &&
+                          worlds.value(packsA + QStringLiteral("shared.ZIP")).startsWith(QStringLiteral("生存")) &&
+                          worlds.value(packsB + QStringLiteral("shared.ZIP")).startsWith(QStringLiteral("创造")) &&
+                          worlds.contains(packsB + QStringLiteral("folder-pack")),
+                      "Data packs list world ZIPs and directory packs even without an instance staging folder");
+                writeFileAt(rootPack, QByteArrayLiteral("staged"));
+                files->refresh();
+                const auto refreshed = listed();
+                check(refreshed.size() == 4 && refreshed.contains(rootPack),
+                      "Data pack refresh keeps world entries and includes instance downloads");
+            });
+            check(dataPackPageOpened, "Can open the instance data pack page for the fixture");
+
             QStringList optifineOn;
             withPage(idO, [&](InstanceSettingsDialog *page) {
                 for (const QString &key : {QStringLiteral("mod"), QStringLiteral("shader")}) {
