@@ -105,7 +105,9 @@ QSet<QString> MainWindow::installingVersionIds() const {
     QSet<QString> ids = m_fileOperationOccupancy.instanceIds();
     if (m_downloadBatches && m_downloadBatches->isRestoring()) {
         const auto all = QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const auto &id : all) ids.insert(id);
+        for (const auto &id : all) {
+            if (!id.startsWith(QLatin1Char('.'))) ids.insert(id);
+        }
     }
     const QString busy = m_versionManager->busyVersionId();
     if (!busy.isEmpty()) {

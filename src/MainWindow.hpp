@@ -2114,7 +2114,7 @@ private:
     /// 启动成功后按「启动后」那一项处理启动器自己。
     void applyLauncherBehaviourAfterLaunch();
 
-    /// 把一条消息交给 Qt 的日志系统（写进 `<数据目录>/logs/wtfml.log`，命令行里也能看）。
+    /// 把一条消息交给 Qt 的日志系统（写进 `<exe 目录>/WTFML/logs/wtfml.log`，命令行里也能看）。
     /// 界面里已经没有日志面板了 —— 必须让用户看到的消息走的是 `InlineMessage`，不靠这一条，
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);

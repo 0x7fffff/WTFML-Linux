@@ -141,7 +141,7 @@ QString playTimeText(qint64 milliseconds) {
 }
 
 QString historyPath() {
-    return AppPaths::minecraftDir() + QStringLiteral("/wtfml.history");
+    return AppPaths::launchHistoryFilePath();
 }
 
 int historyLimit() {

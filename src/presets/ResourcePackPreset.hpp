@@ -11,7 +11,7 @@
  *
  * 这一层**只碰那一行**：`manage/ResourcePackOptions.hpp` 已经把"只改最后一条
  * resourcePacks、其余字节原样"的那套规则做完了（内置项不许动、坏 JSON 不写、写锁、
- * 冲突复核、`cache/resource-pack-backups/` 备份）。这里不另写一遍读写器，只负责
+ * 冲突复核、`versions/.wtfml/cache/resource-pack-backups/` 备份）。这里不另写一遍读写器，只负责
  * "预设里记的是什么"与"目标上现在是什么"之间的对应。
  *
  * 提取的时候没读到 `options.txt`（实例还没跑过 / 那份文件读不动）⇒ 这一份预设**没有**

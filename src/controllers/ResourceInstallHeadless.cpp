@@ -22,7 +22,7 @@
  * 下载清单在**真正轮到这一单开始下载时**才定稿：那时才把“盘上已经有的同名文件”剔出去，
  * 也才记下“这一趟新增了哪些文件”。排队期间别人放进去的同名文件不算我们新增的，取消或失败时
  * 也不会被删。下载完按盘上的实际字节重算大小和 SHA-1；失败或校验不过时删掉本次新增的文件，
- * 不留部分安装。记录在 `<数据目录>/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
+ * 不留部分安装。记录在 `<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
  *
  * 限制：检查点续装能在重启后把这单下完，但内存里的任务已经不在，那些文件不会进记录，
  * 因而不能用安装记录撤销。
@@ -194,7 +194,7 @@ QSet<QString> localProvidedModIds(const QString &modsDir) {
 /// 的「这一条文件是哪个资源」表（键 `路径\n大小\n时间`，值 `Hit::iconCacheId()` =
 /// `<来源>-<项目号>`）。那张表在预览这一步**通常是空的** —— 它只在本会话进过这个实例的文件页
 /// 之后才有货，而智能体安装前不会去开那一页；于是这里读它的**盘上那一份**
-/// （`InstanceIconLookup` 的 `<数据目录>/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
+/// （`InstanceIconLookup` 的 `<当前游戏目录>/versions/.wtfml/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
 /// 那边每次反查完就写回去）。`cacheOnly` 让那一趟只读这个 json：不算哈希、不发请求、不写盘。
 ///
 /// 这里只回答"缓存里有没有"；缓存里没有时由 `startHeadlessInstalledLookup()` 起一趟

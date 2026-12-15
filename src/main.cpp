@@ -89,7 +89,7 @@ FileLogState &fileLogState() {
 /// 这个 exe 是 **GUI 子系统**（见 CMakeLists 里那两行 set_target_properties）：
 /// 双击启动时不会弹黑框。代价是"那些话没人看得见"，所以要有个地方补上：出问题的时候能查。
 ///
-/// 落在 `<数据目录>/logs/wtfml.log`。**每次启动前先把上一次那份改名留档**
+/// 落在 `<exe 目录>/WTFML/logs/wtfml.log`。**每次启动前先把上一次那份改名留档**
 /// （`wtfml-YYYYMMDD-HHmmss.log`），再新开本次的 `wtfml.log`：和游戏日志并排放，
 /// 但不会因为重开一次启动器就把上一次的现场抹掉。旧档只保留最近 10 份。
 ///
@@ -159,9 +159,9 @@ void rotateFileLog(const QString &path) {
 void openFileLog() {
     auto &state = fileLogState();
     QMutexLocker guard(&state.mutex);
-    const QString dir = AppPaths::minecraftDir() + QStringLiteral("/logs");
+    const QString dir = AppPaths::launcherLogDir();
     QDir().mkpath(dir);
-    const QString path = dir + QStringLiteral("/wtfml.log");
+    const QString path = AppPaths::launcherLogPath();
     rotateFileLog(path);
     state.file.setFileName(path);
     // 正常情况刚轮转过，文件不存在，用 Truncate 新建；轮转失败时退回 Append，绝不截断旧日志。
@@ -338,6 +338,8 @@ int main(int argc, char *argv[]) {
             failedRoot = startupFolders.currentFolder();
         } else if (!DirectorySessionLock::acquire(FolderManager::defaultFolder(), &lockProblem)) {
             failedRoot = FolderManager::defaultFolder();
+        } else if (!DirectorySessionLock::acquire(AppPaths::launcherDataDir(), &lockProblem)) {
+            failedRoot = AppPaths::launcherDataDir();
         } else {
             break;
         }
@@ -448,7 +450,7 @@ int main(int argc, char *argv[]) {
 
     // 特供版（-DWTFML_DIAG_DOWNLOAD=ON）的下载明细：和 wtfml.log 同一个目录、同一份
     // "这一次启动"。普通构建里 enabled() 是编译期常量 false，这两句什么都不做。
-    DownloadDiag::init(AppPaths::minecraftDir() + QStringLiteral("/logs"));
+    DownloadDiag::init(AppPaths::launcherLogDir());
     DownloadDiag::logEnvironment();
 
     // 测量构建（-DWTFML_PERF_PROBE=ON）的界面探针：argv 里没有

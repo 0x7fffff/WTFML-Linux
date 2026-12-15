@@ -107,7 +107,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 ### 4.4.1 测试启动（Stage 5.1）
 
-- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<游戏根>/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
+- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
 - 不改原实例：启动参数复用 `LauncherManager::generateJvmArguments()`，但 `--gameDir` 指工作区；`assets`/`libraries` 只读共享；`options.txt`/`natives` 写在工作区。
 - 离线测试身份 `WTFML-Test`，不刷新令牌、不连服务器、不下载 Java；`quickPlay.world` 只接受工作区 `saves/` 里已有的世界。
 - 拒绝 `-javaagent`、`-agentlib`、`-agentpath`、`-Xbootclasspath` 等能加载本地代码的 JVM 参数；不静默剔除。

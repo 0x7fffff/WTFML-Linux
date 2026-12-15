@@ -44,6 +44,7 @@ int main(int argc, char **argv) {
     requireIsolatedSettings(root.path(), "token_protection_fault");
     const StillIsolatedOnExit stillIsolated("token_protection_fault");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", root.filePath("game"));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     AppPaths::setMinecraftDir(root.filePath("game"));
     int failures = 0;
     const auto check = [&](bool ok, const char *message) {

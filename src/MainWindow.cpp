@@ -834,7 +834,7 @@ MainWindow::MainWindow(QWidget *parent)
             }},
         this);
     // 上一次会话留下的、已经没有报告在用的本模块暂存，启动时收掉（只碰自己的目录名）。
-    m_fileRecovery->cleanupStaleStaging(AppPaths::minecraftDir());
+    m_fileRecovery->cleanupStaleStaging(AppPaths::launcherGameDataDir(), AppPaths::minecraftDir());
     m_instanceDialogController = new InstanceDialogController(this);
     m_toolboxController->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
         [this](bool keys, const QVariantMap &edits) {

@@ -222,6 +222,7 @@ int main(int argc, char **argv) {
     requireIsolatedSettings(fixture.path(), "verify agent");
     const StillIsolatedOnExit stillIsolated("verify agent");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", fixture.filePath(QStringLiteral("minecraft")));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", fixture.filePath(QStringLiteral("agent")));
 
     runAgentSseParserTests();

@@ -1769,7 +1769,7 @@ void ImportController::recordFileCopyReport(const QString &versionId, const QStr
     report.startedAt = QDateTime::currentDateTime();
     report.updatedAt = report.startedAt;
     report.context = QJsonObject{
-        {QStringLiteral("dataRoot"), AppPaths::minecraftDir()},
+        {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
         {QStringLiteral("sourcePath"), sourcePath},
         {QStringLiteral("targetPath"), targetPath}};
     report.entries.append(OperationReport::Entry{
@@ -1779,7 +1779,7 @@ void ImportController::recordFileCopyReport(const QString &versionId, const QStr
                         : OperationReport::EntryState::Failed),
         problem});
     QString saveProblem;
-    const QString path = OperationReport::reportPath(AppPaths::minecraftDir(), report.id);
+    const QString path = OperationReport::reportPath(AppPaths::launcherGameDataDir(), report.id);
     if (!OperationReport::saveReport(path, report, &saveProblem)) {
         m_owner->appendLog(tr("文件复制报告保存失败：%1").arg(saveProblem));
         return;

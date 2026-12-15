@@ -190,7 +190,7 @@ void TaskDetailController::action(const QString &key, TaskDetailPage::Action act
 }
 
 void TaskDetailController::openLog(const QString &key) {
-    // 这里打开的是**启动器自己那次启动的日志**（`<数据目录>/logs/wtfml.log`），不是某一场
+    // 这里打开的是**启动器自己那次启动的日志**（`<exe 目录>/WTFML/logs/wtfml.log`），不是某一场
     // 游戏的日志窗。
     //
     // 理由：任务中心记的是**启动器干的活**（下载 / 安装 / 导入 / 启动这一段调度），那些话
@@ -220,7 +220,7 @@ void TaskDetailController::openLog(const QString &key) {
                 .arg(GameExitDiagnosis::kLogTailLineLimit));
         return;
     }
-    const QString path = AppPaths::minecraftDir() + QStringLiteral("/logs/wtfml.log");
+    const QString path = AppPaths::launcherLogPath();
     if (!QFile::exists(path)) {
         InlineMessage::warning(m_overlay, tr("暂无任务日志"), tr("本次启动尚未写入日志。"));
         return;

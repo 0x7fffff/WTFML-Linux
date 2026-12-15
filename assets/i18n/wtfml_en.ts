@@ -1849,8 +1849,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No launch record for this instance; it may never have launched.</translation>
         </message>
         <message>
-            <source>未找到日志文件（实例目录的 logs/latest.log 或数据根的 logs/latest.log、logs/wtfml.log）。</source>
-            <translation>No log file found (checked logs/latest.log in the instance folder, and logs/latest.log or logs/wtfml.log in the data directory).</translation>
+            <source>未找到日志文件（实例目录的 logs/latest.log 或启动器目录的 logs/wtfml.log）。</source>
+            <translation>No log file found (checked logs/latest.log in the instance folder or logs/wtfml.log in the launcher folder).</translation>
         </message>
         <message>
             <source>mods 目录不存在。</source>
@@ -7265,11 +7265,11 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>将从 Mojang 官方下载 Java 1.21.4 客户端压缩包（27.0 MiB），校验后仅在内存读取预览纹理。
-缓存保存在游戏目录 cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
+缓存保存在游戏目录的 versions/.wtfml/cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
 
 请确认你有权使用这些游戏资源，并阅读 Minecraft EULA。用户下载不代表获得额外的分发授权。</source>
             <translation>Downloads the official Java 1.21.4 client archive (27.0 MiB) from Mojang, verifies it, and reads preview textures in memory only.
-Cached in cache/preview-resources in your game directory; no instance is installed, no JAR is run, and no libraries are downloaded.
+Cached in versions/.wtfml/cache/preview-resources under the game folder; no instance is installed, no JAR is run, and no libraries are downloaded.
 
 Confirm you have the right to use these game assets and have read the Minecraft EULA. Downloading does not grant redistribution rights.</translation>
         </message>
@@ -8042,8 +8042,8 @@ Previous folder kept at:
             <translation>Marked checked</translation>
         </message>
         <message>
-            <source>两份目录均未改动，日志已保存在 cache/restore-reviewed。</source>
-            <translation>Neither folder was modified; logs saved in cache/restore-reviewed.</translation>
+            <source>两份目录均未改动，日志已保存在 versions/.wtfml/cache/restore-reviewed。</source>
+            <translation>Neither folder was modified; logs saved in versions/.wtfml/cache/restore-reviewed.</translation>
         </message>
         <message>
             <source>正在后台检查备份清单……</source>

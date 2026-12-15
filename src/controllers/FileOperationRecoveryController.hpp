@@ -62,8 +62,8 @@ public:
     QString reportPathFor(const QString &token) const;
     /// 「为什么还是没做完」写成 `<报告>.failure.txt`，返回路径（失败时空）。
     QString writeFailureReport(const QString &token, const QString &reason);
-    /// 启动 / 登记时清理本模块自己的陈旧暂存（只碰 `cache/operation-staging/<uuid>`）。
-    QStringList cleanupStaleStaging(const QString &dataRoot);
+    /// 启动 / 登记时清理本模块自己的陈旧暂存（只碰 `versions/.wtfml/cache/operation-staging/<uuid>`）。
+    QStringList cleanupStaleStaging(const QString &dataRoot, const QString &gameRoot = QString());
 
 private:
     struct Job {

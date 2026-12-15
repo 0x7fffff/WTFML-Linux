@@ -65,10 +65,10 @@ QList<Source> logSources(const QString &instanceId) {
     if (QFileInfo(sharedLatest).isFile()) {
         sources.append({QStringLiteral("shared"), sharedLatest, relativeLabel(sharedLatest)});
     }
-    // 启动器自己的日志：没有游戏日志时也值得看一眼（它是我们写的，位置固定在数据根）。
-    const QString launcherLog = AppPaths::minecraftDir() + QStringLiteral("/logs/wtfml.log");
+    // 启动器自己的日志：没有游戏日志时也值得看一眼（它是我们写的，固定在启动器目录的 logs/ 下）。
+    const QString launcherLog = AppPaths::launcherLogPath();
     if (QFileInfo(launcherLog).isFile()) {
-        sources.append({QStringLiteral("launcher"), launcherLog, relativeLabel(launcherLog)});
+        sources.append({QStringLiteral("launcher"), launcherLog, QStringLiteral("logs/wtfml.log")});
     }
     return sources;
 }

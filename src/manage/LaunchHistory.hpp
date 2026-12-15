@@ -104,7 +104,7 @@ struct Record {
     bool isValid() const { return !instanceId.isEmpty() && startedAt.isValid(); }
 };
 
-/// 账本落在哪儿：`<当前游戏文件夹>/wtfml.history`。
+/// 账本落在哪儿：`<当前游戏目录>/versions/.wtfml/wtfml.history`。
 ///
 /// **跟当前游戏文件夹走**（不是 `AppPaths::defaultMinecraftDir()`）：这张卡说的是
 /// "这个文件夹里的哪一份实例上次玩过"，而实例本身就在 `versions/` 底下 —— 和

@@ -734,7 +734,7 @@ bool AgentLauncherHostImpl::crashFacts(const QString &instanceId,
 
 bool AgentLauncherHostImpl::logTail(const QString &instanceId, int lines, QString *text,
                                     QString *relativeSource, QString *problem) {
-    // 顺序：实例目录的 latest.log → 数据根的 latest.log → 数据根的 wtfml.log。
+    // 顺序：实例目录的 latest.log → 数据根的 latest.log → 启动器目录的 logs/wtfml.log。
     QString source;
     QString raw;
     for (const AgentInstancePaths::Source &candidate :
@@ -748,7 +748,7 @@ bool AgentLauncherHostImpl::logTail(const QString &instanceId, int lines, QStrin
         if (problem != nullptr) {
             *problem = QCoreApplication::translate(
                 "AgentLauncherHostImpl",
-                "未找到日志文件（实例目录的 logs/latest.log 或数据根的 logs/latest.log、logs/wtfml.log）。");
+                "未找到日志文件（实例目录的 logs/latest.log 或启动器目录的 logs/wtfml.log）。");
         }
         return false;
     }

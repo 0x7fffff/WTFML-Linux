@@ -76,11 +76,11 @@
 
 **Where is my data stored?**
 
-In the game folder you have selected, wherever the exe lives. The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history and download recovery records in `WTFML/` next to the exe; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
 
 **Where is the log?**
 
-`<game folder>/logs/wtfml.log`, rewritten on every start. The game's own output goes to a separate log window, not this file.
+`WTFML/logs/wtfml.log` next to the exe, rewritten on every start. The game's own output stays in the instance's `logs/` and a separate log window, not this file.
 
 **Can I open two windows?**
 
@@ -94,7 +94,7 @@ One launcher window per game folder at a time; a second one is refused before it
 
 ## <img src="assets/readme/h-contributing-en.svg" alt="Contributing" height="40">
 
-Issues and pull requests are welcome. When reporting a problem, attaching `logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
+Issues and pull requests are welcome. When reporting a problem, attaching `WTFML/logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
 
 - Building, running and source layout: [docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - Running the tests: [docs/dev/TESTING.md](docs/dev/TESTING.md)

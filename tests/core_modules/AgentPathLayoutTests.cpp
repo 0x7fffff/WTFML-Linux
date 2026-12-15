@@ -111,6 +111,50 @@ void runAgentPathLayoutTests() {
     check(QFileInfo::exists(legacyAgent + QStringLiteral("/sessions/another.json")),
           "路径布局：隔离下旧目录没被动过");
 
+    // ---------- 产品布局：WTFML / 游戏目录 / versions/.wtfml ----------
+    {
+        const QString oldMinecraft = AppPaths::minecraftDir();
+        const QString layoutRoot = fixture.path() + QStringLiteral("/layout");
+        const QString launcherDir = layoutRoot + QStringLiteral("/launcher");
+        const QString gameDir = layoutRoot + QStringLiteral("/game");
+        AppPaths::setLauncherDataRootOverride(launcherDir);
+        AppPaths::setMinecraftDir(gameDir);
+        const QString perGame = gameDir + QStringLiteral("/versions/.wtfml");
+        check(AppPaths::defaultLauncherDataDir() ==
+                  QCoreApplication::applicationDirPath() + QStringLiteral("/WTFML"),
+              "产品布局：默认启动器目录是 exe 旁的 WTFML", AppPaths::defaultLauncherDataDir());
+        check(AppPaths::launcherDataDir() == launcherDir &&
+                  AppPaths::launcherLogPath() == launcherDir + QStringLiteral("/logs/wtfml.log") &&
+                  AppPaths::javaDir() == launcherDir + QStringLiteral("/java") &&
+                  AppPaths::skinsDir() == launcherDir + QStringLiteral("/skins") &&
+                  AppPaths::taskHistoryPath() == launcherDir + QStringLiteral("/wtfml.tasks") &&
+                  AppPaths::downloadRecoveryPath() ==
+                      launcherDir + QStringLiteral("/wtfml.download-recovery"),
+              "产品布局：日志、Java、皮肤、任务与下载恢复落在 exe 旁的 WTFML",
+              AppPaths::launcherLogPath());
+        check(AppPaths::launcherGameDataDir() == perGame &&
+                  AppPaths::launcherCacheDir() == perGame + QStringLiteral("/cache") &&
+                  AppPaths::instanceGroupFilePath() == perGame + QStringLiteral("/wtfml.folders") &&
+                  AppPaths::launchHistoryFilePath() == perGame + QStringLiteral("/wtfml.history") &&
+                  AppPaths::updatePolicyFilePath() == perGame + QStringLiteral("/wtfml.updates") &&
+                  AppPaths::presetsDir() == perGame + QStringLiteral("/presets") &&
+                  AppPaths::backupDir() == perGame + QStringLiteral("/cache/backups") &&
+                  AppPaths::asciiAliasRootDir() == perGame + QStringLiteral("/cache/ascii") &&
+                  AppPaths::installerCacheDir() == perGame + QStringLiteral("/cache/installers") &&
+                  AppPaths::agentWorkspacesDir() ==
+                      perGame + QStringLiteral("/cache/agent-workspaces") &&
+                  AppPaths::launcherLogDir().startsWith(launcherDir) &&
+                  !AppPaths::launcherLogDir().startsWith(gameDir) &&
+                  !AppPaths::javaDir().startsWith(gameDir),
+              "产品布局：按游戏目录的启动器数据落在 versions/.wtfml，日志与 Java 不落进游戏目录",
+              AppPaths::launcherGameDataDir());
+        check(AppPaths::localDataRoot() == localRoot &&
+                  DownloadCache::root() == localRoot + QStringLiteral("/cache/range-downloads"),
+              "产品布局：本地数据根与断点续传仍在 %LOCALAPPDATA%/WTFML");
+        AppPaths::setLauncherDataRootOverride(QString());
+        AppPaths::setMinecraftDir(oldMinecraft);
+    }
+
     QCoreApplication::instance()->setProperty("wtfml.testAgentDataDir", savedAgentOverride);
     AppPaths::setLocalDataRootOverride(QString());
 }
