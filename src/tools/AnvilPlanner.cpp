@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <limits>
 #include <map>
 
 namespace {
@@ -89,6 +90,50 @@ const TableEntry kTable[] = {
      "sharpness,smite,bane_of_arthropods,impaling,breach"},
     {"breach", QT_TRANSLATE_NOOP("AnvilPlanner", "破甲"), "Breach", 4, 4, 2,
      "sharpness,smite,bane_of_arthropods,impaling,density"},
+    {"lunge", QT_TRANSLATE_NOOP("AnvilPlanner", "突进"), "Lunge", 3, 2, 1, ""},
+};
+
+// Minecraft Wiki 的 Java 版适用物品表：https://minecraft.wiki/w/Enchantment
+// 区分铁砧支持的附魔和附魔台能直接提供的附魔。
+enum ItemTraits { Durable = 1, Wearable = 2, Armor = 4 };
+constexpr int kArmor = Durable | Wearable | Armor;
+struct ItemRule {
+    const char *id;
+    const char *name;
+    int traits;
+    const char *extra;
+};
+
+constexpr ItemRule kItemRules[] = {
+    {"helmet", QT_TRANSLATE_NOOP("AnvilPlanner", "头盔"), kArmor, "respiration,aqua_affinity"},
+    {"turtle_shell", QT_TRANSLATE_NOOP("AnvilPlanner", "海龟壳"), kArmor, "respiration,aqua_affinity"},
+    {"chestplate", QT_TRANSLATE_NOOP("AnvilPlanner", "胸甲"), kArmor, ""},
+    {"leggings", QT_TRANSLATE_NOOP("AnvilPlanner", "护腿"), kArmor, "swift_sneak"},
+    {"boots", QT_TRANSLATE_NOOP("AnvilPlanner", "靴子"), kArmor, "feather_falling,depth_strider,frost_walker,soul_speed"},
+    {"sword", QT_TRANSLATE_NOOP("AnvilPlanner", "剑"), Durable,
+     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,sweeping_edge"},
+    {"spear", QT_TRANSLATE_NOOP("AnvilPlanner", "矛"), Durable,
+     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,lunge"},
+    {"axe", QT_TRANSLATE_NOOP("AnvilPlanner", "斧"), Durable,
+     "sharpness,smite,bane_of_arthropods,efficiency,fortune,silk_touch"},
+    {"pickaxe", QT_TRANSLATE_NOOP("AnvilPlanner", "镐"), Durable, "efficiency,fortune,silk_touch"},
+    {"shovel", QT_TRANSLATE_NOOP("AnvilPlanner", "锹"), Durable, "efficiency,fortune,silk_touch"},
+    {"hoe", QT_TRANSLATE_NOOP("AnvilPlanner", "锄"), Durable, "efficiency,fortune,silk_touch"},
+    {"mace", QT_TRANSLATE_NOOP("AnvilPlanner", "重锤"), Durable, "smite,bane_of_arthropods,fire_aspect,wind_burst,density,breach"},
+    {"bow", QT_TRANSLATE_NOOP("AnvilPlanner", "弓"), Durable, "power,punch,flame,infinity"},
+    {"crossbow", QT_TRANSLATE_NOOP("AnvilPlanner", "弩"), Durable, "multishot,piercing,quick_charge"},
+    {"trident", QT_TRANSLATE_NOOP("AnvilPlanner", "三叉戟"), Durable, "impaling,riptide,loyalty,channeling"},
+    {"elytra", QT_TRANSLATE_NOOP("AnvilPlanner", "鞘翅"), Durable | Wearable, ""},
+    {"shield", QT_TRANSLATE_NOOP("AnvilPlanner", "盾牌"), Durable, ""},
+    {"fishing_rod", QT_TRANSLATE_NOOP("AnvilPlanner", "钓鱼竿"), Durable, "luck_of_the_sea,lure"},
+    {"shears", QT_TRANSLATE_NOOP("AnvilPlanner", "剪刀"), Durable, "efficiency"},
+    {"flint_and_steel", QT_TRANSLATE_NOOP("AnvilPlanner", "打火石"), Durable, ""},
+    {"brush", QT_TRANSLATE_NOOP("AnvilPlanner", "刷子"), Durable, ""},
+    {"carrot_on_a_stick", QT_TRANSLATE_NOOP("AnvilPlanner", "胡萝卜钓竿"), Durable, ""},
+    {"warped_fungus_on_a_stick", QT_TRANSLATE_NOOP("AnvilPlanner", "诡异菌钓竿"), Durable, ""},
+    {"compass", QT_TRANSLATE_NOOP("AnvilPlanner", "指南针"), 0, ""},
+    {"carved_pumpkin", QT_TRANSLATE_NOOP("AnvilPlanner", "雕刻南瓜"), Wearable, ""},
+    {"head", QT_TRANSLATE_NOOP("AnvilPlanner", "生物头颅"), Wearable, ""},
 };
 
 QList<EnchantInfo> buildTable() {
@@ -132,14 +177,20 @@ struct MergeMaps {
     int incompatible = 0;
     QMap<QString, int> result;
     QMap<QString, int> dropped;
+    QStringList inapplicable;
 };
 
-MergeMaps mergeMaps(const QMap<QString, int> &target, const QMap<QString, int> &sacrifice, bool sacrificeIsBook) {
+MergeMaps mergeMaps(const QMap<QString, int> &target, const QMap<QString, int> &sacrifice,
+                    bool sacrificeIsBook, const ItemType *itemType) {
     MergeMaps merged;
     merged.result = target;
     for (auto it = sacrifice.constBegin(); it != sacrifice.constEnd(); ++it) {
         const QString id = it.key();
         const int level = it.value();
+        if (itemType && !itemType->supportedEnchantments.contains(id)) {
+            merged.inapplicable.append(id);
+            continue;
+        }
         // 目标上有一条和它互斥的 ⇒ 目标保住自己那条，代价 +1（Java 那一档）。
         // NOTE: 比的是**已经合出来的那一份**（`merged.result`），不是最初的目标：铁砧那边
         // 一条一条塞进去，塞进去的那条立即参与后面几条的互斥判断（`AnvilMenu.createResult`
@@ -147,15 +198,14 @@ MergeMaps mergeMaps(const QMap<QString, int> &target, const QMap<QString, int> &
         // 附魔时，只有先轮到的能用上，后一条 +1 被顶掉 —— 不是两条都合上来。
         // NOTE: 谁先轮到在这张表里按 id 的字典序（`QMap`），游戏里按附魔注册表的次序；
         // 这种"一本书上带着两条互斥"的输入本来就不是正常玩法能做出的，两种次序都可能不同。
-        bool conflict = false;
+        int conflicts = 0;
         for (auto existing = merged.result.constBegin(); existing != merged.result.constEnd(); ++existing) {
             if (incompatiblePair(existing.key(), id)) {
-                conflict = true;
-                break;
+                ++conflicts;
             }
         }
-        if (conflict) {
-            ++merged.incompatible;
+        if (conflicts > 0) {
+            merged.incompatible += conflicts;
             merged.dropped.insert(id, level);
             continue;
         }
@@ -178,21 +228,23 @@ MergeMaps mergeMaps(const QMap<QString, int> &target, const QMap<QString, int> &
 }
 
 /// "这一件上还没有步骤"那种状态的最小步长（叶子）。比任何真实代价都大。
-constexpr int kNoStep = 0x3fffffff;
+constexpr qint64 kNoStep = std::numeric_limits<qint64>::max();
 
 /// 计划搜索里的一个状态：手上那一件（前科 + 总代价 + 带着什么）+ 它是从哪两步来的。
 struct State {
-    int cost = 0;
+    qint64 cost = 0;
     int penalty = 0;
+    int initialPenalty = 0;
     /// 走到这一件为止，**最大那一步**花了多少级（判"生存里做不做得出来"用它，
     /// 不看累计 —— 铁砧限制的是每一次，不是总和）。
-    int maxStep = 0;
+    qint64 maxStep = 0;
     /// 这一件是不是附魔书（决定它当牺牲品时按哪一列倍率算；合并出来的那件跟着左边那件）。
     bool isBook = true;
+    const ItemType *itemType = nullptr;
     /// 走到这一件为止**最小那一步**的代价（判"改名那 1 级能不能塞进某一步"用它：
     /// 改名只能加在某一步上，那一步原本就得 ≤ 38，加完才不超 39）。叶子上没有步骤，
-    /// 给一个足够大的哨兵值。
-    int minStep = kNoStep;
+    /// 给一个足够大的哨兵值。按目标规划时只沿保留左槽物品的路径计数。
+    qint64 minStep = kNoStep;
     QMap<QString, int> enchantments;
     /// 来源：子集 A、子集 B、以及"谁左谁右"（true = A 当牺牲品）。
     int leftMask = 0;
@@ -212,6 +264,41 @@ namespace Anvil {
 const QList<EnchantInfo> &enchantmentTable() {
     static const QList<EnchantInfo> table = buildTable();
     return table;
+}
+
+const QList<ItemType> &itemTypes() {
+    static const QList<ItemType> types = [] {
+        QList<ItemType> result;
+        for (const ItemRule &rule : kItemRules) {
+            const auto extra = QString::fromLatin1(rule.extra).split(QChar(','), Qt::SkipEmptyParts);
+            QSet<QString> allowed(extra.cbegin(), extra.cend());
+            allowed.insert(QStringLiteral("vanishing_curse"));
+            if (rule.traits & Durable) {
+                allowed.insert(QStringLiteral("mending"));
+                allowed.insert(QStringLiteral("unbreaking"));
+            }
+            if (rule.traits & Wearable) {
+                allowed.insert(QStringLiteral("binding_curse"));
+            }
+            if (rule.traits & Armor) {
+                allowed.unite({QStringLiteral("protection"), QStringLiteral("fire_protection"),
+                               QStringLiteral("blast_protection"), QStringLiteral("projectile_protection"),
+                               QStringLiteral("thorns")});
+            }
+            result.append({QString::fromLatin1(rule.id), QCoreApplication::translate("AnvilPlanner", rule.name),
+                           std::move(allowed)});
+        }
+        return result;
+    }();
+    return types;
+}
+
+const ItemType *findItemType(const QString &id) {
+    if (id.isEmpty()) return nullptr;
+    for (const ItemType &type : itemTypes()) {
+        if (type.id == id) return &type;
+    }
+    return nullptr;
 }
 
 QString normalizeId(const QString &id) {
@@ -243,7 +330,7 @@ int penaltyForUses(int uses) {
     }
     if (uses >= 31) {
         // 2^31 会溢出 int；31 次以上早就超过铁砧那条 39 级的上限了，给一个够大的数就行。
-        return 0x40000000;
+        return std::numeric_limits<int>::max();
     }
     return (1 << uses) - 1;
 }
@@ -252,7 +339,7 @@ int usesForPenalty(int penalty) {
     if (penalty < 0) {
         return -1;
     }
-    for (int uses = 0; uses < 31; ++uses) {
+    for (int uses = 0; uses <= 31; ++uses) {
         if (penaltyForUses(uses) == penalty) {
             return uses;
         }
@@ -260,23 +347,30 @@ int usesForPenalty(int penalty) {
     return -1;
 }
 
-MergeCost mergeCost(const Unit &target, const Unit &sacrifice) {
+static MergeCost makeMergeCost(const Unit &target, const Unit &sacrifice, const ItemType *itemType) {
     MergeCost cost;
-    const MergeMaps merged = mergeMaps(target.enchantments, sacrifice.enchantments, sacrifice.isBook);
+    const MergeMaps merged = mergeMaps(target.enchantments, sacrifice.enchantments, sacrifice.isBook, itemType);
     cost.enchantValue = merged.value;
     cost.incompatible = merged.incompatible;
     cost.dropped = merged.dropped;
-    cost.penalties = target.penalty + sacrifice.penalty;
+    cost.inapplicable = merged.inapplicable;
+    cost.penalties = qint64(target.penalty) + sacrifice.penalty;
     cost.total = cost.enchantValue + cost.penalties + cost.incompatible;
     // 39 级是铁砧那条上限（wiki："beyond that, repairs are refused"）—— 代价**超过 39**
     // 就拒绝，所以判据是 `> 39` 而不是 `>= 39`。
     cost.tooExpensive = cost.total > 39;
     cost.result = merged.result;
-    cost.resultPenalty = 2 * qMax(target.penalty, sacrifice.penalty) + 1;
+    cost.resultPenalty = int(qMin(2LL * qMax(target.penalty, sacrifice.penalty) + 1,
+                                  qint64(std::numeric_limits<int>::max())));
     return cost;
 }
 
-Plan plan(const QList<Unit> &units, bool includeRename) {
+MergeCost mergeCost(const Unit &target, const Unit &sacrifice) {
+    return makeMergeCost(target, sacrifice, target.isBook ? nullptr : findItemType(target.itemType));
+}
+
+static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *goal,
+                     int baseMask, bool booksOnly) {
     Plan plan;
     if (units.isEmpty()) {
         plan.error = QCoreApplication::translate("AnvilPlanner", "尚未添加任何物品，请先添加。");
@@ -308,11 +402,33 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     // 一个名叫 `total` 的形参声明（最刁钻的解析），`best` 就变成函数声明了。
     std::vector<QList<State>> best(static_cast<size_t>(total));
 
+    const ItemType *baseType = baseMask ? findItemType(units.at(std::countr_zero(static_cast<unsigned>(baseMask))).itemType) : nullptr;
+    if (goal && baseType) {
+        for (auto it = goal->minimumLevels.cbegin(); it != goal->minimumLevels.cend(); ++it) {
+            if (!baseType->supportedEnchantments.contains(it.key())) {
+                plan.error = QCoreApplication::translate("AnvilPlanner", "%1无法获得目标附魔「%2」。")
+                                 .arg(baseType->name, enchantmentName(it.key()));
+                return plan;
+            }
+        }
+    }
     for (int index = 0; index < units.size(); ++index) {
+        const Unit &unit = units.at(index);
+        const ItemType *itemType = unit.isBook ? nullptr : findItemType(unit.itemType);
+        if (!unit.isBook && (1 << index) != baseMask && (booksOnly || (baseType && itemType != baseType))) {
+            continue;
+        }
+        if (baseType && unit.isBook
+            && std::none_of(unit.enchantments.keyBegin(), unit.enchantments.keyEnd(),
+                            [baseType](const QString &id) { return baseType->supportedEnchantments.contains(id); })) {
+            continue;
+        }
         State state;
         state.cost = 0;
         state.penalty = units.at(index).penalty;
-        state.isBook = units.at(index).isBook;
+        state.initialPenalty = state.penalty;
+        state.isBook = unit.isBook;
+        state.itemType = itemType;
         state.enchantments = units.at(index).enchantments;
         best[size_t(1 << index)].append(state);
     }
@@ -342,6 +458,11 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
                     for (int swapped = 0; swapped < 2; ++swapped) {
                         const State &targetState = swapped == 0 ? leftState : rightState;
                         const State &sacrificeState = swapped == 0 ? rightState : leftState;
+                        const int sacrificeMask = swapped == 0 ? right : left;
+                        if (goal && ((sacrificeMask & baseMask)
+                                     || (targetState.isBook && !sacrificeState.isBook))) {
+                            continue;
+                        }
                         Unit target;
                         target.enchantments = targetState.enchantments;
                         target.penalty = targetState.penalty;
@@ -353,7 +474,10 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
                         // 左边那件改一改，所以拿一件装备当底子合到最后还是那件装备。
                         sacrifice.isBook = sacrificeState.isBook;
 
-                        const MergeCost merge = mergeCost(target, sacrifice);
+                        const MergeCost merge = makeMergeCost(target, sacrifice, targetState.itemType);
+                        if (goal && merge.enchantValue == 0) {
+                            continue;
+                        }
                         // NOTE: 改名那 1 级**不塞进这里的代价**：铁砧那边 `AnvilMenu.
                         // createResult()` 里只有名字框填了个新名字才 `i += 1`，而且只加在
                         // 一次操作上。计划重建完再挑"最便宜的那一步"加（见 `renameStep`）。
@@ -362,11 +486,13 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
                         State state;
                         state.cost = targetState.cost + sacrificeState.cost + merge.total;
                         state.penalty = merge.resultPenalty;
+                        state.initialPenalty = targetState.initialPenalty;
                         state.isBook = targetState.isBook;
+                        state.itemType = targetState.itemType;
                         state.maxStep = qMax(targetState.maxStep,
                                              qMax(sacrificeState.maxStep, merge.total));
                         state.minStep = qMin(targetState.minStep,
-                                             qMin(sacrificeState.minStep, merge.total));
+                                             goal ? merge.total : qMin(sacrificeState.minStep, merge.total));
                         state.enchantments = merge.result;
                         state.leftMask = left;
                         state.rightMask = right;
@@ -381,7 +507,10 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
         }
 
         // ---------- 剪枝 ----------
-        std::sort(bucket.begin(), bucket.end(), [](const State &a, const State &b) {
+        std::sort(bucket.begin(), bucket.end(), [goal](const State &a, const State &b) {
+            if (goal && (a.maxStep <= 39) != (b.maxStep <= 39)) {
+                return a.maxStep <= 39;
+            }
             if (a.cost != b.cost) {
                 return a.cost < b.cost;
             }
@@ -399,10 +528,12 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
                 // 要算改名时 `minStep` 越小越好（越小越有地方塞改名那 1 级），所以它也得
                 // "不比候选差"；不算改名时它跟目标无关，别让它削弱剪枝。
                 const bool minStepOk = !includeRename || keptState.minStep <= candidate.minStep;
-                if (minStepOk && keptState.cost <= candidate.cost
+                const bool initialPenaltyOk = !goal || !includeRename || keptState.initialPenalty <= candidate.initialPenalty;
+                if (minStepOk && initialPenaltyOk && keptState.cost <= candidate.cost
                     && keptState.penalty <= candidate.penalty
                     && keptState.maxStep <= candidate.maxStep
                     && keptState.isBook == candidate.isBook
+                    && keptState.itemType == candidate.itemType
                     && keptState.enchantments == candidate.enchantments) {
                     dominated = true;
                     break;
@@ -424,7 +555,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     plan.approximate = approximate;
 
     const QList<State> &finalStates = best[size_t(total - 1)];
-    if (finalStates.isEmpty()) {
+    if (!goal && finalStates.isEmpty()) {
         plan.error = QCoreApplication::translate("AnvilPlanner", "无法生成合并方案。请检查附魔是否互斥。");
         return plan;
     }
@@ -446,21 +577,31 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     /// - 否则合完之后**单独**改一次 —— 代价 = 这一件的前科 + 1、封顶 39（`k == i` 那一支
     ///   把 `cost >= 40` 压回 39，而且前科不变：单改名不算"在铁砧上用过一次"），所以这条
     ///   路永远不会被铁砧拒绝。
-    const auto renameExtra = [includeRename](const State &state) {
+    const auto renameExtra = [includeRename, goal](const State &state) {
         if (!includeRename) {
             return 0;
         }
-        return state.minStep <= 38 ? 1 : qMin(state.penalty + 1, 39);
+        const int standalonePenalty = goal ? state.initialPenalty : state.penalty;
+        return state.minStep <= 38 ? 1 : qMin(standalonePenalty, 38) + 1;
     };
     /// 同样地看"能不能做出来"：累计小但中间某一步超了 39 的那条在生存里做不出来。
-    auto better = [&renameExtra, includeRename](const State &candidate, const State &chosen) {
+    auto better = [&](const State &candidate, int candidateMask, const State &chosen, int chosenMask) {
         const bool candidateFeasible = candidate.maxStep <= 39;
         const bool chosenFeasible = chosen.maxStep <= 39;
         if (candidateFeasible != chosenFeasible) {
             return candidateFeasible;
         }
-        const int candidateCost = candidate.cost + renameExtra(candidate);
-        const int chosenCost = chosen.cost + renameExtra(chosen);
+        if (goal && goal->objective == Objective::Operations) {
+            const auto operations = [includeRename](const State &state, int mask) {
+                return std::popcount(static_cast<unsigned>(mask)) - 1
+                    + (includeRename && state.minStep > 38 ? 1 : 0);
+            };
+            if (operations(candidate, candidateMask) != operations(chosen, chosenMask)) {
+                return operations(candidate, candidateMask) < operations(chosen, chosenMask);
+            }
+        }
+        const qint64 candidateCost = candidate.cost + renameExtra(candidate);
+        const qint64 chosenCost = chosen.cost + renameExtra(chosen);
         if (candidateCost != chosenCost) {
             return candidateCost < chosenCost;
         }
@@ -475,35 +616,53 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     // 就奔着那套结果去）。
     int targetMask = total - 1;
     int targetIndex = -1;
-    for (int index = 0; index < finalStates.size(); ++index) {
+    for (int index = 0; !goal && index < finalStates.size(); ++index) {
         if (finalStates.at(index).isBook != wantBook) {
             continue;
         }
-        if (targetIndex < 0 || better(finalStates.at(index), finalStates.at(targetIndex))) {
+        if (targetIndex < 0 || better(finalStates.at(index), targetMask, finalStates.at(targetIndex), targetMask)) {
             targetIndex = index;
         }
     }
-    if (targetIndex < 0) {  // 兜底：一套符合"合完还是那一件"的都没有，就照累计最小那条
+    if (!goal && targetIndex < 0) {  // 兜底：一套符合"合完还是那一件"的都没有，就照累计最小那条
         targetIndex = 0;
     }
-    const QMap<QString, int> target = finalStates.at(targetIndex).enchantments;
+    const auto reachesGoal = [&](const State &state) {
+        if (!goal) {
+            return state.enchantments == finalStates.at(targetIndex).enchantments;
+        }
+        for (auto it = goal->minimumLevels.cbegin(); it != goal->minimumLevels.cend(); ++it) {
+            if (state.enchantments.value(it.key()) < it.value()) {
+                return false;
+            }
+        }
+        return true;
+    };
     // 材料可以不全用：所以要在**所有子集**合出来的状态里找，不只是"全用上"那一档 ——
     // 合出来同一套附魔、少花几本的那条更好（剩下的那几本在 `unused` 里点名）。
     int chosenMask = targetMask;
     int chosenIndex = targetIndex;
     for (int mask = 1; mask < total; ++mask) {
+        if ((mask & baseMask) != baseMask) {
+            continue;
+        }
         const QList<State> &bucket = best[size_t(mask)];
         for (int index = 0; index < bucket.size(); ++index) {
             const State &state = bucket.at(index);
-            if (state.enchantments != target || state.isBook != wantBook) {
+            if (state.isBook != wantBook || !reachesGoal(state)) {
                 continue;
             }
-            const State &chosen = best[size_t(chosenMask)].at(chosenIndex);
-            if (better(state, chosen)) {
+            if (chosenIndex < 0 || better(state, mask, best[size_t(chosenMask)].at(chosenIndex), chosenMask)) {
                 chosenMask = mask;
                 chosenIndex = index;
             }
         }
+    }
+    if (chosenIndex < 0) {
+        plan.error = approximate
+            ? QCoreApplication::translate("AnvilPlanner", "搜索未找到满足目标的方案。请减少材料后重试。")
+            : QCoreApplication::translate("AnvilPlanner", "现有材料无法达到目标附魔。请检查等级、材料和互斥关系。");
+        return plan;
     }
     const State *finalState = &best[size_t(chosenMask)].at(chosenIndex);
 
@@ -513,7 +672,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
         const QList<Unit> *units = nullptr;
         QList<Step> steps;
         QList<int> consumed;
-        int totalCost = 0;
+        qint64 totalCost = 0;
         bool anyTooExpensive = false;
 
         /// 回一个"节点号"：叶子的节点号 = 输入下标，中间件的节点号 = 产出它的那一步在
@@ -544,6 +703,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
             step.cost = state.merge;
             step.result = state.enchantments;
             step.resultIsBook = state.isBook;
+            if (state.itemType) step.resultItemType = state.itemType->id;
             steps.append(step);
             const int node = units->size() + steps.size() - 1;
             // 中间件在表里、叶子不在表里（叶子的身份就是它的下标）。
@@ -573,11 +733,12 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     // 塞不进去（每一步都 39）就留到合完之后单独改一次 —— `renameStep` 留在 -1。
     if (includeRename && finalState->minStep <= 38) {
         int cheapest = -1;
-        for (int index = 0; index < plan.steps.size(); ++index) {
+        for (int index = int(plan.steps.size()) - 1; index >= 0;) {
             if (cheapest < 0
-                || plan.steps.at(index).cost.total < plan.steps.at(cheapest).cost.total) {
+                || plan.steps.at(index).cost.total <= plan.steps.at(cheapest).cost.total) {
                 cheapest = index;
             }
+            index = goal ? plan.steps.at(index).targetNode - int(units.size()) : index - 1;
         }
         if (cheapest >= 0) {
             plan.renameStep = cheapest;
@@ -587,6 +748,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     plan.finalPenalty = finalState->penalty;
     plan.finalEnchantments = finalState->enchantments;
     plan.finalIsBook = finalState->isBook;
+    if (finalState->itemType) plan.finalItemType = finalState->itemType->id;
     plan.anyTooExpensive = walk.anyTooExpensive;
     plan.withinSurvival = !walk.anyTooExpensive;
     for (int index = 0; index < units.size(); ++index) {
@@ -596,6 +758,62 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     }
     plan.consumed = walk.consumed;
     return plan;
+}
+
+Plan plan(const QList<Unit> &units, bool includeRename) {
+    return findPlan(units, includeRename, nullptr, 0, false);
+}
+
+Routes planForGoal(const QList<Unit> &units, const Goal &goal) {
+    Routes routes;
+    if (units.size() > kMaxUnits) {
+        routes.direct = findPlan(units, goal.rename, &goal, 0, false);
+        return routes;
+    }
+    for (int index = 0; index < units.size(); ++index) {
+        if (!units.at(index).isBook) {
+            routes.baseIndex = index;
+            break;
+        }
+    }
+    const int baseMask = routes.baseIndex < 0 ? 0 : 1 << routes.baseIndex;
+    routes.direct = findPlan(units, goal.rename, &goal, baseMask, false);
+    if (routes.baseIndex < 0 || goal.minimumLevels.isEmpty()
+        || (routes.direct.withinSurvival && routes.direct.totalCost == 0)) {
+        return routes;
+    }
+    QList<Unit> reset = units;
+    Unit &base = reset[routes.baseIndex];
+    if (base.penalty == 0 || base.enchantments.isEmpty()) {
+        return routes;
+    }
+    QMap<QString, int> removed = base.enchantments;
+    removed.remove(QStringLiteral("binding_curse"));
+    removed.remove(QStringLiteral("vanishing_curse"));
+    // 砂轮保留的每条诅咒都会给成品增加一次先前工作惩罚。
+    const int resetPenalty = penaltyForUses(int(base.enchantments.size() - removed.size()));
+    if (resetPenalty >= base.penalty) {
+        return routes;
+    }
+    for (auto it = removed.cbegin(); it != removed.cend(); ++it) {
+        base.enchantments.remove(it.key());
+    }
+    base.penalty = resetPenalty;
+    Plan alternative = findPlan(reset, goal.rename, &goal, baseMask, true);
+    if (!alternative.withinSurvival) {
+        return routes;
+    }
+    const Plan &direct = routes.direct;
+    const bool cheaper = alternative.totalCost < direct.totalCost;
+    const bool fewer = alternative.operationCount() < direct.operationCount();
+    if (!direct.withinSurvival
+        || (goal.objective == Objective::Levels && (cheaper || (alternative.totalCost == direct.totalCost && fewer)))
+        || (goal.objective == Objective::Operations
+            && (fewer || (alternative.operationCount() == direct.operationCount() && cheaper)))) {
+        routes.grindstone = std::move(alternative);
+        routes.removedEnchantments = std::move(removed);
+    }
+    return routes;
 }
 
 }  // namespace Anvil

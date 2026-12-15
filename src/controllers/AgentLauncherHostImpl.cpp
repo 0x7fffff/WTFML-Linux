@@ -31,6 +31,7 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "operations/TransferPlanner.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
 #include "util/SystemMemory.hpp"
 
@@ -182,7 +183,9 @@ AgentLauncherHostImpl::AgentLauncherHostImpl(MainWindow *owner)
                                            })
                                       : nullptr) {}
 
-AgentLauncherHostImpl::~AgentLauncherHostImpl() = default;
+AgentLauncherHostImpl::~AgentLauncherHostImpl() {
+    if (m_modDownloadJob) m_modDownloadJob->cancelled->store(true);
+}
 
 // ---------------------------------------------------------------- 模组（S5.4）
 
@@ -411,40 +414,60 @@ bool AgentLauncherHostImpl::downloadModFile(const AgentHostModTarget &target,
         return false;
     }
     if (m_modDownloader == nullptr) {
-        m_modDownloader = new DownloadManager(nullptr);
+        m_modDownloader = std::make_unique<DownloadManager>();
         m_modDownloader->setAllowOverwrite(false);
         QObject::connect(
-            m_modDownloader, &DownloadManager::downloadFinished, m_owner,
+            m_modDownloader.get(), &DownloadManager::downloadFinished, m_modDownloader.get(),
             [this](const QString &fileName, bool success, const QString &errorMessage) {
-                if (!m_modDownloadJob || m_modDownloadJob->fileName != fileName) return;
-                auto job = std::move(m_modDownloadJob);
-                AgentModHost::DownloadOutcome outcome;
-                outcome.ok = success;
-                outcome.problem = errorMessage;
-                if (success) {
-                    const QString path = m_modDownloader->property("wtfml.agent.stagedPath").toString();
-                    outcome.stagedPath = path;
-                    QFile file(path);
-                    outcome.bytes = file.exists() ? file.size() : -1;
-                    if (file.open(QIODevice::ReadOnly)) {
-                        QCryptographicHash hash(QCryptographicHash::Sha1);
-                        while (!file.atEnd()) hash.addData(file.read(1024 * 1024));
-                        outcome.sha1 = QString::fromLatin1(hash.result().toHex());
-                    }
+                if (!m_modDownloadJob ||
+                    QFileInfo(m_modDownloadJob->stagedPath).fileName() != fileName) return;
+                if (!success) {
+                    auto job = std::move(m_modDownloadJob);
+                    DownloadOutcome outcome;
+                    outcome.problem = errorMessage;
+                    if (job->done) job->done(outcome);
+                    return;
                 }
-                m_modDownloader->setProperty("wtfml.agent.stagedPath", QVariant());
-                if (job && job->done) job->done(outcome);
+                // 后台只持有路径和取消标记。校验结束之前保持占用，取消后旧结果不能取走下一份作业。
+                const auto cancelled = m_modDownloadJob->cancelled;
+                const QString path = m_modDownloadJob->stagedPath;
+                auto *watcher = new QFutureWatcher<FileHash::Result>(m_modDownloader.get());
+                QObject::connect(watcher, &QFutureWatcher<FileHash::Result>::finished, watcher,
+                                 [this, watcher, cancelled] {
+                    watcher->deleteLater();
+                    if (!m_modDownloadJob || m_modDownloadJob->cancelled != cancelled) return;
+                    auto job = std::move(m_modDownloadJob);
+                    const auto digest = watcher->result();
+                    DownloadOutcome outcome;
+                    outcome.ok = digest.ok;
+                    outcome.problem = digest.error;
+                    outcome.stagedPath = job->stagedPath;
+                    outcome.bytes = digest.bytes;
+                    outcome.sha1 = digest.hex;
+                    if (job->done) job->done(outcome);
+                });
+                watcher->setFuture(QtConcurrent::run([path, cancelled] {
+                    return FileHash::digestOfFile(path, FileHash::Algorithm::Sha1, {},
+                                                  [cancelled] { return cancelled->load(); });
+                }));
             });
     }
     const QString stagedPath =
         stagingDir + QLatin1Char('/') + QLatin1String("mod-") +
         QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".jar");
-    m_modDownloader->setProperty("wtfml.agent.stagedPath", stagedPath);
     m_modDownloadJob = std::make_unique<ModDownloadJob>();
-    m_modDownloadJob->fileName = QFileInfo(stagedPath).fileName();
+    m_modDownloadJob->stagedPath = stagedPath;
     m_modDownloadJob->done = done;
     m_modDownloader->downloadFile(target.url, stagedPath, target.sha1, target.size);
     return true;
+}
+
+void AgentLauncherHostImpl::cancelModDownload(const QString &stagingDir) {
+    if (!m_modDownloadJob || QFileInfo(m_modDownloadJob->stagedPath).absolutePath() !=
+                                 QDir(stagingDir).absolutePath()) return;
+    m_modDownloadJob->cancelled->store(true);
+    m_modDownloadJob.reset();
+    m_modDownloader->cancelBatch();
 }
 
 bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
@@ -1229,8 +1252,14 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
                                           &result.readProblem)) {
                 return result;
             }
+            const auto budget = AgentBackups::safetyBudget(item, AgentRepairTransactionStore{});
+            QSet<QString> unverified;
+            for (const QString &path : item.added) {
+                if (!item.addedHashes.contains(path)) unverified.insert(path.toLower());
+            }
             result.restored = BackupFiles::restoreFiles(root, result.files, safety, item.added,
-                                                        item.addedHashes);
+                                                        item.addedHashes, {}, budget, item.settings,
+                                                        unverified);
             return result;
         }));
         loop.exec();

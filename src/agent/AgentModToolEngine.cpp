@@ -1098,8 +1098,11 @@ void AgentModToolEngine::cancelPending() {
         m_bisect.reset();
         m_bisectState = BisectState{};
     }
-    if (wasActive && m_sink && !call.name.isEmpty()) {
+    if (wasActive && !m_run.stagingDir.isEmpty()) {
+        if (m_modHost != nullptr) m_modHost->cancelModDownload(m_run.stagingDir);
         cleanupStaging(m_run.stagingDir);
+    }
+    if (wasActive && m_sink && !call.name.isEmpty()) {
         m_sink(call, errorResult(Agent::ErrorKind::Cancelled, QCoreApplication::translate("AgentModToolEngine", "这次模组任务已取消。")));
     }
 }

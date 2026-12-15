@@ -319,6 +319,11 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             }
             if (lifecycle) {
                 setupLifecycleFiles(key, files);
+            } else if (key == QStringLiteral("datapack")) {
+                files->setFileLister([this] {
+                    return InstanceFilesPage::listDataPacks(
+                        m_fileDirs.value(QStringLiteral("datapack")), m_fileDirs.value(QStringLiteral("save")));
+                });
             }
             connect(files, &InstanceFilesPage::downloadRequested, this, [this, key] {
                 const QString category = filesDownloadCategoryKey(key);

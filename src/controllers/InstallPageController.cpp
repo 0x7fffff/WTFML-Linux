@@ -1240,4 +1240,3 @@ bool InstallPageController::resolveInstallerJava(const QString &gameVersion, int
     if (out != nullptr) *out = installerJava;
     return true;
 }
-

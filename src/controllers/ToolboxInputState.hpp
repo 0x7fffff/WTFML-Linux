@@ -26,6 +26,8 @@ inline bool input(QWidget *widget) {
         if (qobject_cast<QTableWidget *>(parent)) return false; // Table rows have a separate stable representation.
         // 高速下载页的下载地址可能带签名凭据，保存目录 / 缓存上限由 DirectDownloadController 自己存：都不进「记住输入」。
         if (parent->objectName() == QStringLiteral("downloadToolPanel")) return false;
+        if (parent->objectName() == QStringLiteral("anvilMaterials")
+            || parent->objectName() == QStringLiteral("anvilGoal")) return false;
         if (parent->objectName() == ToolboxPage::toolPanelName(ToolboxPage::Tool::GameSettings)) return false;
     }
     if (auto *edit = qobject_cast<QLineEdit *>(widget)) return !edit->isReadOnly() && edit->echoMode() == QLineEdit::Normal;
@@ -51,7 +53,7 @@ inline QByteArray capture(ToolboxPage *page, const QByteArray &previous = {}) {
         fields.insert(widget->objectName(), value);
     }
     QJsonObject object{{"schemaVersion", 1}, {"fields", fields}};
-    for (const char *name : {"beam", "anvil", "banner"})
+    for (const char *name : {"beam", "anvil", "anvilGoal", "banner"})
         if (old.contains(QLatin1String(name))) object.insert(QLatin1String(name), old.value(QLatin1String(name)));
     if (page->hasTool(Tool::Beacon)) {
         QJsonArray beam;
@@ -61,9 +63,18 @@ inline QByteArray capture(ToolboxPage *page, const QByteArray &previous = {}) {
     }
     if (page->hasTool(Tool::Anvil)) {
         QJsonArray anvil;
-        for (const auto &row : page->anvilRows().mid(0, 64))
-            anvil.append(QJsonObject{{"id", row.id}, {"level", row.level}, {"book", row.isBook}, {"uses", row.uses}, {"same", row.sameAsPrevious}});
+        for (const auto &material : page->anvilMaterials()) {
+            QJsonObject enchantments;
+            for (auto it = material.enchantments.cbegin(); it != material.enchantments.cend(); ++it)
+                enchantments.insert(it.key(), it.value());
+            anvil.append(QJsonObject{{"book", material.isBook}, {"uses", material.uses}, {"itemType", material.itemType},
+                                     {"enchantments", enchantments}});
+        }
         object.insert("anvil", anvil);
+        QJsonObject goal;
+        const auto targets = page->anvilGoal();
+        for (auto it = targets.cbegin(); it != targets.cend(); ++it) goal.insert(it.key(), it.value());
+        object.insert("anvilGoal", goal);
     }
     if (page->hasTool(Tool::Banner))
         object.insert("banner", BannerDesign::encode({page->bannerBaseColor(), page->bannerVersion(), page->bannerLayers()}));
@@ -106,14 +117,32 @@ inline bool restore(ToolboxPage *page, const QByteArray &bytes, std::optional<To
         page->setBeamLayers(colors);
     }
     if (wants(Tool::Anvil) && object.value("anvil").isArray()) {
-        QList<ToolboxPage::AnvilRow> rows;
+        const auto ranks = [](const QJsonObject &values) {
+            QMap<QString, int> result;
+            for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+                result.insert(it.key(), qBound(1, it.value().toInt(1), 5));
+            return result;
+        };
+        QList<ToolboxPage::AnvilMaterial> materials;
         for (const auto &value : object.value("anvil").toArray()) {
             const auto row = value.toObject();
-            if (!row.value("id").isString() || rows.size() >= 64) continue;
-            rows.append({row.value("id").toString(), qBound(1, row.value("level").toInt(1), 9), row.value("book").toBool(true),
-                qBound(0, row.value("uses").toInt(), 9), row.value("same").toBool()});
+            const auto enchantments = row.value("enchantments");
+            if (enchantments.isObject()) {
+                if (materials.size() >= 10) break;
+                materials.append({row.value("book").toBool(true), qBound(0, row.value("uses").toInt(), 31),
+                                  ranks(enchantments.toObject()), row.value("itemType").toString()});
+            } else if (row.value("id").isString()) {
+                // 旧版本用「同上一件」把连续几行合为一件材料。
+                if (materials.isEmpty() || !row.value("same").toBool()) {
+                    if (materials.size() >= 10) break;
+                    materials.append({row.value("book").toBool(true), qBound(0, row.value("uses").toInt(), 9), {}, {}});
+                }
+                const QString id = row.value("id").toString();
+                auto &existing = materials.last().enchantments;
+                existing.insert(id, qMax(existing.value(id), qBound(1, row.value("level").toInt(1), 5)));
+            }
         }
-        page->setAnvilRows(rows);
+        page->setAnvilInputs(materials, ranks(object.value("anvilGoal").toObject()));
     }
     return true;
 }
@@ -155,6 +184,7 @@ inline void attach(ToolboxPage *page) {
     QObject::connect(page, &ToolboxPage::bannerRequested, timer, changed);
     QObject::connect(page, &ToolboxPage::beamRequested, timer, changed);
     QObject::connect(page, &ToolboxPage::anvilPlanRequested, timer, changed);
+    QObject::connect(page, &ToolboxPage::anvilInputsChanged, timer, changed);
     QObject::connect(remember, &QCheckBox::toggled, page, [save](bool enabled) {
         QSettings().setValue(QStringLiteral("Toolbox/RememberInputs"), enabled); save();
     });

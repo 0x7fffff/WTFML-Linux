@@ -1,6 +1,9 @@
 #include "BackupController.hpp"
 #include <QCoreApplication>
 #include "manage/BackupFiles.hpp"
+#include "manage/InstanceFiles.hpp"
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 
@@ -19,6 +22,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
+#include <QStorageInfo>
 #include <QMetaObject>
 #include <QThread>
 #include <QUrl>
@@ -26,6 +30,49 @@
 
 #include <algorithm>
 #include <functional>
+
+namespace {
+struct SnapshotPreview {
+    qint64 bytes = 0;
+    qint64 restoreBytes = 0;
+    qint64 budget = BackupFiles::kMaxFilesBackupBytes;
+    qint64 instanceFree = -1;
+    qint64 backupFree = -1;
+};
+
+// 只估算当前可能进安全快照的文件，不在主线程上扫描，也不在预览时读取文件内容。
+SnapshotPreview previewSnapshot(const QString &instanceDir, const QString &instanceId,
+                                const QList<AgentBackups::Item> &group) {
+    SnapshotPreview preview;
+    if (group.size() == 1 && group.first().instanceId == instanceId)
+        preview.budget = AgentBackups::safetyBudget(group.first(), AgentRepairTransactionStore{});
+    const auto freeAt = [](const QString &path) {
+        QStorageInfo storage(path);
+        storage.refresh();
+        return storage.isValid() && storage.isReady() ? storage.bytesAvailable() : -1;
+    };
+    preview.instanceFree = freeAt(instanceDir);
+    preview.backupFree = freeAt(QFileInfo(BackupFiles::backupDir(BackupFiles::Kind::Files)).absolutePath());
+    for (const auto &item : group) preview.restoreBytes += qMax<qint64>(0, item.bytes);
+    const auto plan = AgentBackups::restorePlan(group);
+    const auto count = [&](QString relative, bool allowDisabled) {
+        const auto parts = relative.split(QLatin1Char('/'));
+        for (const QString &part : parts)
+            if (!InstanceFiles::validatePathSegment(part).isEmpty()) return;
+        if (InstanceFiles::pathHasLinkComponent(instanceDir, relative)) return;
+        QFileInfo info(QDir(instanceDir).filePath(relative));
+        if (!info.exists() && allowDisabled) {
+            relative += QStringLiteral(".disabled");
+            info.setFile(QDir(instanceDir).filePath(relative));
+        }
+        if (!info.isFile() || info.isSymLink() || info.isJunction()) return;
+        preview.bytes += qBound<qint64>(0, info.size(), AgentRepairBudget::kHardCeilingBytes + 1 - preview.bytes);
+    };
+    for (const auto &file : plan.files) count(file.path, false);
+    for (const auto &path : plan.removePaths) count(path, plan.removeHashes.contains(path));
+    return preview;
+}
+}  // namespace
 
 BackupController::BackupController(VersionManager *versions, ActivityCenterController *activity,
                                    OverlayHost *overlay, Host host, QObject *parent)
@@ -160,7 +207,8 @@ QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) 
     if (newest.trigger == AgentBackups::kTriggerRepair) {
         // 每次提交一行，不按会话合并。文件数按「原文件数 + 新增文件数」算。
         const QStringList all = paths + addedPaths;
-        const QString firstAll = all.isEmpty() ? QString() : all.constFirst();
+        const QString firstAll = all.isEmpty() ? tr("恢复 %1 项启动设置").arg(newest.settings.size())
+                                                : all.constFirst();
         const QString what =
             all.size() > 1 ? tr("%1 等 %2 个文件").arg(firstAll).arg(all.size()) : firstAll;
         if (sessionTitle.isEmpty()) {
@@ -622,9 +670,11 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         AgentRepairTransactionStore transactions;
         return transactions.activeForInstance(versionId, nullptr, nullptr);
     };
-    const auto agentSelected = [this, versionId, guardedDialog, blocked, repairBusy](
-                                   const QList<AgentBackups::Item> &group, const QString &line) {
-        if (blocked() || group.isEmpty()) return;
+    const auto confirmRestore = [this, versionId, guardedDialog, blocked, repairBusy,
+                                 hadDialog = dialog != nullptr](
+                                    const QList<AgentBackups::Item> &group, const QString &line,
+                                    const SnapshotPreview &preview) {
+        if (blocked() || group.isEmpty() || (hadDialog && !guardedDialog)) return;
         if (repairBusy()) {
             InlineMessage::information(m_overlay, tr("暂时无法操作"),
                                        tr("智能体正在修复此实例，请等修复结束后再还原。"));
@@ -658,10 +708,11 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                 parts.append(tr("删除 %1 个修复新增的文件").arg(removePaths.size()));
             }
             if (!settings.isEmpty()) parts.append(tr("恢复 %1 项启动设置").arg(settings.size()));
+            const bool hasFileChanges = restored > 0 || !removePaths.isEmpty();
             body = tr("将撤销这次智能体修复对「%1」的改动：").arg(displayName(versionId)) +
                    parts.join(tr("，")) +
-                   tr("。还原前会先备份这些文件的当前内容。") + newline + newline +
-                   tr("待还原备份：") + newline + line;
+                   (hasFileChanges ? tr("。还原前会先备份这些文件的当前内容。") : tr("。")) +
+                   newline + newline + tr("待还原备份：") + newline + line;
         } else if (group.constFirst().trigger == AgentBackups::kTriggerWrite) {
             body = removePaths.isEmpty()
                 ? tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。")
@@ -674,6 +725,33 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
             body = tr("将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。")
                        .arg(displayName(versionId)).arg(restored) +
                    newline + newline + tr("待还原备份：") + newline + line;
+        }
+        qint64 budget = preview.budget;
+        if (preview.bytes > AgentRepairBudget::kHardCeilingBytes) {
+            body += QString(2, newline) + tr("预估安全快照超过 32 GiB，将按实际需备份的文件复核，超出上限时停止。");
+        } else if (preview.bytes > budget) {
+            body += QString(2, newline) + tr("安全快照预计最多需要 %1，超过原上限 %2。是否仅为本次还原提高上限？")
+                                          .arg(sizeText(preview.bytes), sizeText(budget));
+            budget = preview.bytes;
+            acceptText = tr("提高上限并还原");
+        } else if (preview.bytes > 0) {
+            body += QString(2, newline) + tr("安全快照预计最多需要 %1。").arg(sizeText(preview.bytes));
+        }
+        QStringList spaceProblems;
+        if (preview.bytes > 0 && preview.backupFree >= 0 &&
+            preview.backupFree < BackupFiles::backupSpaceNeeded(preview.bytes)) {
+            spaceProblems << tr("备份所在磁盘可用 %1，安全快照至少需要 %2。")
+                                 .arg(sizeText(preview.backupFree),
+                                      sizeText(BackupFiles::backupSpaceNeeded(preview.bytes)));
+        }
+        if (preview.restoreBytes > 0 && preview.instanceFree >= 0 &&
+            preview.instanceFree < preview.restoreBytes) {
+            spaceProblems << tr("实例所在磁盘可用 %1，待还原文件约 %2。")
+                                 .arg(sizeText(preview.instanceFree), sizeText(preview.restoreBytes));
+        }
+        if (!spaceProblems.isEmpty()) {
+            body += QString(2, newline) + tr("请先确认磁盘空间：") +
+                    newline + spaceProblems.join(newline);
         }
         const QPointer<BackupController> alive(this);
         if (!InlineMessage::question(m_overlay, promptTitle, body, acceptText, tr("取消"),
@@ -690,8 +768,20 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         m_restoreDialog = guardedDialog.data();
         if (m_restoreDialog != nullptr) m_restoreDialog->setEnabled(false);
         if (m_host.setFileOperationBusy) m_host.setFileOperationBusy(versionId, true);
-        startFilesRestore(versionId, group, removePaths, addedHashes, settings,
+        startFilesRestore(versionId, group, removePaths, addedHashes, settings, budget,
                           tr("还原「%1」的智能体备份").arg(displayName(versionId)));
+    };
+    const auto agentSelected = [this, confirmRestore, blocked, instanceDir, versionId](
+                                   const QList<AgentBackups::Item> &group, const QString &line) {
+        if (blocked() || group.isEmpty()) return;
+        m_scanning = true;
+        auto *watcher = new QFutureWatcher<SnapshotPreview>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, group, line, confirmRestore] {
+            watcher->deleteLater();
+            m_scanning = false;
+            if (!m_abort.loadRelaxed()) confirmRestore(group, line, watcher->result());
+        });
+        watcher->setFuture(QtConcurrent::run(previewSnapshot, instanceDir, versionId, group));
     };
     pickZip(BackupFiles::Kind::Instance, QFileInfo(instanceDir).fileName(), tr("此实例"),
             [this, versionId, guardedDialog, root](const QString &zip) {
@@ -826,7 +916,7 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
                                                   const QStringList &removePaths,
                                                   const QHash<QString, QString> &addedHashes,
                                                   const QJsonArray &settings,
-                                                  const QString &title) {
+                                                  qint64 budget, const QString &title) {
     QList<Tasks::TaskStep> steps{{tr("读取备份"), Tasks::TaskStepState::Running, {}},
                                  {tr("备份当前文件"), Tasks::TaskStepState::Pending, {}},
                                  {tr("写回文件"), Tasks::TaskStepState::Pending, {}},
@@ -843,7 +933,7 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
     // 文件回去了再写设置；收尾在 restoreFinished()（主线程）。
     m_restoreSettings = settings;
     log(tr("%1：%2").arg(title, QDir::toNativeSeparators(instanceDir)));
-    runRestoreJob([group, instanceDir, instanceId, removePaths, addedHashes](
+    runRestoreJob([group, instanceDir, instanceId, removePaths, addedHashes, settings, budget](
                       const std::function<bool()> &cancelled) {
         // group 从新到旧；只读计划选中的那几份，
         // 规则 1 的路径即使在某份 `paths` 里也跳过。
@@ -875,7 +965,7 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
         safety.label = instanceId;
         safety.sourceInstanceId = instanceId;
         return BackupFiles::restoreFiles(instanceDir, files, safety, removePaths, addedHashes,
-                                         cancelled);
+                                         cancelled, budget, settings, plan.removeUnverified);
     }, tr("还原完成"), tr("还原未完成"));
     return m_taskId;
 }
@@ -1011,6 +1101,9 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
             },
             &skippedSettings);
     }
+    const QString settingsSummary = m_restoreSettings.isEmpty() ? QString() :
+        tr("启动设置已还原 %1 项，跳过 %2 项。")
+            .arg(m_restoreSettings.size() - skippedSettings.size()).arg(skippedSettings.size());
     m_restoreSettings = QJsonArray();
     const auto stepOf = [](BackupFiles::RestoreResult::Stage stage) {
         switch (stage) {
@@ -1025,9 +1118,14 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         return 3;
     };
     if (id != Tasks::invalidTaskId() && m_activity->tasks()->has(id)) {
-        if (result.ok) {
+        if (!settingsProblem.isEmpty()) {
+            for (int i = 0; i < 3; ++i) m_activity->tasks()->setStepState(id, i, Tasks::TaskStepState::Done);
+            m_activity->tasks()->setStepState(id, 3, Tasks::TaskStepState::Failed, settingsProblem);
+            m_activity->finish(id, false, settingsProblem, false);
+        } else if (result.ok) {
             for (int i = 0; i < 4; ++i) m_activity->tasks()->setStepState(id, i, Tasks::TaskStepState::Done);
-            m_activity->tasks()->setDetail(id, tr("已校验 %1 个文件，全部通过。").arg(result.checked));
+            m_activity->tasks()->setDetail(id, result.checked == 0 && !settingsSummary.isEmpty()
+                ? settingsSummary : tr("已校验 %1 个文件，全部通过。").arg(result.checked));
             m_activity->finish(id, true, {}, false);
         } else if (cancelled) {
             // 取消不是失败：账本收成 Cancelled，不把"停下"写成一次失败。
@@ -1045,7 +1143,13 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         }
     }
     if (result.ok) {
-        QString text = tr("还原完成。已校验 %1 个文件，全部通过。").arg(result.checked);
+        QString text = settingsProblem.isEmpty()
+                           ? tr("还原完成。已校验 %1 个文件，全部通过。").arg(result.checked)
+                           : tr("文件阶段已完成，部分启动设置未能还原。");
+        if (settingsProblem.isEmpty() && !settingsSummary.isEmpty()) {
+            if (result.checked == 0) text = settingsSummary;
+            else text += QLatin1Char('\n') + settingsSummary;
+        }
         if (!result.retainedPath.isEmpty()) {
             const QString warning = tr("旧目录未能清理，已保留在：%1")
                 .arg(QDir::toNativeSeparators(result.retainedPath));
@@ -1070,9 +1174,12 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         if (!settingsProblem.isEmpty()) {
             text += QString(2, QChar(0x0A)) + settingsProblem;
             log(settingsProblem);
+            InlineMessage::warning(m_overlay, failureTitle, text);
+        } else {
+            log(tr("%1：%2").arg(successTitle, result.checked == 0 && !settingsSummary.isEmpty()
+                ? settingsSummary : tr("已校验 %1 个文件").arg(result.checked)));
+            InlineMessage::information(m_overlay, successTitle, text);
         }
-        log(tr("%1：%2").arg(successTitle, tr("已校验 %1 个文件").arg(result.checked)));
-        InlineMessage::information(m_overlay, successTitle, text);
     } else if (cancelled) {
         log(tr("%1：已取消。").arg(failureTitle.isEmpty() ? tr("还原") : failureTitle));
     } else {

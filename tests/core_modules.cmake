@@ -309,6 +309,3 @@ add_executable(verify_baseline main.cpp)
 target_compile_definitions(verify_baseline PRIVATE WTFML_CORE_BASELINE)
 wtfml_core_compile(verify_baseline)
 add_custom_target(core_modules DEPENDS verify_baseline ${WTFML_CORE_MODULE_TARGETS})
-
-
-

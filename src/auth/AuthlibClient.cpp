@@ -27,7 +27,17 @@ constexpr char kAgentVersion[] = "1.2.8";
 constexpr char kAgentSha256[] =
     "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10";
 // 350 KB 左右；给一个上限，避免"上游把地址卖了"之后把几百 MB 读进内存。
-constexpr qint64 kMaxAgentBytes = 8 * 1024 * 1024;
+constexpr int kMaxAgentBytes = 8 * 1024 * 1024;
+
+// 登录与续期可能返回多个角色，留出比服务器元数据更大的限额。
+// 成功时取角色，失败时只取错误详情，两条分支各自解析一次。
+HttpClient::Reply postAuth(QNetworkAccessManager *manager, const QUrl &url, const QJsonObject &body) {
+    constexpr int maxBytes = 2 * 1024 * 1024;
+    return HttpClient::send(manager, url, HttpClient::Verb::Post,
+                            QJsonDocument(body).toJson(QJsonDocument::Compact),
+                            QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs,
+                            {}, maxBytes, HttpClient::ResponseFormat::Raw);
+}
 
 /// 响应头查找（名字大小写不敏感；HttpClient 交回来的是原始字节对）。
 QByteArray headerValue(const HttpClient::Reply &reply, const QByteArray &name) {
@@ -176,8 +186,12 @@ bool AuthlibClient::resolveServer(QNetworkAccessManager *manager, const QString 
     // 逐跳校验（每一跳都重新过 normalizeApiRoot 那套规则），最多 3 跳 —— 正常只有一跳，
     // 有环或者被人摆了一串跳转时在这里停住。
     for (int hop = 0; hop < 3; ++hop) {
-        const HttpClient::Reply reply = HttpClient::send(manager, current, HttpClient::Verb::Get,
-                                                         {}, {}, {}, HttpClient::kDefaultTimeoutMs);
+        const HttpClient::Reply reply = HttpClient::send(
+            manager, current, HttpClient::Verb::Get, {}, {}, {}, HttpClient::kDefaultTimeoutMs,
+            {}, kMaxMetadataBytes, HttpClient::ResponseFormat::Raw);
+        if (reply.bodyTooLarge) {
+            return fail(tr("认证服务器返回的内容过大，已停止读取。"), Failure::Other);
+        }
         if (!reply.networkError.isEmpty()) {
             return fail(tr("连不上认证服务器：%1").arg(reply.networkError), Failure::Network);
         }
@@ -234,9 +248,12 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
 
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/authenticate"));
-    const HttpClient::Reply reply =
-        HttpClient::send(manager, url, HttpClient::Verb::Post, QJsonDocument(body).toJson(QJsonDocument::Compact),
-                         QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs);
+    const HttpClient::Reply reply = postAuth(manager, url, body);
+    if (reply.bodyTooLarge) {
+        if (error != nullptr) *error = tr("认证服务器返回的内容过大，已停止读取。");
+        if (failure != nullptr) *failure = Failure::Other;
+        return false;
+    }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
             *error = tr("连不上认证服务器：%1").arg(reply.networkError);
@@ -259,7 +276,7 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
         return false;
     }
 
-    const QJsonObject answer = reply.json;
+    const QJsonObject answer = QJsonDocument::fromJson(reply.raw).object();
     AuthlibSession session;
     session.accessToken = answer.value(QStringLiteral("accessToken")).toString();
     session.clientToken = answer.value(QStringLiteral("clientToken")).toString();
@@ -301,9 +318,12 @@ bool AuthlibClient::refresh(QNetworkAccessManager *manager, const AuthlibServer 
 
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/refresh"));
-    const HttpClient::Reply reply =
-        HttpClient::send(manager, url, HttpClient::Verb::Post, QJsonDocument(body).toJson(QJsonDocument::Compact),
-                         QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs);
+    const HttpClient::Reply reply = postAuth(manager, url, body);
+    if (reply.bodyTooLarge) {
+        if (error != nullptr) *error = tr("认证服务器返回的内容过大，已停止读取。");
+        if (failure != nullptr) *failure = Failure::Other;
+        return false;
+    }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
             *error = tr("连不上认证服务器：%1").arg(reply.networkError);
@@ -324,7 +344,7 @@ bool AuthlibClient::refresh(QNetworkAccessManager *manager, const AuthlibServer 
         return false;
     }
 
-    const QJsonObject answer = reply.json;
+    const QJsonObject answer = QJsonDocument::fromJson(reply.raw).object();
     AuthlibSession next = session;
     next.accessToken = answer.value(QStringLiteral("accessToken")).toString();
     const QString rotated = answer.value(QStringLiteral("clientToken")).toString();
@@ -367,9 +387,12 @@ bool AuthlibClient::validate(QNetworkAccessManager *manager, const AuthlibServer
 
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/validate"));
-    const HttpClient::Reply reply =
-        HttpClient::send(manager, url, HttpClient::Verb::Post, QJsonDocument(body).toJson(QJsonDocument::Compact),
-                         QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs);
+    const HttpClient::Reply reply = postAuth(manager, url, body);
+    if (reply.bodyTooLarge) {
+        if (error != nullptr) *error = tr("认证服务器返回的内容过大，已停止读取。");
+        if (failure != nullptr) *failure = Failure::Other;
+        return false;
+    }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
             *error = tr("连不上认证服务器：%1").arg(reply.networkError);
@@ -409,9 +432,7 @@ void AuthlibClient::invalidate(QNetworkAccessManager *manager, const AuthlibServ
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/invalidate"));
     // 结果没人等：删账号 / 重新登录都要往下走，撤不掉只是那枚令牌在服务器上多活一会儿。
-    const HttpClient::Reply reply =
-        HttpClient::send(manager, url, HttpClient::Verb::Post, QJsonDocument(body).toJson(QJsonDocument::Compact),
-                         QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs);
+    const HttpClient::Reply reply = postAuth(manager, url, body);
     if (!reply.networkError.isEmpty()) {
         qInfo().noquote() << "撤销第三方令牌失败（不影响本地删除）：" << reply.networkError;  // i18n-ignore
     }
@@ -539,7 +560,8 @@ QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *e
     // 350 KB 的文件：15 秒的默认超时对国内网络偏紧，这里放到 60 秒。
     HttpClient::Reply reply;
     for (int hop = 0; hop < 4; ++hop) {
-        reply = HttpClient::send(manager, url, HttpClient::Verb::Get, {}, {}, {}, 60 * 1000);
+        reply = HttpClient::send(manager, url, HttpClient::Verb::Get, {}, {}, {}, 60 * 1000,
+                                 {}, kMaxAgentBytes, HttpClient::ResponseFormat::Raw);
         if (reply.networkError.isEmpty() && reply.status >= 300 && reply.status < 400) {
             const QByteArray location = headerValue(reply, QByteArrayLiteral("Location"));
             if (!location.isEmpty()) {

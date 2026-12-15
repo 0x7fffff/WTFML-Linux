@@ -282,4 +282,3 @@ int main(int argc, char **argv) {
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;
 }
-

@@ -1251,7 +1251,8 @@ void runLoaderInstallTests() {
             });
 
             const QString officialPath = scratch.path() + "/official.txt";
-            const QByteArray body = QByteArrayLiteral("official-source-payload");
+            // 与镜像声明的总长度一致，避免首批 1 KiB 触发超长保护，绕过失速检测。
+            const QByteArray body(1000000, 'o');
             {
                 QFile f(officialPath);
                 check(f.open(QIODevice::WriteOnly) && f.write(body) == body.size(),

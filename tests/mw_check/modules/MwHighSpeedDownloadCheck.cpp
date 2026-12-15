@@ -148,8 +148,8 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         // 校验失败也不得先替换旧目标；原版/加载器下载共用这条流式提交路径。
         const QString kept = fixture.filePath(QStringLiteral("kept.bin"));
         { QFile file(kept); expect(file.open(QIODevice::WriteOnly) && file.write("old") == 3, "original-file fixture created"); }
-        { StreamedFile stream(kept); stream.file.write("bad"); stream.bytes = 3; stream.hash.addData(QByteArray("bad"));
-          expect(!stream.finish(QString(40, QLatin1Char('0')), 3, false).isEmpty(), "bad hash rejected before atomic commit"); }
+        { StreamedFile stream(kept, true, -1); stream.file.write("bad"); stream.bytes = 3; stream.hash.addData(QByteArray("bad"));
+          expect(!stream.finish(QString(40, QLatin1Char('0')), false).isEmpty(), "bad hash rejected before atomic commit"); }
         expect(read(kept) == "old", "hash failure leaves original bytes untouched");
         // 开头那四个字节的判据三处同源（`ZipMagic.hpp`）：`PK\x03\x04` 本地文件头、
         // `PK\x05\x06` 空档案之外，`PK\x07\x08`（跨卷标记，APPNOTE 4.4.1 —— 单卷归档也可能带）
@@ -157,14 +157,14 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         {
             const QString spanningZip = fixture.filePath(QStringLiteral("spanning.zip"));
             const QByteArray spanningBody = QByteArrayLiteral("PK\x07\x08") + QByteArray(64, 's');
-            StreamedFile stream(spanningZip);
+            StreamedFile stream(spanningZip, true, -1);
             stream.file.write(spanningBody);
             stream.bytes = spanningBody.size();
             stream.hash.addData(spanningBody);
             // 真实下载里 `prefix` 由 `drain()` 在写盘时顺手攒下（见 StreamedFile.hpp 第 41 行）；
             // 这一条不经过网络，就直接把"开头四个字节"摆成下载器会看见的那个样子。
             stream.prefix = spanningBody.left(4);
-            expect(stream.finish(QString(), -1, true).isEmpty(),
+            expect(stream.finish(QString(), true).isEmpty(),
                    "spanning-signature prefix is accepted as a zip head (PK0708)");
             expect(read(spanningZip) == spanningBody, "accepted zip body is committed");
         }
@@ -172,12 +172,12 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         {
             const QString htmlZip = fixture.filePath(QStringLiteral("error-page.zip"));
             const QByteArray htmlBody = QByteArrayLiteral("<!doctype html><title>404</title>");
-            StreamedFile stream(htmlZip);
+            StreamedFile stream(htmlZip, true, -1);
             stream.file.write(htmlBody);
             stream.bytes = htmlBody.size();
             stream.hash.addData(htmlBody);
             stream.prefix = htmlBody.left(4);
-            expect(!stream.finish(QString(), -1, true).isEmpty(),
+            expect(!stream.finish(QString(), true).isEmpty(),
                    "html error page is rejected as a zip body");
             expect(!QFileInfo::exists(htmlZip), "rejected zip body is not committed");
         }

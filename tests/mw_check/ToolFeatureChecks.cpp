@@ -16,6 +16,7 @@
 #include "tools/BannerDesign.hpp"
 #include "download/DownloadCache.hpp"
 #include "controllers/ToolboxInputState.hpp"
+#include "controllers/ToolboxController.hpp"
 #include "PopupPlacement.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DirectDownloadController.hpp"
@@ -32,6 +33,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QScrollArea>
+#include <QStandardItemModel>
 #include <QListWidget>
 #include <QFontDatabase>
 #include <QClipboard>
@@ -50,6 +52,38 @@ int runToolFeatureChecks() {
         while (!done() && time.elapsed() < limit) { QCoreApplication::processEvents(QEventLoop::AllEvents, 10); QThread::msleep(1); }
         return done();
     };
+    {
+        QWidget host;
+        ToolboxController controller(nullptr, &host, {});
+        controller.open(ToolboxPage::toolKey(ToolboxPage::Tool::Anvil));
+        auto *page = host.findChild<ToolboxPage *>();
+        const QString protection = QStringLiteral("protection");
+        const QString knockback = QStringLiteral("knockback");
+        const QString unbreaking = QStringLiteral("unbreaking");
+        const QString mending = QStringLiteral("mending");
+        page->setAnvilInputs({{false, 6, {{protection, 3}, {unbreaking, 3}}, QStringLiteral("helmet")},
+                              {true, 0, {{protection, 3}, {mending, 1}, {knockback, 2}}},
+                              {true, 0, {{knockback, 2}}}},
+                             {{protection, 3}, {mending, 1}});
+        auto *goal = page->findChild<QWidget *>(QStringLiteral("anvilGoal"));
+        auto *goalPicker = goal->findChild<QComboBox *>(QStringLiteral("anvilEnchantment"));
+        const auto *model = qobject_cast<const QStandardItemModel *>(goalPicker->model());
+        expect(model && !model->item(goalPicker->findData(knockback))->isEnabled(),
+               "helmet targets disable knockback but the book can still contain it");
+        auto *button = page->findChild<QPushButton *>(QStringLiteral("anvilPlan"));
+        auto *result = page->findChild<QLabel *>(QStringLiteral("anvilResult"));
+        button->click();
+        expect(!button->isEnabled() && pump([button] { return button->isEnabled(); }, 3000),
+               "anvil calculation runs in the background and restores the input form");
+        expect(result->text().contains(QStringLiteral("先用砂轮，再用铁砧"))
+                   && result->text().contains(QStringLiteral("过于昂贵"))
+                   && result->text().contains(QStringLiteral("耐久 III"))
+                   && result->text().contains(QStringLiteral("跳过不适用的附魔：击退"))
+                   && result->text().contains(QStringLiteral("未使用的材料")),
+               "anvil output shows grindstone losses, skipped enchantments, unused books and the costly direct step");
+        page->findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
+        expect(result->text().isEmpty(), "changing the optimization goal clears the previous anvil result");
+    }
     const auto empty = BeaconBeam::calculate({});
     expect(empty.ok && empty.finalColor == QColor(Qt::white), "no stained glass produces white beam");
     const auto first = BeaconBeam::calculate({14});
@@ -352,8 +386,12 @@ int runToolFeatureChecks() {
     expect(layers->count() == 0 && !undoLayers->isEnabled(), "new banner clears reordered layers and undo history");
     dragPage.setBeamColors(colors);
     dragPage.setDimensionChoices({QStringLiteral("主世界"), QStringLiteral("下界"), QStringLiteral("末地")});
-    dragPage.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利")}});
-    dragPage.setAnvilRows({{QStringLiteral("sharpness"), 3, true, 2, false}});
+    const QList<ToolboxPage::AnvilItemChoice> itemTypes{
+        {QStringLiteral("sword"), QStringLiteral("剑"), {QStringLiteral("sharpness")}}};
+    dragPage.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利")}}, itemTypes);
+    dragPage.setAnvilInputs({{false, 6, {}, QStringLiteral("sword")}, {true, 2, {{QStringLiteral("sharpness"), 3}}}},
+                            {{QStringLiteral("sharpness"), 3}});
+    dragPage.findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
     dragPage.setBeamLayers({14, 11, 4});
     dragPage.setBannerDesign(4, {red, blue}, QStringLiteral("1.20.4"));
     dragPage.findChild<QLineEdit *>(QStringLiteral("serverAddress"))->setText(QStringLiteral("example.test:25565"));
@@ -368,7 +406,7 @@ int runToolFeatureChecks() {
     restored.setBannerColors(colors); restored.setBannerPatterns(Banner::patternNames());
     restored.setBannerVersions(BannerDesign::versions()); restored.setBeamColors(colors);
     restored.setDimensionChoices({QStringLiteral("主世界"), QStringLiteral("下界"), QStringLiteral("末地")});
-    restored.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利")}});
+    restored.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利")}}, itemTypes);
     int requests = 0;
     QObject::connect(&restored, &ToolboxPage::serverCheckRequested, &restored, [&](const QString &) { ++requests; });
     expect(ToolboxInputState::restore(&restored, remembered) && restored.bannerBaseColor() == 4
@@ -376,8 +414,20 @@ int runToolFeatureChecks() {
         && restored.coordinate(0) == -123.5 && requests == 0, "tool inputs restore without starting network or file jobs");
     expect(restored.findChild<QLineEdit *>(QStringLiteral("serverAddress"))->text() == QStringLiteral("example.test:25565")
         && restored.findChild<QListWidget *>(QStringLiteral("beamGlassList"))->count() == 3
-        && restored.anvilRows().size() == 1 && restored.anvilRows()[0].level == 3,
-        "input memory retains address, ordered glass and anvil rows");
+        && restored.anvilMaterials().size() == 2 && restored.anvilMaterials().first().uses == 6
+        && restored.anvilMaterials().first().itemType == QStringLiteral("sword")
+        && restored.anvilMaterials().last().enchantments.value(QStringLiteral("sharpness")) == 3
+        && restored.anvilGoal().value(QStringLiteral("sharpness")) == 3 && restored.anvilMinimizeOperations(),
+        "input memory retains address, ordered glass and anvil materials, target and objective");
+    const QByteArray legacyAnvil = R"({"schemaVersion":1,"fields":{},"anvil":[
+        {"id":"sharpness","level":2,"book":false,"uses":3,"same":false},
+        {"id":"sharpness","level":3,"book":true,"uses":0,"same":true}
+    ]})";
+    expect(ToolboxInputState::restore(&restored, legacyAnvil, ToolboxPage::Tool::Anvil)
+        && restored.anvilMaterials().size() == 1 && !restored.anvilMaterials().first().isBook
+        && restored.anvilMaterials().first().uses == 3
+        && restored.anvilMaterials().first().enchantments.value(QStringLiteral("sharpness")) == 3
+        && restored.anvilGoal().isEmpty(), "legacy grouped input is restored into a single material");
     expect(restored.trimWholeSet() && !restored.findChild<QComboBox *>(ToolboxPage::trimPartComboName())->isEnabled()
         && !restored.findChild<QSpinBox *>(ToolboxPage::trimPiecesSpinName())->isEnabled(),
         "remembered whole-set option restores dependent control presentation");

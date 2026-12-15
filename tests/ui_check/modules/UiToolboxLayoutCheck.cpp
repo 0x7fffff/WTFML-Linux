@@ -262,8 +262,8 @@ int UiToolboxLayoutCheck(QApplication &app) {
                     check(panel != nullptr && noChildClipped(panel, &why),
                           QStringLiteral("%1 %2：没有控件被右侧裁掉").arg(key, sizeText), why);
                     // 游戏选项随页面纵向滚动；其余工具在最小窗口下整页放得下。
-                    if (tool == ToolboxPage::Tool::GameSettings) {
-                        check(scroll->verticalScrollBar()->maximum() > 0, "游戏设置：页面可纵向滚动");
+                    if (tool == ToolboxPage::Tool::GameSettings || tool == ToolboxPage::Tool::Anvil) {
+                        check(scroll->verticalScrollBar()->maximum() > 0, QStringLiteral("%1：页面可纵向滚动").arg(key));
                     } else if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
                         check(scroll->verticalScrollBar()->maximum() == 0,
                               QStringLiteral("%1 %2：没有纵向滚动范围").arg(key, sizeText),
@@ -274,19 +274,16 @@ int UiToolboxLayoutCheck(QApplication &app) {
                 shot(key);
             }
 
-            // ---- 附魔页：四个框统一高、宽窗口一行 ----
             page->showTool(ToolboxPage::Tool::Anvil);
             pump();
-            QList<QComboBox *> combos = page->findChild<QWidget *>(QStringLiteral("anvilRows"))->findChildren<QComboBox *>();
-            QList<QSpinBox *> spins = page->findChild<QWidget *>(QStringLiteral("anvilRows"))->findChildren<QSpinBox *>();
-            combos.removeIf([](QComboBox *c) { return !c->isVisible(); });  // 刚被替换掉、等着删的旧行
-            spins.removeIf([](QSpinBox *c) { return !c->isVisible(); });
-            bool sameHeight = !combos.isEmpty() && !spins.isEmpty();
-            for (QWidget *w : QList<QWidget *>(combos.cbegin(), combos.cend()) + QList<QWidget *>(spins.cbegin(), spins.cend()))
-                sameHeight = sameHeight && w->height() == Theme::inputHeight();
-            check(sameHeight, "附魔行：附魔 / 等级 / 物品 / 已用次数四个框统一高 36", sizeText);
-            const bool oneLine = !combos.isEmpty() && combos.first()->mapTo(page, QPoint(0, 0)).y() == spins.first()->mapTo(page, QPoint(0, 0)).y();
-            check(oneLine == (size.width() >= 900), "附魔行：宽窗口一行排下", sizeText);
+            auto *materials = page->findChild<QWidget *>(QStringLiteral("anvilMaterials"));
+            auto *goal = page->findChild<QWidget *>(QStringLiteral("anvilGoal"));
+            check(materials && goal && materials->isVisible() && goal->isVisible(),
+                  "附魔助手分别显示材料和目标附魔", sizeText);
+            if (materials) {
+                const auto cards = materials->findChildren<QWidget *>(QStringLiteral("anvilMaterial"));
+                check(cards.size() == 3 && page->anvilGoal().size() == 2, "每件材料有独立卡片，目标可以选多条");
+            }
 
             // ---- 切换浮层 ----
             auto *crumbTool = page->findChild<QPushButton *>(ToolboxPage::crumbToolName());
@@ -338,18 +335,7 @@ int UiToolboxLayoutCheck(QApplication &app) {
                 if (!shotDir.isEmpty() && (width == 560 || width == 700) && narrow.grab().save(QDir(shotDir).filePath(
                         QStringLiteral("toolbox-narrow-%1-dark-%2x620.png").arg(ToolboxPage::toolKey(tool)).arg(width)))) ++saved;
             }
-            narrow.showTool(ToolboxPage::Tool::Anvil);
-            pump();
-            auto *rows = narrow.findChild<QWidget *>(QStringLiteral("anvilRows"));
-            auto combos = rows->findChildren<QComboBox *>();
-            auto spins = rows->findChildren<QSpinBox *>();
-            combos.removeIf([](QComboBox *c) { return !c->isVisible(); });
-            spins.removeIf([](QSpinBox *c) { return !c->isVisible(); });
-            const bool oneLine = combos.first()->mapTo(&narrow, QPoint(0, 0)).y() == spins.first()->mapTo(&narrow, QPoint(0, 0)).y();
-            check(oneLine == (rows->width() >= 640), QStringLiteral("附魔行折行阈值 640：内容宽 %1").arg(rows->width()));
-            if (rows->width() < 640) {
-                check(combos.first()->width() >= 200, "窄时附魔框独占一行并 ≥ 200");
-            }
+
         }
     }
     if (!shotDir.isEmpty()) std::printf("saved %d shots to %s\n", saved, qUtf8Printable(shotDir));

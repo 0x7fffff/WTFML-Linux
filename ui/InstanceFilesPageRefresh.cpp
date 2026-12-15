@@ -34,6 +34,47 @@
 #include <QListWidget>
 #include <QSignalBlocker>
 
+QList<InstanceFilesPage::ListedFile> InstanceFilesPage::listDataPacks(
+    const QString &instancePacksDir, const QString &savesDir) {
+    const auto ordinaryDir = [](const QFileInfo &info) {
+        return info.isDir() && !info.isSymLink() && !info.isJunction();
+    };
+    QList<ListedFile> listed;
+    const auto append = [&](const QFileInfo &folder, const QString &world) {
+        if (!ordinaryDir(folder)) return;
+        const auto entries = QDir(folder.absoluteFilePath()).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+            QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+        for (const auto &entry : entries) {
+            if (entry.isJunction()) continue;
+            if (!world.isEmpty()) {
+                if (entry.isDir()) {
+                    const QFileInfo metadata(QDir(entry.absoluteFilePath()).filePath(QStringLiteral("pack.mcmeta")));
+                    if (!metadata.isFile() || metadata.isSymLink()) continue;
+                } else if (entry.suffix().compare(QStringLiteral("zip"), Qt::CaseInsensitive) != 0) {
+                    continue;
+                }
+            }
+            listed.append({entry, world});
+        }
+    };
+
+    append(QFileInfo(instancePacksDir), {});
+    if (!ordinaryDir(QFileInfo(savesDir))) return listed;
+    const auto worlds = QDir(savesDir).entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::IgnoreCase);
+    // 实例目录中的暂存数据包和各存档实际使用的路径分别保留。
+    const QString packFolderName = QFileInfo(instancePacksDir).fileName();
+    if (packFolderName.isEmpty()) return listed;
+    for (const auto &world : worlds) {
+        if (!ordinaryDir(world)) continue;
+        const QDir folder(world.absoluteFilePath());
+        if (!QFileInfo(folder.filePath(QStringLiteral("level.dat"))).isFile()) continue;
+        append(QFileInfo(folder.filePath(packFolderName)), world.fileName());
+    }
+    return listed;
+}
+
 void InstanceFilesPage::refresh() {
     QElapsedTimer refreshClock;
     refreshClock.start();

@@ -18,7 +18,8 @@
 HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
                                    const QByteArray &body, const QByteArray &contentType,
                                    const QByteArray &bearer, int timeoutMs,
-                                   const QList<QPair<QByteArray, QByteArray>> &extraHeaders) {
+                                   const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
+                                   int maxBodyBytes, ResponseFormat format) {
     Reply result;
     QElapsedTimer elapsed;
     elapsed.start();
@@ -71,19 +72,47 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     }
 
     RequestBudget::attach(reply, lease);
+    const QPointer<QNetworkReply> pending(reply);
     QEventLoop loop;
     QTimer timeoutTimer;
     timeoutTimer.setSingleShot(true);
+    // 解压后的长度和分块响应都不能靠 Content-Length 判。多留一个字节区分
+    // 「恰好收满」与「仍有下文」，收尾也用同一条判据。
+    constexpr qint64 chunkSize = 64 * 1024;
+    const qint64 limit = qMax(0, maxBodyBytes);
+    reply->setReadBufferSize(qMin(chunkSize, limit + 1));
+    const auto drain = [&] {
+        while (!result.bodyTooLarge && pending && pending->isReadable() && pending->bytesAvailable() > 0) {
+            const qint64 remaining = limit - result.raw.size();
+            const QByteArray chunk = pending->read(qMin(chunkSize, remaining + 1));
+            if (chunk.isEmpty()) break;
+            if (chunk.size() > remaining) {
+                result.bodyTooLarge = true;
+                loop.quit();
+                break;
+            }
+            result.raw += chunk;
+        }
+    };
+    QObject::connect(reply, &QNetworkReply::readyRead, &loop, drain);
+    QObject::connect(reply, &QObject::destroyed, &loop, &QEventLoop::quit);
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
     timeoutTimer.start(qMax(1, timeoutMs - int(elapsed.elapsed())));
-    if (!reply->isFinished()) loop.exec();
+    drain();
+    if (pending && !pending->isFinished() && !result.bodyTooLarge) loop.exec();
+    if (pending && pending->isFinished()) drain();
 
-    if (!reply->isFinished()) {
-        // 超时：abort 之后这个 reply 上什么都没有了，别再去读它的正文
-        reply->abort();
-        reply->deleteLater();
-        result.networkError = QObject::tr("连接超时。");
+    if (result.bodyTooLarge || !pending || !pending->isFinished()) {
+        if (pending && !pending->isFinished()) pending->abort();
+        if (pending) pending->deleteLater();
+        result.raw.clear();
+        if (result.bodyTooLarge) {
+            result.networkError = QObject::tr("服务器响应超过 %1 字节上限，已停止读取。").arg(limit);
+        } else {
+            result.networkError = pending ? QObject::tr("连接超时。")
+                                          : QObject::tr("等待网络请求超时或请求已取消。");
+        }
         return result;
     }
 
@@ -91,8 +120,7 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     // 原始响应头。第三方认证（`X-Authlib-Injector-API-Location`）要按头做发现，
     // 而这里原本只有状态码和正文 —— 加这一行比在别处再写一套 GET 省一份超时与预算的重复。
     result.headers = reply->rawHeaderPairs();
-    result.raw = reply->readAll();
-    result.json = QJsonDocument::fromJson(result.raw).object();
+    if (format == ResponseFormat::Json) result.json = QJsonDocument::fromJson(result.raw).object();
     // 拿到 HTTP 响应（哪怕 4xx/5xx）就不算网络错误，只看有没有状态码
     if (result.status <= 0) {
         result.networkError = reply->errorString();

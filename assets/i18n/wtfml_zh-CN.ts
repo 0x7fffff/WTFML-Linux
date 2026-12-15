@@ -6496,6 +6496,126 @@
             <source>无法生成合并方案。请检查附魔是否互斥。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>搜索未找到满足目标的方案。请减少材料后重试。</source>
+            <translation>搜索未找到满足目标的方案。请减少材料后重试。</translation>
+        </message>
+        <message>
+            <source>现有材料无法达到目标附魔。请检查等级、材料和互斥关系。</source>
+            <translation>现有材料无法达到目标附魔。请检查等级、材料和互斥关系。</translation>
+        </message>
+        <message>
+            <source>突进</source>
+            <translation>突进</translation>
+        </message>
+        <message>
+            <source>头盔</source>
+            <translation>头盔</translation>
+        </message>
+        <message>
+            <source>海龟壳</source>
+            <translation>海龟壳</translation>
+        </message>
+        <message>
+            <source>胸甲</source>
+            <translation>胸甲</translation>
+        </message>
+        <message>
+            <source>护腿</source>
+            <translation>护腿</translation>
+        </message>
+        <message>
+            <source>靴子</source>
+            <translation>靴子</translation>
+        </message>
+        <message>
+            <source>剑</source>
+            <translation>剑</translation>
+        </message>
+        <message>
+            <source>矛</source>
+            <translation>矛</translation>
+        </message>
+        <message>
+            <source>斧</source>
+            <translation>斧</translation>
+        </message>
+        <message>
+            <source>镐</source>
+            <translation>镐</translation>
+        </message>
+        <message>
+            <source>锹</source>
+            <translation>锹</translation>
+        </message>
+        <message>
+            <source>锄</source>
+            <translation>锄</translation>
+        </message>
+        <message>
+            <source>重锤</source>
+            <translation>重锤</translation>
+        </message>
+        <message>
+            <source>弓</source>
+            <translation>弓</translation>
+        </message>
+        <message>
+            <source>弩</source>
+            <translation>弩</translation>
+        </message>
+        <message>
+            <source>三叉戟</source>
+            <translation>三叉戟</translation>
+        </message>
+        <message>
+            <source>鞘翅</source>
+            <translation>鞘翅</translation>
+        </message>
+        <message>
+            <source>盾牌</source>
+            <translation>盾牌</translation>
+        </message>
+        <message>
+            <source>钓鱼竿</source>
+            <translation>钓鱼竿</translation>
+        </message>
+        <message>
+            <source>剪刀</source>
+            <translation>剪刀</translation>
+        </message>
+        <message>
+            <source>打火石</source>
+            <translation>打火石</translation>
+        </message>
+        <message>
+            <source>刷子</source>
+            <translation>刷子</translation>
+        </message>
+        <message>
+            <source>胡萝卜钓竿</source>
+            <translation>胡萝卜钓竿</translation>
+        </message>
+        <message>
+            <source>诡异菌钓竿</source>
+            <translation>诡异菌钓竿</translation>
+        </message>
+        <message>
+            <source>指南针</source>
+            <translation>指南针</translation>
+        </message>
+        <message>
+            <source>雕刻南瓜</source>
+            <translation>雕刻南瓜</translation>
+        </message>
+        <message>
+            <source>生物头颅</source>
+            <translation>生物头颅</translation>
+        </message>
+        <message>
+            <source>%1无法获得目标附魔「%2」。</source>
+            <translation>%1无法获得目标附魔「%2」。</translation>
+        </message>
     </context>
     <context>
         <name>ArmorTrim</name>
@@ -35774,6 +35894,86 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
 </source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source> · 过于昂贵</source>
+            <translation> · 过于昂贵</translation>
+        </message>
+        <message>
+            <source>第 %1 步因互斥跳过了 %2。</source>
+            <translation>第 %1 步因互斥跳过了 %2。</translation>
+        </message>
+        <message>
+            <source>消耗 %1 级经验 · 使用铁砧 %2 次 · 成品：%3</source>
+            <translation>消耗 %1 级经验 · 使用铁砧 %2 次 · 成品：%3</translation>
+        </message>
+        <message>
+            <source>过于昂贵：标出的操作需要至少 40 级，生存模式下无法完成。</source>
+            <translation>过于昂贵：标出的操作需要至少 40 级，生存模式下无法完成。</translation>
+        </message>
+        <message>
+            <source>未使用的材料：%1</source>
+            <translation>未使用的材料：%1</translation>
+        </message>
+        <message>
+            <source>成品的铁砧次数：%1</source>
+            <translation>成品的铁砧次数：%1</translation>
+        </message>
+        <message>
+            <source>第 %1 步同时重命名，费用额外加 1 级。</source>
+            <translation>第 %1 步同时重命名，费用额外加 1 级。</translation>
+        </message>
+        <message>
+            <source>合并前先单独重命名成品的底子，费用 %1 级。</source>
+            <translation>合并前先单独重命名成品的底子，费用 %1 级。</translation>
+        </message>
+        <message>
+            <source>请先添加物品或附魔书。</source>
+            <translation>请先添加物品或附魔书。</translation>
+        </message>
+        <message>
+            <source>请至少选择一项目标附魔。</source>
+            <translation>请至少选择一项目标附魔。</translation>
+        </message>
+        <message>
+            <source>请为附魔书 %1 填写已有附魔。</source>
+            <translation>请为附魔书 %1 填写已有附魔。</translation>
+        </message>
+        <message>
+            <source>#%1 %2</source>
+            <translation>#%1 %2</translation>
+        </message>
+        <message>
+            <source>#%1 %2（砂轮处理后）</source>
+            <translation>#%1 %2（砂轮处理后）</translation>
+        </message>
+        <message>
+            <source>先用砂轮，再用铁砧</source>
+            <translation>先用砂轮，再用铁砧</translation>
+        </message>
+        <message>
+            <source>先用砂轮处理物品 %1，保留诅咒。</source>
+            <translation>先用砂轮处理物品 %1，保留诅咒。</translation>
+        </message>
+        <message>
+            <source>先用砂轮处理物品 %1，移除 %2，保留诅咒。</source>
+            <translation>先用砂轮处理物品 %1，移除 %2，保留诅咒。</translation>
+        </message>
+        <message>
+            <source>直接用铁砧</source>
+            <translation>直接用铁砧</translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation>%1 · %2</translation>
+        </message>
+        <message>
+            <source>第 %1 步跳过不适用的附魔：%2。</source>
+            <translation>第 %1 步跳过不适用的附魔：%2。</translation>
+        </message>
+        <message>
+            <source>请为物品 %1 选择类型。</source>
+            <translation>请为物品 %1 选择类型。</translation>
+        </message>
     </context>
     <context>
         <name>ToolboxPage</name>
@@ -36414,6 +36614,86 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>工具箱</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择附魔</source>
+            <translation>选择附魔</translation>
+        </message>
+        <message>
+            <source>移除此附魔</source>
+            <translation>移除此附魔</translation>
+        </message>
+        <message>
+            <source>已用铁砧</source>
+            <translation>已用铁砧</translation>
+        </message>
+        <message>
+            <source>移除此材料</source>
+            <translation>移除此材料</translation>
+        </message>
+        <message>
+            <source>添加已有附魔</source>
+            <translation>添加已有附魔</translation>
+        </message>
+        <message>
+            <source>添加物品</source>
+            <translation>添加物品</translation>
+        </message>
+        <message>
+            <source>添加附魔书</source>
+            <translation>添加附魔书</translation>
+        </message>
+        <message>
+            <source>目标附魔</source>
+            <translation>目标附魔</translation>
+        </message>
+        <message>
+            <source>添加目标附魔</source>
+            <translation>添加目标附魔</translation>
+        </message>
+        <message>
+            <source>优化目标</source>
+            <translation>优化目标</translation>
+        </message>
+        <message>
+            <source>经验等级最少</source>
+            <translation>经验等级最少</translation>
+        </message>
+        <message>
+            <source>铁砧操作最少</source>
+            <translation>铁砧操作最少</translation>
+        </message>
+        <message>
+            <source>附魔书 %1</source>
+            <translation>附魔书 %1</translation>
+        </message>
+        <message>
+            <source>物品 %1</source>
+            <translation>物品 %1</translation>
+        </message>
+        <message>
+            <source>物品 %1（底子）</source>
+            <translation>物品 %1（底子）</translation>
+        </message>
+        <message>
+            <source>计算中…</source>
+            <translation>计算中…</translation>
+        </message>
+        <message>
+            <source>物品类型</source>
+            <translation>物品类型</translation>
+        </message>
+        <message>
+            <source>选择物品类型</source>
+            <translation>选择物品类型</translation>
+        </message>
+        <message>
+            <source>第一件物品作为底子。合并两件物品时须同种同材质，按满耐久计算。</source>
+            <translation>第一件物品作为底子。合并两件物品时须同种同材质，按满耐久计算。</translation>
+        </message>
+        <message>
+            <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
+            <translation>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</translation>
         </message>
     </context>
     <context>

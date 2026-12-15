@@ -2251,6 +2251,3 @@ void ImportController::preservePackSource(const QString &instanceId, const QStri
     }
     m_owner->appendLog(tr("已将原包的启动补丁保存到实例目录（导出时可原样带回）。"));
 }
-
-
-

@@ -692,4 +692,3 @@ void runAgentCrashRescueCasesTests() {
     replayCrashRepair(fixtureObject);
     replayGeneralDiscoverCrash(fixtureObject);
 }
-

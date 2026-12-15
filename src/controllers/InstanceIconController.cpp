@@ -65,12 +65,8 @@ QString InstanceIconController::instanceIconCacheKey(const QString &path) {
 
 QStringList InstanceIconController::instanceIconCandidatePaths(const QString &versionId) const {
     const QHash<QString, QString> dirs = m_host.fileDirs(versionId);
-    // 五个目录：四个能下载的（模组 / 资源包 / 数据包 / 光影包）+ 原理图。**不含存档**
-    // （那一页全是目录，而一个存档不是一个能反查的资源）。原理图那一页大多是
-    // `.litematic`（`isLookupCandidate()` 会把它们筛掉），但用户往里放 `.zip` 也是常事。
     const QStringList keys = {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                              QStringLiteral("datapack"), QStringLiteral("shader"),
-                              QStringLiteral("schematic")};
+                              QStringLiteral("shader"), QStringLiteral("schematic")};
     QStringList paths;
     for (const QString &key : keys) {
         const QDir dir(dirs.value(key));
@@ -85,6 +81,11 @@ QStringList InstanceIconController::instanceIconCandidatePaths(const QString &ve
                 paths.append(info.absoluteFilePath());
             }
         }
+    }
+    for (const auto &pack : InstanceFilesPage::listDataPacks(
+             dirs.value(QStringLiteral("datapack")), dirs.value(QStringLiteral("save")))) {
+        const QString path = pack.info.absoluteFilePath();
+        if (pack.info.isFile() && InstanceIconLookup::isLookupCandidate(path)) paths.append(path);
     }
     return paths;
 }
