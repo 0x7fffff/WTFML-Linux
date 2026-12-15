@@ -139,7 +139,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 
 `-TestJobs` 默认 2，但只有 `core-accounts`、`core-activity`、`core-toolbox` 三个模块被核对过可以并行（CTest 里带 `isolated-parallel` 标签、`RUN_SERIAL FALSE`）；其它测试包括 `network-diag` 一律 `RUN_SERIAL`。这三个模块各自隔离 QSettings、当前与默认游戏根，用各自的临时夹具，不共用辅助进程。同机一次对照：并行 3/3 墙钟 6.86 秒，串行 9.50 秒。
 
-不要靠调 `-j` 提高并行度。旧测试仍有固定数据目录：`mw_check` 系的沙盒是 `applicationDirPath()/check-settings` 与 `applicationDirPath()/.minecraft`（后者是产品口径的"启动器级默认数据根"，`TaskHistory` 等账本落在那儿），同目录下各专项 exe 共用这两个位置，并行会互删对方的设置与账本。要开放并行，先让每个进程有独立的 `applicationDirPath`，或让产品支持测试专用的默认根注入。2026-10-22 的 `-j2` 全量并行没有净收益（38/38，246 / 239 秒；串行 213.94 秒）。扩大并行名单要附重叠证据，`check-test-modules.ps1` 检查入口的隔离声明有没有遗漏。
+不要靠调 `-j` 提高并行度。旧测试仍有固定数据目录：`mw_check` 系的沙盒是 `applicationDirPath()/check-settings` 与 `applicationDirPath()/.minecraft`（测试入口设置 `wtfml.testLegacyLauncherPaths`，让启动器路径退回旧的 `<当前游戏目录>/` 布局；产品口径的启动器目录是 exe 旁的 `WTFML`，按游戏目录的数据在 `versions/.wtfml/`），同目录下各专项 exe 共用这两个位置，并行会互删对方的设置与账本。要开放并行，先让每个进程有独立的 `applicationDirPath`，或让产品支持测试专用的默认根注入。2026-10-22 的 `-j2` 全量并行没有净收益（38/38，246 / 239 秒；串行 213.94 秒）。扩大并行名单要附重叠证据，`check-test-modules.ps1` 检查入口的隔离声明有没有遗漏。
 
 ## CI 分片
 
@@ -251,7 +251,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 ### 夹具与探针技巧
 
 - **假外网**：`tests/mw_check/modules/SupportFakes.hpp` 的 `FakeNetwork` 按请求行路径（去掉查询串）路由，`hits` / `paths` 记每发的次数与原文，`notFound` + `unrouted` 记没演到的请求并回 404。构造 `MainWindow` 的入口（`wtfml.main-window`、`wtfml.workspace`）在构造前把五条 `Launcher/*Base` 写进沙盒 INI，收尾断言 `notFound == 0`，断言只看次数、不看响应次序。新增的网络入口没被演到会直接变红。曾靠它抓到 `sessionServerBase()` 回 `…/session` 而产品拿到的是完整档案前缀，皮肤档案请求一直被 404、界面只是"没有皮肤"、测试却全绿；现夹具为 `…/session/minecraft/profile`。
-- **默认根隔离**：`mw_check/main.cpp` 与 `modules/ModuleMain.cpp` 在测试控制器初始化前建每进程 `QTemporaryDir`，注入 `wtfml.testDefaultMinecraftDir` 应用属性并重定向默认 INI；正式入口不设该属性，便携式目录规则不变。断点续传子进程同样先建独立设置和默认数据根，工作目录由父进程指定。工作区另起真实 `sandbox-probe` 子进程核对父子设置互不可见、退出后目录回收。
+- **默认根隔离**：`mw_check/main.cpp` 与 `modules/ModuleMain.cpp` 在测试控制器初始化前建每进程 `QTemporaryDir`，注入 `wtfml.testDefaultMinecraftDir` 与 `wtfml.testLegacyLauncherPaths` 应用属性并重定向默认 INI；正式入口不设这两个属性，便携式目录规则不变。新布局验证用 `AppPaths::setLauncherDataRootOverride()` 注入启动器目录。断点续传子进程同样先建独立设置和默认数据根，工作目录由父进程指定。工作区另起真实 `sandbox-probe` 子进程核对父子设置互不可见、退出后目录回收。
 - **浮层防漏**：`ui_check` 主入口与 `modules/ModuleMain.cpp` 在 `QApplication` 上挂 `PopupWindowGuard`（`modules/Support.hpp`），本进程每块 `Qt::Popup` / `Qt::ToolTip` 顶层窗一上屏就验无边框 + 半透明，收尾记一条断言。白名单只有一条：没调过 `Theme::apply()` 的进程里 Qt 自建的 QMenu、下拉弹层容器、补全列表。新浮层在构造里调 `Popups::preparePopup()` 即可通过。
 - **Windows 句柄占用**：用允许读写共享、不允许删除共享的原生句柄占住文件，调用生产流程。`ModpackCompletionTests.cpp` 的 ZG9 占住 `wtfml.importing`，断言最后删除失败时返回失败、报告退回未完成、启动门禁仍生效；升级夹具占住测试 JAR，验证拒绝发布、原 JAR 逐字节一致、完整快照存在、错误包含占用 PID。
 - **后台作业**：用信号量控制真实后台读取，验证输入可响应、单读取与最新待选合并、旧结果丢弃、页面销毁与换根；等待有界（信号量最多 3 秒，测试自身最多 4 秒），不等全局线程池，删除页面后等实际加载结束再断言，避免提前销毁掩盖迟到回调。
@@ -271,7 +271,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 隔离住之后还有三条：测试入口的组织名是 `WTFML-check`，不是产品那个 `WTFML`；`tests/` 里不许出现 `QSettings::NativeFormat`，也不许把 org 设成 `WTFML`（例外写在那一行并附理由，全仓只有三处：`mw_check` 的 `auth-live` 读真实令牌、`LiveProbes.cpp` 按全路径只读 Windows Internet Settings、`SettingsIsolation.hpp` 自己比对真实设置文件那一行）；用了 `requireIsolatedSettings()` 的入口在 `main()` 返回前再复查一遍（`StillIsolatedOnExit`），中途被切回原生格式就以 97 退出。某一节要临时把 QSettings 搬进自己的子目录时，用 `SettingsScopeGuard` 还原，别写「切回 NativeFormat」——那正是 2026-12-05 `core-accounts` 删掉用户微软登录凭据的那一步。
 
-只写 `setPath()` 不算隔离：Windows 上默认格式是 `NativeFormat`，`setPath` 管不到它，`QSettings()` 仍然读写 `HKCU\Software\WTFML\WTFML`。2026-11-13 用户真实设置里的 `Theme/BackdropTint` / `Theme/BackdropBlur` 被写成 0，就是自动化在**真**设置上点到了设置页那两根强度滑块。起产品 exe 的自动化一律 `--acceptance-profile <临时目录>`（`tools/dev-run.ps1 -AcceptanceProfile` 会建好这一份）：设置落在 `<目录>/settings`、默认游戏目录落在 `<目录>/game`、智能体数据目录落在 `<目录>/agent`，三份都在这一份里，跑完整个删掉；确需动真设置的脚本要在头部写一行 `# settings-isolation: real-settings（为什么）` 备案，`check-test-modules.ps1` 认这一行。
+只写 `setPath()` 不算隔离：Windows 上默认格式是 `NativeFormat`，`setPath` 管不到它，`QSettings()` 仍然读写 `HKCU\Software\WTFML\WTFML`。2026-11-13 用户真实设置里的 `Theme/BackdropTint` / `Theme/BackdropBlur` 被写成 0，就是自动化在**真**设置上点到了设置页那两根强度滑块。起产品 exe 的自动化一律 `--acceptance-profile <临时目录>`（`tools/dev-run.ps1 -AcceptanceProfile` 会建好这一份）：设置落在 `<目录>/settings`、默认游戏目录落在 `<目录>/game`、智能体数据目录落在 `<目录>/agent`、启动器目录落在 `<目录>/WTFML`，四份都在这一份里，跑完整个删掉；确需动真设置的脚本要在头部写一行 `# settings-isolation: real-settings（为什么）` 备案，`check-test-modules.ps1` 认这一行。
 
 ## 智能体（Agent）测试套件
 

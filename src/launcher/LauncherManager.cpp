@@ -1262,7 +1262,7 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
         if (arg.startsWith("-D")) {
             // **带令牌的那一条只打钥匙和长度**。不能一律
             // `arg.left(50)`：`-Dminecraft.accessToken=<JWT>` 的前 50 个字符会跟着这
-            // 一行写进 <数据目录>/logs/wtfml.log（这个进程把它整份都重定向到那个文件，
+            // 一行写进 <exe 目录>/WTFML/logs/wtfml.log（这个进程把它整份都重定向到那个文件，
             // 见 main.cpp 的 installFileLog）。50 个字符不足以直接拿来用，但那是**凭据的
             // 一部分**，没有任何理由落盘。「Token length:」那行只打长度，不会泄露令牌。
             if (arg.startsWith(kAccessTokenProperty)) {

@@ -119,7 +119,7 @@ QString JavaManageDialog::usedMarkText() {
 }
 
 QString JavaManageDialog::hintText() {
-    return QCoreApplication::translate("JavaManageDialog", "添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在游戏目录的 java 文件夹。");
+    return QCoreApplication::translate("JavaManageDialog", "添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。");
 }
 
 QString JavaManageDialog::titleText() const {

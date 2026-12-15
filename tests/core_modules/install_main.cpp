@@ -11,6 +11,7 @@ int main(int argc, char **argv) {
  const StillIsolatedOnExit stillIsolated("verify core-install");  // 退出前复查（#552）
  const QString sandbox=fixture.filePath(".minecraft"); QDir().mkpath(sandbox); AppPaths::setMinecraftDir(sandbox);
  app.setProperty("wtfml.testDefaultMinecraftDir", sandbox);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  const QString metaDir=QStringLiteral(REPO_ROOT_PATH)+"/tests/meta";
     // vm-batch / vm-fetch-fail remain explicit offline diagnostic modes of verify;
     // splitting tests must not silently add their timeout probes to routine CI.

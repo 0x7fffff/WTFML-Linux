@@ -6,7 +6,7 @@
 
 「Java 管理」页与启动前的自动选择共用 `GlobalJavaSettings::scanLocalJavaVersions()`：
 
-- 先扫当前游戏目录的 `java/<主版本>`，再扫原版启动器的 `runtime/<组件>`，这两处保持 first-wins。
+- 先扫启动器目录的 `WTFML/java/<主版本>`，再扫原版启动器的 `runtime/<组件>`，这两处保持 first-wins。
 - 接着扫额外扫描目录、常见安装位置、`JAVA_HOME` / `JDK_HOME` 和 `PATH`。常见安装位置包括
   `ProgramFiles`、`ProgramFiles(x86)`、`ProgramW6432`、`LocalAppData/Programs`、用户目录下的
   `.jdks` / `.gradle/jdks` / `.sdkman/candidates/java`，以及各磁盘根目录下名字含 Java/JDK/GraalVM/Zulu 等关键词的顶层目录。
@@ -23,7 +23,7 @@
 - GraalVM CE：查 `graalvm-ce-builds` 的 GitHub release 资产；API 不可用时退回已知版本直链。
 - Oracle GraalVM（EE）：取 Oracle 官方 `download.oracle.com/graalvm/<主版本>/latest/` 归档。
 
-运行时统一装到 `<游戏目录>/java/<主版本>`，先解压到同目录下的临时暂存目录、核过主版本后再替换旧目录；
+运行时统一装到 `<启动器目录>/WTFML/java/<主版本>`，先解压到同目录下的临时暂存目录、核过主版本后再替换旧目录；
 下载、解压失败或取消都不会留下半套运行时。GraalVM 两档只提供 17 / 21 / 25，其他主版本的下载钮会置灰，
 批量下载也跳过它们。下载来源选择存在 `Java/DownloadSource`。
 

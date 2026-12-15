@@ -22,7 +22,7 @@ DirectDownloadController::DirectDownloadController(ActivityCenterController *act
     : QObject(parent), m_activity(activity), m_overlay(overlay) {
     // Follow the launcher's stable task ledger, not the currently selected game folder.
     m_recoveryPath = (m_activity ? QFileInfo(m_activity->tasks()->historyPath()).absolutePath()
-                                : AppPaths::defaultMinecraftDir()) + QStringLiteral("/wtfml.download-recovery");
+                                : AppPaths::launcherDataDir()) + QStringLiteral("/wtfml.download-recovery");
     QTimer::singleShot(0, this, [this] { loadRecovery(); });
     auto *rateTimer = new QTimer(this);
     rateTimer->setInterval(1000);

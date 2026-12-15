@@ -1,6 +1,7 @@
 #pragma once
 
 #include "manage/InstanceFiles.hpp"
+#include "util/AppPaths.hpp"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -11,7 +12,7 @@
 // Rename-only crash recovery. Recovery never recursively deletes retained user data.
 namespace RestoreJournal {
 inline QString directory(const QString &gameDir) {
-    return QDir(gameDir).filePath(QStringLiteral("cache/restore-transactions"));
+    return AppPaths::launcherCacheDirFor(gameDir) + QStringLiteral("/restore-transactions");
 }
 inline bool ordinaryPath(const QString &root, const QString &path) {
     if (!QDir::isAbsolutePath(path) || !InstanceFiles::pathIsSameOrInside(root, path)) return false;
@@ -49,6 +50,7 @@ inline bool valid(const QString &root, const QJsonObject &json) {
         && target == QDir::cleanPath(target) && retained == QDir::cleanPath(retained)
         && target != root && QFileInfo(target).absolutePath() == QFileInfo(retained).absolutePath()
         && !InstanceFiles::pathIsSameOrInside(target, directory(root))
+        && !InstanceFiles::pathIsSameOrInside(target, AppPaths::launcherCacheDirFor(root))
         && !QFileInfo(target).fileName().startsWith(QStringLiteral(".wtfml-"))
         && name.startsWith(prefix) && !QUuid(name.mid(prefix.size())).isNull()
         && ordinaryPath(root, target) && ordinaryPath(root, retained);

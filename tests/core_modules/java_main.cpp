@@ -12,6 +12,7 @@ int main(int argc, char **argv) {
  const StillIsolatedOnExit stillIsolated("verify core-java");  // 退出前复查（#552）
  const QString sandbox=fixture.filePath(".minecraft"); QDir().mkpath(sandbox); AppPaths::setMinecraftDir(sandbox);
  app.setProperty("wtfml.testDefaultMinecraftDir", sandbox);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  const QString metaDir=QStringLiteral(REPO_ROOT_PATH)+"/tests/meta";
     moduleStatus |= runMemorySuggestionTests(sandbox);
     runEffectiveJavaSettingsTests(sandbox);

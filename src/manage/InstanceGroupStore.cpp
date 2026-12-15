@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -160,7 +161,7 @@ bool InstanceGroupStore::isAssigned(const QString &instanceKey) const {
 }
 
 void InstanceGroupStore::ensureLoaded() const {
-    const QString dir = AppPaths::minecraftDir();
+    const QString dir = AppPaths::launcherGameDataDir();
     if (m_loadedFor == dir) {
         return;
     }
@@ -853,8 +854,9 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     const QString path = AppPaths::instanceGroupFilePath();
     QString lockProblem;
     if (!WriteDirectoryGuard::acquire(path, &lockProblem)) return fail(lockProblem);
-    if (!QDir().mkpath(AppPaths::minecraftDir())) {
-        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(AppPaths::minecraftDir())));
+    const QString parent = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(parent)));
     }
 
     // QSaveFile：先写同目录的临时文件、commit() 时才改名覆盖。断电或崩溃只会留下

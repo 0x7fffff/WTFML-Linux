@@ -70,7 +70,7 @@ struct AgentRepairTransactionRecord {
     QJsonObject baseline; ///< 相对路径 -> SHA-256
     QJsonObject settings; ///< key -> {old, new}
     QJsonObject verification;
-    /// 提交时写成的那份启动器 Files 备份（`cache/backups/files/<id>`）。回滚读它；
+    /// 提交时写成的那份启动器 Files 备份（`versions/.wtfml/cache/backups/files/<id>`）。回滚读它；
     /// 没有这个字段的旧事务照旧读 `transactions/<id>/backups`。
     QString backupPath;
     /// 发起这次修复的智能体会话（写进备份清单，玩家在备份页认得出是哪一次）。

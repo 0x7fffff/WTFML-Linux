@@ -76,11 +76,11 @@
 
 **数据放在哪里**
 
-在当前选中的游戏文件夹里，和 exe 放在哪无关。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
+游戏文件在选中的游戏文件夹里（默认是 exe 旁的 `.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本和下载恢复记录在 exe 旁的 `WTFML/`；按游戏文件夹保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
 
 **日志在哪里**
 
-`<游戏文件夹>/logs/wtfml.log`，每次启动重写一份。游戏自己的输出在单独的日志窗口里，不进这份文件。
+`WTFML/logs/wtfml.log`（在 exe 旁），每次启动重写一份。游戏自己的输出在实例的 `logs/` 和单独的日志窗口里，不进这份文件。
 
 **能同时开两个窗口吗**
 
@@ -94,7 +94,7 @@
 
 ## <img src="assets/readme/h-contributing.svg" alt="参与开发" height="40">
 
-欢迎提 issue 和 PR。遇到问题时附上 `logs/wtfml.log`，能省很多来回。
+欢迎提 issue 和 PR。遇到问题时附上 `WTFML/logs/wtfml.log`，能省很多来回。
 
 - 构建、运行与目录结构：[docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - 测试怎么跑：[docs/dev/TESTING.md](docs/dev/TESTING.md)

@@ -15,7 +15,7 @@
  * 这里只做"把页面上的控件读成参数 → 调 `src/tools/` → 把结果翻成页面认的那几个字符串"。
  *
  * 不改现有游戏文件。「高速下载」由 DirectDownloadController 写用户指定目标；
- * 纹饰预览资源由 ArmorTrimPreviewController 写独立 cache/preview-resources，不安装或执行客户端。
+ * 纹饰预览资源由 ArmorTrimPreviewController 写独立 versions/.wtfml/cache/preview-resources，不安装或执行客户端。
  *
  * 【为什么那几张表由 controller 喂给页面】
  *

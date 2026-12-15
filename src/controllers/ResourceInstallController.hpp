@@ -220,7 +220,7 @@ public:
     /// 收尾、不许弹「下载完成」。
     bool handleHeadlessDownloadFinished(const QString &label, bool success, const QString &message);
 
-    /// 安装记录落在哪（`<数据目录>/cache/resource-install-records/<id>.json`）。
+    /// 安装记录落在哪（`<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`）。
     static QString installRecordPath(const QString &installId);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。

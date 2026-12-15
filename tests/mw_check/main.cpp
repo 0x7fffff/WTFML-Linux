@@ -185,6 +185,7 @@ int main(int argc, char *argv[]) {
     }
 
     QApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     Q_INIT_RESOURCE(icons);
 
     // 动效全关。这个工程量的是界面本身长什么样，不是它在动的时候长什么样；
@@ -302,6 +303,7 @@ int main(int argc, char *argv[]) {
     QTemporaryDir processSandbox(QCoreApplication::applicationDirPath() + QStringLiteral("/mw-check-XXXXXX"));
     if (!processSandbox.isValid()) return 2;
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral(".minecraft")));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
     // 集成验证会故意制造崩溃，但不会去点那张给人看的崩溃卡片。
     qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));

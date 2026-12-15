@@ -1625,6 +1625,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     auto *app = QCoreApplication::instance();
     app->setProperty("wtfml.testAgentDataDir", scratch.filePath(u"agent"_s));
     app->setProperty("wtfml.testDefaultMinecraftDir", scratch.filePath(u"minecraft"_s));
+    app->setProperty("wtfml.testLegacyLauncherPaths", true);
     AppPaths::setLocalDataRootOverride(scratch.filePath(u"local"_s));
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, scratch.filePath(u"settings"_s));
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, scratch.filePath(u"system"_s));
@@ -2749,6 +2750,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setApplicationName(u"wtfml-agent-rescue-eval"_s);
     app.setOrganizationName(u"WTFML-evaluation"_s);
     QSettings::setDefaultFormat(QSettings::IniFormat);

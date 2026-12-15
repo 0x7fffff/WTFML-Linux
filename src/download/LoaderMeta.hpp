@@ -933,7 +933,7 @@ inline QString optifineAdPageUrl(const QString &fileName) {
 ///
 /// 白名单和 isSafeVersionId() 那条是同一个（`[A-Za-z0-9._+-]`），理由也一样：**内容来自
 /// 网络、用途是拼路径**。这里多要求 `.jar` 结尾，因为这个名字会落成
-/// `cache/installers/` 下面的一个文件。
+/// `versions/.wtfml/cache/installers/` 下面的一个文件。
 inline bool isSafeJarFileName(const QString &name) {
     static const QRegularExpression safe(QStringLiteral("^[A-Za-z0-9._+-]+\\.jar$"));
     return safe.match(name).hasMatch();

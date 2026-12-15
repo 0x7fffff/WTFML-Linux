@@ -27,8 +27,8 @@
  *
  * 【落点】
  *
- * `<数据目录>/cache/update-rollback/<实例id>/` —— 和 `cache/config-backups` /
- * `cache/world-backups` 同一个约定（挂**数据根目录**下、可以整体拷走、游戏不认这个目录）。
+ * `<当前游戏目录>/versions/.wtfml/cache/update-rollback/<实例id>/` —— 和 `config-backups` /
+ * `world-backups` 同一个约定（挂当前游戏目录的启动器数据根下、可以整体拷走、游戏不认这个目录）。
  * 目录里：`wtfml-rollback.json`（清单）+ `files/<实例内相对路径>`（那几份原件）。
  * 那层 `files/` 是**故意**的：相对路径那一段原样保留下来之后，"这份回滚点是哪个文件的"
  * 一眼看得出，还原也不用另记一张表来映射（`ConfigFileText::backupPathFor()` 同一个路数）。
@@ -98,7 +98,7 @@ struct Snapshot {
     }
 };
 
-/// 回滚点根目录：`<数据目录>/cache/update-rollback`。
+/// 回滚点根目录：`<当前游戏目录>/versions/.wtfml/cache/update-rollback`。
 QString rootDir();
 /// 某一个实例那一份落在哪儿：`rootDir()/<实例 id>`。★ 实例 id 里可能有 `/` 这种字面量
 /// （`isKnownGameVersion()` 那种放行的名字），所以这一层会把它换成合法的一段（见 .cpp）。

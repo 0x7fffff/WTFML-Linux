@@ -12,12 +12,14 @@ int main(int argc, char *argv[]) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
     QApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     PopupWindowGuard popupGuard(app);  // 防漏：每块顶层浮层一上屏就验无边框 + 半透明
     app.setFont(Theme::textFont(app.font(), Theme::TextRole::Body));
     Q_INIT_RESOURCE(icons);
     QTemporaryDir processSandbox;
     if (!processSandbox.isValid()) return 2;
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(".minecraft"));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath("agent"));
 
     // ---------- 设置沙盒：必须在**第一个 QSettings 对象出现之前**重定向 ----------

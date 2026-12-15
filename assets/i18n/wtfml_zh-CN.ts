@@ -2039,7 +2039,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未找到日志文件（实例目录的 logs/latest.log 或数据根的 logs/latest.log、logs/wtfml.log）。</source>
+            <source>未找到日志文件（实例目录的 logs/latest.log 或启动器目录的 logs/wtfml.log）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7487,7 +7487,7 @@
         </message>
         <message>
             <source>将从 Mojang 官方下载 Java 1.21.4 客户端压缩包（27.0 MiB），校验后仅在内存读取预览纹理。
-缓存保存在游戏目录 cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
+缓存保存在游戏目录的 versions/.wtfml/cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
 
 请确认你有权使用这些游戏资源，并阅读 Minecraft EULA。用户下载不代表获得额外的分发授权。</source>
             <translation type="unfinished"></translation>
@@ -8198,7 +8198,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>两份目录均未改动，日志已保存在 cache/restore-reviewed。</source>
+            <source>两份目录均未改动，日志已保存在 versions/.wtfml/cache/restore-reviewed。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17380,7 +17380,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在游戏目录的 java 文件夹。</source>
+            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

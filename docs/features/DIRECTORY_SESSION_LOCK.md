@@ -4,7 +4,7 @@
 
 ## 1. 同目录单窗口
 
-产品启动时，在主窗口和日志文件建立前取得当前游戏目录及自带回退目录的锁（`src/util/DirectorySessionLock.hpp`）。同一目录已被另一份启动器占用时提示并退出；锁创建失败也不继续写入。切换游戏目录、删除目录、复制实例到其它游戏目录时同样先取锁。
+产品启动时，在主窗口和日志文件建立前取得当前游戏目录、自带回退目录及启动器目录 `WTFML` 的锁（`src/util/DirectorySessionLock.hpp`）。同一目录已被另一份启动器占用时提示并退出；锁创建失败也不继续写入。切换游戏目录、删除目录、复制实例到其它游戏目录时同样先取锁。
 
 选中盘符根目录时使用它的 `.minecraft` 子目录。读取旧设置时也按该路径查找，目录缺失则使用自带目录。原有文件留在原位。
 
@@ -29,7 +29,7 @@
 
 ## 3. 真实双进程验收
 
-`tools/acceptance_directory_boundary.py` 是人工验收入口（不进 CTest），需要真实 Windows 桌面。它启动两份真实产品进程（不同 exe 目录、共用同一份 `HKCU\Software\WTFML` 与同一数据根），验证第二个进程停在「启动器已在运行或目录不可用」对话框、不创建主窗口、不截断 `logs/wtfml.log`，关掉对话框后以 1 退出；第一份窗口始终存活，最后正常关窗。脚本运行前拒绝已有启动器进程，并把标题临时钉回产品默认；结束时恢复借用的 `Launcher/CurrentFolder` / `Launcher/TitleText` 并清理临时安装目录。
+`tools/acceptance_directory_boundary.py` 是人工验收入口（不进 CTest），需要真实 Windows 桌面。它启动两份真实产品进程（不同 exe 目录、共用同一份 `HKCU\Software\WTFML` 与同一数据根），验证第二个进程停在「启动器已在运行或目录不可用」对话框、不创建主窗口、不截断 `<exe 目录>/WTFML/logs/wtfml.log`，关掉对话框后以 1 退出；第一份窗口始终存活，最后正常关窗。脚本运行前拒绝已有启动器进程，并把标题临时钉回产品默认；结束时恢复借用的 `Launcher/CurrentFolder` / `Launcher/TitleText` 并清理临时安装目录。
 
 2026-10-24 实跑（Release、Qt 6.10.1）：10/10 断言通过。用法见 [TESTING.md](../dev/TESTING.md) 的人工验收探针一节。
 
@@ -55,7 +55,7 @@
 
 ## 5. 写入口约定（2026-10-22 审计）
 
-**规则**：写到「当前游戏数据根 / 启动器默认数据根 / `versions`、`servers` 所属根」里的用户数据，必须先过 `WriteDirectoryGuard::acquire()`（把路径归并到数据根）。`ServerWriteGuard` 与直接调 `DirectorySessionLock::acquire(AppPaths::minecraftDir())` 用同一把键，算等价。
+**规则**：写到「当前游戏数据根 / 启动器默认数据根 / 启动器目录 `WTFML` / `versions`、`servers` 所属根」里的用户数据，必须先过 `WriteDirectoryGuard::acquire()`（把路径归并到数据根）。`ServerWriteGuard` 与直接调 `DirectorySessionLock::acquire(AppPaths::minecraftDir())` 用同一把键，算等价。
 
 审计覆盖 `src/` 下所有 `QSaveFile` / `QIODevice::WriteOnly` / `QFile::copy` / `QDir().mkpath` / `QFile::rename` 的 54 个文件：
 

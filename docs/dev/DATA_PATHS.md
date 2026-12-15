@@ -1,0 +1,127 @@
+# 输出文件路径总表
+
+给需要排查启动器落盘位置、备份与清理数据、或新增写盘功能的人看：这里列出本程序所有固定输出路径、它们归哪一类、以及路径的唯一出处（`src/util/AppPaths.hpp`）。用户导出或临时文件也在最后列出。
+
+## 1. 三个根目录
+
+| 根 | 默认位置 | 说明 |
+| --- | --- | --- |
+| 游戏目录 | `<exe 所在目录>/.minecraft`，可在「游戏文件夹」列表里切换 | 只放游戏本体需要的东西和跟着某个实例走的启动器元数据 |
+| 启动器目录 | `<exe 所在目录>/WTFML` | 跨游戏目录共用：日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录 |
+| 启动器按游戏目录数据根 | `<当前游戏目录>/versions/.wtfml` | 跟随当前游戏目录保存的启动器配置、预设、缓存、备份和事务记录；点开头的目录，版本扫描忽略它 |
+
+路径统一由 `src/util/AppPaths.hpp` 计算，调用方不要自己拼。`%LOCALAPPDATA%\WTFML` 是启动器级本地数据目录，与游戏目录无关。
+
+## 2. `<exe 所在目录>/WTFML`
+
+| 路径 | 内容 |
+| --- | --- |
+| `logs/wtfml.log` | 启动器本次启动日志，每次启动重写 |
+| `logs/wtfml-YYYYMMDD-HHmmss.log` | 上一次启动日志轮转存档，保留最近 10 份 |
+| `logs/wtfml-download.log` | 下载诊断明细（`WTFML_DIAG_DOWNLOAD` 构建或 `WTFML_DOWNLOAD_DEBUG=1` 时启用，每次启动截断） |
+| `java/<主版本>/` | 启动器下载或管理的 Java 运行时 |
+| `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
+| `wtfml.tasks` | 任务中心任务历史账本（最近 50 条已完成任务） |
+| `wtfml.download-recovery` | 直链下载暂停/恢复执行记录（DPAPI 密文，最多 64 条） |
+| `download-batches/<uuid>.receipt` | 可恢复下载批次记录（最多 64 份，DPAPI 密文） |
+
+## 3. 游戏目录
+
+游戏本体与模组会读写的目录，启动器只按游戏规则读写：
+
+- `versions/<实例 id>/`：版本 JSON、客户端 JAR、实例的 `mods/`、`config/`、`saves/`、`logs/`、`crash-reports/`、`resourcepacks/`、`shaderpacks/`、`options.txt` 等；
+- `libraries/`、`assets/`（含 `assets/asset_director/`、`assets/indexes/`、`assets/objects/`）；
+- `servers/<服务端 id>/`：服务端工作区与 `.wtfml-server` 元数据；
+- `crash-reports/`、`replay_recordings/`：游戏或模组自己写的共享目录。
+
+启动器在实例目录里附带的文件（跟着该实例走）：
+
+| 路径 | 内容 |
+| --- | --- |
+| `versions/<id>/wtfml.meta` | 实例显示名、稳定 id、加载器信息、按实例的 Java/内存/窗口设置、自定义图标标记与跳过 Java 提醒开关 |
+| `versions/<id>/icon.png` | 用户给实例挑的本地图标 |
+| `versions/<id>/wtfml.cover.png` | 整合包封面缓存 |
+| `versions/<id>/wtfml.importing` | 正在安装/导入的标记（含来源类型与清单指纹） |
+| `versions/<id>/wtfml.import-report.json` | 整合包导入结果与缺项报告 |
+| `versions/<id>/wtfml.import-ready.json` | 导入完成凭据（文件大小与 SHA-1 清单） |
+| `versions/<id>/wtfml.datapacks` | 数据包预设待应用清单 |
+| `versions/<id>/.wtfml-preset-downloads/` | 预设模组下载暂存（按 SHA-1 去重） |
+| `versions/<id>/wtfml.preset-mod-install.json` | 预设模组安装执行记录 |
+| `versions/<id>/wtfml.preset-apply.json` | 本地预设应用报告 |
+| `versions/<id>/wtfml.update-changes.json` | 实例升级核心/模组变更明细（保留最近 20 趟） |
+| `versions/<id>/wtfml.upgrade-history.json` | 该实例的升级历史 |
+| `versions/<id>/.wtfml/pack-source/` | MultiMC/Prism 导入时保留的 `mmc-pack.json`、`patches/`、`instance.cfg` 等原包信息 |
+| `versions/<id>/.wtfml-natives-ok` | natives 解压完成标记 |
+| `versions/<id>/*.wtfml.lock` | 资源包顺序等配置文件的短暂互斥锁 |
+
+`versions/.wtfml-staging/<uuid>/` 是复制实例时的同卷暂存目录，成功后改名为正式实例。
+
+## 4. `<当前游戏目录>/versions/.wtfml`（按游戏目录的启动器数据）
+
+| 路径 | 内容 |
+| --- | --- |
+| `wtfml.folders` | 实例分组（组、归属、展开/置顶/愚人节迁移标记） |
+| `wtfml.history` | 最近游玩记录与累计游玩时长 |
+| `wtfml.updates` | 忽略/固定模组更新的记录 |
+| `presets/` | 本地预设库：`index.json`、`<预设 id>/manifest.json`、`<预设 id>/files/`、`drafts/`、`backups/<实例 id>/`、`.preset-summaries.json` |
+| `cache/agent-workspaces/<工作区 id>/` | 智能体测试启动/修复事务的隔离实例副本；登记与日志在 `%LOCALAPPDATA%\WTFML\agent\workspaces` |
+| `cache/ascii/<实例 id 哈希>/` | Java 8 的 ASCII 路径别名（`game`、`natives` 为目录联接，`jars/` 为硬链接，必须与游戏目录同卷） |
+| `cache/backups/worlds/` | 用户创建的世界备份 ZIP |
+| `cache/backups/instances/` | 用户创建的实例快照 ZIP（原地升级前完整快照也在这里） |
+| `cache/backups/files/<备份 id>/` | 智能体写入/修复前的文件级备份（`wtfml-backup.json` + 文件） |
+| `cache/config-backups/<实例 id>/<时间戳>/` | 配置文件保存前的原文件备份（每个文件保留最近 20 代） |
+| `cache/icons/` | 资源项目图标与 `*.meta` 凭据缓存 |
+| `cache/instance-icons/<实例 id sha1>.json` | 实例模组身份反查缓存 |
+| `cache/installers/` | Forge / NeoForge / OptiFine 安装器与映射缓存 |
+| `cache/instance-upgrades/<事务编号>/` | 原地升级事务：`journal.json`、`original/`、`replaced/` 等 |
+| `cache/instance-upgrades/core-staging/<uuid>/` | 实例升级/换加载器时准备目标核心的暂存（含 `wtfml.staged-core.json`） |
+| `cache/loader-work/<uuid>/` | 外部加载器安装器隔离工作区 |
+| `cache/modpacks/` | 从下载页下回来的 `.mrpack` 中转文件、包装包 |
+| `cache/operation-reports/<uuid>.json`、`<uuid>.json.failure.txt` | 可续文件操作报告与失败说明 |
+| `cache/operation-staging/<uuid>/` | 文件操作暂存（整合包适配替换等） |
+| `cache/preview-resources/java-1.21.4-client.jar` | 纹饰预览的官方客户端缓存 |
+| `cache/resource-install-records/<安装 id>.json` | 无界面资源安装记录（供撤销） |
+| `cache/resource-pack-backups/<实例 id>/` | 资源包启用顺序修改前的备份 |
+| `cache/restore-transactions/<uuid>.json`、`.lock` | 还原/人工恢复事务记录；`replaced/` 与 `original/` 由事务使用 |
+| `cache/restore-reviewed/<uuid>.json` | 已人工核对归档的恢复事务记录 |
+| `cache/servers/<地址 sha1>.json` | 服务器列表测速结果缓存 |
+| `cache/staging-records/<uuid>.json`、`.lock` | 备份/还原临时暂存的所有权登记 |
+| `cache/theme/<槽位>.png`、`.jpg` | 用户选择的主题背景图（缩放后缓存） |
+| `cache/update-rollback/<实例 id>/` | 实例资源更新的回滚点与原件 |
+| `cache/world-backups/<格子名>/<时间戳>/level.dat` | 世界设置保存前自动保留的 `level.dat`（每个世界保留最近 20 代） |
+
+旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）不再写入，也不会自动搬走。
+
+## 5. `%LOCALAPPDATA%\WTFML`
+
+| 路径 | 内容 |
+| --- | --- |
+| `agent/sessions/` | 智能体会话元数据与正文（`<id>.meta.json`、`<id>.json` 或 `<id>.enc`），恢复快照在 `.recovery/` |
+| `agent/artifacts/<会话 id>/` | 智能体工具产物（`<id>.meta.json`、`<id>.enc`） |
+| `agent/backups/maintenance/` | 旧版智能体维护备份（只读兼容） |
+| `agent/workspaces/<工作区 id>.json`、`<工作区 id>/logs/` | 智能体工作区登记与测试启动日志 |
+| `agent/transactions/` | 智能体修复/加载器事务（`journal.json`、`diffs/`、`backups/`、`audit.json`、`installs/`、`snapshots/`） |
+| `agent/repair-cases/` | 本地修复病例库（默认关闭；`<id>.json`） |
+| `agent/staging/` | 模组下载与二分的暂存区 |
+| `agent/mcp/` | MCP 服务器配置与信任记录（`servers.json`、`confirmations.json`） |
+| `agent/logs/<会话 id>.log`（及 `.log.1`） | 智能体会话过程日志，超过 8 MB 轮转一份旧档 |
+| `agent/cache/nested/` | 嵌套 JAR 扫描缓存 |
+| `authlib-injector/authlib-injector-<版本>.jar` | 第三方认证启动器 Agent 固定版本 |
+| `cache/range-downloads/<哈希>/` | 断点续传分段缓存（`manifest.json`、`part-N.bin`、`lock`、`management.lock`） |
+| `mod-map.json`、`mod-map-project-urls.json` | 本地可选的模组名称/平台映射扩展表 |
+| `cache/wtfml-directory-<sha256>.lock` | 系统临时目录不可写时，目录会话锁的兜底位置 |
+
+## 6. 注册表、系统临时目录与用户选择位置
+
+| 位置 | 内容 |
+| --- | --- |
+| `HKCU\Software\WTFML` | 启动器设置、账号表与加密凭据（QSettings 实际键为 `HKCU\Software\WTFML\WTFML`）；令牌与下载恢复记录用 Windows DPAPI 加密 |
+| `%TEMP%\wtfml-directory-<sha256>.lock` | 数据目录会话锁（默认位置；同一游戏目录或启动器目录只允许一个窗口） |
+| `%TEMP%\wtfml-*.tmp` / `wtfml-entry-*` / `wtfml-entries-*` / `wtfml-ziptable-*` | 压缩包读取、NBT 读取等的一次性临时文件，正常结束即删除 |
+| 用户选择的导出路径 | 启动脚本、错误报告、日志导出、主题、旗帜设计、整合包导出等由文件对话框决定，不固定 |
+
+## 7. 验证与口径
+
+- `tests/core_modules/AgentPathLayoutTests.cpp` 在 `setLauncherDataRootOverride()` 下核对启动器目录布局与 `%LOCALAPPDATA%\WTFML` 布局。
+- 测试入口设置 `wtfml.testLegacyLauncherPaths` 时，`AppPaths` 把上述启动器路径退回旧的 `<当前游戏目录>/...` 布局，只用于让既有测试夹具逐格对照旧路径；产品进程不设置该属性。
+- 新增固定输出路径时，先在 `AppPaths` 加函数并写进本表，再让调用方使用；临时文件使用 `QTemporaryDir` / `QSaveFile` / `QDir::tempPath()`，不落到游戏目录根下。

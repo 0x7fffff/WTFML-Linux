@@ -4,6 +4,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/RecoveryReview.hpp"
 #include "manage/RestoreJournal.hpp"
+#include "util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 
 #include <QDir>
@@ -58,10 +59,13 @@ Result swapDirectories(const Request &request) {
     if (target == root || replacement == root || target == replacement) {
         return refuse(QObject::tr("无法交换这两个目录，原目录已保留。"));
     }
-    // `.wtfml-` 开头的是我们自己的暂存目录；`cache/` 底下是记录与暂存，都不该被拿来
-    // 当目标。旧目录那一侧**允许** `.wtfml-restore-previous-` —— 那正是还原事务留下的
-    // 保留目录，也就是这里"旧目录"通常指的那一份；别的 `.wtfml-` 名字一概不认。
-    const QString cacheDir = QDir(root).filePath(QStringLiteral("cache"));
+    // `.wtfml-` 开头的是我们自己的暂存目录；启动器缓存根（`versions/.wtfml/cache`）底下是
+    // 记录与暂存，都不该被拿来当目标。旧目录那一侧**允许** `.wtfml-restore-previous-` ——
+    // 那正是还原事务留下的保留目录，也就是这里"旧目录"通常指的那一份；别的 `.wtfml-` 名字一概不认。
+    const QString cacheDir = AppPaths::launcherCacheDirFor(root);
+    const QString supportDir = AppPaths::launcherGameDataDirFor(root);
+    const bool hasSeparateSupportDir =
+        QDir::cleanPath(supportDir) != QDir::cleanPath(root);
     const QString replacementName = QFileInfo(replacement).fileName();
     const bool isRetainedName =
         replacementName.startsWith(QStringLiteral(".wtfml-restore-previous-"))
@@ -69,7 +73,10 @@ Result swapDirectories(const Request &request) {
     if (QFileInfo(target).fileName().startsWith(QStringLiteral(".wtfml-"))
         || (replacementName.startsWith(QStringLiteral(".wtfml-")) && !isRetainedName)
         || InstanceFiles::pathIsSameOrInside(cacheDir, target)
-        || InstanceFiles::pathIsSameOrInside(cacheDir, replacement)) {
+        || InstanceFiles::pathIsSameOrInside(cacheDir, replacement)
+        || (hasSeparateSupportDir
+            && (InstanceFiles::pathIsSameOrInside(supportDir, target)
+                || InstanceFiles::pathIsSameOrInside(supportDir, replacement)))) {
         return refuse(QObject::tr("所选目录中有启动器的临时文件或操作记录，已取消交换。原有目录保留。"));
     }
     // 事务记录（`RestoreJournal::valid()`）与启动恢复都按"同父目录的两段改名"判；

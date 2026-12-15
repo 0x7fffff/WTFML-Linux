@@ -7,6 +7,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "manage/FolderManager.hpp"
+#include "util/AppPaths.hpp"
 #include "util/ZipUtil.hpp"
 
 #include <QDateTime>
@@ -131,9 +132,10 @@ QString validate(const Request &r) {
         || !InstanceFiles::validateDirName(r.instanceId).isEmpty()
         || !QRegularExpression("^[A-Za-z0-9-]{1,80}$").match(r.transactionId).hasMatch())
         return QCoreApplication::translate("InstanceUpgrade", "升级事务的游戏目录、实例名或事务编号无效。");
-    const QStringList paths{r.gameDir, QDir(r.gameDir).filePath("versions"),
-        QDir(r.gameDir).filePath("cache"), QDir(r.gameDir).filePath("cache/instance-upgrades"),
-        QDir(r.gameDir).filePath("cache/backups"), QDir(r.gameDir).filePath("cache/backups/instances"),
+    const QString support = AppPaths::launcherGameDataDirFor(r.gameDir);
+    const QString cache = AppPaths::launcherCacheDirFor(r.gameDir);
+    const QStringList paths{r.gameDir, QDir(r.gameDir).filePath("versions"), support, cache,
+        cache + "/instance-upgrades", cache + "/backups", cache + "/backups/instances",
         transactionDir(r), transactionDir(r) + "/prepared", transactionDir(r) + "/prepared/versions",
         originalDir(r), candidateDir(r), transactionDir(r) + "/original",
         transactionDir(r) + "/replaced", journalPath(r)};
@@ -240,8 +242,8 @@ bool writeJournal(const Request &r, const QString &state, const QString &snapsho
     // 把它改写成新根下的路径；没搬过来就原样保留（只影响显示，不用于回滚）。
     QString snapshotPath = snapshot;
     if (!snapshotPath.isEmpty() && !QFileInfo::exists(snapshotPath)) {
-        const QString rebased = QDir(r.gameDir).filePath(
-            QStringLiteral("cache/backups/instances/") + QFileInfo(snapshotPath).fileName());
+        const QString rebased = AppPaths::launcherCacheDirFor(r.gameDir)
+            + QStringLiteral("/backups/instances/") + QFileInfo(snapshotPath).fileName();
         if (QFileInfo::exists(rebased)) snapshotPath = rebased;
     }
     const QString snapshotName = QFileInfo(snapshotPath).fileName();
@@ -313,7 +315,8 @@ void discardUnpublishedStaging(const Request &r) {
 } // namespace
 
 QString transactionDir(const Request &r) {
-    return QDir(r.gameDir).filePath("cache/instance-upgrades/" + r.transactionId);
+    return AppPaths::launcherCacheDirFor(r.gameDir) + QStringLiteral("/instance-upgrades/")
+           + r.transactionId;
 }
 QString candidateDir(const Request &r) {
     return transactionDir(r) + "/prepared/versions/" + r.instanceId;
@@ -1097,8 +1100,8 @@ static Result rollbackImpl(const Request &r, bool verifyRetained,
     }
     result.snapshotZip = journal.value("snapshotZip").toString();
     if (!result.snapshotZip.isEmpty() && !QFileInfo::exists(result.snapshotZip)) {
-        const QString rebased = QDir(r.gameDir).filePath(
-            QStringLiteral("cache/backups/instances/") + QFileInfo(result.snapshotZip).fileName());
+        const QString rebased = AppPaths::launcherCacheDirFor(r.gameDir)
+            + QStringLiteral("/backups/instances/") + QFileInfo(result.snapshotZip).fileName();
         if (QFileInfo::exists(rebased)) result.snapshotZip = rebased;
     }
     result.rollbackAvailable = true;
@@ -1106,7 +1109,8 @@ static Result rollbackImpl(const Request &r, bool verifyRetained,
     if (verifyRetained) {
         result.problem = dependentInstanceProblem(r.gameDir, r.instanceId);
         if (!result.problem.isEmpty()) return result;
-        const QString expectedFolder = QDir(r.gameDir).filePath("cache/backups/instances");
+        const QString expectedFolder = AppPaths::launcherCacheDirFor(r.gameDir)
+            + QStringLiteral("/backups/instances");
         if (redirected(result.snapshotZip) || QDir(QFileInfo(result.snapshotZip).absolutePath()) != QDir(expectedFolder)) {
             result.problem = QCoreApplication::translate("InstanceUpgrade", "快照位置不符合本次事务，未移动当前实例。"); return result;
         }
@@ -1248,7 +1252,7 @@ static Result commitPreparedImpl(const Request &r, const std::function<void(Stag
     manifest.complete = true;
     manifest.safety = true;
     manifest.scope = {QCoreApplication::translate("InstanceUpgrade", "原地升级前完整实例快照（不排除 assets、libraries 或用户文件）")};
-    QString zip = QDir(r.gameDir).filePath("cache/backups/instances/")
+    QString zip = AppPaths::launcherCacheDirFor(r.gameDir) + QStringLiteral("/backups/instances/")
         + BackupFiles::backupFileName(manifest.label, QDateTime::currentDateTime(), true)
               .chopped(4) + '-' + r.transactionId + ".zip";
     if (QFileInfo::exists(zip) || redirected(zip)) { result.problem = QCoreApplication::translate("InstanceUpgrade", "快照名称已存在或是链接，未覆盖。"); return result; }
@@ -1375,7 +1379,7 @@ Result commitPrepared(const Request &r, const std::function<void(Stage)> &progre
 
 QStringList recoverableTransactions(const QString &gameDir, const QString &instanceId) {
     QStringList ids;
-    const QDir root(QDir(gameDir).filePath("cache/instance-upgrades"));
+    const QDir root(AppPaths::launcherCacheDirFor(gameDir) + QStringLiteral("/instance-upgrades"));
     for (const auto &id : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
         const Request r{gameDir, instanceId, id, {}, -1, {}, {}};
         if (validate(r).isEmpty() && !readJournal(r).isEmpty()
@@ -1388,7 +1392,7 @@ QStringList recoverInterrupted(const QString &gameDir) {
     QStringList messages;
     QString problem;
     if (!DirectorySessionLock::acquire(gameDir, &problem)) return {problem};
-    const QDir root(QDir(gameDir).filePath("cache/instance-upgrades"));
+    const QDir root(AppPaths::launcherCacheDirFor(gameDir) + QStringLiteral("/instance-upgrades"));
     if (redirected(root.absolutePath())) return {QCoreApplication::translate("InstanceUpgrade", "升级事务目录是链接，未自动恢复。")};
     for (const auto &id : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (id == QLatin1String("core-staging")) continue;
@@ -1402,7 +1406,8 @@ QStringList recoverInterrupted(const QString &gameDir) {
             // （暂存里有整整一份实例，几个 GB，永远没人清），或者**另一个启动器正在拷**
             // （这份程序没有"只许开一个"的锁）。判据用"最近改过没有"：正在拷的那一份
             // 时时刻刻在写文件；半个小时没人碰它，就只能是一具尸体。
-            const QString txn = QDir(gameDir).filePath("cache/instance-upgrades/" + id);
+            const QString txn = AppPaths::launcherCacheDirFor(gameDir)
+                + QStringLiteral("/instance-upgrades/") + id;
             const bool shaped = QRegularExpression("^[A-Za-z0-9-]{1,80}$").match(id).hasMatch();
             if (shaped && !QFileInfo(txn + "/original").isDir()
                 && !QFileInfo(txn + "/replaced").isDir() && workDirIsStale(txn)
@@ -1473,8 +1478,9 @@ QStringList recoverInterrupted(const QString &gameDir) {
             : QCoreApplication::translate("InstanceUpgrade", "升级恢复需要处理：%1；%2").arg(r.instanceId, result.problem));
     }
     // 回收过期的核心暂存与加载器隔离工作区。
-    cleanupStaleWorkDirs(QDir(gameDir).filePath(QStringLiteral("cache/instance-upgrades/core-staging")));
-    cleanupStaleWorkDirs(QDir(gameDir).filePath(QStringLiteral("cache/loader-work")));
+    cleanupStaleWorkDirs(AppPaths::launcherCacheDirFor(gameDir)
+                         + QStringLiteral("/instance-upgrades/core-staging"));
+    cleanupStaleWorkDirs(AppPaths::launcherCacheDirFor(gameDir) + QStringLiteral("/loader-work"));
     return messages;
 }
 

@@ -37,6 +37,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [BUILDING.md](dev/BUILDING.md) | 构建（动态 / 静态单文件）、跑起来之后数据与日志在哪、源码目录结构、开发与验证的常用命令 |
+| [DATA_PATHS.md](dev/DATA_PATHS.md) | 所有固定输出文件路径总表：`WTFML/`、游戏目录、`versions/.wtfml/`、`%LOCALAPPDATA%\WTFML`、注册表与临时文件 |
 | [AGENT_AUTONOMY.md](dev/AGENT_AUTONOMY.md) | 智能体自主修复（Stage 5）开发记录：S5.0–S5.7 已完成，代码位置、数据目录、未做项与复跑命令；现行行为见 [AGENT](features/AGENT.md) |
 | [COMMENT_STYLE.md](dev/COMMENT_STYLE.md) | 注释规范：写“为什么/约束”、不写“做了什么”；文件头、行内、类注释、TODO/FIXME/NOTE、正反例 |
 | [TESTING.md](dev/TESTING.md) | 测试怎么跑：`tools/test.ps1` 14 个套件、`ctest --preset`、CI 分片、超时与环境变量、模块与夹具边界、新增用例约定、Agent 套件、未覆盖项；日常看效果用 `tools/dev-build.ps1` / `tools/dev-run.ps1` |

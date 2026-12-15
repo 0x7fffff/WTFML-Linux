@@ -1935,7 +1935,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                 QJsonArray keyArray;
                                 for (const QString &one : keys) keyArray.append(one);
                                 report.context = QJsonObject{
-                                    {QStringLiteral("dataRoot"), AppPaths::minecraftDir()},
+                                    {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
                                     {QStringLiteral("sourceDir"), sourceDir},
                                     {QStringLiteral("targetDir"), targetDir},
                                     {QStringLiteral("keys"), keyArray},
