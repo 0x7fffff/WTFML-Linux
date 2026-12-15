@@ -53,6 +53,7 @@
 #include <QDialog>
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QPair>
 #include <QString>
 #include <QStringList>
@@ -109,6 +110,7 @@ public:
     void setOverview(const QList<QPair<QString, QString>> &facts);
     void setRunButtons(bool running, bool stopping, const QString &idleAction = {},
                        const QString &idleToolTip = {});
+    void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
     void setLaunchSettings(const LaunchSettings &settings);
     void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
@@ -398,6 +400,7 @@ private:
     QHash<int, QTreeWidgetItem *> m_contentSections;
     QFormLayout *m_overviewFacts = nullptr;
     QPushButton *m_consoleButton = nullptr;
+    QComboBox *m_launchJavaCombo = nullptr;
     QLineEdit *m_launchJava = nullptr;
     QPushButton *m_launchBrowse = nullptr;
     QSpinBox *m_launchMemory = nullptr;

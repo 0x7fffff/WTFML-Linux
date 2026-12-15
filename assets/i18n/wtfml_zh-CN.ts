@@ -17087,7 +17087,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>手动指定 java.exe…</source>
+            <source>添加 Java…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17115,7 +17115,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>下载 Adoptium 运行时至 java/&lt;版本&gt; 目录，不影响系统环境。</source>
+            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在游戏目录的 java 文件夹。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17131,11 +17131,23 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <source>重新下载启动器管理的 Java %1，不修改外部安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>下载并安装 Java %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅移除手动记录。移除正在选用的 Java 后，全局设置将恢复自动选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不可用，请检查文件路径。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17335,6 +17347,22 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法添加 Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法移除 Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存 Java 列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已添加 Java %1：%2</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

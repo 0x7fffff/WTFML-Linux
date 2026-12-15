@@ -17436,8 +17436,8 @@ File changes:
             <translation>Detect Java</translation>
         </message>
         <message>
-            <source>手动指定 java.exe…</source>
-            <translation>Select java.exe…</translation>
+            <source>添加 Java…</source>
+            <translation>Add Java…</translation>
         </message>
         <message>
             <source>自动（按版本选择）</source>
@@ -17464,8 +17464,8 @@ File changes:
             <translation> (current)</translation>
         </message>
         <message>
-            <source>下载 Adoptium 运行时至 java/&lt;版本&gt; 目录，不影响系统环境。</source>
-            <translation>Downloads Adoptium runtimes to java/&lt;version&gt; without changing system settings.</translation>
+            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在游戏目录的 java 文件夹。</source>
+            <translation>Click Use to pin a runtime. Removing an entry keeps its files. Downloads go to the java folder in the game directory.</translation>
         </message>
         <message>
             <source>Java 管理</source>
@@ -17480,12 +17480,24 @@ File changes:
             <translation>Manually choose a local java.exe file.</translation>
         </message>
         <message>
-            <source>重新下载 Java %1 并替换已安装的版本。</source>
-            <translation>Redownload Java %1 and replace the installed copy.</translation>
+            <source>重新下载启动器管理的 Java %1，不修改外部安装。</source>
+            <translation>Redownload the launcher-managed Java %1. Other installations are unaffected.</translation>
         </message>
         <message>
             <source>下载并安装 Java %1。</source>
             <translation>Download and install Java %1.</translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation>Remove</translation>
+        </message>
+        <message>
+            <source>仅移除手动记录。移除正在选用的 Java 后，全局设置将恢复自动选择。</source>
+            <translation>Remove this entry only. Removing the selected runtime restores automatic global selection.</translation>
+        </message>
+        <message>
+            <source>不可用，请检查文件路径。</source>
+            <translation>Unavailable. Check the file path.</translation>
         </message>
     </context>
     <context>
@@ -17695,6 +17707,22 @@ Select a working java.exe from a Java installation's bin folder.</translation>
         <message>
             <source>未知</source>
             <translation>Unknown</translation>
+        </message>
+        <message>
+            <source>无法添加 Java</source>
+            <translation>Could not add Java</translation>
+        </message>
+        <message>
+            <source>无法移除 Java</source>
+            <translation>Could not remove Java</translation>
+        </message>
+        <message>
+            <source>无法保存 Java 列表。</source>
+            <translation>Could not save the Java list.</translation>
+        </message>
+        <message>
+            <source>已添加 Java %1：%2</source>
+            <translation>Added Java %1: %2</translation>
         </message>
     </context>
     <context>

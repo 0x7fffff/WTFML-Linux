@@ -46,7 +46,25 @@ int runJavaManageChecks() {
     page.setRuntime(11, {});
     check(page.hasMissing() && !page.isInstalled(11), "removing Java 11 makes batch download available");
 
-    // 「手动指定 java.exe…」：这一页只发信号（选文件、认版本、写设置全在外面）。
+    const QString external = QStringLiteral("C:/jdk16/bin/java.exe");
+    const QString gone = QStringLiteral("C:/missing/bin/java.exe");
+    page.setInventory({{16, {external}}}, {{external, QStringLiteral("16.0.1 · Test · amd64")}}, {external, gone});
+    QString selectedPath, removedPath;
+    QObject::connect(&page, &JavaManageDialog::usePathRequested, &page, [&](QString path) { selectedPath = path; });
+    QObject::connect(&page, &JavaManageDialog::removeRequested, &page, [&](QString path) { removedPath = path; });
+    for (auto *button : page.findChildren<QPushButton *>()) {
+        if (button->isHidden()) continue;
+        if (button->objectName() == QStringLiteral("javaUsePathButton")) {
+            check(button->property("javaPath") == external, "missing registration cannot be selected");
+            button->click();
+        } else if (button->objectName() == QStringLiteral("javaRemoveButton") &&
+                   button->property("javaPath") == gone) {
+            button->click();
+        }
+    }
+    check(selectedPath == external && removedPath == gone, "additional major selectable and missing path removable");
+
+    // 「添加 Java…」只请求打开文件选择框。
     int manualRequests = 0;
     QObject::connect(&page, &JavaManageDialog::manualPathRequested, &page,
                      [&manualRequests] { ++manualRequests; });
