@@ -70,10 +70,33 @@ struct EffectiveJavaSettings {
     bool autoMemory = false;
     /// 给 JVM 的额外参数（空格分隔的一条串，要拆开用）。
     QString extraJvmArgs;
+    /// 垃圾回收器档位（键见 `javaGarbageCollectorKeys()`）。`default` = 不指定。
+    /// 全局那一层默认是 `g1`，和加这个选择器之前的默认 `-XX:+UseG1GC` 一致。
+    QString garbageCollector = QStringLiteral("default");
     /// 启动包装器：在 java 前面插的命令与参数（一条串，由 `LaunchWrapper::parse()`
     /// 拆）。空 = 没配，命令行与从前逐字一致。
     QString launchWrapper;
 };
+
+/**
+ * @brief 垃圾回收器档位的全部键，按界面展示顺序排列。
+ *
+ * 持久化格式只认这几个串：`g1` / `zgc` / `shenandoah` / `parallel` / `serial` /
+ * `default`。`default` 不追加参数，交给 JVM 自己选。
+ */
+QStringList javaGarbageCollectorKeys();
+
+/// 把盘上读到的档位收成合法键；认不出来（含空串）退回 `default`。
+QString normalizeJavaGarbageCollector(const QString &mode);
+
+/**
+ * @brief 把档位翻成 JVM 参数。
+ *
+ * ZGC 从 Java 15 起可用、ShenandoahGC 从 Java 17 起可用；明确给了更老的
+ * 主版本时返回空表，不把一个旧 JVM 不认识的 `-XX:+Use...GC` 发出去导致起不来。
+ * 主版本 <= 0（调用方没给）时照发，调用方自己负责。
+ */
+QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersion);
 
 /**
  * @brief 把全局设置和某个实例的覆盖合成一份有效值。

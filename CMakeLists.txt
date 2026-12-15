@@ -636,6 +636,10 @@ set(SOURCE_FILES
     src/agent/AgentRepairState.cpp
     src/agent/AgentSessionStateBlock.cpp
     src/agent/AgentArtifactStore.cpp
+    # #389：用户显式附加的图片与文本（存储、预检）与使用条款。
+    src/agent/AgentAttachmentStore.cpp
+    src/agent/AgentAttachmentPolicy.cpp
+    src/agent/AgentTerms.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
@@ -684,6 +688,7 @@ set(SOURCE_FILES
     src/controllers/AgentControllerSessions.cpp
     src/controllers/AgentControllerInstances.cpp
     src/controllers/AgentControllerSend.cpp
+    src/controllers/AgentControllerAttachments.cpp
     src/controllers/AgentControllerSkills.cpp
     src/controllers/AgentControllerMcp.cpp
     src/controllers/AgentControllerModel.cpp
@@ -863,6 +868,7 @@ set(SOURCE_FILES
     ui/AgentMarkdown.cpp
     ui/AgentMessageView.cpp
     ui/AgentComposer.cpp
+    ui/AgentAttachmentStrip.cpp
     # 智能体页按职责拆成五个文件：页头 / 对话流 / 会话抽屉 / 构造分段 / 内部小部件。
     ui/AgentPage.cpp
     ui/AgentPageParts.cpp

@@ -39,7 +39,7 @@
 - **Java** — Finds installed Java or fetches one from Adoptium.
 - **Servers** — Console, `server.properties` editor, whitelist / ops / bans, importing or creating worlds, backups.
 - **Toolbox** — Enchanting order, coordinates, beacons, brewing, banners, colored text, server ping and more.
-- **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval.
+- **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval. You can paste or drop images and long text into the composer; the model service is your own, and you accept the terms of use before the first send.
 - **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent. One sentence is enough for the agent to install a game and start it.
 - **Looks** — Three scenic themes over frosted glass; your own background and accent color.
 

@@ -185,6 +185,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/AgentControllerSessions.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerInstances.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSend.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerAttachments.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSkills.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerMcp.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerModel.cpp

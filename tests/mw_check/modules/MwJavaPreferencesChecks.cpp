@@ -125,9 +125,29 @@ int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushB
         check(sourceCombo->currentData().toInt() == int(DownloadSource::Official),
               "没存过时是官方源", QString::number(sourceCombo->currentData().toInt()));
 
-        // ---- JVM 参数 ----
+        // ---- JVM 参数 / 垃圾回收器 ----
         check(jvmEdit->toPlainText() == javaProbe.extraJvmArgs(),
               "JVM 参数框的正文就是盘上那串", jvmEdit->toPlainText());
+        if (QComboBox *gcCombo =
+                byObjectName<QComboBox>(&window, MainWindowUI::garbageCollectorComboName())) {
+            check(gcCombo->count() == javaGarbageCollectorKeys().size() &&
+                      gcCombo->currentData().toString() == javaProbe.garbageCollector(),
+                  "「垃圾回收器」下拉框条目齐全，选中的就是盘上那一档",
+                  QString("count=%1 data=%2").arg(gcCombo->count()).arg(gcCombo->currentData().toString()));
+            check(gcCombo->currentData().toString() == QStringLiteral("g1"),
+                  "没存过时默认 G1GC（和加这个选择器之前的默认参数一致）");
+            const int zgcIndex = gcCombo->findData(QStringLiteral("zgc"));
+            if (zgcIndex >= 0) gcCombo->setCurrentIndex(zgcIndex);
+            QApplication::processEvents();
+            GlobalJavaSettings afterGc;
+            check(zgcIndex >= 0 && afterGc.garbageCollector() == QStringLiteral("zgc"),
+                  "改下拉框立刻落盘为 zgc", afterGc.garbageCollector());
+            const int g1Index = gcCombo->findData(QStringLiteral("g1"));
+            if (g1Index >= 0) gcCombo->setCurrentIndex(g1Index);
+            QApplication::processEvents();
+        } else {
+            check(false, "「垃圾回收器」下拉框按 objectName 找得到");
+        }
 
         // ---- 游戏窗口大小「恢复默认」（UI 问题 #11）----
         // 置灰与"点一下回到 854×480"的界面那一半在 ui_check 的 Z2 里；这里验的是**落盘**：

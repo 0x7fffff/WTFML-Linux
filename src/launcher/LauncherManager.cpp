@@ -488,7 +488,8 @@ QString LauncherManager::prepareNatives(const QJsonObject &versionJson, const QS
  * NOTE: 这里刻意**只加硬编码做不到的事**，凡是 version.json 的 arguments.jvm 声明了的
  * 就按它的规则过滤后原样传（见下面那段）。**没有**任何一份"我们自己的调优预设"
  * 在这一层硬编码 —— 内存、GC、JIT 这些随机器/堆大小/Java 版本而变的东西，硬编码
- * 等于替用户做主了，归 versionJvmArgs 和 GlobalJavaSettings::extraJvmArgs() 两个口子。
+ * 等于替用户做主了，归 javaGarbageCollectorJvmArgs()、versionJvmArgs 和
+ * GlobalJavaSettings::extraJvmArgs() 三个口子。
  *
  * 真要往设置界面放这类预设，得注意版本门槛 —— JDK 21 与 25 两个运行时上：
  * -XX:+PerfDisableSharedMem 全版本可用；-XX:+UseCompactObjectHeaders 只有新 JDK
@@ -559,13 +560,20 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     args << QStringLiteral("-Xms%1m").arg(settings.xms);
     args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
 
+    // 垃圾回收器档位排在额外参数前面：额外参数后写可覆盖它，实例的追加参数再排在最后。
+    const QStringList gcArgs = javaGarbageCollectorJvmArgs(settings.garbageCollector, javaMajorVersion);
+    if (!gcArgs.isEmpty()) {
+        qDebug() << "GC args:" << gcArgs;
+        args << gcArgs;
+    }
+
     if (!settings.extraJvmArgs.isEmpty()) {
         qDebug() << "Extra JVM args:" << settings.extraJvmArgs;
         args << splitExtraJvmArgs(settings.extraJvmArgs);
     }
 
     // 按版本的自定义参数，**排在全局之后**：JVM 对同一条可重复选项取后写的那个，
-    // 所以单个实例能盖掉全局默认那套（全局默认是 -XX:+UseG1GC）。
+    // 所以单个实例能盖掉全局默认那套。
     if (!versionJvmArgs.isEmpty()) {
         qDebug() << "Per-version JVM args:" << versionJvmArgs;
         args << versionJvmArgs;

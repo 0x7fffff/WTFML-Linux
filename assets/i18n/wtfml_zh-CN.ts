@@ -56,7 +56,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>刷新外观</source>
+            <source>刷新档案</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -613,6 +613,111 @@
         </message>
     </context>
     <context>
+        <name>AgentAttachmentPolicy</name>
+        <message>
+            <source>一次最多附 %1 个附件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件名像凭据文件，不允许作为附件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个文件在启动器数据目录里，不允许作为附件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单个文本附件超过 %1 KB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单张图片超过 %1 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本次附件合计超过 %1 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前模型不支持图片输入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认当前模型是否支持图片输入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStore</name>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 像素长边上限</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 百万像素上限</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件内容只包含凭据，未添加。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件缺少会话 ID。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件内容为空，未写入磁盘。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件加密失败，未写入磁盘。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建附件目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件写入失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件读不到：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件解密失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStrip</name>
+        <message>
+            <source>%1 个字符</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移除这个附件</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentAutoExecutedCard</name>
         <message>
             <source>已自动执行</source>
@@ -771,6 +876,10 @@
         <name>AgentComposer</name>
         <message>
             <source>描述遇到的问题…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>粘贴的图片</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -1301,6 +1410,118 @@
         </message>
         <message>
             <source>已按崩溃急救流程处理。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请先在智能体页阅读并同意使用条款。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法显示使用条款，未发送。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用条款</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>我已阅读并同意</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不同意</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>同意后可在设置 → 智能体里重读。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法显示使用条款，未发送。请先关闭当前提示再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未同意使用条款，未发送。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>添加图片</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp *.bmp)</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不支持这种格式：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>有 %1 个附件发不出去：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已保留在输入框。换成支持图片的模型，或删掉这些附件后再发送。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>附件不能发送</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 张图片将发送到 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片将以重新编码后的画面发送（长边不超过 %1 像素），单张约 %2 KB。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>之后每一轮对话都会重发。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片不经过文本脱敏：画面里的账号、密钥、聊天内容都不会被遮挡。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>发送后可在此配置里不再提示。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法显示外发确认，未发送。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>发送</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>有附件读不到，本轮没有发给模型。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按你的设置处理</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为支持图片输入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为不支持图片输入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认该模型是否支持图片输入，发送图片前会拦下</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4332,6 +4553,10 @@
             <source>删除</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>添加图片</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentPaths</name>
@@ -4969,6 +5194,14 @@
             <source>助手</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>文本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentSessionStore</name>
@@ -5516,6 +5749,38 @@
         </message>
         <message>
             <source>上下文上限 %1 token（来自接口）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片输入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>支持</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不支持</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用条款</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已同意 v%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未同意</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17087,7 +17352,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>手动指定 java.exe…</source>
+            <source>添加 Java…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17115,7 +17380,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>下载 Adoptium 运行时至 java/&lt;版本&gt; 目录，不影响系统环境。</source>
+            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17131,11 +17396,71 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <source>重新下载启动器管理的 Java %1，不修改外部安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>下载并安装 Java %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅移除手动记录。移除正在选用的 Java 后，全局设置将恢复自动选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不可用，请检查文件路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>添加扫描目录…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清除扫描目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Azul Zulu</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GraalVM CE</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Oracle GraalVM（EE）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Temurin（Adoptium）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择要递归扫描 Java 的目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>额外扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该下载来源不提供 Java %1。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17335,6 +17660,47 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法添加 Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法移除 Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存 Java 列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已添加 Java %1：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java %1 运行时下载失败。
+请重试，或在安装 Java 后选择「检测已有 Java」。也可在实例设置中指定 Java。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该扫描目录已存在或无法添加：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已添加 Java 扫描目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已清除额外的 Java 扫描目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择要扫描的 Java 目录</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -18032,6 +18398,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>当前已是最新正式版。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已保存垃圾回收器：%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -21275,6 +21645,30 @@ Minecraft 版本：%3
 
 %5</translation>
         </message>
+        <message>
+            <source>G1GC（默认）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ZGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ShenandoahGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ParallelGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>SerialGC</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>由 JVM 决定</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21792,6 +22186,14 @@ Minecraft 版本：%3
         <message>
             <source>模组显示名</source>
             <translation>模组显示名</translation>
+        </message>
+        <message>
+            <source>垃圾回收器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>

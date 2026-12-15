@@ -339,4 +339,38 @@ void runAgentContextTests() {
         check(AgentContextBuilder::interfaceLanguageName() == QStringLiteral("Simplified Chinese"),
               "上下文：移除英文翻译后即时回到 Simplified Chinese");
     }
+
+    // ---------- #389：附件按元数据估算，不读盘 ----------
+    {
+        Agent::Message plain;
+        plain.id = QStringLiteral("u-att");
+        plain.role = Agent::Role::User;
+        plain.content = QStringLiteral("看图");
+        const int base = AgentContextBuilder::estimateMessage(plain, false);
+
+        Agent::Attachment image;
+        image.mimeType = QStringLiteral("image/png");
+        image.width = 1024;
+        image.height = 1024;
+        Agent::Message withImage = plain;
+        withImage.attachments = {image};
+        check(AgentContextBuilder::estimateMessage(withImage, false) - base == 85 + 170 * 4,
+              "#389 上下文：1024×1024 的图增量 85 + 170×4");
+
+        Agent::Attachment large = image;
+        large.width = 1568;
+        large.height = 1568;
+        Agent::Message withLarge = plain;
+        withLarge.attachments = {large};
+        check(AgentContextBuilder::estimateMessage(withLarge, false) - base == 1600,
+              "#389 上下文：图片估算封顶 1600");
+
+        Agent::Attachment file;
+        file.mimeType = QStringLiteral("text/plain");
+        file.bytes = 3000;
+        Agent::Message withText = plain;
+        withText.attachments = {file};
+        check(AgentContextBuilder::estimateMessage(withText, false) - base == 3000 / 3 + 16,
+              "#389 上下文：文本附件按字节 / 3");
+    }
 }

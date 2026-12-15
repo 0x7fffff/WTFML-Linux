@@ -429,7 +429,7 @@ int UiUiRefreshCheck(QApplication &app) {
             account.show();
             app.processEvents();
             auto *header = account.findChild<QWidget *>(QStringLiteral("accountHeaderBar"));
-            // 设计稿：面包屑下面一行大标题（身份副标题 + 右侧「刷新外观」），留在本页顶上。
+            // 设计稿：面包屑下面一行大标题（身份副标题 + 右侧「刷新档案」），留在本页顶上。
             expect(header && header->parentWidget() == &account && header->isVisible() && header->y() <= 16,
                    "embedded account page keeps its title row at the top of the page");
             expect(body && header && body->y() <= header->geometry().bottom() + 16,

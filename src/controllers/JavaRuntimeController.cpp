@@ -1,6 +1,7 @@
 #include "JavaRuntimeController.hpp"
 
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -10,7 +11,6 @@ struct DownloadResult {
     int major = 0;
     bool ok = false;
     QString javaPath;
-    QMap<int, QString> installed;
 };
 }  // namespace
 
@@ -24,30 +24,48 @@ void JavaRuntimeController::setBusy(bool busy) {
     emit busyChanged(busy);
 }
 
-void JavaRuntimeController::detectInstalled() {
+void JavaRuntimeController::detectInstalled(const QString &pinned, bool refresh) {
     if (m_busy) {
         return;
     }
     setBusy(true);
     emit statusChanged(tr("正在检测本机的 Java…"));
 
-    auto *watcher = new QFutureWatcher<QMap<int, QString>>(this);
-    connect(watcher, &QFutureWatcher<QMap<int, QString>>::finished, this, [this, watcher] {
-        const QMap<int, QString> versions = watcher->result();
+    const QString root = AppPaths::javaDir();
+    auto *watcher = new QFutureWatcher<Inventory>(this);
+    connect(watcher, &QFutureWatcher<Inventory>::finished, this, [this, watcher, root, pinned] {
+        const auto inventory = watcher->result();
         watcher->deleteLater();
         setBusy(false);
-        emit detectionFinished(versions);
+        if (root != AppPaths::javaDir()) {
+            detectInstalled(pinned);
+            return;
+        }
+        emit detectionFinished(inventory);
     });
-    watcher->setFuture(
-        QtConcurrent::run([] { return GlobalJavaSettings::scanLocalJavaVersions(); }));
+    watcher->setFuture(QtConcurrent::run([root, pinned, refresh] {
+        Inventory result;
+        result.paths = GlobalJavaSettings::scanAvailableJavaPaths(root, refresh);
+        result.added = GlobalJavaSettings::addedJavaPaths();
+        if (!pinned.isEmpty()) {
+            const int major = GlobalJavaSettings::probeJavaMajorVersion(pinned);
+            if (major > 0 && !result.paths[major].contains(pinned, Qt::CaseInsensitive))
+                result.paths[major].prepend(pinned);
+        }
+        for (const auto &paths : std::as_const(result.paths))
+            for (const auto &path : paths)
+                result.details.insert(path, GlobalJavaSettings::javaDetails(path));
+        return result;
+    }));
 }
 
-void JavaRuntimeController::downloadRuntime(int major) {
+void JavaRuntimeController::downloadRuntime(int major, const QString &source) {
     if (m_busy || major <= 0) {
         return;
     }
     m_batch = false;
     m_cancelRequested = false;
+    m_downloadSource = source.isEmpty() ? QStringLiteral("adoptium") : source;
     m_pendingMajors = {major};
     m_okCount = 0;
     m_failCount = 0;
@@ -55,12 +73,13 @@ void JavaRuntimeController::downloadRuntime(int major) {
     startNextDownload();
 }
 
-void JavaRuntimeController::downloadMissing(const QList<int> &majors) {
+void JavaRuntimeController::downloadMissing(const QList<int> &majors, const QString &source) {
     if (m_busy) {
         return;
     }
     m_batch = true;
     m_cancelRequested = false;
+    m_downloadSource = source.isEmpty() ? QStringLiteral("adoptium") : source;
     m_pendingMajors.clear();
     for (int major : majors) {
         if (major > 0 && !m_pendingMajors.contains(major)) {
@@ -92,6 +111,7 @@ void JavaRuntimeController::startNextDownload() {
     }
 
     const int major = m_pendingMajors.takeFirst();
+    const QString source = m_downloadSource;
     emit statusChanged(tr("正在后台下载 Java %1 运行时…").arg(major));
 
     auto *watcher = new QFutureWatcher<DownloadResult>(this);
@@ -103,15 +123,13 @@ void JavaRuntimeController::startNextDownload() {
         } else {
             ++m_failCount;
         }
-        emit detectionFinished(result.installed);
         emit runtimeFinished(result.major, result.ok, result.javaPath, m_batch);
         startNextDownload();
     });
-    watcher->setFuture(QtConcurrent::run([major] {
+    watcher->setFuture(QtConcurrent::run([major, source] {
         DownloadResult result;
         result.major = major;
-        result.ok = GlobalJavaSettings::downloadJavaFromMojang(major, &result.javaPath);
-        result.installed = GlobalJavaSettings::scanLocalJavaVersions();
+        result.ok = GlobalJavaSettings::downloadJavaRuntimeFrom(major, source, &result.javaPath);
         return result;
     }));
 }

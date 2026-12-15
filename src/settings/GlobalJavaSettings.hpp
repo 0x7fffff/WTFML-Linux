@@ -177,24 +177,30 @@ public:
                               const std::function<void(qint64 done, qint64 total)> &progress = {},
                               const std::atomic_bool *cancel = nullptr);
 
-    /**
-     * @brief Scans local installations for Java versions.
-     * @return Map from major version to executable path.
-     *
-     * NOTE: 这是**同步**的，而且每个候选运行时都要认一次主版本（见
-     * majorVersionFromReleaseFile()）。界面在切到设置页那一下调它，
-     * 所以它花多少毫秒，界面就冻多少毫秒 —— 认版本那条路快不快要紧。
-     *
-     * NOTE: 它是 static 的：扫的是"这台机器上有什么"，和这个对象的设置（xmx、配的
-     * Java 路径……）一个字都不相干。标注成 static 正是为了把这一点写死 ——
-     * 顺手也让验证工程不必为了扫一遍而 new 一个对象（那个构造函数会去读用户的
-     * 真实配置）。
-     */
+    /// 启动时先查启动器目录、手动添加的运行时和原版运行时，按主版本取首选。
     static QMap<int, QString> scanLocalJavaVersions();
     /// 显式扫描根，供后台任务使用；不在工作线程读取可切换的 AppPaths 根。
     static QMap<int, QString> scanLocalJavaVersions(const QString &javaDir);
-    /// 实例选单保留同一主版本下的所有已发现路径。
-    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir);
+    /// 管理页、客户端和服务端共用。包含环境变量与常见安装位置，须在后台调用。
+    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir, bool refresh = false);
+    static QStringList addedJavaPaths();
+    static bool setJavaRegistered(const QString &absolutePath, bool registered);
+    static QString javaDetails(const QString &path);
+
+    /// 用户额外添加的扫描目录（持久化键 Java/ScanDirs），"检测已有 Java" 会递归扫它们。
+    QStringList extraJavaScanDirs() const { return m_extraScanDirs; }
+    /// 归一化、去重后写进内存；落盘调 save()。不存在的目录不收。
+    bool addExtraJavaScanDir(const QString &dir);
+    void clearExtraJavaScanDirs() { m_extraScanDirs.clear(); }
+
+    /**
+     * @brief 递归收集根目录下的 java.exe（含 `dir/bin/java.exe`），有深度、数量与时间上限。
+     *
+     * 给额外扫描目录和常见安装位置用：只认目录名含 java/jdk/jre 等关键词的顶层目录，
+     * 不递归整块磁盘。返回值按发现顺序、按真实路径去重；预算用完就提前收手。
+     */
+    static QStringList javaExecutablesInRoots(const QStringList &rootDirs, int maxDepth = 5,
+                                              qint64 budgetMs = 1200);
 
     /**
      * @brief 从 JDK/JRE 根目录那个 release 文件的内容里读出主版本。
@@ -293,6 +299,8 @@ public:
         int perCandidateTimeoutMs = 1500;  ///< 单个候选 `java -version` 的超时
         /// 起进程问版本那一趟（空 = 真的起，见 JavaVersionVerify）。验证工程用它替掉真进程。
         JavaVersionVerify verify = JavaVersionVerify();
+        /// 枚举模式收集全部匹配项，启动时未指定回调则仍在首个匹配处停止。
+        std::function<void(const QString &)> collect;
     };
 
     /**
@@ -386,6 +394,22 @@ public:
      */
     static bool downloadJavaFromMojang(
         int majorVersion, QString *javaPathOut = nullptr,
+        const std::function<void(qint64 done, qint64 total)> &progress = {},
+        const std::atomic_bool *cancel = nullptr);
+
+    /// 可选下载来源（持久化键 Java/DownloadSource）：adoptium / zulu / graalvm-ce / graalvm-ee。
+    QString javaDownloadSource() const { return m_javaDownloadSource; }
+    void setJavaDownloadSource(const QString &source);
+
+    /**
+     * @brief 按指定来源下载并安装某个主版本的 Java 运行时到 `<数据目录>/java/<主版本>`。
+     *
+     * adoptium 走 Temurin/Microsoft；zulu 查 Azul Metadata API 取最新 JDK；
+     * graalvm-ce 查 GraalVM Community 的 GitHub release；graalvm-ee 取 Oracle GraalVM
+     * 的 latest 归档。GraalVM 只支持 17/21/25，其它主版本直接返回 false。
+     */
+    static bool downloadJavaRuntimeFrom(
+        int majorVersion, const QString &source, QString *javaPathOut = nullptr,
         const std::function<void(qint64 done, qint64 total)> &progress = {},
         const std::atomic_bool *cancel = nullptr);
 
@@ -491,9 +515,10 @@ public:
      * @brief Returns extra JVM arguments configured by the user.
      *
      * 这就是 PCL「自定义 Java 启动参数」的**全局**入口（持久化键 Java/ExtraArgs，
-     * 默认 -XX:+UseG1GC）。在 LauncherManager::generateJvmArguments() 里它是先入列
-     * 的那一份，"按版本"的那份（wtfml.meta 的 jvmArgs）排在它之后，所以同一条选项
-     * 写两遍时单个实例胜出。
+     * 默认空；默认的 -XX:+UseG1GC 现在由「垃圾回收器」档位产生，持久化键 Java/GcMode）。
+     * 在 LauncherManager::generateJvmArguments() 里垃圾回收器参数先入列，这一串排在
+     * 它之后、"按版本"的那份（wtfml.meta 的 jvmArgs）再排在最后，所以同一条选项
+     * 后写的胜出。
      *
      * NOTE: 界面入口在设置页「启动」栏里的「JVM 参数」那一行（ui/MainWindowUI.cpp 的 extraJvmArgsEdit
      * ＋旁边那个「应用」按钮），经 MainWindow::onApplyExtraJvmArgsClicked() 落盘。
@@ -506,6 +531,12 @@ public:
      * @param args Additional arguments string.
      */
     void setExtraJvmArgs(const QString &args);
+
+    /// 垃圾回收器档位（键见 javaGarbageCollectorKeys()）。默认 g1。
+    QString garbageCollector() const { return m_gcMode; }
+    void setGarbageCollector(const QString &mode) {
+        m_gcMode = normalizeJavaGarbageCollector(mode);
+    }
 
     /**
      * @brief Loads persisted Java settings.
@@ -539,6 +570,9 @@ private:
     int m_xmx;
     int m_xms;
     QString m_extraJvmArgs;
+    QString m_gcMode = QStringLiteral("g1");
+    QString m_javaDownloadSource = QStringLiteral("adoptium");
+    QStringList m_extraScanDirs;
     /// 「Java 版本」选的是不是自动档。默认 true —— 老配置文件（没有这个键）读回来也是自动。
     bool m_autoSelectJava = true;
     /// 「实例指定的 Java 版本不符时提醒」这个总闸。默认 true —— 该提醒就提醒；

@@ -15,6 +15,7 @@
 #include <QList>
 #include <QMetaType>
 #include <QString>
+#include <QStringList>
 
 namespace Agent {
 
@@ -73,6 +74,46 @@ struct ToolCall {
     }
 };
 
+/**
+ * 一条已落盘的附件。只描述元数据；内容按需从 `AgentAttachmentStore` 读。
+ *
+ * 元数据每条约 200 B，一条消息最多 8 个，顶不到会话正文 8 MB 的上限。
+ */
+struct Attachment {
+    QString id;        ///< 存储 id（uuid，去花括号）
+    QString fileName;  ///< 原文件名，只有 name 部分
+    QString mimeType;  ///< image/png | image/jpeg | text/plain
+    qint64 bytes = 0;  ///< 落盘副本字节数（重编码或脱敏后）
+    int width = 0;     ///< 图片才有
+    int height = 0;
+    QString sha256;    ///< 落盘副本明文的 SHA-256（缓存键）
+
+    bool isText() const { return mimeType == QLatin1String("text/plain"); }
+
+    QJsonObject toJson() const {
+        QJsonObject object{{QStringLiteral("id"), id},
+                           {QStringLiteral("fileName"), fileName},
+                           {QStringLiteral("mimeType"), mimeType},
+                           {QStringLiteral("bytes"), bytes}};
+        if (width > 0) object.insert(QStringLiteral("width"), width);
+        if (height > 0) object.insert(QStringLiteral("height"), height);
+        if (!sha256.isEmpty()) object.insert(QStringLiteral("sha256"), sha256);
+        return object;
+    }
+
+    static Attachment fromJson(const QJsonObject &object) {
+        Attachment attachment;
+        attachment.id = object.value(QStringLiteral("id")).toString();
+        attachment.fileName = object.value(QStringLiteral("fileName")).toString();
+        attachment.mimeType = object.value(QStringLiteral("mimeType")).toString();
+        attachment.bytes = object.value(QStringLiteral("bytes")).toInteger(0);
+        attachment.width = object.value(QStringLiteral("width")).toInt(0);
+        attachment.height = object.value(QStringLiteral("height")).toInt(0);
+        attachment.sha256 = object.value(QStringLiteral("sha256")).toString();
+        return attachment;
+    }
+};
+
 struct Message {
     QString id;
     Role role = Role::User;
@@ -88,6 +129,11 @@ struct Message {
     ErrorKind errorKind = ErrorKind::None;
     /// 发给模型的本轮快照。随用户消息保存，后续发送沿用同一份前缀。
     QString modelContext;
+    /// 用户显式附加的图片与文本（#389）。只有 user 消息带；元数据进会话文件。
+    QList<Attachment> attachments;
+    /// 仅在一次请求的生命周期内存在：与 `attachments` 一一对应，图片是 data URL，文本是正文。
+    /// 不进 `toJson()`、不进会话文件、不进日志、不进导出。
+    QStringList inlinePayloads;
 
     bool empty() const { return id.isEmpty(); }
 
@@ -122,6 +168,13 @@ struct Message {
             object.insert(QStringLiteral("errorText"), errorText);
             object.insert(QStringLiteral("errorKind"), errorKey(errorKind));
         }
+        if (!attachments.isEmpty()) {
+            QJsonArray items;
+            for (const Attachment &attachment : attachments) {
+                items.append(attachment.toJson());
+            }
+            object.insert(QStringLiteral("attachments"), items);
+        }
         return object;
     }
 
@@ -143,6 +196,10 @@ struct Message {
         message.toolName = object.value(QStringLiteral("name")).toString();
         message.errorText = object.value(QStringLiteral("errorText")).toString();
         message.errorKind = errorFromKey(object.value(QStringLiteral("errorKind")).toString());
+        // 旧会话没有这个字段：缺了按空处理，不加版本号。
+        for (const QJsonValue &value : object.value(QStringLiteral("attachments")).toArray()) {
+            message.attachments.append(Attachment::fromJson(value.toObject()));
+        }
         return message;
     }
 };

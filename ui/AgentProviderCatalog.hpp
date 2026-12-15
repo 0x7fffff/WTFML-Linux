@@ -35,6 +35,8 @@ struct AgentCatalogModel {
     int contextWindow = 0; ///< 上下文上限（token）；0 = 不知道，沿用 profile 里的值
     int maxOutput = 0;     ///< 默认单次输出上限（token）；0 = 沿用 profile 里的值
     bool supportsReasoning = false;
+    /// 厂商文档明确写了图片输入的模型才置 true，不按名字猜（#389）。
+    bool supportsImages = false;
 };
 
 struct AgentCatalogProvider {

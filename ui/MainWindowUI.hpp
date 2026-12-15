@@ -2954,6 +2954,8 @@ public:
     // NOTE: 「最小内存」（-Xms）**没有数字框**：值仍然存在设置里、命令行照发 -Xms
     // （见 LauncherManager 里那两行），界面上不摆这一格。
     static QString launcherBehaviourComboName() { return QStringLiteral("launcherBehaviourCombo"); }
+    /// 「高级 → JVM 参数」里的垃圾回收器下拉框；项由 MainWindow 灌。
+    static QString garbageCollectorComboName() { return QStringLiteral("garbageCollectorCombo"); }
     static QString extraJvmArgsEditName() { return QStringLiteral("extraJvmArgsEdit"); }
     /// 「启动包装器」（设置页「高级 → JVM 参数」那一组里的第二行）：在 java 前面插一条命令。
     static QString launchWrapperEditName() { return QStringLiteral("launchWrapperEdit"); }
@@ -3732,6 +3734,7 @@ public:
     MemorySlider *getMemoryMaxSlider() const { return memoryMaxSlider; }
     QComboBox *getMemoryModeCombo() const { return memoryModeCombo; }
     QComboBox *getLauncherBehaviourCombo() const { return launcherBehaviourCombo; }
+    QComboBox *getGarbageCollectorCombo() const { return garbageCollectorCombo; }
     QPlainTextEdit *getExtraJvmArgsEdit() const { return extraJvmArgsEdit; }
     QComboBox *getDownloadSourceCombo() const { return downloadSourceCombo; }
     QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
@@ -4111,6 +4114,7 @@ private:
     MemorySlider *memoryMaxSlider = nullptr;
     QComboBox *memoryModeCombo = nullptr;
     QComboBox *launcherBehaviourCombo = nullptr;
+    QComboBox *garbageCollectorCombo = nullptr;
     QPlainTextEdit *extraJvmArgsEdit = nullptr;
     QComboBox *downloadSourceCombo = nullptr;
     /// 「同时最多下几个」那个下拉框。项由 MainWindow 灌。
