@@ -7,9 +7,10 @@ Article 2 Nature of the Program
 This program is a Minecraft launcher running on the user's local computer. It does not provide generative artificial intelligence services and does not host or operate any model. The model service, endpoint address, access key and any resulting charges connected through the agent feature are prepared and borne by the user.
 
 Article 3 Accounts and Data
-1. This program does not require registration of a WTFML account, does not collect usage statistics, and does not upload the user's personal data to servers of the project.
-2. Settings and the account table are stored in the local registry, sign-in tokens are encrypted with Windows DPAPI before being written to disk, and agent API keys are kept in Windows Credential Manager or encrypted with DPAPI before being written to disk; game files are stored in the game directory chosen by the user, and conversation records are stored in the local data directory.
-3. The user shall safeguard the device and the account credentials. Losses caused by loss of the device, disclosure of credentials or use by others are borne by the user.
+1. Privacy commitment: this program does not upload the user's personal information or usage data and sends no user information to servers of the project.
+2. Operations initiated by the user, such as downloads, sign-in, update checks, web search and model requests, send only the data required to complete the request to the corresponding service; that data is processed by the operator of that service under its privacy policy.
+3. Settings and the account table are stored in the local registry, sign-in tokens are encrypted with Windows DPAPI before being written to disk, and agent API keys are kept in Windows Credential Manager or encrypted with DPAPI before being written to disk; game files are stored in the game directory chosen by the user, and conversation records are stored in the local data directory.
+4. The user shall safeguard the device and the account credentials. Losses caused by loss of the device, disclosure of credentials or use by others are borne by the user.
 
 Article 4 Content Rules
 The user shall not use this program to send, upload or cause the model to generate illegal or harmful information, including but not limited to: endangering national security, subverting state power, disclosing state secrets, inciting ethnic hatred, undermining ethnic unity, promoting terrorism or extremism, promoting cults or superstition, disseminating obscene or pornographic content, gambling, drugs, fraud, violence, insulting or defaming others, infringing the privacy or personal information of others, infringing copyright or trade secrets, and any other content that violates the laws and regulations of the People's Republic of China.
@@ -32,9 +33,12 @@ Article 9 Intellectual Property
 2. The rights in Minecraft, mods and other third-party resources belong to their respective owners; the user shall comply with the applicable license terms.
 3. This program is not affiliated with or endorsed by Mojang or Microsoft. The user's use of Minecraft is subject to its end user license agreement.
 
-Article 10 Disclaimer
+Article 10 Redistribution
+Where any third party redistributes this program, distributes a modified version of it, or bundles it with other software, that third party bears the redistribution and any legal liability arising from it. The project is not liable for the integrity or security of versions distributed by third parties, nor for the consequences arising from them.
+
+Article 11 Disclaimer
 1. Model output may be erroneous, incomplete, infringing or unlawful. The user shall judge its accuracy and legality and shall not use model output directly for medical, legal, financial or other decisions that require professional qualifications.
 2. This program is provided as is, without any express or implied warranty of availability, fitness for a particular purpose or uninterrupted operation.
 
-Article 11 Amendments
+Article 12 Amendments
 Any amendment to this Agreement is released together with a new version of the program and displayed under Settings → About → User Agreement. A user who does not accept an amendment shall stop using this program.

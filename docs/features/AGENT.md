@@ -114,6 +114,7 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 - 第三方处理：用户发送的内容由用户所选的模型服务商处理，适用该服务商的条款与隐私政策。
 - 正文与显示位置：正文在 `assets/legal/user-agreement.zh-CN.txt` 与 `user-agreement.en.txt`（运行时资源），代码读 `:/legal/user-agreement.…`（`src/util/UserAgreement.cpp`），按界面语言取那一份。`LauncherPreferencesController` 读出后交给 `MainWindowUI::setAboutUserAgreement()`，显示在「设置 → 关于 → 用户协议」；资源读不到时那一节不显示。
 - 无闸门：智能体发送前不弹协议、不记同意版本。
+- 隐私与再分发：协议承诺不上传用户的个人信息与使用数据；第三方二次分发本程序所引发的法律责任由实施分发的第三方承担。
 
 ## 6. 会话、上下文与存储
 
