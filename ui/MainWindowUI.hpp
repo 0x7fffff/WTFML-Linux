@@ -69,6 +69,7 @@ class SlidingTabs;
 class SavedToast;
 class CommitOnFocusOut;
 class FoldMotion;
+class ExpandSection;
 }  // namespace SettingsParts
 
 /**
@@ -2919,6 +2920,11 @@ public:
     void setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag = {});
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
+    /// 「关于」页的用户协议：正文是运行时资源，由 `src/` 那一层读出来交给这里
+    /// （`ui/` 不 include `src/`）。空串 = 资源读不到，那一份折叠节不显示。
+    void setAboutUserAgreement(const QString &text);
+    static QString aboutUserAgreementLabelName() { return QStringLiteral("aboutUserAgreementText"); }
+    static QString aboutUserAgreementSectionName() { return QStringLiteral("settingsGroup-about-agreement"); }
     /// 「关于」页的 Qt 版本与 Qt 许可。版本文字只在 `aboutQtVersionText()` 里拼一次，
     /// 界面与验证工程都从那里取；`qVersion()` 跟着编 exe 的那份 Qt 走，不写字面量。
     static QString aboutQtVersionLabelName() { return QStringLiteral("aboutQtVersionLabel"); }
@@ -4064,6 +4070,8 @@ private:
     QPushButton *m_aboutCheckUpdate = nullptr;
     QPushButton *m_aboutReleaseLink = nullptr;
     QLabel *m_aboutUpdateStatus = nullptr;
+    QLabel *m_aboutUserAgreement = nullptr;
+    SettingsParts::ExpandSection *m_aboutUserAgreementSection = nullptr;
     /// 「游戏」那一页里的两层：版本树 / 安装页（见头文件上面那段）。
     QStackedWidget *gameStack = nullptr;
     QTreeWidget *versionTree = nullptr;

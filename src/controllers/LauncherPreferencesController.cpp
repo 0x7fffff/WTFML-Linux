@@ -7,6 +7,7 @@
 #include "net/ControlGet.hpp"
 #include "net/HttpClient.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/UserAgreement.hpp"
 #include "InlineMessage.hpp"
 
 #include <QCheckBox>
@@ -48,6 +49,8 @@ LauncherPreferencesController::LauncherPreferencesController(
       m_versions(versions), m_resources(resources), m_host(std::move(host)) {
     connect(m_ui->aboutCheckUpdateButton(), &QPushButton::clicked,
             this, &LauncherPreferencesController::checkLauncherUpdate);
+    // 「关于」页的用户协议：正文是运行时资源，这一层读完交给界面（ui/ 不 include src/）。
+    m_ui->setAboutUserAgreement(UserAgreement::text());
 }
 
 void LauncherPreferencesController::log(const QString &message) const {

@@ -324,9 +324,6 @@ private:
     void stopMcpServers();
     /// 把当前会话的系统提示与工具闸同步给 Loop（换会话、发消息前都走它）。
     void applySkillToLoop();
-    /// 使用条款闸门（#389）：没同意到当前版本就弹一次，同意后写进全局 QSettings。
-    /// @return false = 这一次不发送（弹窗开不出来 / 用户不同意）。
-    bool ensureTermsAccepted();
     /// 待发附件 → 编码结果（图片重编码、文本脱敏）。
     QList<EncodedAttachment> encodePending(const QList<AgentView::PendingAttachment> &attachments) const;
     /// 附件预检拦住时的那张弹窗（#389）：列原因，不发请求、不清输入框与待发附件。

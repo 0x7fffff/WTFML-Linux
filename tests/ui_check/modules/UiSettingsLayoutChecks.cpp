@@ -94,6 +94,18 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       .arg(licenseButton != nullptr ? licenseButton->toolTip() : QString(),
                            sourceButton != nullptr ? sourceButton->toolTip() : QString()));
 
+            // 用户协议：折叠节默认收着，正文由 src/ 那一层读资源后传进来（这一趟没人传，所以是空的）。
+            auto *agreementSection = aboutForm != nullptr
+                                         ? aboutForm->findChild<SettingsParts::ExpandSection *>(
+                                               MainWindowUI::aboutUserAgreementSectionName())
+                                         : nullptr;
+            auto *agreementText = aboutForm != nullptr
+                                      ? aboutForm->findChild<QLabel *>(MainWindowUI::aboutUserAgreementLabelName())
+                                      : nullptr;
+            check(agreementSection != nullptr && agreementText != nullptr && agreementSection->isHidden() &&
+                      agreementText->text().isEmpty(),
+                  "「关于」页有用户协议折叠节，正文传入前不显示");
+
             // 鸣谢与作者：一行一个人，行标题点开是对应 GitHub 主页；四条作者没有小字。
             const QStringList people = {QStringLiteral("z0z0r4"), QStringLiteral("bangbang93"),
                                         QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),

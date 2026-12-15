@@ -117,6 +117,15 @@ int MwWorkspaceCheck(QApplication &app) {
                           button && button->isVisible() && runtime && runtime->body()->isHidden() &&
                           people && people->body()->isHidden() && releases.requests == 0,
                       "关于页首屏显示版本和检查入口，详情折叠，打开时不联网");
+                // 用户协议：正文由 LauncherPreferencesController 读运行时资源后交给界面。
+                const auto *agreementSection = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    MainWindowUI::aboutUserAgreementSectionName());
+                const auto *agreement = aboutWindow.findChild<QLabel *>(
+                    MainWindowUI::aboutUserAgreementLabelName());
+                check(agreementSection != nullptr && !agreementSection->isHidden() && agreement != nullptr &&
+                          agreement->text().contains(QStringLiteral("协议变更")),
+                      "关于页的用户协议折叠节显示正文",
+                      agreement != nullptr ? agreement->text().left(24) : QString());
                 if (button && status && link) {
                     const QString releaseList = MainWindowUI::aboutSourceUrl() + QStringLiteral("/releases");
                     const auto checkResponse = [&](const QByteArray &body, int httpStatus,

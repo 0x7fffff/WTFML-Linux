@@ -103,10 +103,4 @@ public:
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }
     static QString strictEgressKey() { return QStringLiteral("Agent/StrictEgress"); }
     static QString permissionModeSettingKey() { return QStringLiteral("Agent/PermissionMode"); }
-    /// 使用条款已同意到第几版（#389）。条款是「这台机器上的这个人」同意过的，
-    /// 所以不放在 profile 里：换模型服务不该重问一遍。条款实质内容变了就低于
-    /// `AgentTerms::currentVersion()`，下一次发送前重新弹一次。
-    static QString userTermsVersionKey() { return QStringLiteral("Agent/UserTermsVersion"); }
-    static int userTermsAcceptedVersion();
-    static void setUserTermsAcceptedVersion(int version);
 };

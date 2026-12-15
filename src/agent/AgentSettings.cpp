@@ -233,16 +233,6 @@ void AgentSettings::setStrictEgress(bool strict) {
     settings.sync();
 }
 
-int AgentSettings::userTermsAcceptedVersion() {
-    return QSettings().value(userTermsVersionKey(), 0).toInt();
-}
-
-void AgentSettings::setUserTermsAcceptedVersion(int version) {
-    QSettings settings;
-    settings.setValue(userTermsVersionKey(), version);
-    settings.sync();
-}
-
 QString AgentSettings::permissionModeKey(AgentPermissionMode mode) {
     switch (mode) {
     case AgentPermissionMode::Ask: return QStringLiteral("ask");

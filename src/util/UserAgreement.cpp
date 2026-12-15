@@ -1,11 +1,9 @@
 /**
- * @file AgentTerms.cpp
- * @brief 使用条款正文的加载（见 .hpp）。
+ * @file UserAgreement.cpp
+ * @brief 用户协议正文的加载（见 .hpp）。
  */
 
-#include "AgentTerms.hpp"
-
-#include "AgentPromptLibrary.hpp"
+#include "util/UserAgreement.hpp"
 
 #include "../../ui/UiLanguage.hpp"
 
@@ -13,12 +11,16 @@
 #include <QFile>
 #include <QString>
 
+/// 协议 qrc 编进静态库时，没人引用这个初始化函数就会被链接器丢掉。
+/// Q_INIT_RESOURCE 不能写在命名空间里；产品里 qrc 已自动初始化时再调用也无副作用。
+static void initUserAgreementResources() {
+    Q_INIT_RESOURCE(legal);
+}
+
 namespace {
 
-constexpr int kCurrentVersion = 1;
-
 QString resourcePath(const QString &language) {
-    return QStringLiteral(":/agent/legal/terms.%1.txt").arg(language);
+    return QStringLiteral(":/legal/user-agreement.%1.txt").arg(language);
 }
 
 QString loadBody(const QString &path) {
@@ -30,24 +32,15 @@ QString loadBody(const QString &path) {
     if (text.contains(QChar::ReplacementCharacter)) return {};
     text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    // 首行 `Version: N` 是版本标记，显示时去掉。
-    const qsizetype newline = text.indexOf(QLatin1Char('\n'));
-    const QString first = newline < 0 ? text : text.left(newline);
-    if (first.trimmed().startsWith(QLatin1String("Version:"), Qt::CaseInsensitive)) {
-        text = newline < 0 ? QString() : text.mid(newline + 1);
-    }
     return text.trimmed();
 }
 
 }  // namespace
 
-namespace AgentTerms {
-
-int currentVersion() { return kCurrentVersion; }
+namespace UserAgreement {
 
 QString text(const QString &language) {
-    // 静态库场景下 qrc 要显式初始化一次（和提示词那条同一个入口）。
-    AgentPromptLibrary::ensureResources();
+    initUserAgreementResources();
     QString wanted = language.trimmed();
     if (wanted.isEmpty()) wanted = UiLanguage::isEnglish() ? QStringLiteral("en") : QStringLiteral("zh-CN");
     QString body = loadBody(resourcePath(wanted));
@@ -57,4 +50,4 @@ QString text(const QString &language) {
     return body;
 }
 
-}  // namespace AgentTerms
+}  // namespace UserAgreement
