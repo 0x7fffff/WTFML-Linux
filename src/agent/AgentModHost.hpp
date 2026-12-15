@@ -86,6 +86,8 @@ public:
     /// 下载到 @p stagingDir 下，**按目标的大小和 SHA-1 校验**后才回 ok。
     virtual bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                                  const DownloadCompletion &done, QString *problem) = 0;
+    /// 只取消这次安装的下载或后台校验；已排队的回调仍由引擎按代次过滤。
+    virtual void cancelModDownload(const QString &stagingDir) { Q_UNUSED(stagingDir); }
 
     struct RepairOutcome {
         bool ok = false;

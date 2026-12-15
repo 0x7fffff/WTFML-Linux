@@ -237,7 +237,7 @@ public:
                               const AgentHostBackupPlan &plan, QString *backupId,
                               QString *problem, QStringList *skipped = nullptr) = 0;
     /// @param skippedSettings 修复备份里「修复后被改过、未还原」的设置键。
-    /// @param keptModified 安装/修复后又被改过、因此留着没删的新增文件（相对路径）。
+    /// @param keptModified 安装/修复后被改过或无法确认、因此留着没删的新增文件（相对路径）。
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
                                QString *preRestoreBackupId, QString *problem,
                                QStringList *skippedSettings = nullptr,

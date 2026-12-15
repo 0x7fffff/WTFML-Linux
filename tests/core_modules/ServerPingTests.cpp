@@ -683,6 +683,42 @@ void runServerPingTests() {
         waitFakeServer(shortBody);
     }
 
+    section("ZH9b. 状态帧的边界不随 TCP 分片改变");
+    {
+        const auto packet = [](const QByteArray &body) {
+            return ServerPing::varIntBytes(body.size()) + body;
+        };
+        const auto invalid = [](const QByteArray &bytes) {
+            const auto parsed = ServerPing::parseStatusFrame(bytes);
+            return parsed && !parsed->ok && parsed->kind == ServerPing::Kind::Protocol;
+        };
+        const QByteArray json = QByteArrayLiteral("{\"description\":\"first\"}") + QByteArray(128, ' ');
+        const QByteArray body = ServerPing::varIntBytes(0) + packet(json);
+        const QByteArray first = packet(body);
+        const QByteArray second = packet(ServerPing::varIntBytes(0) + packet(QByteArrayLiteral("{}")));
+        bool waits = true;
+        for (int n = 0; n < first.size(); ++n) {
+            if (ServerPing::parseStatusFrame(first.left(n))) waits = false;
+        }
+        const auto alone = ServerPing::parseStatusFrame(first);
+        const auto together = ServerPing::parseStatusFrame(first + second);
+        check(waits && alone && alone->ok && alone->motd == QStringLiteral("first"),
+              "ZH9b 分片到达时，长度前缀和正文都收全才解析");
+        check(together && together->ok && together->motd == QStringLiteral("first"),
+              "ZH9b 连续两帧只取第一帧");
+
+        // 分别把包号、JSON 长度字段、JSON 正文截在帧边界，界外字节不能补足它们。
+        for (const int cut : {0, 2, 10}) {
+            const QByteArray partial = packet(body.left(cut));
+            check(invalid(partial) && invalid(partial + body.mid(cut)),
+                  "ZH9b 后续字节不能补足第一帧中的字段", QString::number(cut));
+        }
+        check(invalid(packet(body + "x")), "ZH9b JSON 结束后帧内不能再有其他字节");
+        check(invalid(QByteArray(5, char(0x80))) &&
+                  invalid(QByteArray(4, char(0x80)) + char(0x10)),
+              "ZH9b 长度超出 32 位时立即判协议错误");
+    }
+
     section("ZH10. 几台一起问（并发）：三台假服务器互相等，串行必红");
     // 【这一节要证明的事】用户 ：「能多线程一起 ping 吗，一个个 ping 效率有点
     // 低」。判据不能是"量一遍耗时"——那是**环境说了算**的（本机连一个没人听的回环端口

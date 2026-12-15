@@ -79,7 +79,7 @@
 #include <QSettings>     // W7/W8：主题落盘那一趟（读写都在一个各自独立的窝里，见那一段）
 #include <QSlider>       // #74：应用级滚轮规矩也要盖住滑条（文字不透明度、着色强度…）
 #include <QSpinBox>
-#include <QTableWidget>  // U40c：附魔那张表的「和上一行同一件」那一列
+#include <QTableWidget>
 #include <QStackedWidget>
 #include <QStandardItemModel>  // Z13：rowActionTip() 只要一个真 model 的 index（不挂视图）
 #include <QStyleHints>   // W2：深浅那一档是平台给的（`colorScheme()`），offscreen 上恒 Unknown

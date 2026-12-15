@@ -294,15 +294,11 @@ public:
     void focusSearch() { m_search->setFocus(Qt::PopupFocusReason); }
     QString selectedId() const { return m_selectedId; }
     int contentHeight() const {
-        int height = m_search->height() + layout()->spacing();
-        if (m_list->isHidden()) return height + m_empty->minimumHeight();
-        for (int row = 0; row < m_list->count(); ++row) height += m_list->sizeHintForRow(row);
-        return height;
+        return m_search->sizeHint().height() + layout()->spacing() + m_fullListHeight;
     }
 
     MainWindowUI::HomePickerInstanceHandler onActivate;
     std::function<void()> onSelectionChanged;
-    std::function<void()> onRebuilt;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
@@ -360,6 +356,7 @@ private:
     bool m_confirmSelection;
     QString m_selectedId;
     bool m_groupRecent;
+    int m_fullListHeight = 0;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_empty = nullptr;
@@ -381,7 +378,6 @@ public:
             close();
             if (onPick) onPick(folder, id);
         };
-        m_content->onRebuilt = [this]() { if (isVisible()) place(); };
         // 底部一行：上面一道细线（设计稿 .foot box-shadow 0 -1px 0 line）。
         auto *line = new QWidget(this);
         line->setFixedHeight(1);
@@ -428,19 +424,29 @@ protected:
         markAnchorOpen(m_anchor, false);
         GlassPopover::closeEvent(e);
     }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // 窗口缩放时锚点由外层布局稍后挪位，跟着重摆免得弹层留在旧位置。
+        if (isVisible() && watched == m_anchor &&
+            (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
+            place();
+        }
+        return GlassPopover::eventFilter(watched, event);
+    }
     void place() override {
         QWidget *host = parentWidget();
         if (host == nullptr || m_anchor == nullptr) return;
         const QPoint a = m_anchor->mapTo(host, QPoint(0, 0));
-        // 定宽：不随当前实例名变（#194）；锚点那块由 kHomeInstancePickerWidth - 12 封顶，盖得住。
-        const int width = qMin(kPickerWidth, host->width() - 16);
-        const int top = qMax(48, a.y() - 6);
+        // 宽随窗宽在 [kPickerWidth, 760] 按 45% 扩，不随实例名变（#194）；名字块由 kPickerWidth - 12 封顶。
+        const int width = qMin(qBound(kPickerWidth, qRound(host->width() * 0.45), 760), host->width() - 16);
         const int x = qBound(8, a.x() - 6, qMax(8, host->width() - width - 8));
-        // 想要的高 = 搜索 + 列表全部行 + 底栏；下面放不下就收到窗底留 16。
+        // 想要的高 = 搜索 + 全部行 + 底栏；往下放不下时上限扩到窗高 60% 并向上长，底边留 16、顶边不小于 48。
         const QMargins m = layout()->contentsMargins();
         const int chrome = m.top() + m.bottom() + 6 + 1 + 6 + 32;
         const int wanted = chrome + m_content->contentHeight() + 2;
-        const int height = qMax(160, qMin(wanted, host->height() - top - 16));
+        const int anchorTop = qMax(48, a.y() - 6);
+        const int maxHeight = qMax(host->height() - anchorTop - 16, qRound(host->height() * 0.6));
+        const int height = qMax(160, qMin(wanted, maxHeight));
+        const int top = qMax(48, qMin(a.y() - 6, host->height() - 16 - height));
         setGeometry(x, top, width, height);
         raise();
     }
@@ -491,9 +497,17 @@ void InstancePickerList::rebuild() {
         const bool any = firstInstance() != nullptr;
         m_empty->setVisible(!any);
         m_list->setVisible(any);
+        if (terms.isEmpty()) {
+            if (!any) {
+                m_fullListHeight = m_empty->minimumHeight();
+            } else {
+                int rowsHeight = 0;
+                for (int row = 0; row < m_list->count(); ++row) rowsHeight += m_list->sizeHintForRow(row);
+                m_fullListHeight = rowsHeight;
+            }
+        }
     }
     if (onSelectionChanged) onSelectionChanged();
-    if (onRebuilt) onRebuilt();
 }
 
 // ---------------------------------------------------------------------------

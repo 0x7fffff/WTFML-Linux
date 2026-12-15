@@ -14,6 +14,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -70,6 +71,8 @@ private:
     QString m_root;
 };
 
+class AgentRepairTransactionStore;
+
 /// 智能体备份的统一视图：新格式是当前游戏文件夹 `cache/backups/files` 下的 Files 备份，
 /// 旧格式是上面冻结的维护备份库（只认 owner=agent 的条目）。
 namespace AgentBackups {
@@ -119,8 +122,12 @@ struct RestorePlan {
     QStringList removePaths;  ///< 要删掉的新增文件
     /// 没被更新的备份改写过的才带 D2-1 记的 sha1。
     QHash<QString, QString> removeHashes;
+    /// 最早加入时就没有摘要的路径（旧备份）。还原时保留并报告，不能当作内容没变。
+    QSet<QString> removeUnverified;
 };
 RestorePlan restorePlan(const QList<Item> &group);
+/// 只有原事务登记的备份可以沿用这次修复的预算。
+qint64 safetyBudget(const Item &item, const AgentRepairTransactionStore &store);
 /// 新旧两库里 @p instanceId 的备份（为空 = 全部），从新到旧。@p legacy 为空则不读旧库。
 QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy);
 /// 读回一份备份的全部文件（新格式逐个核对 sha1，旧格式解密）。

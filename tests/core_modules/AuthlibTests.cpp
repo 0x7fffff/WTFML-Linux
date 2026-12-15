@@ -2,7 +2,7 @@
  * @file AuthlibTests.cpp
  * @brief 第三方认证（Yggdrasil / authlib-injector）的验证。
  *
- * 这一节只碰纯逻辑与盘上的形状，**不联网**：地址规范化、元数据校验（含
+ * 这一节用内存回复，**不联网**：地址规范化、元数据校验（含
  * `feature.enable_mojang_anti_features` 那道门槛）、凭据在活动槽与账号列表里的往返、
  * 以及启动时那条 `-javaagent:` 的拼法。真正的 /authserver 请求由本机假服务端那一套
  * 覆盖不到这一节 —— 不在这里重复造一个 HTTP 服务器。
@@ -13,8 +13,69 @@
 #include "auth/AccountStore.hpp"
 #include "auth/AuthlibClient.hpp"
 #include "auth/TokenStore.hpp"
+#include "net/HttpClient.hpp"
+#include "net/RequestBudget.hpp"
+
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 
 namespace {
+
+// 不给 Content-Length，最后一块只发 finished，验证收尾和 readyRead 共用同一份预算。
+class AuthlibMemoryReply final : public QNetworkReply {
+public:
+    AuthlibMemoryReply(QObject *parent, const QNetworkRequest &request, int status,
+                       QList<QByteArray> parts)
+        : QNetworkReply(parent), m_parts(std::move(parts)) {
+        setRequest(request);
+        setUrl(request.url());
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        QTimer::singleShot(0, this, &AuthlibMemoryReply::deliver);
+    }
+
+    void abort() override {
+        aborted = true;
+        setFinished(true);
+        emit finished();
+    }
+    qint64 bytesAvailable() const override { return m_data.size(); }
+    bool aborted = false;
+
+private:
+    void deliver() {
+        if (isFinished()) return;
+        if (!m_parts.isEmpty()) m_data += m_parts.takeFirst();
+        if (m_parts.isEmpty()) {
+            setFinished(true);
+            emit finished();
+        } else {
+            emit readyRead();
+            QTimer::singleShot(0, this, &AuthlibMemoryReply::deliver);
+        }
+    }
+    qint64 readData(char *out, qint64 maxSize) override {
+        const auto count = qMin(maxSize, bytesAvailable());
+        std::copy_n(m_data.constData(), count, out);
+        m_data.remove(0, count);
+        return count;
+    }
+    QList<QByteArray> m_parts;
+    QByteArray m_data;
+};
+
+class AuthlibMemoryNetwork final : public QNetworkAccessManager {
+public:
+    QList<QByteArray> parts;
+    int status = 200;
+    AuthlibMemoryReply *last = nullptr;
+
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        last = new AuthlibMemoryReply(this, request, status, parts);
+        return last;
+    }
+};
 
 QByteArray metadataWith(bool antiFeatures, bool publicKey = true) {
     QJsonObject object;
@@ -95,6 +156,41 @@ void runAuthlibTests() {
               "ZM6 空正文拒绝");
         check(AuthlibClient::parseServerMetadata(root, metadataWith(true), nullptr, &error),
               "ZM7 不接出参时也能只判通过与否");
+    }
+
+    section("ZM. 第三方认证：同步响应限长");
+    {
+        AuthlibMemoryNetwork network;
+        const auto root = sampleServer().apiRoot;
+        const int before = RequestBudget::snapshot().control;
+        const auto send = [&](int limit, HttpClient::ResponseFormat format) {
+            return HttpClient::send(&network, root, HttpClient::Verb::Get, {}, {}, {}, 2000,
+                                    {}, limit, format);
+        };
+        network.parts = {R"({"a":)", "1}"};
+        const auto exact = send(7, HttpClient::ResponseFormat::Json);
+        check(exact.ok() && exact.json.value("a").toInt() == 1 && exact.raw.size() == 7,
+              "ZM8 分块正文恰好达限，正常解析 JSON");
+        const auto raw = send(7, HttpClient::ResponseFormat::Raw);
+        check(raw.ok() && raw.raw == exact.raw && raw.json.isEmpty(),
+              "ZM9 原始字节模式保留完整正文，不自动解析 JSON");
+        const auto overflow = send(6, HttpClient::ResponseFormat::Json);
+        check(!overflow.ok() && overflow.bodyTooLarge && !overflow.networkError.isEmpty() &&
+                  overflow.raw.isEmpty() && overflow.json.isEmpty(),
+              "ZM10 收尾超过一字节也拒绝，不交付半截正文");
+        network.status = 403;
+        network.parts = {"ab", "cd", "ef"};
+        const auto rejected = send(3, HttpClient::ResponseFormat::Json);
+        check(rejected.bodyTooLarge && network.last->aborted && rejected.raw.isEmpty(),
+              "ZM11 错误响应分块累计超限会在 finished 前中止");
+        network.status = 200;
+        network.parts = {metadataWith(true).leftJustified(AuthlibClient::kMaxMetadataBytes, ' '), " ", " "};
+        QString error;
+        AuthlibClient::Failure failure;
+        check(!AuthlibClient::resolveServer(&network, root.toString(), nullptr, &error, &failure) &&
+                  network.last->aborted && !error.isEmpty() && failure == AuthlibClient::Failure::Other,
+              "ZM12 认证发现用 512 KiB 的专用上限");
+        check(RequestBudget::snapshot().control == before, "ZM13 响应超限后归还请求额度");
     }
 
     section("ZN. 第三方认证：凭据形状与 agent 参数");
