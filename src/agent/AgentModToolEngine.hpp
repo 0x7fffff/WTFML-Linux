@@ -142,6 +142,8 @@ private:
         QString modsDir;
         bool modsTruncated = false;
         QString projectId;
+        /// 平台来源：modrinth（默认）/ curseforge。
+        QString source = QStringLiteral("modrinth");
         int limit = 20;
         QJsonObject egress;
         QJsonObject readData;
@@ -165,7 +167,12 @@ private:
         /// `mods.installFix` 的 `replace`：装完新版本后从工作区里删掉的旧文件名。
         QStringList replaceFiles;
         // mods.resolveCompatibleSet
-        QList<QPair<QString, QString>> targets;  ///< (projectId, modId)
+        struct SetTarget {
+            QString projectId;
+            QString modId;
+            QString source;
+        };
+        QList<SetTarget> targets;
         QStringList keep;         ///< 必须保留启用的 mod id
         bool allowDisable = true;
         // mods.bisect

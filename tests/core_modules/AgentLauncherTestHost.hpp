@@ -347,6 +347,8 @@ public:
 
     // ---------- 资源搜索 / 安装（#283 D2-3）----------
     AgentHostResourceSearchResult resourceSearchResult;
+    /// 按 `request.source` 分开摆搜索结果（合并源/单源失败用例）。
+    QHash<QString, AgentHostResourceSearchResult> resourceSearchBySource;
     AgentHostResourcePreviewResult resourcePreviewResult;
     AgentHostResourceInstallResult resourceInstallResult;
     bool searchStarts = true;
@@ -379,7 +381,11 @@ public:
             if (errorCode != nullptr) *errorCode = resourceErrorCode;
             return false;
         }
-        if (done) done(resourceSearchResult);
+        if (done) {
+            done(resourceSearchBySource.contains(request.source)
+                     ? resourceSearchBySource.value(request.source)
+                     : resourceSearchResult);
+        }
         return true;
     }
     bool previewResourceInstall(const QString &sessionId,

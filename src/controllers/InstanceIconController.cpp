@@ -447,6 +447,84 @@ QSet<QString> InstanceIconController::recognizedResourceKeysUnder(const QString 
     return keys;
 }
 
+void InstanceIconController::recognizeInstanceHeadless(
+    const QString &instanceId, const HeadlessRecognizeCompletion &done) {
+    if (instanceId.isEmpty()) {
+        if (done) done(false, tr("实例不存在。"));
+        return;
+    }
+    m_headlessRecognizeCallbacks[instanceId].append(done);
+    if (m_headlessRecognizeThreads.contains(instanceId)) return;
+
+    const QHash<QString, QString> dirs = m_host.fileDirs(instanceId);
+    const QString modsDir = dirs.value(QStringLiteral("mod"));
+    QStringList candidates;
+    const QDir dir(modsDir);
+    if (dir.exists()) {
+        const QFileInfoList entries =
+            dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &info : entries) {
+            if (InstanceIconLookup::isLookupCandidate(info.absoluteFilePath())) {
+                candidates.append(info.absoluteFilePath());
+            }
+        }
+    }
+    InstanceIconLookup::Options options;
+    options.curseForgeApiKey = m_settings != nullptr ? m_settings->curseForgeApiKey() : QString();
+    options.modrinthApiBaseOverride =
+        m_settings != nullptr ? m_settings->modrinthApiBaseOverride() : QString();
+    options.curseForgeApiBaseOverride =
+        m_settings != nullptr ? m_settings->curseForgeApiBaseOverride() : QString();
+    options.cacheDir = AppPaths::instanceIconCacheDir();
+    options.cacheKey = instanceId;
+
+    QThread *thread = QThread::create([this, instanceId, candidates, options]() {
+        const InstanceIconLookup::Result result =
+            InstanceIconLookup::lookup(candidates, options);
+        QMetaObject::invokeMethod(
+            this,
+            [this, instanceId, result]() {
+                for (const InstanceIconLookup::Found &found :
+                     InstanceIconLookup::dedupeByPriority(result.found)) {
+                    const QString fileKey = instanceIconCacheKey(found.path);
+                    const auto known = m_fileResources.constFind(fileKey);
+                    if (known != m_fileResources.constEnd() &&
+                        InstanceIconLookup::sourcePriority(known.value().source) >
+                            InstanceIconLookup::sourcePriority(found.hit.source)) {
+                        continue;
+                    }
+                    m_fileResources.insert(fileKey, found.hit);
+                }
+                const bool complete = result.problem.isEmpty();
+                if (complete) {
+                    m_instanceIcons.versionId = instanceId;
+                    m_instanceIcons.dirsSignature = fileDirsSignature(m_host.fileDirs(instanceId));
+                }
+                if (!complete) {
+                    m_host.log(tr("资源反查未完成：%1").arg(result.problem));
+                }
+                // 先摘掉在飞标记再回调：回调里可能立刻再发起一次识别（例如前一步失败后
+                // 另一条路径重试），旧线程的 finished 还没排队回来，不能让它误以为还在飞。
+                m_headlessRecognizeThreads.remove(instanceId);
+                const QList<HeadlessRecognizeCompletion> callbacks =
+                    m_headlessRecognizeCallbacks.take(instanceId);
+                for (const HeadlessRecognizeCompletion &callback : callbacks) {
+                    if (callback) callback(complete, result.problem);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    m_headlessRecognizeThreads.insert(instanceId, thread);
+    thread->setParent(this);
+    connect(thread, &QThread::finished, this, [this, thread, instanceId] {
+        if (m_headlessRecognizeThreads.value(instanceId) == thread) {
+            m_headlessRecognizeThreads.remove(instanceId);
+        }
+        thread->deleteLater();
+    });
+    thread->start();
+}
+
 bool InstanceIconController::recognizedInstanceIs(const QString &instanceId) const {
     // 说的是"这个实例到底认过没有"，而不是"认出来几个" —— 一个都没认出（新实例、全是
     // 自己改过的 jar）和"没进过文件管理页"都表现为空表，而界面上那两句话不一样。

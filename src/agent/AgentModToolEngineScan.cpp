@@ -253,7 +253,123 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
                                .arg(AgentModGraph::refFor(graph.hash)),
                            QStringLiteral("invalid_arguments"));
     }
-    QJsonObject data = graph.subgraph(roots, depth);
+    const QString requestedDetail =
+        call.arguments.value(QStringLiteral("detail")).toString().trimmed().toLower();
+    const QString detail = requestedDetail.isEmpty() ? QStringLiteral("summary") : requestedDetail;
+    if (detail != QStringLiteral("summary") && detail != QStringLiteral("full")) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine",
+                                                       "detail 只收 summary 或 full。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    const QJsonObject fullSlice = graph.subgraph(roots, depth);
+    const QJsonArray fullNodes = fullSlice.value(QStringLiteral("nodes")).toArray();
+    const QJsonArray fullEdges = fullSlice.value(QStringLiteral("edges")).toArray();
+    constexpr int kGraphInlineLimit = 12000;
+    QString artifactId;
+    const auto storeFullArtifact = [&](const QJsonObject &fullData) -> QString {
+        if (m_artifacts == nullptr) return QString();
+        const QString json =
+            QString::fromUtf8(QJsonDocument(fullData).toJson(QJsonDocument::Compact));
+        if (json.toUtf8().size() <= kGraphInlineLimit) return QString();
+        QString id;
+        if (m_artifacts->putModelReadable(context.sessionId, json, &id)) return id;
+        return QString();
+    };
+    QJsonObject data;
+    QString summary;
+    if (detail == QStringLiteral("full")) {
+        data = fullSlice;
+        data.insert(QStringLiteral("detail"), QStringLiteral("full"));
+        const QString storedId = storeFullArtifact(fullSlice);
+        if (!storedId.isEmpty()) {
+            data = QJsonObject{
+                {QStringLiteral("graphRef"), fullSlice.value(QStringLiteral("graphRef"))},
+                {QStringLiteral("graphHash"), fullSlice.value(QStringLiteral("graphHash"))},
+                {QStringLiteral("nodeCount"), graph.nodes.size()},
+                {QStringLiteral("edgeCount"), graph.edges.size()},
+                {QStringLiteral("subgraphNodeCount"), fullNodes.size()},
+                {QStringLiteral("subgraphEdgeCount"), fullEdges.size()},
+                {QStringLiteral("detail"), QStringLiteral("full")},
+                {QStringLiteral("artifactId"), storedId},
+                {QStringLiteral("fullArtifactId"), storedId},
+                {QStringLiteral("note"),
+                 QCoreApplication::translate(
+                     "AgentModToolEngine",
+                     "完整依赖图超过内联上限，已写入 artifact；用 artifact.read 按 offset/length 读取。")}};
+        }
+        summary = QCoreApplication::translate(
+                      "AgentModToolEngine", "依赖图：%1 个模组、%2 条边（完整）")
+                      .arg(graph.nodes.size())
+                      .arg(graph.edges.size());
+    } else {
+        QJsonArray unsatisfied;
+        bool constraintsTruncated = false;
+        bool missingTruncated = false;
+        for (const QJsonValue &value : fullEdges) {
+            const QJsonObject edge = value.toObject();
+            if (edge.value(QStringLiteral("satisfied")).toString() != QStringLiteral("no")) {
+                continue;
+            }
+            if (unsatisfied.size() >= 20) {
+                constraintsTruncated = true;
+                break;
+            }
+            QJsonObject row{{QStringLiteral("from"), edge.value(QStringLiteral("from"))},
+                            {QStringLiteral("to"), edge.value(QStringLiteral("to"))},
+                            {QStringLiteral("relation"), edge.value(QStringLiteral("relation"))},
+                            {QStringLiteral("satisfied"), QStringLiteral("no")}};
+            if (edge.contains(QStringLiteral("versionRange"))) {
+                row.insert(QStringLiteral("versionRange"), edge.value(QStringLiteral("versionRange")));
+            }
+            if (edge.contains(QStringLiteral("source"))) {
+                row.insert(QStringLiteral("source"), edge.value(QStringLiteral("source")));
+            }
+            unsatisfied.append(row);
+        }
+        QJsonArray missing;
+        for (const QJsonValue &value : fullSlice.value(QStringLiteral("missing")).toArray()) {
+            if (missing.size() >= 20) {
+                missingTruncated = true;
+                break;
+            }
+            missing.append(value);
+        }
+        data = QJsonObject{
+            {QStringLiteral("graphRef"), fullSlice.value(QStringLiteral("graphRef"))},
+            {QStringLiteral("graphHash"), fullSlice.value(QStringLiteral("graphHash"))},
+            {QStringLiteral("detail"), QStringLiteral("summary")},
+            {QStringLiteral("nodeCount"), graph.nodes.size()},
+            {QStringLiteral("edgeCount"), graph.edges.size()},
+            {QStringLiteral("nodes"), graph.nodes.size()},
+            {QStringLiteral("edges"), graph.edges.size()},
+            {QStringLiteral("subgraphNodes"), fullNodes.size()},
+            {QStringLiteral("subgraphEdges"), fullEdges.size()},
+            {QStringLiteral("unsatisfiedConstraints"), unsatisfied},
+            {QStringLiteral("constraintsTruncated"), constraintsTruncated},
+            {QStringLiteral("missing"), missing},
+            {QStringLiteral("missingTruncated"), missingTruncated}};
+        if (!roots.isEmpty()) {
+            data.insert(QStringLiteral("subgraphRoots"), QJsonArray::fromStringList(roots));
+            data.insert(QStringLiteral("subgraphDepth"), depth);
+        }
+        const QString storedId = storeFullArtifact(fullSlice);
+        if (!storedId.isEmpty()) {
+            data.insert(QStringLiteral("fullArtifactId"), storedId);
+            data.insert(QStringLiteral("artifactId"), storedId);
+        }
+        summary = QCoreApplication::translate(
+                      "AgentModToolEngine",
+                      "依赖图：%1 个模组、%2 条边%3；%4 项不满足约束")
+                      .arg(graph.nodes.size())
+                      .arg(graph.edges.size())
+                      .arg(roots.isEmpty()
+                               ? QString()
+                               : QCoreApplication::translate("AgentModToolEngine",
+                                                             "（子图 %1 个节点）")
+                                     .arg(fullNodes.size()))
+                      .arg(unsatisfied.size());
+    }
     QJsonArray evidence;
     evidence.append(QJsonObject{
         {QStringLiteral("id"), QStringLiteral("E1")},
@@ -266,15 +382,6 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
              .arg(graph.edges.size())}});
     data.insert(QStringLiteral("evidence"), evidence);
     data.insert(QStringLiteral("truncated"), m_graphTruncated);
-    const QString summary = QCoreApplication::translate(
-                                "AgentModToolEngine", "依赖图：%1 个模组、%2 条边%3")
-                                .arg(graph.nodes.size())
-                                .arg(graph.edges.size())
-                                .arg(roots.isEmpty()
-                                         ? QString()
-                                         : QCoreApplication::translate("AgentModToolEngine",
-                                                                       "（子图：%1）")
-                                               .arg(roots.join(QStringLiteral(", "))));
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata,
                        QCoreApplication::translate("AgentModToolEngine", "模组依赖图"), summary,
                        summary, std::move(data));

@@ -121,8 +121,10 @@ public:
                            QString *problem) override;
     bool resolveModTarget(const QString &instanceId, const QString &projectId,
                           const QString &versionId, const QString &expectedSha1,
-                          const ResolveCompletion &done, QString *problem) override;
-    bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
+                          const QString &source, const ResolveCompletion &done,
+                          QString *problem) override;
+    bool listModVersions(const QString &instanceId, const QString &projectId,
+                         const QString &source, int limit,
                          const VersionListCompletion &done, QString *problem) override;
     bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                          const DownloadCompletion &done, QString *problem) override;
