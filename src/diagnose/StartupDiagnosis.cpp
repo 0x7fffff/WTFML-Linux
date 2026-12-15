@@ -2,6 +2,7 @@
  */
 
 #include "diagnose/StartupDiagnosis.hpp"
+#include "manage/VersionIntegrity.hpp"
 #include <QCoreApplication>
 
 #include <algorithm>
@@ -66,12 +67,14 @@ int severityRank(Severity severity) {
 }
 
 void appendFinding(Report *report, Severity severity, const QString &title,
-                   const QString &detail = QString(), const QString &hint = QString()) {
+                   const QString &detail = QString(), const QString &hint = QString(),
+                   const QString &code = QString()) {
     Finding finding;
     finding.severity = severity;
     finding.title = title;
     finding.detail = detail;
     finding.hint = hint;
+    finding.code = code;
     report->findings.append(finding);
     if (severity == Severity::Problem) ++report->problems;
     if (severity == Severity::Warning) ++report->warnings;
@@ -255,6 +258,47 @@ Report analyze(const Inputs &inputs) {
                           inputs.loaderVersion.isEmpty()
                               ? QString()
                               : QStringLiteral(" %1").arg(inputs.loaderVersion)));
+    }
+
+    // ---------- 1b. 加载器 profile ----------
+    if (!inputs.runtimeVersionJson.isEmpty()) {
+        const VersionIntegrity::ProfileReport profile = VersionIntegrity::checkLoaderProfile(
+            inputs.runtimeVersionJson, inputs.versionId, inputs.versionDir, inputs.librariesDir);
+        if (!profile.ok) {
+            int declarations = 0;
+            int files = 0;
+            QStringList missingDeclarations;
+            QStringList missingFiles;
+            for (const VersionIntegrity::ProfileIssue &issue : profile.issues) {
+                if (issue.kind == QStringLiteral("declaration_missing")) {
+                    ++declarations;
+                    missingDeclarations.append(issue.coordinate);
+                } else if (issue.kind == QStringLiteral("file_missing")) {
+                    ++files;
+                    missingFiles.append(issue.relativePath);
+                }
+            }
+            QStringList detailParts;
+            if (!missingDeclarations.isEmpty()) {
+                detailParts << QCoreApplication::translate("StartupDiagnosis", "缺少声明：%1")
+                                   .arg(missingDeclarations.join(QStringLiteral(", ")));
+            }
+            if (!missingFiles.isEmpty()) {
+                detailParts << QCoreApplication::translate("StartupDiagnosis", "缺少文件：%1")
+                                   .arg(missingFiles.join(QStringLiteral(", ")));
+            }
+            appendFinding(
+                &report, Severity::Problem,
+                QCoreApplication::translate("StartupDiagnosis",
+                                            "加载器 profile 不完整：缺 %1 项声明、%2 个文件")
+                    .arg(declarations)
+                    .arg(files),
+                detailParts.join(QLatin1Char('\n')),
+                QCoreApplication::translate(
+                    "StartupDiagnosis",
+                    "可重装加载器或修复核心文件（loader.install / loader.attach / instance.repairCore）。"),
+                QStringLiteral("startup-profile"));
+        }
     }
 
     // ---------- 2. Java ----------

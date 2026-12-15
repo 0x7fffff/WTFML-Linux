@@ -599,13 +599,28 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             AgentToolResult result;
             result.status = summary.ok ? AgentToolResult::Status::Ok
                                        : AgentToolResult::Status::Error;
-            // 没过时把 loader 自己给的结论摆到摘要里：不然模型只看到「没达到目标」，
-            // 真因得自己去 2K 字符的日志尾里抠（#297）。
+            // 没过时把结论摆到摘要里：优先用 launchFailureFindings 的一句话原因
+            // （核心库缺失 / 首条 stderr 异常），再退到 loader 自己的模组解析冲突。
             const AgentDiagnosticProjection::ModResolutionFindings findings =
                 AgentDiagnosticProjection::modResolutionFindings(
                     verification.value(QStringLiteral("logTail")).toString());
+            const AgentDiagnosticProjection::LaunchFailureFindings launchFindings =
+                AgentDiagnosticProjection::launchFailureFindings(
+                    verification.value(QStringLiteral("logTail")).toString());
+            const QString failureSummary =
+                !verification.value(QStringLiteral("failureSummary")).toString().isEmpty()
+                    ? verification.value(QStringLiteral("failureSummary")).toString()
+                    : launchFindings.summary;
+            const QJsonArray failureSignals =
+                !verification.value(QStringLiteral("failureSignals")).toArray().isEmpty()
+                    ? verification.value(QStringLiteral("failureSignals")).toArray()
+                    : launchFindings.failureSignals;
             if (summary.ok) {
                 result.summary = QStringLiteral("事务验证通过。");  // i18n-ignore
+            } else if (!failureSummary.isEmpty()) {
+                result.summary = QCoreApplication::translate(
+                                     "AgentRepairToolEngine", "事务验证没有达到目标：%1")
+                                     .arg(failureSummary);
             } else if (!findings.firstConflict().isEmpty()) {
                 result.summary = QCoreApplication::translate(
                                      "AgentRepairToolEngine", "事务验证没有达到目标：%1")
@@ -629,6 +644,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                  verification.value(QStringLiteral("exitCode"))},
                 {QStringLiteral("crashDetected"),
                  verification.value(QStringLiteral("crashDetected"))},
+                {QStringLiteral("failureSummary"), failureSummary},
+                {QStringLiteral("failureSignals"), failureSignals},
                 {QStringLiteral("logArtifactId"),
                  verification.value(QStringLiteral("logArtifactId"))},
                 {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},

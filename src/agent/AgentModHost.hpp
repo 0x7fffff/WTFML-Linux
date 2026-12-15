@@ -15,6 +15,7 @@
 #pragma once
 
 #include "AgentModCompat.hpp"
+#include "../manage/VersionIntegrity.hpp"
 
 #include <QJsonArray>
 #include <QList>
@@ -88,6 +89,10 @@ public:
     struct RepairOutcome {
         bool ok = false;
         QString problem;
+        /// 实际从缺失/损坏变为完好的文件（相对游戏目录，不含盘符/绝对路径）。
+        QStringList changedFiles;
+        /// 修复结束后的加载器 profile 检查（与 instance.integrity 的 profile 同形）。
+        VersionIntegrity::ProfileReport profile;
     };
     using RepairCompletion = std::function<void(const RepairOutcome &outcome)>;
     /// 复用 `VersionManager::repairVersionFiles()`：客户端 jar、库、资源索引。

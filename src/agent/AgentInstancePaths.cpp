@@ -55,6 +55,11 @@ QList<Source> logSources(const QString &instanceId) {
             sources.append({QStringLiteral("instance"), latest,
                             versionPrefix(instanceId) + QStringLiteral("/logs/latest.log")});
         }
+        const QString debug = AppPaths::versionDir(instanceId) + QStringLiteral("/logs/debug.log");
+        if (QFileInfo(debug).isFile()) {
+            sources.append({QStringLiteral("instance-debug"), debug,
+                            versionPrefix(instanceId) + QStringLiteral("/logs/debug.log")});
+        }
     }
     const QString sharedLatest = AppPaths::minecraftDir() + QStringLiteral("/logs/latest.log");
     if (QFileInfo(sharedLatest).isFile()) {

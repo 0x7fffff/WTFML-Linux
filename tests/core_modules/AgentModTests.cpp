@@ -388,11 +388,13 @@ public:
     QString installedLoader;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
-                        QList<bool> *stableOut, QString *problem) override {
+                        QList<bool> *stableOut, QString *problem,
+                        QString *errorCode = nullptr) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(loader);
         Q_UNUSED(minecraftVersion);
         Q_UNUSED(problem);
+        Q_UNUSED(errorCode);
         if (versionsOut != nullptr) *versionsOut = QStringList{QStringLiteral("0.20.1")};
         if (stableOut != nullptr) *stableOut = QList<bool>{true};
         return true;
@@ -462,6 +464,9 @@ public:
     QString cancelledStagingDir;
     bool repairOk = true;
     int repairCalls = 0;
+    QStringList repairChangedFiles;
+    bool repairProfileOk = true;
+    int repairProfileDeclarationsMissing = 0;
 
     static void queue(const std::function<void()> &work) {
         QObject *context = QCoreApplication::instance();
@@ -543,6 +548,15 @@ public:
         ++repairCalls;
         AgentModHost::RepairOutcome outcome;
         outcome.ok = repairOk;
+        outcome.changedFiles = repairChangedFiles;
+        outcome.profile.ok = repairProfileOk;
+        for (int i = 0; i < repairProfileDeclarationsMissing; ++i) {
+            outcome.profile.issues.append(
+                {QStringLiteral("declaration_missing"),
+                 QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+                 QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                                "client-1.20.1-20230612.114412-srg.jar")});
+        }
         if (!repairOk) outcome.problem = QStringLiteral("模拟修复失败");
         queue([done, outcome] { done(outcome); });
         return true;
@@ -1471,6 +1485,44 @@ displayName="Forge Example"
     check(collector.result.status == AgentToolResult::Status::Ok,
           "模组工具：核心修复成功", collector.result.summary);
     check(modHost.repairCalls == 1, "模组工具：宿主被要求修核心文件");
+    check(collector.result.data.value(QStringLiteral("changedFiles")).toArray().size() == 0 &&
+              collector.result.data.value(QStringLiteral("profile")).toObject()
+                  .value(QStringLiteral("ok")).toBool() &&
+              collector.result.summary.contains(QStringLiteral("未发现可补的文件")) &&
+              !collector.result.summary.contains(QStringLiteral("修复完成")),
+          "模组工具：空变更时不报修复完成", collector.result.summary);
+    {
+        modHost.repairChangedFiles = QStringList{QStringLiteral("libraries/a.jar")};
+        collector.done = false;
+        result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：核心修复再次请求审批");
+        engine.resolveApproval(approvalIdOf(result), true);
+        check(waitFor(collector), "模组工具：核心修复再次在时限内交付");
+        check(collector.result.status == AgentToolResult::Status::Ok &&
+                  collector.result.data.value(QStringLiteral("changedFiles")).toArray().size() == 1 &&
+                  collector.result.summary.contains(QStringLiteral("修复完成")),
+              "模组工具：changedFiles 非空时报告修复完成", collector.result.summary);
+        modHost.repairChangedFiles.clear();
+    }
+    {
+        modHost.repairProfileOk = false;
+        modHost.repairProfileDeclarationsMissing = 2;
+        collector.done = false;
+        result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
+        engine.resolveApproval(approvalIdOf(result), true);
+        check(waitFor(collector), "模组工具：缺声明核心修复在时限内交付");
+        check(collector.result.status == AgentToolResult::Status::Ok &&
+                  collector.result.summary.contains(QStringLiteral("未发现可补的文件")) &&
+                  collector.result.summary.contains(QStringLiteral("2 项声明缺失")) &&
+                  collector.result.data.value(QStringLiteral("nextStep")).toString().contains(
+                      QStringLiteral("loader.install")) &&
+                  !collector.result.summary.contains(QStringLiteral("修复完成")),
+              "模组工具：profile 有缺失时提示 loader.install / loader.attach",
+              collector.result.summary);
+        modHost.repairProfileOk = true;
+        modHost.repairProfileDeclarationsMissing = 0;
+    }
 
     // ---------------------------------------------------------------- 依赖图
     {

@@ -45,6 +45,8 @@ constexpr int kLogTailLineLimit = 500;
 struct Facts {
     /// 进程退出码。**Windows 上崩溃给的是 NTSTATUS**（高位是 0xC0），所以它是负的。
     int exitCode = 0;
+    /// 退出码是否真的知道。旧启动记录没有这一格时为 false（exitCode 仍是 0，不得写成「退出码 0」）。
+    bool exitCodeKnown = true;
     /// `QProcess::ExitStatus == CrashExit`。
     bool crashed = false;
 

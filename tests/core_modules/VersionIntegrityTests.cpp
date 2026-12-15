@@ -457,6 +457,93 @@ void runVersionIntegrityTests() {
               "★ ZN7 没跑起来那一档：纯文本只有标题 + 那句 error", failedText);
     }
 
+    // ---------- ZN8. 加载器 profile：声明缺失 / 文件缺失 / 未知不误报 ----------
+    {
+        const QString libsDir = temp.path() + QStringLiteral("/libraries");
+        QDir().mkpath(libsDir);
+        QJsonObject flatForge;
+        flatForge[QStringLiteral("clientVersion")] = QStringLiteral("1.20.1");
+        flatForge[QStringLiteral("libraries")] = QJsonArray{
+            QJsonObject{{QStringLiteral("name"),
+                         QStringLiteral("net.minecraftforge:forge:1.20.1-47.3.22:universal")}}};
+        const VersionIntegrity::ProfileReport missing = VersionIntegrity::checkLoaderProfile(
+            flatForge, QStringLiteral("flat-forge"), temp.path(), libsDir);
+        check(!missing.ok && !missing.unknown && missing.issues.size() == 3 &&
+                  missing.declarationMissing() == 3 && missing.fileMissing() == 0,
+              "ZN8 Forge flat 缺 3 项必需库声明",
+              QStringLiteral("ok=%1 size=%2").arg(missing.ok).arg(missing.issues.size()));
+        QStringList coordinates;
+        for (const VersionIntegrity::ProfileIssue &issue : missing.issues) {
+            coordinates.append(issue.coordinate);
+        }
+        check(coordinates.contains(QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg")) &&
+                  coordinates.contains(QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:extra")) &&
+                  coordinates.contains(QStringLiteral("net.minecraftforge:forge:1.20.1-47.3.22:client")),
+              "ZN8 缺声明的坐标按 clientVersion / MCP / Forge 版本推导",
+              coordinates.join(QStringLiteral(", ")));
+        bool safePaths = true;
+        for (const VersionIntegrity::ProfileIssue &issue : missing.issues) {
+            if (issue.relativePath.contains(QLatin1Char(':')) ||
+                issue.relativePath.startsWith(QLatin1Char('/'))) {
+                safePaths = false;
+            }
+        }
+        check(safePaths, "ZN8 profile 问题只带 libraries 下的相对路径");
+        VersionIntegrity::Report profileSummary;
+        profileSummary.checked = 2;
+        profileSummary.profile = missing;
+        check(!profileSummary.ok() && profileSummary.summary().contains(QStringLiteral("profile")) &&
+                  profileSummary.summary().contains(QStringLiteral("3 项声明")),
+              "ZN8 完整性摘要说出缺声明数量", profileSummary.summary());
+
+        const QString srgPath = QStringLiteral("net/minecraft/client/"
+                                                "1.20.1-20230612.114412/"
+                                                "client-1.20.1-20230612.114412-srg.jar");
+        const QString extraPath = QStringLiteral("net/minecraft/client/"
+                                                  "1.20.1-20230612.114412/"
+                                                  "client-1.20.1-20230612.114412-extra.jar");
+        const QString forgePath = QStringLiteral("net/minecraftforge/forge/1.20.1-47.3.22/"
+                                                  "forge-1.20.1-47.3.22-client.jar");
+        auto complete = flatForge;
+        complete[QStringLiteral("libraries")] = QJsonArray{
+            QJsonObject{{QStringLiteral("name"),
+                         QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg")},
+                        {QStringLiteral("path"), srgPath}},
+            QJsonObject{{QStringLiteral("name"),
+                         QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:extra")},
+                        {QStringLiteral("path"), extraPath}},
+            QJsonObject{{QStringLiteral("name"),
+                         QStringLiteral("net.minecraftforge:forge:1.20.1-47.3.22:client")},
+                        {QStringLiteral("path"), forgePath}}};
+        writeFileAt(libsDir + QLatin1Char('/') + srgPath, QByteArrayLiteral("srg"));
+        writeFileAt(libsDir + QLatin1Char('/') + extraPath, QByteArrayLiteral("extra"));
+        writeFileAt(libsDir + QLatin1Char('/') + forgePath, QByteArrayLiteral("client"));
+        const VersionIntegrity::ProfileReport okReport = VersionIntegrity::checkLoaderProfile(
+            complete, QStringLiteral("flat-forge"), temp.path(), libsDir);
+        check(okReport.ok && !okReport.unknown && okReport.issues.isEmpty(),
+              "ZN8 完整 Forge flat profile 返回 ok",
+              QStringLiteral("ok=%1 issues=%2").arg(okReport.ok).arg(okReport.issues.size()));
+
+        QFile::remove(libsDir + QLatin1Char('/') + extraPath);
+        const VersionIntegrity::ProfileReport fileMissing =
+            VersionIntegrity::checkLoaderProfile(complete, QStringLiteral("flat-forge"),
+                                                 temp.path(), libsDir);
+        check(!fileMissing.ok && fileMissing.fileMissing() == 1 &&
+                  fileMissing.declarationMissing() == 0 &&
+                  fileMissing.issues.constFirst().relativePath == extraPath,
+              "ZN8 声明在、盘上 jar 缺时报 file_missing");
+
+        const QJsonObject unknownJson{
+            {QStringLiteral("clientVersion"), QStringLiteral("1.20.1")},
+            {QStringLiteral("libraries"),
+             QJsonArray{QJsonObject{{QStringLiteral("name"),
+                                     QStringLiteral("org.example:unknown:1.0")}}}}};
+        const VersionIntegrity::ProfileReport unknown = VersionIntegrity::checkLoaderProfile(
+            unknownJson, QStringLiteral("x"), temp.path(), libsDir);
+        check(unknown.ok && unknown.unknown && unknown.issues.isEmpty(),
+              "ZN8 认不出的加载器记 unknown、不误报");
+    }
+
     AppPaths::setMinecraftDir(originalDir);  // 收摊
 }
 

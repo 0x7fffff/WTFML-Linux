@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentAutoSafe.hpp"
+#include "agent/AgentDiagnosticProjection.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentRepairCases.hpp"
@@ -888,4 +889,64 @@ void runAgentRepairTests() {
         budgetComposite.cancelPending();
     }
 
+
+    // ---------------------------------------------------------------- M1：verify 失败摘要优先给真因
+    {
+        AgentRepairTransactionRecord failureRecord = record;
+        failureRecord.id = AgentRepairTransactionStore::newId();
+        failureRecord.workspaceId = QStringLiteral("ws-verify-failure");
+        failureRecord.state = QStringLiteral("ready");
+        failureRecord.verification = {};
+        check(defaultStore.create(failureRecord, &problem),
+              "事务：验证失败摘要夹具创建", problem);
+
+        FakeRepairHost failureRepairHost;
+        FakeLaunchHost failureLaunchHost;
+        AgentRepairToolEngine failureEngine(&failureRepairHost, &failureLaunchHost,
+                                            [](QString *contextProblem) {
+                                                if (contextProblem != nullptr) contextProblem->clear();
+                                                return testContext();
+                                            });
+        bool failureDelivered = false;
+        AgentToolResult failureResult;
+        failureEngine.setCompletionSink(
+            [&](const Agent::ToolCall &, const AgentToolResult &value) {
+                failureDelivered = true;
+                failureResult = value;
+            });
+        const AgentToolResult failureStart = failureEngine.invoke(
+            callFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"), failureRecord.id}}));
+        check(failureStart.status == AgentToolResult::Status::Pending,
+              "事务：验证失败摘要夹具进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.launchId = QStringLiteral("launch-verify-fail");
+        failed.workspaceId = QStringLiteral("ws-verify-failure");
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult failedRun;
+        failedRun.processStarted = true;
+        failedRun.startupPhase = QStringLiteral("exited");
+        failedRun.logTail = QStringLiteral(
+            "[stderr] java.io.UncheckedIOException: java.io.IOException: Invalid paths argument, "
+            "contained no existing paths: [C:\\game\\libraries\\net\\minecraft\\client\\client-1.20.1-srg.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(failedRun.logTail);
+        failedRun.failureSummary = findings.summary;
+        failedRun.failureSignals = findings.failureSignals;
+        failed.runs.append(failedRun);
+        failureLaunchHost.launchDone(failed);
+        check(failureDelivered && failureResult.status == AgentToolResult::Status::Error,
+              "事务：验证失败结果交付");
+        check(failureResult.summary.contains(QStringLiteral("Invalid paths argument")) &&
+                  failureResult.summary.contains(QStringLiteral("client-1.20.1-srg.jar")),
+              "事务：verify 失败摘要直接给出核心库缺失真因", failureResult.summary);
+        check(failureResult.data.value(QStringLiteral("failureSummary")).toString().contains(
+                  QStringLiteral("Invalid paths argument")) &&
+                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "事务：verify 结果 data 带 failureSummary/failureSignals");
+        check(defaultStore.updateState(failureRecord.id, QStringLiteral("rolled_back"), QString(),
+                                       &problem),
+              "事务：验证失败摘要夹具收尾", problem);
+    }
 }

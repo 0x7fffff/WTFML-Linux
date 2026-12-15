@@ -51,6 +51,9 @@ struct Parsed {
     QList<ModEntry> modList;
     QStringList mixinMods;     ///< `Mixin apply for mod X failed`
     QStringList mixinConfigs;  ///< 文本里点名的 `xxx.mixins.json`
+    /// `Invalid paths argument, contained no existing paths: [...]` 里的缺失路径，
+    /// 归一成 `libraries/...` 相对路径或 maven 坐标（不含盘符、用户名、绝对路径）。
+    QStringList missingPaths;
     QStringList stackClasses;  ///< 失败区栈帧的类名（去重，最多 40）
     QString failureRegion;     ///< 首处异常行起的一小段文本（给“被提到”判定用，已截断）
     int totalLines = 0;

@@ -346,12 +346,40 @@ void AgentModToolEngine::startRepairCore(const Pending &pending) {
                                     extra);
                     return;
                 }
-                const QJsonObject data{{QStringLiteral("repaired"), true},
-                                       {QStringLiteral("note"),
-                                        QStringLiteral("Queued missing or hash-mismatched files for download and awaited completion; "
-                                                       "run instance.integrity again to recheck category counts.")}};
-                finishWithData(run, data,
-                               QCoreApplication::translate("AgentModToolEngine", "核心文件已按官方大小与 SHA-1 修复完成。"));
+                const QJsonArray changed =
+                    QJsonArray::fromStringList(outcome.changedFiles);
+                const QJsonObject profile = outcome.profile.toJson();
+                QJsonObject data{{QStringLiteral("repaired"), true},
+                                 {QStringLiteral("changedFiles"), changed},
+                                 {QStringLiteral("profile"), profile},
+                                 {QStringLiteral("note"),
+                                  QStringLiteral("Queued missing or hash-mismatched files for download and "
+                                                 "awaited completion; run instance.integrity again to recheck "
+                                                 "category counts.")}};
+                QString summary;
+                if (!outcome.changedFiles.isEmpty()) {
+                    summary = QCoreApplication::translate(
+                        "AgentModToolEngine", "核心文件已按官方大小与 SHA-1 修复完成。");
+                } else if (outcome.profile.declarationMissing() > 0) {
+                    summary = QCoreApplication::translate(
+                                  "AgentModToolEngine",
+                                  "未发现可补的文件（profile 有 %1 项声明缺失）。")
+                                  .arg(outcome.profile.declarationMissing());
+                    data.insert(QStringLiteral("nextStep"),
+                                QStringLiteral("loader.install / loader.attach"));  // i18n-ignore
+                    summary += QCoreApplication::translate(
+                        "AgentModToolEngine",
+                        " 可先用 loader.install 重装加载器，再用 loader.attach 切换。");
+                } else if (outcome.profile.fileMissing() > 0) {
+                    summary = QCoreApplication::translate(
+                                  "AgentModToolEngine",
+                                  "未发现可补的文件（profile 有 %1 个文件缺失）。")
+                                  .arg(outcome.profile.fileMissing());
+                } else {
+                    summary = QCoreApplication::translate(
+                        "AgentModToolEngine", "未发现可补的文件。");
+                }
+                finishWithData(run, data, summary);
             });
         },
         &problem);

@@ -46,6 +46,10 @@ struct AgentFileReadResult {
     QString sha256;
     QString identityToken;
     qint64 size = 0;
+    qint64 offset = 0;       ///< 实际开始读取的字节偏移（tailBytes 时是 max(0, size-tailBytes)）
+    qint64 bytesRead = 0;    ///< 本次返回的原始字节数
+    /// 下次续读的字节偏移；已读到文件末尾时为 -1（输出 JSON 里转成 null）。
+    qint64 nextOffset = -1;
     Agent::Error error;
     /// 标准错误码（`AgentToolError` 的键）：失败分类用，避免一律落回 `unknown`。
     QString errorCode;
@@ -93,7 +97,9 @@ public:
                                         QString *problem = nullptr,
                                         QString *errorCode = nullptr) const;
 
-    AgentFileReadResult read(const QString &root, const QString &relativePath, int maxBytes) const;
+    /// @param offset 字节偏移（≥0）；@param tailBytes >0 时改读文件末尾 N 字节（与 offset 互斥）。
+    AgentFileReadResult read(const QString &root, const QString &relativePath, int maxBytes,
+                             qint64 offset = 0, int tailBytes = 0) const;
 
     /// 只准备计划，不写盘。@p expectedSha256/@p identityToken 为空表示新建文件。
     AgentWritePlan prepareWrite(const QString &root, const QString &relativePath,
