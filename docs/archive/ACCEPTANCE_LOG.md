@@ -488,3 +488,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-15｜修复模组批量替换失败时的同名文件回滚｜core-agent 4073/4073，翻译和文档检查通过｜第二个 JAR 写入失败的夹具在修复前重现旧文件未能恢复，修复后验证旧文件逐字节恢复且替换暂存清理。
 2026-12-15｜解决 #383 合入 #386 与最新 dev 的冲突，修正 Java 覆盖测试的设置比较范围｜core-agent、main-window-agent、main-window、无界面安装均通过｜核心 4097 项断言和无界面安装 305 项断言通过，Java U4 验证全局 Java 与内存设置保持原值。
 2026-12-15｜完成代码审查清单：备份回滚、旧备份无摘要、仅设置还原、安全快照预算、网络响应与下载限长、状态帧边界、还原计划索引及模组下载后台校验｜core-instances 1993/1993、core-agent 3948/3948、core-accounts 498/498、core-downloads 278/278、core-servers 839/839，main-window 3737/3737、main-window-agent 404/404，翻译、文档链接与仓库布局通过｜安全快照预览显示实例与备份卷剩余空间；旧备份缺摘要时保留并单独报告，不再当作未改动删除。
+2026-12-15｜发布 v0.6.4，main 的 65f3532f 与 dev 候选 16645afe 文件树一致｜候选 Windows CI 通过，发布提交全量 64/64 通过，静态 EXE 解压后独立启动、四个发布附件的 SHA-256 与 GitHub 一致｜慢镜像夹具的预期大小已与声明长度对齐；全量脚本在 38 项通过后达到 900 秒总时限，按原清单续跑其余 26 项并逐项核对。
