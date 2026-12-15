@@ -36,7 +36,9 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
+class QComboBox;
 class QLabel;
 class QPushButton;
 
@@ -81,6 +83,16 @@ public:
     /// 全是外面的事 —— 这一页只把"用户要自己挑一份"这句话发出去。
     static QString manualText();
 
+    /// 额外扫描目录的两颗按钮与那行路径。
+    static QString addScanDirText();
+    static QString clearScanDirsText();
+
+    /// 下载来源（adoptium / zulu / graalvm-ce / graalvm-ee）及展示文字。
+    static QStringList downloadSourceKeys();
+    static QString downloadSourceText(const QString &key);
+    /// 该来源是否提供这个主版本（GraalVM 只提供 17 / 21 / 25）。
+    static bool downloadSourceSupportsMajor(const QString &key, int major);
+
     // ---------- 「选哪个 Java」那两颗（见文件头那一段） ----------
 
     /// 顶上那一条「自动（按版本选择）」。
@@ -107,6 +119,12 @@ public:
     ///
     /// NOTE: 不在 managedMajors() 中的主版本直接忽略，不按扫描结果任意加行。
     void setRuntime(int major, const QString &javaPath);
+
+    /// 额外扫描目录（用户显式添加的）；空则隐藏那行与清除钮。
+    void setExtraScanDirs(const QStringList &dirs);
+    /// 当前选中的下载来源键。
+    QString downloadSource() const;
+    void setDownloadSource(const QString &key);
 
     /// 现在是哪一档在用。@param autoSelect 真 = 自动那一档；假 = 钉死了 javaPath 那条。
     ///
@@ -137,6 +155,10 @@ public:
     static QString downloadAllButtonName() { return QStringLiteral("javaDownloadAllButton"); }
     static QString detectButtonName() { return QStringLiteral("javaDetectButton"); }
     static QString manualButtonName() { return QStringLiteral("javaManualButton"); }
+    static QString addScanDirButtonName() { return QStringLiteral("javaAddScanDirButton"); }
+    static QString clearScanDirsButtonName() { return QStringLiteral("javaClearScanDirsButton"); }
+    static QString scanDirsLabelName() { return QStringLiteral("javaScanDirsLabel"); }
+    static QString downloadSourceComboName() { return QStringLiteral("javaDownloadSourceCombo"); }
     static QString hintLabelName() { return QStringLiteral("javaManageHintLabel"); }
 
 signals:
@@ -155,6 +177,13 @@ signals:
     /// 用户点了「手动指定 java.exe…」。外面去问路径、认主版本，成了再 setSelection()。
     /// **不报路径**：这一页压根不认识路径（见文件头最后一段）。
     void manualPathRequested();
+
+    /// 用户点了「添加扫描目录…」/「清除扫描目录」。
+    void addScanDirRequested();
+    void clearScanDirsRequested();
+
+    /// 下载来源换了。
+    void downloadSourceChanged(const QString &source);
 
     /// 用户点了「自动（按版本选择）」那条上的「选用」。
     void useAutoRequested();
@@ -177,6 +206,10 @@ private:
 
     /// 按当前 m_rows 重算"底下那颗按钮亮不亮"。
     void refreshDownloadAllState();
+    /// 按下载来源更新每行下载钮的可用性与提示。
+    void refreshRowAvailability();
+    /// 当前来源下是否还有能下载的缺失项。
+    bool hasDownloadableMissing() const;
     /// 按 m_selection 重画那两条"（当前）"记号。
     void refreshUsedMarks();
 
@@ -186,6 +219,11 @@ private:
     QPushButton *m_downloadAll = nullptr;
     QPushButton *m_detect = nullptr;
     QPushButton *m_manual = nullptr;
+    QPushButton *m_addScanDir = nullptr;
+    QPushButton *m_clearScanDirs = nullptr;
+    QLabel *m_scanDirsLabel = nullptr;
+    QLabel *m_sourceLabel = nullptr;
+    QComboBox *m_sourceCombo = nullptr;
     bool m_busy = false;
     /// 现在用的是哪一档。
     bool m_autoSelect = true;

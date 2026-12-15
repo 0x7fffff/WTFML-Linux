@@ -191,7 +191,8 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             MainWindowUI::memoryHintName(),
             MainWindowUI::memoryMaxSpinName(),         MainWindowUI::memoryMaxSliderName(),
             MainWindowUI::memoryModeComboName(),
-            MainWindowUI::launcherBehaviourComboName(), MainWindowUI::extraJvmArgsEditName(),
+            MainWindowUI::launcherBehaviourComboName(), MainWindowUI::garbageCollectorComboName(),
+            MainWindowUI::extraJvmArgsEditName(),
             MainWindowUI::downloadSourceComboName(),
             // 「同时最多下几个」：和「下载源」同一组（这一批文件怎么走）。
             MainWindowUI::downloadConcurrencyComboName(),
@@ -507,6 +508,8 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         // NOTE: 起「Java 版本」那一格是颗按钮（`javaManageButton`）而不是
         // 下拉框了，所以它不再出现在这一串"刚搭好时是空的"里。
         check(ui.getLauncherBehaviourCombo()->count() == 0 &&
+                  ui.getGarbageCollectorCombo() != nullptr &&
+                  ui.getGarbageCollectorCombo()->count() == 0 &&
                   ui.getDownloadSourceCombo()->count() == 0 &&
                   // 「进程优先级」尤其要在这儿：它是**界面里唯一一个条目由 MainWindow 灌的
                   // 下拉框**，而 applySettingsToUi() 里那句 addItem 是**不去重**的 ——

@@ -294,6 +294,15 @@ void LauncherPreferencesController::curseForgeApiKeyEdited() {
     syncCatalogCredentials();
 }
 
+void LauncherPreferencesController::garbageCollectorChanged() {
+    const QComboBox *combo = m_ui->getGarbageCollectorCombo();
+    if (combo == nullptr) return;
+    const QString mode = combo->currentData().toString();
+    m_javaSettings->setGarbageCollector(mode);
+    m_javaSettings->save();
+    log(tr("已保存垃圾回收器：%1").arg(combo->currentText()));
+}
+
 void LauncherPreferencesController::applyExtraJvmArgs() {
     const QString args = m_ui->getExtraJvmArgsEdit()->toPlainText().trimmed();
     m_javaSettings->setExtraJvmArgs(args);

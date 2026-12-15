@@ -42,12 +42,13 @@ void JavaRuntimeController::detectInstalled() {
         QtConcurrent::run([] { return GlobalJavaSettings::scanLocalJavaVersions(); }));
 }
 
-void JavaRuntimeController::downloadRuntime(int major) {
+void JavaRuntimeController::downloadRuntime(int major, const QString &source) {
     if (m_busy || major <= 0) {
         return;
     }
     m_batch = false;
     m_cancelRequested = false;
+    m_downloadSource = source.isEmpty() ? QStringLiteral("adoptium") : source;
     m_pendingMajors = {major};
     m_okCount = 0;
     m_failCount = 0;
@@ -55,12 +56,13 @@ void JavaRuntimeController::downloadRuntime(int major) {
     startNextDownload();
 }
 
-void JavaRuntimeController::downloadMissing(const QList<int> &majors) {
+void JavaRuntimeController::downloadMissing(const QList<int> &majors, const QString &source) {
     if (m_busy) {
         return;
     }
     m_batch = true;
     m_cancelRequested = false;
+    m_downloadSource = source.isEmpty() ? QStringLiteral("adoptium") : source;
     m_pendingMajors.clear();
     for (int major : majors) {
         if (major > 0 && !m_pendingMajors.contains(major)) {
@@ -92,6 +94,7 @@ void JavaRuntimeController::startNextDownload() {
     }
 
     const int major = m_pendingMajors.takeFirst();
+    const QString source = m_downloadSource;
     emit statusChanged(tr("正在后台下载 Java %1 运行时…").arg(major));
 
     auto *watcher = new QFutureWatcher<DownloadResult>(this);
@@ -107,10 +110,10 @@ void JavaRuntimeController::startNextDownload() {
         emit runtimeFinished(result.major, result.ok, result.javaPath, m_batch);
         startNextDownload();
     });
-    watcher->setFuture(QtConcurrent::run([major] {
+    watcher->setFuture(QtConcurrent::run([major, source] {
         DownloadResult result;
         result.major = major;
-        result.ok = GlobalJavaSettings::downloadJavaFromMojang(major, &result.javaPath);
+        result.ok = GlobalJavaSettings::downloadJavaRuntimeFrom(major, source, &result.javaPath);
         result.installed = GlobalJavaSettings::scanLocalJavaVersions();
         return result;
     }));

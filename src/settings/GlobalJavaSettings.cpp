@@ -13,8 +13,10 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPair>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QNetworkReply>
@@ -28,6 +30,7 @@
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QThread>
+#include <QUuid>
 
 #include "../net/ControlGet.hpp"
 #include "../util/AppPaths.hpp"
@@ -49,6 +52,12 @@ static constexpr const char kManualXmx[] = "Java/ManualXmx";
 static constexpr const char kManualXms[] = "Java/ManualXms";
 /// 实例指定的 Java 与版本要求不符时要不要提醒。老配置没有这个键 = 提醒（默认值）。
 static constexpr const char kWarnVersionMismatch[] = "Java/WarnVersionMismatch";
+/// 垃圾回收器档位；老配置没有这个键时走默认的 g1。
+static constexpr const char kGcMode[] = "Java/GcMode";
+/// Java 管理的下载来源；老配置没有这个键时走 Adoptium。
+static constexpr const char kDownloadSource[] = "Java/DownloadSource";
+/// 额外的 Java 扫描目录列表。
+static constexpr const char kScanDirs[] = "Java/ScanDirs";
 
 /// 内置默认内存（构造函数里的初值）。自动档算不出结果时的兜底值也是它，
 /// load() 判断"用户自己调过没有"时还是拿它当基准 —— 一共就这一处定义。
@@ -78,6 +87,15 @@ static constexpr int kPackFitMbPerMod = 10;
 /// 向下取整到步长的整数倍。
 int roundDownToStep(qint64 valueMb) {
     return static_cast<int>(valueMb / kAutoStepMb * kAutoStepMb);
+}
+
+QString normalizeJavaDownloadSource(const QString &source) {
+    const QString key = source.trimmed().toLower();
+    if (key == QLatin1String("zulu") || key == QLatin1String("graalvm-ce") ||
+        key == QLatin1String("graalvm-ee")) {
+        return key;
+    }
+    return QStringLiteral("adoptium");
 }
 
 bool runProcess(const QString &program, const QStringList &arguments, QString *stdOut = nullptr,
@@ -381,6 +399,79 @@ QStringList javaPathsInRuntimeDir(const QString &root) {
     return paths;
 }
 
+/// 盘上配置的额外扫描目录。直接读 QSettings：静态扫描函数不能拆一个 GlobalJavaSettings
+/// 出来（那个构造函数会读整套设置，工作线程里尤其不该）。
+QStringList configuredExtraScanDirs() {
+    const QSettings settings;
+    QStringList result;
+    for (const QString &raw : settings.value(QString::fromLatin1(kScanDirs)).toStringList()) {
+        const QString trimmed = raw.trimmed();
+        if (!trimmed.isEmpty()) result.append(trimmed);
+    }
+    return result;
+}
+
+/// 目录名像不像一个 Java 安装位置（D:\\Java、Eclipse Adoptium、Zulu、.jdks 之类）。
+bool looksLikeJavaInstallDirName(const QString &name) {
+    static const QRegularExpression re(
+        QStringLiteral("(?i)(java|jdk|jre|graal|zulu|temurin|adoptium|corretto|semeru|liberica|dragonwell|sapmachine|bellsoft|microsoft|oracle|eclipse)"));
+    return re.match(name).hasMatch();
+}
+
+/// 常见安装位置：只钻名字像 Java 的顶层目录，不把整棵 Program Files 或整块磁盘扫一遍。
+QStringList automaticJavaRootDirs() {
+    QStringList roots;
+    QSet<QString> seen;
+    const auto addRoot = [&](const QString &path) {
+        const QString trimmed = path.trimmed();
+        if (trimmed.isEmpty()) return;
+        const QFileInfo info(trimmed);
+        if (!info.exists() || !info.isDir()) return;
+        QString key = info.canonicalFilePath();
+        if (key.isEmpty()) key = info.absoluteFilePath();
+#ifdef Q_OS_WIN
+        key = key.toCaseFolded();
+#endif
+        if (seen.contains(key)) return;
+        seen.insert(key);
+        roots.append(info.absoluteFilePath());
+    };
+    const auto addMatchedChildren = [&](const QString &parent) {
+        if (parent.trimmed().isEmpty()) return;
+        const QDir dir(parent);
+        if (!dir.exists()) return;
+        for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (looksLikeJavaInstallDirName(name)) addRoot(dir.absoluteFilePath(name));
+        }
+    };
+    for (const QString &root : {qEnvironmentVariable("ProgramFiles"),
+                                 qEnvironmentVariable("ProgramFiles(x86)"),
+                                 qEnvironmentVariable("ProgramW6432")}) {
+        addMatchedChildren(root);
+    }
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    if (!localAppData.isEmpty()) {
+        addMatchedChildren(QDir(localAppData).absoluteFilePath(QStringLiteral("Programs")));
+    }
+    const QString userProfile = qEnvironmentVariable("USERPROFILE");
+    if (!userProfile.isEmpty()) {
+        addRoot(QDir(userProfile).absoluteFilePath(QStringLiteral(".jdks")));
+        addRoot(QDir(userProfile).absoluteFilePath(QStringLiteral(".gradle/jdks")));
+        addRoot(QDir(userProfile).absoluteFilePath(QStringLiteral(".sdkman/candidates/java")));
+    }
+    for (const QFileInfo &drive : QDir::drives()) {
+        addMatchedChildren(drive.absoluteFilePath());
+    }
+    return roots;
+}
+
+/// 按真实路径去重后的额外扫描根，工作线程和启动路径共用。
+QStringList externalJavaScanRoots() {
+    QStringList roots = configuredExtraScanDirs();
+    roots.append(automaticJavaRootDirs());
+    return roots;
+}
+
 /**
  * @brief 扫描原版启动器已经下载好的运行时目录。
  *
@@ -661,34 +752,57 @@ bool installZipRuntime(const QUrl &url, const QString &dir, int expectMajor, QSt
         QString lockProblem;
         if (!WriteDirectoryGuard::acquire(dir, &lockProblem)) return false;
     }
-    if (!QDir().mkpath(dir)) return false;
-    const QString tempZip = QDir(dir).absoluteFilePath(QStringLiteral("java_runtime.zip"));
+    const QString parent = QFileInfo(dir).absolutePath();
+    if (!QDir().mkpath(parent)) return false;
+    const QString tag = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString staging = QDir(parent).absoluteFilePath(QStringLiteral(".java-staging-") + tag);
+    const QString tempZip = QDir(parent).absoluteFilePath(QStringLiteral(".java-runtime-") + tag + QStringLiteral(".zip"));
+    const auto cleanup = [&] {
+        QFile::remove(tempZip);
+        QDir(staging).removeRecursively();
+    };
     if (!downloadFileToLocal(url, tempZip, progress, cancel)) {
         if (progress) progress(0, 0);
-        // 取消：这一趟没装成，**不留半个运行时** —— 下载器已经把压缩包删了，
-        // 这里把这个运行时目录整棵收掉（里面只可能是这一次写的半成品）。
-        if (cancelRequested(cancel)) QDir(dir).removeRecursively();
+        cleanup();
         return false;
     }
     if (progress) progress(0, 0);  // 解压阶段无法按条目计数，切回不确定态
-    const bool extracted = extractZipWithPowerShell(tempZip, dir);
+    if (!QDir().mkpath(staging) || !extractZipWithPowerShell(tempZip, staging)) {
+        cleanup();
+        return false;
+    }
     QFile::remove(tempZip);
     if (cancelRequested(cancel)) {
-        // 解压那一小段不打断（PowerShell 里的进程树不好在半路收），解完再看一眼：
-        // 取消了就照样把这一份解出来的东西收干净。
-        QDir(dir).removeRecursively();
+        QDir(staging).removeRecursively();
         return false;
     }
-    if (!extracted) return false;
-    flattenSingleRootDir(dir);
-    const QString javaPath = findExtractedJava(dir);
-    if (javaPath.isEmpty()) return false;
-    const int found = GlobalJavaSettings::probeJavaMajorVersion(javaPath, nullptr);
+    flattenSingleRootDir(staging);
+    const QString extractedJava = findExtractedJava(staging);
+    if (extractedJava.isEmpty()) {
+        QDir(staging).removeRecursively();
+        return false;
+    }
+    const int found = GlobalJavaSettings::probeJavaMajorVersion(extractedJava, nullptr);
     if (found != expectMajor) {
-        qWarning() << "Microsoft runtime major mismatch: expected" << expectMajor << "got" << found;
+        qWarning() << "runtime major mismatch: expected" << expectMajor << "got" << found;
+        QDir(staging).removeRecursively();
         return false;
     }
-    if (javaPathOut != nullptr) *javaPathOut = javaPath;
+    const QString relativeJava = QDir(staging).relativeFilePath(extractedJava);
+    const QString finalJava = QDir(dir).absoluteFilePath(relativeJava);
+    const QString backup = dir + QStringLiteral(".old-") + tag;
+    const bool hadExisting = QFileInfo::exists(dir);
+    if (hadExisting && !QDir().rename(dir, backup)) {
+        cleanup();
+        return false;
+    }
+    if (!QDir().rename(staging, dir)) {
+        if (hadExisting) QDir().rename(backup, dir);
+        cleanup();
+        return false;
+    }
+    if (hadExisting) QDir(backup).removeRecursively();
+    if (javaPathOut != nullptr) *javaPathOut = finalJava;
     return true;
 }
 
@@ -760,6 +874,68 @@ bool downloadMicrosoftRuntime(int major, QString *javaPathOut,
     qInfo() << "Adoptium 不可用，改从 Microsoft OpenJDK 安装 Java" << major;
     return installZipRuntime(url, AppPaths::javaVersionDir(major), major, javaPathOut, progress,
                              cancel);
+}
+
+/// Azul Zulu：Metadata API 返回最新稳定 JDK 包，挑一个不带 CRaC/JavaFX 的常规包。
+QUrl zuluJdkUrl(int major) {
+    const QUrl api(QStringLiteral("https://api.azul.com/metadata/v1/zulu/packages/?java_version=%1&os=windows&arch=x64&archive_type=zip&java_package_type=jdk&javafx_bundled=false&release_status=ga&availability_types=CA&page_size=50").arg(major));
+    const QByteArray body = fetchSmallText(api);
+    if (body.isEmpty()) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (!doc.isArray()) return {};
+    QUrl fallback;
+    for (const QJsonValue &value : doc.array()) {
+        const QJsonObject object = value.toObject();
+        const QString url = object.value(QStringLiteral("download_url")).toString();
+        if (url.isEmpty()) continue;
+        const QString name = object.value(QStringLiteral("name")).toString();
+        if (!name.contains(QStringLiteral("-fx-")) && !name.contains(QStringLiteral("-crac-"))) {
+            return QUrl(url);
+        }
+        if (!fallback.isValid()) fallback = QUrl(url);
+    }
+    return fallback;
+}
+
+/// GraalVM Community：GitHub releases 里按主版本找 Windows x64 JDK 包，API 不可用时退回已知版本。
+QUrl graalCommunityUrl(int major) {
+    const QByteArray body = fetchSmallText(QUrl(QStringLiteral("https://api.github.com/repos/graalvm/graalvm-ce-builds/releases?per_page=100")));
+    if (!body.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        if (doc.isArray()) {
+            const QString prefix = QStringLiteral("graalvm-community-jdk-%1").arg(major);
+            for (const QJsonValue &releaseValue : doc.array()) {
+                const QJsonObject release = releaseValue.toObject();
+                if (release.value(QStringLiteral("draft")).toBool() ||
+                    release.value(QStringLiteral("prerelease")).toBool()) {
+                    continue;
+                }
+                for (const QJsonValue &assetValue : release.value(QStringLiteral("assets")).toArray()) {
+                    const QJsonObject asset = assetValue.toObject();
+                    const QString name = asset.value(QStringLiteral("name")).toString();
+                    if (name.startsWith(prefix) && name.endsWith(QStringLiteral("_windows-x64_bin.zip"))) {
+                        return QUrl(asset.value(QStringLiteral("browser_download_url")).toString());
+                    }
+                }
+            }
+        }
+    }
+    if (major == 25) {
+        return QUrl(QStringLiteral("https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-25.0.2/graalvm-community-jdk-25.0.2_windows-x64_bin.zip"));
+    }
+    if (major == 21) {
+        return QUrl(QStringLiteral("https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-21.0.2/graalvm-community-jdk-21.0.2_windows-x64_bin.zip"));
+    }
+    if (major == 17) {
+        return QUrl(QStringLiteral("https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-17.0.9/graalvm-community-jdk-17.0.9_windows-x64_bin.zip"));
+    }
+    return {};
+}
+
+/// Oracle GraalVM（EE 档）：官方 latest 归档地址按主版本拼。
+QUrl graalEnterpriseUrl(int major) {
+    if (major != 17 && major != 21 && major != 25) return {};
+    return QUrl(QStringLiteral("https://download.oracle.com/graalvm/%1/latest/graalvm-jdk-%1_windows-x64_bin.zip").arg(major));
 }
 }  // namespace
 bool downloadJavaRuntime(const QString &destinationDir, const QString &component,
@@ -1153,13 +1329,101 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
     return found;
 }
 
+QStringList GlobalJavaSettings::javaExecutablesInRoots(const QStringList &rootDirs, int maxDepth,
+                                                       qint64 budgetMs) {
+    QStringList found;
+    QSet<QString> seenFiles;
+    QSet<QString> seenDirs;
+    QList<QPair<QString, int>> pending;
+    const auto dirKey = [](const QString &path) {
+        QString key = QFileInfo(path).canonicalFilePath();
+        if (key.isEmpty()) key = QFileInfo(path).absoluteFilePath();
+#ifdef Q_OS_WIN
+        key = key.toCaseFolded();
+#endif
+        return key;
+    };
+    for (const QString &raw : rootDirs) {
+        const QString trimmed = raw.trimmed();
+        if (trimmed.isEmpty()) continue;
+        const QFileInfo info(trimmed);
+        if (!info.exists() || !info.isDir()) continue;
+        const QString key = dirKey(info.absoluteFilePath());
+        if (seenDirs.contains(key)) continue;
+        seenDirs.insert(key);
+        pending.append({info.absoluteFilePath(), 0});
+    }
+    QElapsedTimer clock;
+    clock.start();
+    constexpr int kMaxCandidates = 400;
+    constexpr int kMaxVisitedDirs = 5000;
+    int visited = 0;
+    for (int i = 0; i < pending.size() && found.size() < kMaxCandidates && visited < kMaxVisitedDirs;
+         ++i) {
+        if (clock.elapsed() > budgetMs) break;
+        const QString dir = pending.at(i).first;
+        const int depth = pending.at(i).second;
+        const QDir current(dir);
+        ++visited;
+        const QString candidate = current.absoluteFilePath(QStringLiteral("java.exe"));
+        if (QFileInfo::exists(candidate)) {
+            QString key = QFileInfo(candidate).canonicalFilePath();
+            if (key.isEmpty()) key = QFileInfo(candidate).absoluteFilePath();
+#ifdef Q_OS_WIN
+            key = key.toCaseFolded();
+#endif
+            if (!seenFiles.contains(key)) {
+                seenFiles.insert(key);
+                found.append(QFileInfo(candidate).absoluteFilePath());
+            }
+        }
+        if (depth >= maxDepth) continue;
+        for (const QString &name : current.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (clock.elapsed() > budgetMs) break;
+            const QString child = current.absoluteFilePath(name);
+            const QString key = dirKey(child);
+            if (key.isEmpty() || seenDirs.contains(key)) continue;
+            seenDirs.insert(key);
+            pending.append({child, depth + 1});
+        }
+    }
+    return found;
+}
+
+bool GlobalJavaSettings::addExtraJavaScanDir(const QString &dir) {
+    const QString trimmed = dir.trimmed();
+    if (trimmed.isEmpty()) return false;
+    const QFileInfo info(trimmed);
+    if (!info.exists() || !info.isDir()) return false;
+    QString canonical = info.canonicalFilePath();
+    if (canonical.isEmpty()) canonical = info.absoluteFilePath();
+    const QString key = [&canonical] {
+        QString value = canonical;
+#ifdef Q_OS_WIN
+        value = value.toCaseFolded();
+#endif
+        return value;
+    }();
+    for (const QString &existing : m_extraScanDirs) {
+        const QFileInfo existingInfo(existing);
+        QString existingKey = existingInfo.canonicalFilePath();
+        if (existingKey.isEmpty()) existingKey = existingInfo.absoluteFilePath();
+#ifdef Q_OS_WIN
+        existingKey = existingKey.toCaseFolded();
+#endif
+        if (existingKey == key) return false;
+    }
+    m_extraScanDirs.append(canonical);
+    return true;
+}
+
+
 GlobalJavaSettings::GlobalJavaSettings(QObject *parent)
     : QObject(parent),
       m_xmx(defaultXmxMb())  // 4GB
       ,
       m_xms(kBuiltinXmsMb)  // 1GB
-      ,
-      m_extraJvmArgs(QStringLiteral("-XX:+UseG1GC")) {
+{
     // load() 里读回的 Xmx/Xms 可能是盘上存的值（手动档），也可能之后被自动档重算掉
     // （第一次读设置页或第一次启动时）。构造函数这里只保证"没读过盘之前也是合法值"。
     load();
@@ -1174,6 +1438,7 @@ EffectiveJavaSettings GlobalJavaSettings::effective() const {
     settings.xms = m_xms;
     settings.autoMemory = m_memoryAuto;
     settings.extraJvmArgs = m_extraJvmArgs;
+    settings.garbageCollector = m_gcMode;
     return settings;
 }
 
@@ -1190,6 +1455,10 @@ void GlobalJavaSettings::setXms(int mbytes) { m_xms = qMax(128, mbytes); }
 QString GlobalJavaSettings::extraJvmArgs() const { return m_extraJvmArgs; }
 
 void GlobalJavaSettings::setExtraJvmArgs(const QString &args) { m_extraJvmArgs = args; }
+
+void GlobalJavaSettings::setJavaDownloadSource(const QString &source) {
+    m_javaDownloadSource = normalizeJavaDownloadSource(source);
+}
 
 void GlobalJavaSettings::load() {
     QSettings settings;
@@ -1215,7 +1484,56 @@ void GlobalJavaSettings::load() {
     }
     setXmx(rawXmx);
     setXms(rawXms);
-    m_extraJvmArgs = settings.value(kExtraArgs, m_extraJvmArgs).toString();
+    const QString gcKey = QString::fromLatin1(kGcMode);
+    const QString extraArgsKey = QString::fromLatin1(kExtraArgs);
+    const bool hadGcKey = settings.contains(gcKey);
+    m_gcMode = normalizeJavaGarbageCollector(settings.value(gcKey, m_gcMode).toString());
+    m_extraJvmArgs = settings.value(extraArgsKey).toString();
+    // 老版本把默认的 -XX:+UseG1GC 写在 ExtraArgs 里；第一次读到没有 GcMode 的配置时
+    // 把其中的 GC 选择挪进档位、从额外参数里去掉，避免升级后两个回收器打架。
+    if (!hadGcKey) {
+        const QHash<QString, QString> flags{
+            {QStringLiteral("-XX:+UseG1GC"), QStringLiteral("g1")},
+            {QStringLiteral("-XX:+UseZGC"), QStringLiteral("zgc")},
+            {QStringLiteral("-XX:+UseShenandoahGC"), QStringLiteral("shenandoah")},
+            {QStringLiteral("-XX:+UseParallelGC"), QStringLiteral("parallel")},
+            {QStringLiteral("-XX:+UseSerialGC"), QStringLiteral("serial")}};
+        QStringList remaining;
+        QString moved;
+        for (const QString &token :
+             m_extraJvmArgs.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
+            if (moved.isEmpty() && flags.contains(token)) {
+                moved = flags.value(token);
+                continue;
+            }
+            remaining.append(token);
+        }
+        if (!moved.isEmpty()) {
+            m_gcMode = moved;
+            m_extraJvmArgs = remaining.join(QLatin1Char(' '));
+        }
+    }
+    m_javaDownloadSource = normalizeJavaDownloadSource(
+        settings.value(QString::fromLatin1(kDownloadSource), m_javaDownloadSource).toString());
+    m_extraScanDirs.clear();
+    for (const QString &raw : settings.value(QString::fromLatin1(kScanDirs)).toStringList()) {
+        const QFileInfo info(raw.trimmed());
+        if (!info.exists() || !info.isDir()) continue;
+        QString canonical = info.canonicalFilePath();
+        if (canonical.isEmpty()) canonical = info.absoluteFilePath();
+        bool duplicate = false;
+        for (const QString &existing : m_extraScanDirs) {
+#ifdef Q_OS_WIN
+            if (existing.compare(canonical, Qt::CaseInsensitive) == 0) {
+#else
+            if (existing == canonical) {
+#endif
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) m_extraScanDirs.append(canonical);
+    }
     // 默认值取成员当前值（构造时是 true）：注册表里没这一项就落到"自动"。
     m_autoSelectJava = settings.value(kAutoSelect, m_autoSelectJava).toBool();
 
@@ -1251,6 +1569,9 @@ QVariantMap GlobalJavaSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kXmx), QVariant(m_xmx));
     values.insert(QString::fromLatin1(kXms), QVariant(m_xms));
     values.insert(QString::fromLatin1(kExtraArgs), m_extraJvmArgs);
+    values.insert(QString::fromLatin1(kGcMode), m_gcMode);
+    values.insert(QString::fromLatin1(kDownloadSource), m_javaDownloadSource);
+    values.insert(QString::fromLatin1(kScanDirs), m_extraScanDirs);
     values.insert(QString::fromLatin1(kAutoSelect), QVariant(m_autoSelectJava));
     values.insert(QString::fromLatin1(kMemoryAuto), QVariant(m_memoryAuto));
     values.insert(QString::fromLatin1(kManualXmx), QVariant(m_manualXmx));
@@ -1453,6 +1774,23 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
         }
     }
 
+    const auto addCandidate = [&](const QString &path) {
+        if (path.isEmpty() || !QFileInfo::exists(path)) return;
+        const int major = probeJavaMajorVersion(path);
+        if (major > 0 && !versions.contains(major)) {
+            versions.insert(major, QFileInfo(path).absoluteFilePath());
+        }
+    };
+    // 用户显式添加的扫描目录和常见安装位置（另一块盘上的 D:\\Java 这类）排在环境变量之前，
+    // 环境变量和 PATH 再排后面；每一档都是 first-wins，不覆盖启动器自管的那一份。
+    for (const QString &candidate : javaExecutablesInRoots(externalJavaScanRoots())) {
+        addCandidate(candidate);
+    }
+    for (const char *variable : {"JAVA_HOME", "JDK_HOME"}) {
+        const QString home = qEnvironmentVariable(variable);
+        if (!home.isEmpty()) addCandidate(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
+    }
+    addCandidate(QStandardPaths::findExecutable(QStringLiteral("java")));
     return versions;
 }
 
@@ -1475,6 +1813,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
     for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
     const auto vanilla = scanVanillaRuntimeComponents();
     for (const VanillaRuntime &runtime : vanilla) add(runtime.exe, runtime.majorVersion);
+    for (const QString &path : javaExecutablesInRoots(externalJavaScanRoots())) add(path);
     for (const char *variable : {"JAVA_HOME", "JDK_HOME"}) {
         const QString home = qEnvironmentVariable(variable);
         if (!home.isEmpty()) add(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
@@ -1687,68 +2026,46 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
     }
     qDebug() << "Chosen download URL:" << downloadUrl;
 
-    // Download the zip
     const QString downloadDir = AppPaths::javaVersionDir(majorVersion);
-    qDebug() << "Download directory:" << downloadDir;
-    // 同 downloadJavaRuntime()：建目录 + 解压是一整趟写，先取数据根锁。
-    {
-        QString lockProblem;
-        if (!WriteDirectoryGuard::acquire(downloadDir, &lockProblem)) {
-            qDebug() << "Java directory is locked:" << lockProblem;
-            return false;
-        }
-    }
-    QDir().mkpath(downloadDir);
-    QString tempZip = QDir(downloadDir).absoluteFilePath("java_runtime.zip");
-    qDebug() << "Temp ZIP path:" << tempZip;
-
-    qDebug() << "Downloading ZIP from:" << downloadUrl;
-    if (!downloadFileToLocal(QUrl(downloadUrl), tempZip, progress, cancel)) {
-        qDebug() << "Failed to download ZIP file";
-        if (progress) progress(0, 0);
-        if (cancelRequested(cancel)) {
-            // 取消：不再换源重下、也不留半个运行时。
-            QDir(downloadDir).removeRecursively();
-            return false;
-        }
-        return downloadMicrosoftRuntime(majorVersion, javaPathOut, progress, cancel);
-    }
-    qDebug() << "ZIP downloaded successfully";
-
-    if (progress) progress(0, 0);
-    qDebug() << "Extracting ZIP...";
-    const bool extracted = extractZipWithPowerShell(tempZip, downloadDir);
-    if (!extracted) {
-        qDebug() << "Failed to extract ZIP";
-        QFile::remove(tempZip);
-        return false;
-    }
-    qDebug() << "ZIP extracted successfully";
-    QFile::remove(tempZip);
-    if (cancelRequested(cancel)) {
-        // 解压那一小段不打断，解完再看一眼：取消了就把这一份解出来的收干净。
-        QDir(downloadDir).removeRecursively();
-        return false;
-    }
-
-    // 压平压缩包自带的版本号根目录，使布局稳定为 java/<majorVersion>/bin/java.exe，
-    // 这样 scanLocalJavaVersions() 下次能直接认得出来。
-    flattenSingleRootDir(downloadDir);
-
-    qDebug() << "Finding extracted Java...";
-    QString javaPath = findExtractedJava(downloadDir);
-    if (!javaPath.isEmpty()) {
-        qDebug() << "Found Java at:" << javaPath;
-        // 只回填路径，不碰 m_javaPath、不落盘 —— 见 .hpp 里的 NOTE：存到哪个作用域
-        // 是调用方的事。
-        if (javaPathOut != nullptr) {
-            *javaPathOut = javaPath;
-        }
+    if (installZipRuntime(QUrl(downloadUrl), downloadDir, majorVersion, javaPathOut, progress,
+                          cancel)) {
         return true;
     }
+    if (cancelRequested(cancel)) return false;
+    qDebug() << "Adoptium ZIP install failed, trying Microsoft OpenJDK";
+    return downloadMicrosoftRuntime(majorVersion, javaPathOut, progress, cancel);
+}
 
-    qDebug() << "No Java executable found after extraction";
-    return false;
+bool GlobalJavaSettings::downloadJavaRuntimeFrom(
+    int majorVersion, const QString &source, QString *javaPathOut,
+    const std::function<void(qint64 done, qint64 total)> &progress,
+    const std::atomic_bool *cancel) {
+    if (cancelRequested(cancel) || majorVersion <= 0) return false;
+    const QString normalized = normalizeJavaDownloadSource(source);
+    if (normalized == QLatin1String("adoptium")) {
+        return downloadJavaFromMojang(majorVersion, javaPathOut, progress, cancel);
+    }
+    if (normalized == QLatin1String("graalvm-ce") || normalized == QLatin1String("graalvm-ee")) {
+        if (majorVersion != 17 && majorVersion != 21 && majorVersion != 25) {
+            qWarning() << "Java" << majorVersion << "is not provided by" << normalized;
+            return false;
+        }
+    }
+    QUrl url;
+    if (normalized == QLatin1String("zulu")) {
+        url = zuluJdkUrl(majorVersion);
+    } else if (normalized == QLatin1String("graalvm-ce")) {
+        url = graalCommunityUrl(majorVersion);
+    } else if (normalized == QLatin1String("graalvm-ee")) {
+        url = graalEnterpriseUrl(majorVersion);
+    }
+    if (!url.isValid()) {
+        qWarning() << "No download URL resolved for Java" << majorVersion << "source" << normalized;
+        return false;
+    }
+    if (cancelRequested(cancel)) return false;
+    return installZipRuntime(url, AppPaths::javaVersionDir(majorVersion), majorVersion, javaPathOut,
+                             progress, cancel);
 }
 /**
  * @brief Ensures the correct Java version is available for the specified Minecraft version.

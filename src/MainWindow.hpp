@@ -2097,6 +2097,7 @@ private:
     void exportGameErrorReport(int sessionId);
 
     void onApplyExtraJvmArgsClicked();
+    void onGarbageCollectorChanged();
     /// 设置页「启动包装器」那一格提交（失焦 / Ctrl+Enter）。校验与落盘在控制器里。
     void onApplyLaunchWrapper();
     /// 把「下载源」交给真正发请求的那一层（VersionManager → DownloadManager）。

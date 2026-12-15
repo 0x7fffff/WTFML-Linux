@@ -76,11 +76,15 @@ void runJavaManageTests() {
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
     const QVariant javaPathBefore = sandbox.value(QStringLiteral("Java/Path"));
     const QVariant javaAutoBefore = sandbox.value(QStringLiteral("Java/AutoSelect"));
+    const QVariant javaScanDirsBefore = sandbox.value(QStringLiteral("Java/ScanDirs"));
+    const QVariant javaDownloadSourceBefore = sandbox.value(QStringLiteral("Java/DownloadSource"));
     const auto restoreSettings = [&] {
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
         sandbox.setValue(QStringLiteral("Java/Path"), javaPathBefore);
         sandbox.setValue(QStringLiteral("Java/AutoSelect"), javaAutoBefore);
+        sandbox.setValue(QStringLiteral("Java/ScanDirs"), javaScanDirsBefore);
+        sandbox.setValue(QStringLiteral("Java/DownloadSource"), javaDownloadSourceBefore);
         sandbox.sync();
         AppPaths::setMinecraftDir(originalDir);
     };
@@ -508,6 +512,49 @@ void runJavaManageTests() {
                       QStringLiteral("弹了=%1 path=%2")
                           .arg(warned ? 1 : 0)
                           .arg(afterBadPick.javaPath()));
+            }
+
+            // ---------- T26.10 下载来源与额外扫描目录的接线 ----------
+            if (controller != nullptr) {
+                auto *sourceCombo = byObjectName<QComboBox>(
+                    dialog, JavaManageDialog::downloadSourceComboName());
+                const int zuluIndex = sourceCombo != nullptr
+                                          ? sourceCombo->findData(QStringLiteral("zulu"))
+                                          : -1;
+                if (zuluIndex >= 0) sourceCombo->setCurrentIndex(zuluIndex);
+                QApplication::processEvents();
+                check(zuluIndex >= 0 &&
+                          GlobalJavaSettings().javaDownloadSource() == QStringLiteral("zulu"),
+                      "T26.10 下载来源改了立刻落盘",
+                      GlobalJavaSettings().javaDownloadSource());
+                const int adoptiumIndex = sourceCombo != nullptr
+                                              ? sourceCombo->findData(QStringLiteral("adoptium"))
+                                              : -1;
+                if (adoptiumIndex >= 0) sourceCombo->setCurrentIndex(adoptiumIndex);
+                QApplication::processEvents();
+
+                const QString scanRoot = root.path() + QStringLiteral("/tools");
+                check(controller->addScanDir(scanRoot),
+                      "T26.10 添加一个存在的额外扫描目录");
+                GlobalJavaSettings scanRead;
+                const QString expectedScan =
+                    QFileInfo(scanRoot).canonicalFilePath().isEmpty()
+                        ? QFileInfo(scanRoot).absoluteFilePath()
+                        : QFileInfo(scanRoot).canonicalFilePath();
+                check(scanRead.extraJavaScanDirs().contains(expectedScan),
+                      "T26.10 额外扫描目录落盘并读得回来",
+                      scanRead.extraJavaScanDirs().join(QStringLiteral(" | ")));
+                auto *scanLabel =
+                    byObjectName<QLabel>(dialog, JavaManageDialog::scanDirsLabelName());
+                check(scanLabel != nullptr && !scanLabel->isHidden() &&
+                          scanLabel->text().contains(QStringLiteral("tools")),
+                      "T26.10 页面显示刚添加的扫描目录");
+                pumpUntil([&] { return !dialog->isBusy(); }, 8000);
+                controller->clearScanDirs();
+                pumpUntil([&] { return !dialog->isBusy(); }, 8000);
+                check(GlobalJavaSettings().extraJavaScanDirs().isEmpty() &&
+                          scanLabel != nullptr && scanLabel->isHidden(),
+                      "T26.10 清除扫描目录后盘上和页面都空了");
             }
 
             // ---------- 收页：点左上角那颗返回箭头（就是上面验过的那一颗） ----------

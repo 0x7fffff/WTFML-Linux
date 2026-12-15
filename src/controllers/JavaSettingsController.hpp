@@ -40,6 +40,9 @@ public:
     /// 最多 5 秒），认出来才写设置；认不出来弹一句、一个字节都不写。
     /// 公开是因为 mw_check 直接驱动它 —— 选文件那个模态框测试驱动不了。
     void setManualJava(const QString &path);
+    /// 添加一个额外的 Java 扫描目录并立刻持久化；目录不存在或已在列表里返回 false。
+    bool addScanDir(const QString &path);
+    void clearScanDirs();
     void detect();
     void download(int major);
     void downloadAllMissing();
@@ -58,6 +61,8 @@ signals:
 private:
     /// 「手动指定 java.exe…」那一颗：开系统选文件框，选完交给 `setManualJava()`。
     void browseManualJava();
+    /// 「添加扫描目录…」那一颗：开系统选目录框，选完交给 `addScanDir()`。
+    void browseScanDir();
     /// 这一行**画的是**哪条路径（扫描结果，或者手动钉的那条盖在上面）。行里画的和
     /// 「选用」点下去要钉的必须是同一条 —— 分成两处各算一遍就会对不上。
     QString rowPathFor(int major) const;

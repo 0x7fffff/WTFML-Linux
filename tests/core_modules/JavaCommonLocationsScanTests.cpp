@@ -304,4 +304,82 @@ void runJavaCommonLocationsScanTests() {
         check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(truncated),
               QStringLiteral("PE 头写到一半就断了的不算"));
     }
+
+    section("N2. 额外扫描目录 / 递归收集 / 下载来源与回收器档位");
+
+    // 递归收集：D:\\Java 这类目录下再套 JDK 目录时也能找到 java.exe，深度有上限、根要去重。
+    {
+        QTemporaryDir root;
+        const QString runtime = makeTextRuntime(
+            root.path(), QStringLiteral("Java/jdk-21.0.5"), "JAVA_VERSION=\"21.0.5\"\n");
+        const QStringList found = GlobalJavaSettings::javaExecutablesInRoots(
+            QStringList{root.path() + QStringLiteral("/Java")}, 3, 2000);
+        check(found.contains(runtime), QStringLiteral("递归收集能找到 <根>/JDK/bin/java.exe"),
+              found.join(QStringLiteral(" | ")));
+        const QStringList twice = GlobalJavaSettings::javaExecutablesInRoots(
+            QStringList{root.path() + QStringLiteral("/Java"),
+                        root.path() + QStringLiteral("/Java/./")},
+            3, 2000);
+        check(twice.size() == found.size(), QStringLiteral("重复根只扫一遍、结果不重复"),
+              QStringLiteral("%1 vs %2").arg(twice.size()).arg(found.size()));
+        const QStringList tooShallow = GlobalJavaSettings::javaExecutablesInRoots(
+            QStringList{root.path() + QStringLiteral("/Java")}, 1, 2000);
+        check(tooShallow.isEmpty(), QStringLiteral("深度不够时不把深层的 java.exe 收进来"),
+              tooShallow.join(QStringLiteral(" | ")));
+    }
+
+    // 额外扫描目录：加目录、去重、过滤不存在的目录、落盘后再读。
+    {
+        QTemporaryDir scanRoot;
+        const QString runtime = makeTextRuntime(
+            scanRoot.path(), QStringLiteral("Vendor/jdk-99"), "JAVA_VERSION=\"99.0.1\"\n");
+        GlobalJavaSettings s;
+        s.clearExtraJavaScanDirs();
+        check(s.addExtraJavaScanDir(scanRoot.path()) && s.extraJavaScanDirs().size() == 1,
+              QStringLiteral("添加一个存在的扫描目录"));
+        check(!s.addExtraJavaScanDir(scanRoot.path() + QStringLiteral("/./")),
+              QStringLiteral("同一个目录加两次只留一份"));
+        check(!s.addExtraJavaScanDir(scanRoot.path() + QStringLiteral("/does-not-exist")),
+              QStringLiteral("不存在的目录不收"));
+        s.save();
+        GlobalJavaSettings reopened;
+        check(reopened.extraJavaScanDirs().size() == 1 &&
+                  QFileInfo(reopened.extraJavaScanDirs().first()).canonicalFilePath() ==
+                      QFileInfo(scanRoot.path()).canonicalFilePath(),
+              QStringLiteral("额外扫描目录跨对象读得回来"),
+              reopened.extraJavaScanDirs().join(QStringLiteral(" | ")));
+        QTemporaryDir emptyLauncherDir;
+        const QMap<int, QString> scanned =
+            GlobalJavaSettings::scanLocalJavaVersions(emptyLauncherDir.path());
+        check(scanned.value(99) == runtime,
+              QStringLiteral("scanLocalJavaVersions 会扫额外目录里的运行时"),
+              scanned.value(99));
+        reopened.clearExtraJavaScanDirs();
+        reopened.save();
+    }
+
+    // 下载来源与回收器档位：非法值归一化、落盘、GraalVM 不支持的主版本不联网直接拒绝。
+    {
+        GlobalJavaSettings s;
+        s.setJavaDownloadSource(QStringLiteral("bogus"));
+        check(s.javaDownloadSource() == QStringLiteral("adoptium"),
+              QStringLiteral("未知下载来源退回 Adoptium"), s.javaDownloadSource());
+        s.setJavaDownloadSource(QStringLiteral("zulu"));
+        s.save();
+        GlobalJavaSettings reopened;
+        check(reopened.javaDownloadSource() == QStringLiteral("zulu"),
+              QStringLiteral("下载来源跨对象读得回来"), reopened.javaDownloadSource());
+        s.setJavaDownloadSource(QStringLiteral("adoptium"));
+        s.save();
+        check(!GlobalJavaSettings::downloadJavaRuntimeFrom(8, QStringLiteral("graalvm-ee")) &&
+                  !GlobalJavaSettings::downloadJavaRuntimeFrom(11, QStringLiteral("graalvm-ce")),
+              QStringLiteral("GraalVM 来源拒绝 8/11（不发起网络请求）"));
+        s.setGarbageCollector(QStringLiteral("zgc"));
+        s.save();
+        GlobalJavaSettings gcReopened;
+        check(gcReopened.garbageCollector() == QStringLiteral("zgc"),
+              QStringLiteral("垃圾回收器档位跨对象读得回来"), gcReopened.garbageCollector());
+        s.setGarbageCollector(QStringLiteral("g1"));
+        s.save();
+    }
 }

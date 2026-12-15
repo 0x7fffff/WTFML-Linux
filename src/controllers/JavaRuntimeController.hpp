@@ -21,8 +21,8 @@ public:
     bool isBusy() const { return m_busy; }
 
     void detectInstalled();
-    void downloadRuntime(int major);
-    void downloadMissing(const QList<int> &majors);
+    void downloadRuntime(int major, const QString &source = QString());
+    void downloadMissing(const QList<int> &majors, const QString &source = QString());
     void cancelAfterCurrent();
 
 signals:
@@ -40,6 +40,7 @@ private:
     bool m_batch = false;
     bool m_cancelRequested = false;
     QList<int> m_pendingMajors;
+    QString m_downloadSource;
     int m_okCount = 0;
     int m_failCount = 0;
 };
