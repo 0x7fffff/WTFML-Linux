@@ -558,9 +558,11 @@ void runJavaManageTests() {
                 check(scanLabel != nullptr && !scanLabel->isHidden() &&
                           scanLabel->text().contains(QStringLiteral("tools")),
                       "T26.10 页面显示刚添加的扫描目录");
-                pumpUntil([&] { return !dialog->isBusy(); }, 8000);
+                // 增删扫描目录后控制器会按 refresh=true 重扫一遍（常见安装位置那份缓存作废，
+                // 预算 20 秒），等待上限与开页那一趟同口径。
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
                 controller->clearScanDirs();
-                pumpUntil([&] { return !dialog->isBusy(); }, 8000);
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
                 check(GlobalJavaSettings().extraJavaScanDirs().isEmpty() &&
                           scanLabel != nullptr && scanLabel->isHidden(),
                       "T26.10 清除扫描目录后盘上和页面都空了");
