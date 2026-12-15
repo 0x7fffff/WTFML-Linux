@@ -483,3 +483,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-14｜简化自动 Java 文案并按服务端版本选取运行时｜core-java、core-servers、main-window 3/3 通过，增量构建、隔离启动、翻译和文档检查通过｜覆盖 Java 17 与 Java 25 的选择、手动路径校验、Fabric 伴随 JAR 与 CatServer 1.12.2，开服流程使用隔离夹具。
 2026-12-14｜独立服务端控制台、原生命令行模式、多行命令与实例列表启动状态｜服务端核心、界面、主窗口回归通过，隔离启动、控制台导出和脱敏、翻译与文档检查通过｜Windows 子进程验证三路控制台句柄及切回内置模式，26.3 下载页切换断言首轮失败、重跑通过。
 2026-12-14｜修复事务预算改为按实测范围自动批，接线 `repair.begin` 的 `diskBudgetMb`，失败事务不再锁实例｜远程 CI（plan、repo-rules、ci-app、ci-core、ci-integration、ci-ui）全绿；本地只对改动文件做语法编译检查，没在本地跑测试｜`diskBudgetMb` 一直是空转参数（schema 声明了、引擎从不读），且准备工作区失败的事务会被算成活动事务锁住实例；提交时的备份上限也有一条独立的 512 MB 红线。
+2026-12-14｜附魔助手按物品类型、已有附魔与铁砧次数规划目标附魔｜core-toolbox、toolbox-layout、tool-features 3/3 通过，应用增量构建、隔离启动与文档翻译检查通过｜头盔适用性、整本书忽略、砂轮保留诅咒和旧输入恢复均有回归覆盖。

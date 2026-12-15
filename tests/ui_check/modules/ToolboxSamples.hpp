@@ -27,11 +27,15 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
         page.setEnchantmentChoices({{QStringLiteral("protection"), demoText("保护（Protection，上限 4 级）", "Protection (Max IV)")},
                                     {QStringLiteral("unbreaking"), demoText("耐久（Unbreaking，上限 3 级）", "Unbreaking (Max III)")},
                                     {QStringLiteral("mending"), demoText("经验修补（Mending，上限 1 级）", "Mending (Max I)")},
-                                    {QStringLiteral("thorns"), demoText("荆棘（Thorns，上限 3 级）", "Thorns (Max III)")}});
-        page.setAnvilRows({{QStringLiteral("protection"), 4, false, 1, false},
-                           {QStringLiteral("unbreaking"), 3, true, 1, true},
-                           {QStringLiteral("mending"), 1, true, 0, false},
-                           {QStringLiteral("thorns"), 3, true, 0, false}});
+                                    {QStringLiteral("thorns"), demoText("荆棘（Thorns，上限 3 级）", "Thorns (Max III)")}},
+                                   {{QStringLiteral("chestplate"), demoText("胸甲", "Chestplate"),
+                                     {QStringLiteral("protection"), QStringLiteral("unbreaking"),
+                                      QStringLiteral("mending"), QStringLiteral("thorns")}}});
+        page.setAnvilInputs({{false, 1, {{QStringLiteral("protection"), 4}, {QStringLiteral("unbreaking"), 3}},
+                              QStringLiteral("chestplate")},
+                             {true, 0, {{QStringLiteral("mending"), 1}}},
+                             {true, 0, {{QStringLiteral("thorns"), 3}}}},
+                            {{QStringLiteral("mending"), 1}, {QStringLiteral("thorns"), 3}});
         ToolboxPage::AnvilView view;
         view.ok = true;
         view.summary = demoText("合计 14 级（每一步都在 39 级以内），合并后为 保护 IV、耐久 III。",
@@ -40,7 +44,7 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
                                "Step 1: Book (Mending) + Book (Thorns III) → Book (Mending, Thorns III) (cost 6 levels)"),
                       demoText("第 2 步：左槽 胸甲 + 右槽 第 1 步的合并产物 → 胸甲（代价 8 级）",
                                "Step 2: Chestplate + Step 1 result → Chestplate (cost 8 levels)")};
-        page.setAnvilView(view);
+        page.setAnvilViews({view});
         break;
     }
     case Tool::Text: {

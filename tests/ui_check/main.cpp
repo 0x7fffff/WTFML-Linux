@@ -3314,79 +3314,45 @@ int main(int argc, char *argv[]) {
         QApplication::processEvents();
     }
 
-    std::printf("\n===== U40c. 附魔那张表：「和上一行同一件」那一列 =====\n");
-    // ------------------------------------------------------------------
-    // 一本书能带好几条附魔、一件装备本来也可能已经有好几条 —— 表格一行只放得下一条，
-    // 所以第五列勾上 = 并进**上一行**那一件（分组在 controller，`runAnvilPlan()`）。
-    // 这里钉页面：那一列在、第一行没有"上一行"所以灰着、勾完读得回来、删掉第一行之后
-    // 新的第一行也跟着灰回去。
-    // ------------------------------------------------------------------
+    std::printf("\n===== U40c. 附魔助手的材料与目标 =====\n");
     {
         ToolboxPage page;
         page.resize(900, 560);
-        page.show();
-        // 和 controller 一样：附魔那一片搭出来之后再灌表。
         page.showTool(ToolboxPage::Tool::Anvil);
-        page.setEnchantmentChoices(
-            {{QStringLiteral("sharpness"), QStringLiteral("锋利")},
-             {QStringLiteral("unbreaking"), QStringLiteral("耐久")}});
-        QApplication::processEvents();
-        auto *rowsHost = page.findChild<QWidget *>(QStringLiteral("anvilRows"));
-        auto *addRow = page.findChild<QPushButton *>(QStringLiteral("anvilAddRow"));
+        page.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利"), 5},
+                                    {QStringLiteral("mending"), QStringLiteral("经验修补"), 1}});
+        auto *addItem = page.findChild<QPushButton *>(QStringLiteral("anvilAddItem"));
+        auto *addBook = page.findChild<QPushButton *>(QStringLiteral("anvilAddBook"));
         auto *rename = page.findChild<QCheckBox *>(QStringLiteral("anvilRename"));
-        check(rowsHost != nullptr && addRow != nullptr && rename != nullptr,
-              "★★ U40c 附魔那一页：一行行输入区、「加一行」、改名开关都在");
-        if (rename != nullptr) {
-            check(!rename->isChecked() && !page.anvilRename(),
-                  "★ U40c 「顺带改名」默认不勾（改名那 1 级默认不算）");
-            rename->setChecked(true);
-            check(page.anvilRename(),
-                  "★★ U40c 勾上 ⇒ `anvilRename()` 读得回来（controller 拿它决定算不算那 1 级）");
-        }
-        if (rowsHost != nullptr && addRow != nullptr) {
-            // 「同上一件」= 并进上一行那一件：它是「物品」下拉的一项，第一行没有上一行，所以第一行的下拉里没有这一项。
-            const auto kindsAt = [&page](int row) -> QComboBox * {
-                const auto combos = page.findChildren<QComboBox *>();
-                int seen = -1;
-                for (QComboBox *combo : combos) {
-                    if (!combo->isVisibleTo(&page) || combo->findData(QStringLiteral("book")) < 0) continue;
-                    if (++seen == row) return combo;
-                }
-                return nullptr;
-            };
-            QComboBox *first = kindsAt(0);
-            check(first != nullptr && first->findData(QStringLiteral("same")) < 0 && first->count() == 2,
-                  "★★ U40c 一进来那一行：物品下拉只有「附魔书 / 装备」，第一行没有「同上一件」");
-
-            addRow->click();
-            QApplication::processEvents();
-            QComboBox *second = kindsAt(1);
-            check(second != nullptr && second->findData(QStringLiteral("same")) >= 0,
-                  "★ U40c 加一行 ⇒ 新那一行的物品下拉里多出「同上一件」");
-            if (second != nullptr) {
-                second->setCurrentIndex(second->findData(QStringLiteral("same")));
-                const QList<ToolboxPage::AnvilRow> rows = page.anvilRows();
-                check(rows.size() == 2 && rows.at(1).sameAsPrevious && !rows.at(0).sameAsPrevious,
-                      "★★ U40c 选「同上一件」⇒ `anvilRows()` 读得回来（第一行恒 false）",
-                      QStringLiteral("%1 行").arg(rows.size()));
-                // 「已用次数」描述的是那一件东西 ⇒ 并进上一行时这一格归上一行管、灰掉。
-                const auto spins = page.findChildren<QSpinBox *>();
-                QList<QSpinBox *> uses;
-                for (QSpinBox *spin : spins)
-                    if (spin->isVisibleTo(&page) && spin->suffix() == QStringLiteral(" 次")) uses << spin;
-                check(uses.size() == 2 && uses.at(0)->isEnabled() && !uses.at(1)->isEnabled(),
-                      "★★ U40c 并进上一行 ⇒ 这一行自己的「已用次数」灰掉");
+        check(addItem && addBook && rename && !page.anvilRename(), "U40c 可分别添加物品和书，重命名默认关闭");
+        if (addItem && addBook && rename) {
+            addItem->click();
+            addBook->click();
+            const auto cards = page.findChildren<QWidget *>(QStringLiteral("anvilMaterial"));
+            check(cards.size() == 2, "U40c 每件材料有独立输入");
+            if (cards.size() == 2) {
+                auto *uses = cards.first()->findChild<QSpinBox *>(QStringLiteral("anvilPriorUses"));
+                auto *addEnchant = cards.first()->findChild<QPushButton *>(QStringLiteral("anvilAddEnchantment"));
+                uses->setValue(6);
+                addEnchant->click();
+                addEnchant->click();
+                const auto enchants = cards.first()->findChildren<QComboBox *>(QStringLiteral("anvilEnchantment"));
+                enchants.at(0)->setCurrentIndex(1);
+                enchants.at(1)->setCurrentIndex(2);
+                check(page.anvilMaterials().first().uses == 6
+                          && page.anvilMaterials().first().enchantments.size() == 2
+                          && page.anvilMaterials().last().isBook,
+                      "U40c 多个附魔共享材料的铁砧次数，书的状态独立");
+                auto *goal = page.findChild<QWidget *>(QStringLiteral("anvilGoal"));
+                goal->findChild<QComboBox *>(QStringLiteral("anvilEnchantment"))->setCurrentIndex(2);
+                auto *rank = goal->findChild<QSpinBox *>(QStringLiteral("anvilLevel"));
+                check(rank->maximum() == 1 && page.anvilGoal().value(QStringLiteral("mending")) == 1,
+                      "U40c 目标单独选择，等级不超过附魔上限");
             }
-            // 往回设置：第一行传 sameAsPrevious=true 也不能生效（第一行没有上一行）。
-            page.setAnvilRows({{QStringLiteral("sharpness"), 3, true, 0, true},
-                               {QStringLiteral("unbreaking"), 2, false, 1, true}});
-            const QList<ToolboxPage::AnvilRow> restored = page.anvilRows();
-            check(restored.size() == 2 && !restored.at(0).sameAsPrevious && restored.at(1).sameAsPrevious &&
-                      !restored.at(1).isBook == false,
-                  "★ U40c 程序设置整表：第一行的「同上一件」被忽略，后面的行保留");
+            page.findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
+            rename->setChecked(true);
+            check(page.anvilRename() && page.anvilMinimizeOperations(), "U40c 支持铁砧次数优化和同时重命名");
         }
-        page.close();
-        QApplication::processEvents();
     }
 
     std::printf("\n===== U43. 版本树上面的筛选框（「版本树没有过滤/搜索」） =====\n");

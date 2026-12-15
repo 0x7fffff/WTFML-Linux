@@ -6531,6 +6531,126 @@ Start a new chat for each separate problem.</translation>
             <source>无法生成合并方案。请检查附魔是否互斥。</source>
             <translation>Can't generate a combine plan. Check for incompatible enchantments.</translation>
         </message>
+        <message>
+            <source>搜索未找到满足目标的方案。请减少材料后重试。</source>
+            <translation>The search found no plan that meets the target. Try again with fewer materials.</translation>
+        </message>
+        <message>
+            <source>现有材料无法达到目标附魔。请检查等级、材料和互斥关系。</source>
+            <translation>The available materials cannot reach the target enchantments. Check their levels and compatibility.</translation>
+        </message>
+        <message>
+            <source>突进</source>
+            <translation>Lunge</translation>
+        </message>
+        <message>
+            <source>头盔</source>
+            <translation>Helmet</translation>
+        </message>
+        <message>
+            <source>海龟壳</source>
+            <translation>Turtle Shell</translation>
+        </message>
+        <message>
+            <source>胸甲</source>
+            <translation>Chestplate</translation>
+        </message>
+        <message>
+            <source>护腿</source>
+            <translation>Leggings</translation>
+        </message>
+        <message>
+            <source>靴子</source>
+            <translation>Boots</translation>
+        </message>
+        <message>
+            <source>剑</source>
+            <translation>Sword</translation>
+        </message>
+        <message>
+            <source>矛</source>
+            <translation>Spear</translation>
+        </message>
+        <message>
+            <source>斧</source>
+            <translation>Axe</translation>
+        </message>
+        <message>
+            <source>镐</source>
+            <translation>Pickaxe</translation>
+        </message>
+        <message>
+            <source>锹</source>
+            <translation>Shovel</translation>
+        </message>
+        <message>
+            <source>锄</source>
+            <translation>Hoe</translation>
+        </message>
+        <message>
+            <source>重锤</source>
+            <translation>Mace</translation>
+        </message>
+        <message>
+            <source>弓</source>
+            <translation>Bow</translation>
+        </message>
+        <message>
+            <source>弩</source>
+            <translation>Crossbow</translation>
+        </message>
+        <message>
+            <source>三叉戟</source>
+            <translation>Trident</translation>
+        </message>
+        <message>
+            <source>鞘翅</source>
+            <translation>Elytra</translation>
+        </message>
+        <message>
+            <source>盾牌</source>
+            <translation>Shield</translation>
+        </message>
+        <message>
+            <source>钓鱼竿</source>
+            <translation>Fishing Rod</translation>
+        </message>
+        <message>
+            <source>剪刀</source>
+            <translation>Shears</translation>
+        </message>
+        <message>
+            <source>打火石</source>
+            <translation>Flint and Steel</translation>
+        </message>
+        <message>
+            <source>刷子</source>
+            <translation>Brush</translation>
+        </message>
+        <message>
+            <source>胡萝卜钓竿</source>
+            <translation>Carrot on a Stick</translation>
+        </message>
+        <message>
+            <source>诡异菌钓竿</source>
+            <translation>Warped Fungus on a Stick</translation>
+        </message>
+        <message>
+            <source>指南针</source>
+            <translation>Compass</translation>
+        </message>
+        <message>
+            <source>雕刻南瓜</source>
+            <translation>Carved Pumpkin</translation>
+        </message>
+        <message>
+            <source>生物头颅</source>
+            <translation>Mob Head</translation>
+        </message>
+        <message>
+            <source>%1无法获得目标附魔「%2」。</source>
+            <translation>%1 cannot receive the target enchantment %2.</translation>
+        </message>
     </context>
     <context>
         <name>ArmorTrim</name>
@@ -36377,6 +36497,86 @@ Close the app using the port, or change the port in General.</translation>
             <translation>• %1
 </translation>
         </message>
+        <message>
+            <source> · 过于昂贵</source>
+            <translation> · Too expensive</translation>
+        </message>
+        <message>
+            <source>第 %1 步因互斥跳过了 %2。</source>
+            <translation>Step %1 skips the incompatible enchantment %2.</translation>
+        </message>
+        <message>
+            <source>消耗 %1 级经验 · 使用铁砧 %2 次 · 成品：%3</source>
+            <translation>%1 XP levels · %2 anvil operations · Result: %3</translation>
+        </message>
+        <message>
+            <source>过于昂贵：标出的操作需要至少 40 级，生存模式下无法完成。</source>
+            <translation>Too expensive: Marked operations cost at least 40 levels and cannot be performed in Survival.</translation>
+        </message>
+        <message>
+            <source>未使用的材料：%1</source>
+            <translation>Unused materials: %1</translation>
+        </message>
+        <message>
+            <source>成品的铁砧次数：%1</source>
+            <translation>Prior anvil uses on the result: %1</translation>
+        </message>
+        <message>
+            <source>第 %1 步同时重命名，费用额外加 1 级。</source>
+            <translation>Rename during step %1 for 1 extra level.</translation>
+        </message>
+        <message>
+            <source>合并前先单独重命名成品的底子，费用 %1 级。</source>
+            <translation>Rename the base separately before combining for %1 levels.</translation>
+        </message>
+        <message>
+            <source>请先添加物品或附魔书。</source>
+            <translation>Add an item or an enchanted book.</translation>
+        </message>
+        <message>
+            <source>请至少选择一项目标附魔。</source>
+            <translation>Select at least one target enchantment.</translation>
+        </message>
+        <message>
+            <source>请为附魔书 %1 填写已有附魔。</source>
+            <translation>Enter the enchantments already on book %1.</translation>
+        </message>
+        <message>
+            <source>#%1 %2</source>
+            <translation>#%1 %2</translation>
+        </message>
+        <message>
+            <source>#%1 %2（砂轮处理后）</source>
+            <translation>#%1 %2 (after grinding)</translation>
+        </message>
+        <message>
+            <source>先用砂轮，再用铁砧</source>
+            <translation>Grindstone then anvil</translation>
+        </message>
+        <message>
+            <source>先用砂轮处理物品 %1，保留诅咒。</source>
+            <translation>Use a grindstone on item %1 first. Curses remain.</translation>
+        </message>
+        <message>
+            <source>先用砂轮处理物品 %1，移除 %2，保留诅咒。</source>
+            <translation>Use a grindstone on item %1 to remove %2. Curses remain.</translation>
+        </message>
+        <message>
+            <source>直接用铁砧</source>
+            <translation>Anvil only</translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation>%1 · %2</translation>
+        </message>
+        <message>
+            <source>第 %1 步跳过不适用的附魔：%2。</source>
+            <translation>Step %1 skips enchantments that cannot be applied: %2.</translation>
+        </message>
+        <message>
+            <source>请为物品 %1 选择类型。</source>
+            <translation>Select a type for item %1.</translation>
+        </message>
     </context>
     <context>
         <name>ToolboxPage</name>
@@ -37023,6 +37223,86 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>工具箱</source>
             <translation>Toolbox</translation>
+        </message>
+        <message>
+            <source>选择附魔</source>
+            <translation>Select enchantment</translation>
+        </message>
+        <message>
+            <source>移除此附魔</source>
+            <translation>Remove enchantment</translation>
+        </message>
+        <message>
+            <source>已用铁砧</source>
+            <translation>Prior anvil uses</translation>
+        </message>
+        <message>
+            <source>移除此材料</source>
+            <translation>Remove material</translation>
+        </message>
+        <message>
+            <source>添加已有附魔</source>
+            <translation>Add existing enchantment</translation>
+        </message>
+        <message>
+            <source>添加物品</source>
+            <translation>Add item</translation>
+        </message>
+        <message>
+            <source>添加附魔书</source>
+            <translation>Add enchanted book</translation>
+        </message>
+        <message>
+            <source>目标附魔</source>
+            <translation>Target enchantments</translation>
+        </message>
+        <message>
+            <source>添加目标附魔</source>
+            <translation>Add target enchantment</translation>
+        </message>
+        <message>
+            <source>优化目标</source>
+            <translation>Optimization goal</translation>
+        </message>
+        <message>
+            <source>经验等级最少</source>
+            <translation>Fewest XP levels</translation>
+        </message>
+        <message>
+            <source>铁砧操作最少</source>
+            <translation>Fewest anvil operations</translation>
+        </message>
+        <message>
+            <source>附魔书 %1</source>
+            <translation>Book %1</translation>
+        </message>
+        <message>
+            <source>物品 %1</source>
+            <translation>Item %1</translation>
+        </message>
+        <message>
+            <source>物品 %1（底子）</source>
+            <translation>Item %1 (base)</translation>
+        </message>
+        <message>
+            <source>计算中…</source>
+            <translation>Calculating…</translation>
+        </message>
+        <message>
+            <source>物品类型</source>
+            <translation>Item type</translation>
+        </message>
+        <message>
+            <source>选择物品类型</source>
+            <translation>Select item type</translation>
+        </message>
+        <message>
+            <source>第一件物品作为底子。合并两件物品时须同种同材质，按满耐久计算。</source>
+            <translation>The first item is the base. Combine identical item types and materials. Costs assume full durability.</translation>
+        </message>
+        <message>
+            <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
+            <translation>Choose the minimum enchantment levels for the result. The anvil skips enchantments that cannot be applied.</translation>
         </message>
     </context>
     <context>

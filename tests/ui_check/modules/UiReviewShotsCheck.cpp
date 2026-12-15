@@ -3570,7 +3570,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             wireToolboxSamples(*siteToolbox);
             siteToolbox->showTool(ToolboxPage::Tool::Anvil);
             pump();
-            std::printf("  附魔顺序：%d 行输入，结果区 %s\n", siteToolbox->anvilRows().size(),
+            std::printf("  附魔顺序：%d 件材料，结果区 %s\n", int(siteToolbox->anvilMaterials().size()),
                         siteToolbox->hasTool(ToolboxPage::Tool::Anvil) ? "有" : "无");
             reportText(demoText("合计 14 级", "Total 14 levels"), QStringLiteral("附魔结果"));
             shot(QStringLiteral("tool-enchant"));
