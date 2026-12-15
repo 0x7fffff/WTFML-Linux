@@ -95,8 +95,21 @@ qsizetype coverageIndex(const QList<Agent::Message> &history,
 
 QString messageLine(const Agent::Message &message) {
     switch (message.role) {
-    case Agent::Role::User:
-        return QStringLiteral("User: ") + capped(message.content, kUserChars);
+    case Agent::Role::User: {
+        QString line = QStringLiteral("User: ") + capped(message.content, kUserChars);
+        // #389：压缩请求本身不带附件，只在转录里留一行元数据。
+        for (const Agent::Attachment &attachment : message.attachments) {
+            line += attachment.isText()
+                        ? QStringLiteral("\n[text file: %1 (%2 bytes)]")
+                              .arg(attachment.fileName)
+                              .arg(attachment.bytes)
+                        : QStringLiteral("\n[image: %1 (%2x%3)]")
+                              .arg(attachment.fileName)
+                              .arg(attachment.width)
+                              .arg(attachment.height);
+        }
+        return line;
+    }
     case Agent::Role::Assistant: {
         QString line = QStringLiteral("Assistant: ") + capped(message.content, kAssistantChars);
         for (const Agent::ToolCall &call : message.toolCalls) {

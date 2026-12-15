@@ -61,6 +61,17 @@ int AgentContextBuilder::estimateMessage(const Agent::Message &message, bool ech
                     estimateTokens(QString::fromUtf8(arguments)) + 16;
         }
     }
+    // #389：附件按元数据加，不读盘。文本按 UTF-8 字节 / 3（ASCII 与 CJK 都偏保守）；
+    // 图片按 512×512 的块数算，上限 1600。
+    for (const Agent::Attachment &attachment : message.attachments) {
+        if (attachment.isText()) {
+            cost += int(attachment.bytes / 3) + 16;
+            continue;
+        }
+        const int cols = qMax(1, (attachment.width + 511) / 512);
+        const int rows = qMax(1, (attachment.height + 511) / 512);
+        cost += qMin(1600, 85 + 170 * cols * rows);
+    }
     return cost;
 }
 

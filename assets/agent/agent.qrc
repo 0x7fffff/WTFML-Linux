@@ -13,9 +13,15 @@
   按需加载的内置 skill（#317）放 `assets/agent/skills/<id>.md`，资源路径
   `:/agent/skills/<id>.md`，同样在这里登记 `skills/<id>.md`。`AgentSkillLibrary` 按目录
   列出注册表，文件名顺序就是索引顺序。常驻提示词只有 `prompts/core.md` 一份。
+
+  使用条款是**运行时资源**（`legal/terms.zh-CN.txt` 与 `legal/terms.en.txt`，首行 `Version: N`）：
+  要显示在界面上、随 exe 发布、由用户读，所以不进 `docs/` 也不做成 `.ts` 条目。
+  `tools/check-agent-release.ps1` 会核对两份文件存在、已登记、非空、无 BOM。
 -->
 <RCC version="1.0">
     <qresource prefix="/agent">
+        <file alias="legal/terms.zh-CN.txt">legal/terms.zh-CN.txt</file>
+        <file alias="legal/terms.en.txt">legal/terms.en.txt</file>
         <file alias="prompts/core.md">prompts/core.md</file>
         <file alias="prompts/compaction.md">prompts/compaction.md</file>
         <file alias="prompts/README.md">prompts/README.md</file>

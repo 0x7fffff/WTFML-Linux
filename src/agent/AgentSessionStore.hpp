@@ -55,6 +55,8 @@ private:
     QString metaPath(const QString &id) const;
     QString recoveryDir(const QString &id) const;
     QString artifactDir(const QString &id) const;
+    /// #389：用户显式附加的图片与文本（`<root>/attachments/<id>`），删会话一起删。
+    QString attachmentDir(const QString &id) const;
     bool writeAtomic(const QString &path, const QByteArray &bytes, QString *problem) const;
     bool writeMeta(const AgentSessionMeta &meta, QString *problem) const;
     bool readMeta(const QString &path, AgentSessionMeta *meta, QString *problem) const;

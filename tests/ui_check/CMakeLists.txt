@@ -91,6 +91,7 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentMarkdown.cpp
                                 ${REPO_ROOT}/ui/AgentMessageView.cpp
                                 ${REPO_ROOT}/ui/AgentComposer.cpp
+                                ${REPO_ROOT}/ui/AgentAttachmentStrip.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
                                 # 智能体页的另外四份：少了任一份，链接期报的是
                                 # `undefined reference to AgentPage::buildHeader/…`。

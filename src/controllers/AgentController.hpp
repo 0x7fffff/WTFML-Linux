@@ -9,6 +9,8 @@
 #pragma once
 
 #include "agent/AgentArtifactStore.hpp"
+#include "agent/AgentAttachmentPolicy.hpp"
+#include "agent/AgentAttachmentStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
@@ -42,8 +44,10 @@
 #include <QPair>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
+#include <optional>
 
 class AgentMcpPage;
 class AgentLaunchHost;
@@ -131,7 +135,11 @@ public:
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }
-    void sendForTest(const QString &text) { onSend(text); }
+    void sendForTest(const QString &text) { onSend(text, {}); }
+    /// 测试专用：带附件发送（等价于输入框里摆了几份附件再点发送）。
+    void sendForTest(const QString &text, const QList<AgentView::PendingAttachment> &attachments) {
+        onSend(text, attachments);
+    }
     /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
     void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
     /// 测试专用：模拟一次崩溃处置（崩溃卡片转发 / 回合内发现崩溃）：新开一次处置、记下
@@ -266,7 +274,7 @@ private:
     void syncAutoSafeForPermissionMode();
     /// 把当前会话与锁定实例告诉复合引擎。
     void syncAutoSafeContext();
-    void onSend(const QString &text);
+    void onSend(const QString &text, const QList<AgentView::PendingAttachment> &attachments);
     void onStop();
     void onRetry(const QString &messageId);
     void onRename(const QString &sessionId, const QString &title);
@@ -316,6 +324,26 @@ private:
     void stopMcpServers();
     /// 把当前会话的系统提示与工具闸同步给 Loop（换会话、发消息前都走它）。
     void applySkillToLoop();
+    /// 使用条款闸门（#389）：没同意到当前版本就弹一次，同意后写进全局 QSettings。
+    /// @return false = 这一次不发送（弹窗开不出来 / 用户不同意）。
+    bool ensureTermsAccepted();
+    /// 待发附件 → 编码结果（图片重编码、文本脱敏）。
+    QList<EncodedAttachment> encodePending(const QList<AgentView::PendingAttachment> &attachments) const;
+    /// 附件预检拦住时的那张弹窗（#389）：列原因，不发请求、不清输入框与待发附件。
+    /// @param itemCount 这一轮编码出来的附件数：预检里有一条全局原因（数量 / 合计 / 配额 /
+    ///        模型能力）时整批都发不出去，弹窗里的个数按它算，不按原因条数算。
+    void showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result, int itemCount) const;
+    /// 图片外发确认（云端首次 / 严格模式）；确认后由控制器把「不再提示」写进 profile。
+    bool confirmImageEgress(const AgentAttachmentPolicy::Result &result,
+                            const QList<EncodedAttachment> &items);
+    /// 目录里当前模型是否支持图片；查不到给 `nullopt`（按「无法确认」处理）。
+    std::optional<bool> catalogSupportsImages() const;
+    /// 消息 → 界面那一行（先走 inline 的 `viewMessage()`，再按存储补附件缩略图）。
+    AgentView::Message viewMessageOf(const Agent::Message &message);
+    QList<AgentView::Message> viewMessagesOf(const QList<Agent::Message> &messages);
+    /// 「添加图片」与拖入文件（#389）：失败只给一行提示，不弹窗。
+    void onAttachmentsPick();
+    void onAttachmentFiles(const QStringList &paths);
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;
     /**
@@ -365,6 +393,8 @@ private:
     OverlayHost *m_overlay = nullptr;
     AgentSessionStore m_store;
     AgentArtifactStore m_artifacts;
+    /// 用户显式附加的图片与文本（#389）。自带 root，与 artifacts 同层同习惯。
+    AgentAttachmentStore m_attachments;
     AgentFileTools m_files;
     AgentFileToolEngine *m_toolEngine = nullptr;
     AgentLauncherHost *m_launcherHost = nullptr;
@@ -392,6 +422,8 @@ private:
     QStringList m_pendingAttachSkills;
     /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
     bool m_pendingHudMessage = false;
+    /// 本轮已经为「附件读不到」提示过一次（解析 lambda 会对每条带附件的消息都跑）。
+    bool m_attachmentReadNotified = false;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;

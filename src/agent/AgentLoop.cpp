@@ -475,9 +475,24 @@ void AgentLoop::beginRequest(bool isRetry) {
     }
 
     AgentContextReport report;
-    const QList<Agent::Message> context = AgentContextBuilder::build(
+    QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, maxOutput,
         &report, tools, echoReasoning, estimateCalibration());
+    // #389：把附件解析成请求里那一份。`context` 已经是副本，不改 `m_history`；
+    // 读不到的留空，请求构造时降级成占位文本。压缩请求走 `requestMessages()` 的文本转录，不经过这里。
+    if (m_config.resolveAttachment) {
+        for (Agent::Message &message : context) {
+            if (message.attachments.isEmpty()) continue;
+            message.inlinePayloads.clear();
+            message.inlinePayloads.reserve(message.attachments.size());
+            for (const Agent::Attachment &attachment : message.attachments) {
+                QString payload;
+                QString problem;
+                const bool ok = m_config.resolveAttachment(attachment, &payload, &problem);
+                message.inlinePayloads.append(ok ? payload : QString());
+            }
+        }
+    }
 
     // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
     // 自己就放不下，交给下面的 overBudget 判断。

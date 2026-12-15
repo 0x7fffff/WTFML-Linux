@@ -186,6 +186,13 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
+    # #389：用户显式附加的图片与文本（存储、预检）与使用条款。
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.hpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.hpp
+    ${REPO_ROOT}/src/agent/AgentTerms.cpp
+    ${REPO_ROOT}/src/agent/AgentTerms.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.hpp
     ${REPO_ROOT}/src/agent/AgentInstanceLock.cpp

@@ -197,4 +197,51 @@ void runAgentSessionStoreTests() {
               .entryList(QDir::Dirs | QDir::NoDotAndDotDot)
               .size() == 3,
           "会话存储：恢复快照最多 3 份");
+
+    // ---------- #389：带附件的消息往返 ----------
+    {
+        Agent::Attachment attachment;
+        attachment.id = QStringLiteral("att-1");
+        attachment.fileName = QStringLiteral("shot.png");
+        attachment.mimeType = QStringLiteral("image/png");
+        attachment.bytes = 2048;
+        attachment.width = 1200;
+        attachment.height = 800;
+        attachment.sha256 = QStringLiteral("abc");
+
+        Agent::Message withAttachment = userMessage(QStringLiteral("看这张图"));
+        withAttachment.attachments = {attachment};
+        withAttachment.inlinePayloads = {QStringLiteral("data:image/png;base64,AAAA")};
+
+        const QJsonObject json = withAttachment.toJson();
+        check(json.contains(QStringLiteral("attachments")) &&
+                  !json.contains(QStringLiteral("inlinePayloads")),
+              "#389 会话：附件元数据进 toJson，瞬时字段不进");
+
+        AgentSession attached;
+        check(store.create(&attached, &problem), "#389 会话：新建带附件的会话", problem);
+        attached.messages.append(withAttachment);
+        check(store.save(attached, true, &problem), "#389 会话：带附件的消息可保存", problem);
+        AgentSession reloaded;
+        check(store.load(attached.meta.id, &reloaded, &problem), "#389 会话：带附件的消息可读回", problem);
+        const Agent::Message back = reloaded.messages.constFirst();
+        check(back.attachments.size() == 1 && back.attachments.constFirst().id ==
+                                                 QLatin1String("att-1") &&
+                  back.attachments.constFirst().width == 1200 &&
+                  back.inlinePayloads.isEmpty(),
+              "#389 会话：附件元数据往返一致，瞬时字段不落盘");
+        check(AgentSessionStore::maxBodyBytes() == 8 * 1024 * 1024,
+              "#389 会话：正文上限不因附件增长");
+
+        // 导出：只带附件的消息不再整条消失，也不导出内容。
+        Agent::Message onlyAttachment = userMessage(QStringLiteral("  "), QStringLiteral("only-att"));
+        onlyAttachment.attachments = {attachment};
+        AgentSession exported;
+        exported.meta.title = QStringLiteral("附件会话");
+        exported.messages = {onlyAttachment};
+        const QString md = AgentSessionExport::toMarkdown(exported);
+        check(md.contains(QStringLiteral("- ")) && md.contains(QStringLiteral("shot.png")) &&
+                  !md.contains(QStringLiteral("data:image/")),
+              "#389 会话：导出写附件元数据，不写内容", md);
+    }
 }
