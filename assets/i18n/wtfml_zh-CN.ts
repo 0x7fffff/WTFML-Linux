@@ -56,7 +56,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>刷新外观</source>
+            <source>刷新档案</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

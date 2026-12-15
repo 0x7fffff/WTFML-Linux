@@ -56,8 +56,8 @@
             <translation>Remove account</translation>
         </message>
         <message>
-            <source>刷新外观</source>
-            <translation>Refresh appearance</translation>
+            <source>刷新档案</source>
+            <translation>Refresh profile</translation>
         </message>
         <message>
             <source>上传皮肤…</source>
