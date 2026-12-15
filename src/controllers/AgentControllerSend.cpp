@@ -16,13 +16,10 @@
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentSkill.hpp"
-#include "agent/AgentTerms.hpp"
 
 #include "AgentComposer.hpp"
 #include "AgentProviderCatalog.hpp"
 #include "AgentViewTypes.hpp"
-#include "InlineMessage.hpp"
-#include "OverlayHost.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -37,11 +34,6 @@ using namespace AgentControllerInternals;
 void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
-    // #389：HUD 不弹条款（主窗口收着时提示会开在看不见的覆盖层上）。
-    if (AgentSettings::userTermsAcceptedVersion() < AgentTerms::currentVersion()) {
-        emit hudFailed(QCoreApplication::translate("AgentController", "请先在智能体页阅读并同意使用条款。"));
-        return;
-    }
     // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
     // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
     if (m_session.meta.id.isEmpty()) {
@@ -71,31 +63,6 @@ void AgentController::sendFromHud(const QString &text) {
     onSend(trimmed, {});
 }
 
-bool AgentController::ensureTermsAccepted() {
-    if (AgentSettings::userTermsAcceptedVersion() >= AgentTerms::currentVersion()) return true;
-    const QString body = AgentTerms::text();
-    if (m_overlay == nullptr || body.isEmpty()) {
-        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "无法显示使用条款，未发送。"));
-        return false;
-    }
-    InlineMessageBox box(MessageKind::Question, QCoreApplication::translate("AgentController", "使用条款"), body,
-                         {QCoreApplication::translate("AgentController", "我已阅读并同意"), QCoreApplication::translate("AgentController", "不同意")}, /*defaultIndex=*/1, -1);
-    box.setNote(QCoreApplication::translate("AgentController", "同意后可在设置 → 智能体里重读。"));
-    m_overlay->execPrompt(&box);
-    if (!box.wasShown()) {
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate("AgentController", "无法显示使用条款，未发送。请先关闭当前提示再试。"));
-        }
-        return false;
-    }
-    if (box.clickedIndex() != 0) {
-        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "未同意使用条款，未发送。"));
-        return false;
-    }
-    AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
-    return true;
-}
-
 void AgentController::onSend(const QString &text,
                              const QList<AgentView::PendingAttachment> &attachments) {
     if (m_loop->busy()) return;
@@ -106,8 +73,6 @@ void AgentController::onSend(const QString &text,
     QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
 
     refreshApiState();
-    // #389：条款闸门在配置检查之前 —— 没同意就不发请求，输入框与待发附件一个都不清。
-    if (!ensureTermsAccepted()) return;
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
@@ -256,13 +221,12 @@ void AgentController::onSend(const QString &text,
         const bool encrypted = m_session.meta.encrypted;
         AgentSessionLog::append(
             m_session.meta.id, QStringLiteral("send"),
-            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 images=%4 files=%5 terms=v%6 %7=%8")
+            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 images=%4 files=%5 %6=%7")
                 .arg(content.size())
                 .arg(m_workflow.skill().id,
                      m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"))
                 .arg(imageCount)
                 .arg(fileCount)
-                .arg(AgentTerms::currentVersion())
                 .arg(encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
                      AgentSessionLog::protectSensitiveText(content.simplified().left(120),
                                                            encrypted)));

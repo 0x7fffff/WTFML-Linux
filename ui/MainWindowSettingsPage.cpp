@@ -996,6 +996,20 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
                               QStringLiteral("aboutIssuesButton"), aboutSourceUrl() + QStringLiteral("/issues"));
     addRow(project, QStringLiteral("GitHub"), hbox(form, {source, issues}), Placement::Natural);
 
+    // 用户协议：正文是运行时资源（assets/legal/…），由 src/ 那一层读出来经
+    // setAboutUserAgreement() 传进来（ui/ 不 include src/）；读到之前这一节不显示。
+    m_aboutUserAgreementSection = new ExpandSection(
+        QCoreApplication::translate("MainWindowSettingsPage", "用户协议"), form);
+    m_aboutUserAgreementSection->setObjectName(aboutUserAgreementSectionName());
+    m_aboutUserAgreementSection->hide();
+    panel.layout->addWidget(m_aboutUserAgreementSection);
+    m_aboutUserAgreement = new QLabel(m_aboutUserAgreementSection->body());
+    m_aboutUserAgreement->setObjectName(aboutUserAgreementLabelName());
+    m_aboutUserAgreement->setWordWrap(true);
+    m_aboutUserAgreement->setTextFormat(Qt::PlainText);
+    m_aboutUserAgreement->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_aboutUserAgreementSection->bodyLayout()->addWidget(m_aboutUserAgreement);
+
     SettingsGroup *runtime = addFoldedGroup(panel,
         QCoreApplication::translate("MainWindowSettingsPage", "运行环境与许可"), QStringLiteral("about-runtime"));
     auto *qtVersion = new QLabel(aboutQtVersionText(), form);
@@ -1105,6 +1119,11 @@ void MainWindowUI::setAboutUpdateState(bool checking, const QString &message, co
                                      : QCoreApplication::translate("MainWindowSettingsPage", "版本记录"));
     const QString releases = aboutSourceUrl() + QStringLiteral("/releases");
     m_aboutReleaseLink->setToolTip(newer ? releases + QStringLiteral("/tag/") + releaseTag : releases);
+}
+
+void MainWindowUI::setAboutUserAgreement(const QString &text) {
+    if (m_aboutUserAgreement != nullptr) m_aboutUserAgreement->setText(text);
+    if (m_aboutUserAgreementSection != nullptr) m_aboutUserAgreementSection->setVisible(!text.isEmpty());
 }
 
 QPushButton *MainWindowUI::getThemeSemanticButton(int index) const {

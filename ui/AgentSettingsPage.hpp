@@ -67,8 +67,6 @@ public:
     void setImageInput(const QString &value);
     /// 当前判定的那句说明（目录命中 / 查不到 / 按设置处理）。
     void setImageSupportNote(const QString &text);
-    /// 「使用条款」：正文 + 已同意到第几版 + 当前是第几版（#389）。
-    void setTerms(const QString &text, int acceptedVersion, int currentVersion);
 
 signals:
     void saveRequested();
@@ -90,12 +88,6 @@ private:
     QComboBox *m_reasoningEffort = nullptr;
     QComboBox *m_imageInput = nullptr;
     QLabel *m_imageSupportNote = nullptr;
-    QPushButton *m_termsButton = nullptr;
-    QLabel *m_termsStatus = nullptr;
-    QScrollArea *m_termsBlock = nullptr;
-    QLabel *m_termsText = nullptr;
-    int m_termsAccepted = 0;
-    int m_termsCurrent = 0;
     QLabel *m_modelNote = nullptr;
     QLabel *m_modelInfo = nullptr;
     QLineEdit *m_modelEdit = nullptr;

@@ -1413,38 +1413,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请先在智能体页阅读并同意使用条款。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法显示使用条款，未发送。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用条款</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>我已阅读并同意</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>不同意</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>同意后可在设置 → 智能体里重读。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法显示使用条款，未发送。请先关闭当前提示再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未同意使用条款，未发送。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>添加图片</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5769,18 +5737,6 @@
         </message>
         <message>
             <source>「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用条款</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已同意 v%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未同意</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -22061,6 +22017,10 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用户协议</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

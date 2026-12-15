@@ -22,7 +22,6 @@
 #include "agent/AgentAttachmentPolicy.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentSecretStore.hpp"
-#include "agent/AgentTerms.hpp"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -182,8 +181,6 @@ void AgentController::openSettings() {
                                        : QStringLiteral("credential-manager"));
         m_settingsPage->setStrictEgress(AgentSettings::strictEgress());
         m_settingsPage->setImageSupportNote(imageSupportNoteFor(m_profile));
-        m_settingsPage->setTerms(AgentTerms::text(), AgentSettings::userTermsAcceptedVersion(),
-                                 AgentTerms::currentVersion());
         m_overlay->showPage(m_settingsPage, QCoreApplication::translate("AgentController", "API 与模型设置"));
         return;
     }
@@ -196,8 +193,6 @@ void AgentController::openSettings() {
                          : QStringLiteral("credential-manager"));
     page->setStrictEgress(AgentSettings::strictEgress());
     page->setImageSupportNote(imageSupportNoteFor(m_profile));
-    page->setTerms(AgentTerms::text(), AgentSettings::userTermsAcceptedVersion(),
-                   AgentTerms::currentVersion());
     page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
     page->setRepairCases(AgentSettings::repairCasesEnabled());

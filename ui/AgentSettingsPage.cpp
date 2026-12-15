@@ -254,41 +254,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_privacy = captionLabel(content, QStringLiteral("agentPrivacyText"));
     row(privacy, QCoreApplication::translate("AgentSettingsPage", "发送内容"), m_privacy, Placement::Wide);
 
-    // #389：使用条款。提示不能叠在 showPage() 的页面上，所以正文由控制器经 setTerms() 传进来。
-    m_termsButton = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "使用条款"), content);
-    m_termsButton->setObjectName(QStringLiteral("agentTermsButton"));
-    Theme::markButton(m_termsButton, Theme::ButtonKind::Ghost);
-    m_termsStatus = captionLabel(content, QStringLiteral("agentTermsStatus"));
-    m_termsText = new QLabel(content);
-    m_termsText->setObjectName(QStringLiteral("agentTermsText"));
-    m_termsText->setWordWrap(true);
-    m_termsText->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_termsBlock = new Theme::GutterScrollArea(content);
-    m_termsBlock->setObjectName(QStringLiteral("agentTermsBlock"));
-    m_termsBlock->setWidgetResizable(true);
-    m_termsBlock->setFrameShape(QFrame::NoFrame);
-    m_termsBlock->setFixedHeight(180);
-    m_termsBlock->setWidget(m_termsText);
-    m_termsBlock->hide();
-    {
-        auto *termsRow = new QWidget(content);
-        auto *termsLayout = new QVBoxLayout(termsRow);
-        termsLayout->setContentsMargins(0, 0, 0, 0);
-        termsLayout->setSpacing(6);
-        auto *headLine = new QHBoxLayout;
-        headLine->setContentsMargins(0, 0, 0, 0);
-        headLine->setSpacing(8);
-        headLine->addWidget(m_termsButton, 0, Qt::AlignLeft);
-        headLine->addWidget(m_termsStatus, 1);
-        termsLayout->addLayout(headLine);
-        termsLayout->addWidget(m_termsBlock);
-        row(privacy, QCoreApplication::translate("AgentSettingsPage", "使用条款"), termsRow,
-            Placement::Wide);
-    }
-    connect(m_termsButton, &QPushButton::clicked, this, [this] {
-        m_termsBlock->setVisible(!m_termsBlock->isVisible());
-    });
-
     // ---------- 高级：协议适配（默认收起） ----------
     m_advanced = new ExpandSection(QCoreApplication::translate("AgentSettingsPage", "高级"), content);
     m_advanced->setObjectName(QStringLiteral("agentAdvancedGroup"));
@@ -912,14 +877,4 @@ void AgentSettingsPage::setImageSupportNote(const QString &text) {
     if (m_imageSupportNote == nullptr) return;
     m_imageSupportNote->setText(text);
     m_imageSupportNote->setVisible(!text.isEmpty());
-}
-
-void AgentSettingsPage::setTerms(const QString &text, int acceptedVersion, int currentVersion) {
-    m_termsAccepted = acceptedVersion;
-    m_termsCurrent = currentVersion;
-    if (m_termsText != nullptr) m_termsText->setText(text);
-    if (m_termsStatus == nullptr) return;
-    m_termsStatus->setText(acceptedVersion >= currentVersion && currentVersion > 0
-                               ? QCoreApplication::translate("AgentSettingsPage", "已同意 v%1").arg(acceptedVersion)
-                               : QCoreApplication::translate("AgentSettingsPage", "未同意"));
 }

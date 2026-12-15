@@ -444,6 +444,8 @@ set(HEADER_FILES
     src/util/NbtTree.hpp
     src/util/ServerPing.hpp
     src/util/ErrorReport.hpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源，见该文件头）。
+    src/util/UserAgreement.hpp
     src/util/DownloadDiagnostics.hpp
     # 几个完整句子接成一段：中文直接相接，英文那一个空格在译文里。
     src/util/SentenceJoin.hpp
@@ -636,10 +638,9 @@ set(SOURCE_FILES
     src/agent/AgentRepairState.cpp
     src/agent/AgentSessionStateBlock.cpp
     src/agent/AgentArtifactStore.cpp
-    # #389：用户显式附加的图片与文本（存储、预检）与使用条款。
+    # #389：用户显式附加的图片与文本（存储、预检）。
     src/agent/AgentAttachmentStore.cpp
     src/agent/AgentAttachmentPolicy.cpp
-    src/agent/AgentTerms.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
@@ -846,6 +847,8 @@ set(SOURCE_FILES
     src/util/ServerPing.cpp
     src/util/ErrorReport.cpp
     src/util/DownloadDiagnostics.cpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源，见 src/util/UserAgreement.hpp）。
+    src/util/UserAgreement.cpp
     # 本地搜索的拼音兼容：见 src/util/SearchText.hpp。SearchTextData.cpp 是生成文件
     # （数据源 Unicode Unihan kMandarin，Unicode License V3），别手改。
     src/util/SearchText.cpp
@@ -945,6 +948,8 @@ set(SOURCE_FILES
     # 技能提示词与后续诊断知识。提示词正文不在 AgentSkill.cpp 里；改 .md 后
     # 只重编这份资源。验证工程通过 wtfml_core_runtime 带同一份 qrc。
     assets/agent/agent.qrc
+    # 用户协议正文（两份 .txt）。验证工程通过 wtfml_core_runtime 带同一份 qrc。
+    assets/legal/legal.qrc
     ui/VersionTreeDelegate.cpp
     ui/LoadingState.cpp
     ui/ResourceDetailPage.cpp

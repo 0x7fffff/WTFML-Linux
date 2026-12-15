@@ -1338,38 +1338,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Handled with the Crash rescue workflow.</translation>
         </message>
         <message>
-            <source>请先在智能体页阅读并同意使用条款。</source>
-            <translation>Read and accept the terms of use on the Agent page first.</translation>
-        </message>
-        <message>
-            <source>无法显示使用条款，未发送。</source>
-            <translation>The terms of use couldn't be shown; nothing was sent.</translation>
-        </message>
-        <message>
-            <source>使用条款</source>
-            <translation>Terms of use</translation>
-        </message>
-        <message>
-            <source>我已阅读并同意</source>
-            <translation>I have read and agree</translation>
-        </message>
-        <message>
-            <source>不同意</source>
-            <translation>Decline</translation>
-        </message>
-        <message>
-            <source>同意后可在设置 → 智能体里重读。</source>
-            <translation>You can re-read it under Settings → Agent after accepting.</translation>
-        </message>
-        <message>
-            <source>无法显示使用条款，未发送。请先关闭当前提示再试。</source>
-            <translation>The terms of use couldn't be shown; nothing was sent. Close the open prompt and try again.</translation>
-        </message>
-        <message>
-            <source>未同意使用条款，未发送。</source>
-            <translation>Terms not accepted; nothing was sent.</translation>
-        </message>
-        <message>
             <source>添加图片</source>
             <translation>Add image</translation>
         </message>
@@ -5707,18 +5675,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。</source>
             <translation>Automatic follows the built-in provider catalog; models missing from it are blocked before sending images.</translation>
-        </message>
-        <message>
-            <source>使用条款</source>
-            <translation>Terms of use</translation>
-        </message>
-        <message>
-            <source>已同意 v%1</source>
-            <translation>Accepted v%1</translation>
-        </message>
-        <message>
-            <source>未同意</source>
-            <translation>Not accepted</translation>
         </message>
     </context>
     <context>
@@ -22462,6 +22418,10 @@ Exit details: %4
         <message>
             <source>版本</source>
             <translation>Version</translation>
+        </message>
+        <message>
+            <source>用户协议</source>
+            <translation>User Agreement</translation>
         </message>
         <message>
             <source>查看许可证</source>

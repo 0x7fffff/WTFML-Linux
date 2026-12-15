@@ -26,7 +26,6 @@
 #include "agent/AgentSessionStore.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSettings.hpp"
-#include "agent/AgentTerms.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -315,8 +314,6 @@ int MwAgentChecks(QApplication &app) {
     profile.model = QStringLiteral("fake-model");
     const QString secret = QStringLiteral("sk-mw-secret-1234567890");
     controller->applyProfileForTest(profile, secret);
-    // #389：已有用例先把条款版本写成当前值，否则全卡在条款弹窗上；条款用例再单独写回 0。
-    AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
 
     check(page != nullptr && page->composer() != nullptr, "真窗口：输入框在");
     controller->sendForTest(QStringLiteral("启动就崩溃，帮我看看"));
@@ -3590,60 +3587,6 @@ int MwAgentChecks(QApplication &app) {
             }
             states.remove(id, nullptr);
         }
-    }
-
-    // ---------- #389：使用条款闸门 ----------
-    {
-        // 前面几节可能留着一层覆盖层；提示叠提示时弹不出来，先收干净。
-        if (OverlayHost *open = currentOverlay()) open->closeOverlay();
-        AgentSettings::setUserTermsAcceptedVersion(0);
-        page->composer()->setPlainText(QStringLiteral("条款拦截这一句"));
-        const int startsBefore = fake.starts;
-        PromptAnswerer decline({1});
-        decline.start();
-        controller->sendForTest(QStringLiteral("条款拦截这一句"));
-        decline.stop();
-        check(fake.starts == startsBefore && decline.answered.size() == 1 &&
-                  decline.answered.constFirst().title == QStringLiteral("使用条款") &&
-                  decline.answered.constFirst().defaultButton == 1,
-              "#389 条款：未同意时不发请求并弹出条款，默认按钮是「不同意」",
-              QString::number(decline.answered.size()));
-        check(page->composer()->toPlainText() == QStringLiteral("条款拦截这一句"),
-              "#389 条款：不同意后输入框内容还在");
-
-        PromptAnswerer accept({0});
-        accept.start();
-        controller->sendForTest(QStringLiteral("条款放行这一句"));
-        accept.stop();
-        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
-                  fake.starts == startsBefore + 1 && accept.answered.size() == 1,
-              "#389 条款：同意后发出请求", QString::number(fake.starts));
-
-        const int acceptedStarts = fake.starts;
-        controller->sendForTest(QStringLiteral("第二次不再弹"));
-        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
-                  fake.starts == acceptedStarts + 1,
-              "#389 条款：第二次发送不再弹");
-
-        AgentSettings::setUserTermsAcceptedVersion(0);
-        PromptAnswerer again({1});
-        again.start();
-        const int upgradeStarts = fake.starts;
-        controller->sendForTest(QStringLiteral("版本回退后重新确认"));
-        again.stop();
-        check(again.answered.size() == 1 && fake.starts == upgradeStarts,
-              "#389 条款：版本号回退后重新弹一次");
-
-        QString hudFailure;
-        const QMetaObject::Connection hudHit = QObject::connect(
-            controller, &AgentController::hudFailed, &window,
-            [&](const QString &reason) { hudFailure = reason; });
-        const int hudStarts = fake.starts;
-        controller->sendFromHud(QStringLiteral("HUD 这一句"));
-        QObject::disconnect(hudHit);
-        check(!hudFailure.isEmpty() && fake.starts == hudStarts,
-              "#389 条款：HUD 未同意时只报失败，不弹提示");
-        AgentSettings::setUserTermsAcceptedVersion(AgentTerms::currentVersion());
     }
 
     // ---------- #389：附件预检、落盘与删除 ----------
