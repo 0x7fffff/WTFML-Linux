@@ -177,24 +177,15 @@ public:
                               const std::function<void(qint64 done, qint64 total)> &progress = {},
                               const std::atomic_bool *cancel = nullptr);
 
-    /**
-     * @brief Scans local installations for Java versions.
-     * @return Map from major version to executable path.
-     *
-     * NOTE: 这是**同步**的，而且每个候选运行时都要认一次主版本（见
-     * majorVersionFromReleaseFile()）。界面在切到设置页那一下调它，
-     * 所以它花多少毫秒，界面就冻多少毫秒 —— 认版本那条路快不快要紧。
-     *
-     * NOTE: 它是 static 的：扫的是"这台机器上有什么"，和这个对象的设置（xmx、配的
-     * Java 路径……）一个字都不相干。标注成 static 正是为了把这一点写死 ——
-     * 顺手也让验证工程不必为了扫一遍而 new 一个对象（那个构造函数会去读用户的
-     * 真实配置）。
-     */
+    /// 启动时先查启动器目录、手动添加的运行时和原版运行时，按主版本取首选。
     static QMap<int, QString> scanLocalJavaVersions();
     /// 显式扫描根，供后台任务使用；不在工作线程读取可切换的 AppPaths 根。
     static QMap<int, QString> scanLocalJavaVersions(const QString &javaDir);
-    /// 实例选单保留同一主版本下的所有已发现路径。
-    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir);
+    /// 管理页、客户端和服务端共用。包含环境变量与常见安装位置，须在后台调用。
+    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir, bool refresh = false);
+    static QStringList addedJavaPaths();
+    static bool setJavaRegistered(const QString &absolutePath, bool registered);
+    static QString javaDetails(const QString &path);
 
     /// 用户额外添加的扫描目录（持久化键 Java/ScanDirs），"检测已有 Java" 会递归扫它们。
     QStringList extraJavaScanDirs() const { return m_extraScanDirs; }
@@ -308,6 +299,8 @@ public:
         int perCandidateTimeoutMs = 1500;  ///< 单个候选 `java -version` 的超时
         /// 起进程问版本那一趟（空 = 真的起，见 JavaVersionVerify）。验证工程用它替掉真进程。
         JavaVersionVerify verify = JavaVersionVerify();
+        /// 枚举模式收集全部匹配项，启动时未指定回调则仍在首个匹配处停止。
+        std::function<void(const QString &)> collect;
     };
 
     /**

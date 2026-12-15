@@ -272,7 +272,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     root->setSpacing(12);
     root->setAlignment(Qt::AlignTop);
 
-    // ---------- 顶部（设计稿 .page-head）：大标题 + 一句身份副标题，「刷新外观」在右 ----------
+    // ---------- 顶部（设计稿 .page-head）：大标题 + 一句身份副标题，「刷新档案」在右 ----------
     m_headerBar = new QWidget(this);
     m_headerBar->setObjectName(QStringLiteral("accountHeaderBar"));
     m_headerBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -465,7 +465,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_refreshButton = new QPushButton(refreshButtonText(), this);
     m_refreshButton->setObjectName(refreshButtonName());
     Theme::markRefreshButton(m_refreshButton);  // F5 认它
-    // 「刷新外观」刷的是**这一整个窗**（账号列表 + 皮肤 + 披风），所以放页头，不放某一栏里。
+    // 「刷新档案」刷的是**这一整个窗**（账号列表 + 皮肤 + 披风），所以放页头，不放某一栏里。
     Theme::markButton(m_refreshButton, Theme::ButtonKind::Neutral);
     {  // 图标颜色跟主题走（构造时上色的话换主题后还是上一套的字色）
         const auto tint = [b = m_refreshButton] { b->setIcon(VersionIcons::line(QStringLiteral("refresh"), 16, Theme::tokens().text)); };
@@ -574,7 +574,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->setContentsMargins(0, 0, 0, 0);
         capeHeader->setSpacing(8);
         capeHeader->addWidget(makeSectionTitle(capeSectionTitle(), this));
-        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新外观时
+        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新档案时
         // 它一出一收，下面的披风格子跟着上下跳。这一行的高由「应用」定，字出来不改行高；
         // 窄栏里放不下就省略（悬停看全句），不把「应用」挤出去。
         auto *capeLoading = new ElidedLabel(this);

@@ -581,7 +581,7 @@ void AuthManager::finishLoginFailure(const QString &failureMessage) {
     // 已经先把它收进账号列表了（见 adoptMicrosoftToken() 那道闸），切回来一键的事。
     // 这一句**不看在用的是哪种账号**（离线也一样要清）：离线时候选不上启动那条路
     // 只是因为 offlineIdentity() 拦着不许读凭据，可盘上那份凭据是**真的**躺着的 ——
-    // 哪天用户加了个在线账号再用一次「刷新外观」之类读盘的地方，它照样会被翻出来。
+    // 哪天用户加了个在线账号再用一次「刷新档案」之类读盘的地方，它照样会被翻出来。
     // 换了人又没换到底的凭据，一个字节都不该留。
     if (m_microsoftTokenOverwritten) {
         TokenStore::clear(TokenStore::microsoftKey());
