@@ -36,6 +36,8 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("streamUsageUnsupported"), streamUsageUnsupported},
         {QStringLiteral("egressAcknowledged"), egressAcknowledged},
         {QStringLiteral("egressPolicyVersion"), egressPolicyVersion},
+        {QStringLiteral("imageInput"), imageInput},
+        {QStringLiteral("imageEgressAcknowledged"), imageEgressAcknowledged},
         {QStringLiteral("storageBackend"), storageBackend},
     };
 }
@@ -75,6 +77,9 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
         object.value(QStringLiteral("streamUsageUnsupported")).toBool(false);
     profile.egressAcknowledged = object.value(QStringLiteral("egressAcknowledged")).toBool(false);
     profile.egressPolicyVersion = object.value(QStringLiteral("egressPolicyVersion")).toInt(0);
+    profile.imageInput = object.value(QStringLiteral("imageInput")).toString(QStringLiteral("auto"));
+    profile.imageEgressAcknowledged =
+        object.value(QStringLiteral("imageEgressAcknowledged")).toBool(false);
     profile.storageBackend =
         object.value(QStringLiteral("storageBackend")).toString(QStringLiteral("credential-manager"));
     return profile;
@@ -114,6 +119,10 @@ bool AgentProviderProfile::validateEnumFields(QString *problem) const {
     }
     if (deployment != QLatin1String("cloud") && deployment != QLatin1String("local")) {
         return reject(QCoreApplication::translate("AgentSettings", "部署类型不是允许的枚举值。"));
+    }
+    if (imageInput != QLatin1String("auto") && imageInput != QLatin1String("yes") &&
+        imageInput != QLatin1String("no")) {
+        return reject(QCoreApplication::translate("AgentSettings", "图片输入不是允许的枚举值。"));
     }
     if (contextWindow < 1024 || contextWindow > 10000000) {
         return reject(QCoreApplication::translate("AgentSettings", "上下文窗口超出合理范围。"));
@@ -221,6 +230,16 @@ bool AgentSettings::strictEgress() {
 void AgentSettings::setStrictEgress(bool strict) {
     QSettings settings;
     settings.setValue(strictEgressKey(), strict);
+    settings.sync();
+}
+
+int AgentSettings::userTermsAcceptedVersion() {
+    return QSettings().value(userTermsVersionKey(), 0).toInt();
+}
+
+void AgentSettings::setUserTermsAcceptedVersion(int version) {
+    QSettings settings;
+    settings.setValue(userTermsVersionKey(), version);
     settings.sync();
 }
 

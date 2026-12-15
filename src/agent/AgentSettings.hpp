@@ -53,6 +53,10 @@ struct AgentProviderProfile {
     /// 首次使用外发说明的确认记录（providerId + host + policyVersion）。
     bool egressAcknowledged = false;
     int egressPolicyVersion = 0;
+    /// 图片输入：auto / yes / no。auto = 按内置目录判定，判不出来按「无法确认」处理（#389）。
+    QString imageInput = QStringLiteral("auto");
+    /// 云端首次发送图片的外发确认（#389）。
+    bool imageEgressAcknowledged = false;
     /// credential-manager / dpapi-fallback；只用于界面显示，不代表值本身。
     QString storageBackend = QStringLiteral("credential-manager");
 
@@ -99,4 +103,10 @@ public:
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }
     static QString strictEgressKey() { return QStringLiteral("Agent/StrictEgress"); }
     static QString permissionModeSettingKey() { return QStringLiteral("Agent/PermissionMode"); }
+    /// 使用条款已同意到第几版（#389）。条款是「这台机器上的这个人」同意过的，
+    /// 所以不放在 profile 里：换模型服务不该重问一遍。条款实质内容变了就低于
+    /// `AgentTerms::currentVersion()`，下一次发送前重新弹一次。
+    static QString userTermsVersionKey() { return QStringLiteral("Agent/UserTermsVersion"); }
+    static int userTermsAcceptedVersion();
+    static void setUserTermsAcceptedVersion(int version);
 };
