@@ -123,7 +123,7 @@ int MwWorkspaceCheck(QApplication &app) {
                 const auto *agreement = aboutWindow.findChild<QLabel *>(
                     MainWindowUI::aboutUserAgreementLabelName());
                 check(agreementSection != nullptr && !agreementSection->isHidden() && agreement != nullptr &&
-                          agreement->text().contains(QStringLiteral("协议变更")),
+                          agreement->text().contains(QStringLiteral("再分发")),
                       "关于页的用户协议折叠节显示正文",
                       agreement != nullptr ? agreement->text().left(24) : QString());
                 if (button && status && link) {

@@ -13,32 +13,19 @@ Article 3 Accounts and Data
 4. The user shall safeguard the device and the account credentials. Losses caused by loss of the device, disclosure of credentials or use by others are borne by the user.
 
 Article 4 Content Rules
-The user shall not use this program to send, upload or cause the model to generate illegal or harmful information, including but not limited to: endangering national security, subverting state power, disclosing state secrets, inciting ethnic hatred, undermining ethnic unity, promoting terrorism or extremism, promoting cults or superstition, disseminating obscene or pornographic content, gambling, drugs, fraud, violence, insulting or defaming others, infringing the privacy or personal information of others, infringing copyright or trade secrets, and any other content that violates the laws and regulations of the People's Republic of China.
+The user shall not use this program to send, upload or cause the model to generate illegal or harmful information.
 
-Article 5 Network Access
-Some overseas network services may be restricted or prohibited in the user's region. Whether to use them, how to connect to them, and all consequences and legal liabilities arising therefrom are judged and borne by the user. This program provides no feature, configuration or guidance for bypassing network access restrictions.
-
-Article 6 Content Moderation
+Article 5 Content Moderation
 This program does not scan, block or moderate the content the user sends to the model. Such content is kept only in the conversation records on the local machine, for continuing the conversation and for export. Whether the agent requires confirmation before writing files, installing mods or launching the game is determined by the permission tier chosen by the user, who is responsible for that choice.
 
-Article 7 Third-Party Services
+Article 6 Third-Party Services
 1. This program connects to third-party services chosen by the user, including but not limited to the official distribution addresses of the game and loaders, mirror download sources, mod platforms, third-party authentication servers, Java runtime distribution addresses, model providers and search services built by the user.
 2. The content sent by the user is processed by the chosen model provider and is subject to that provider's terms and privacy policy. This program cannot control third-party services and is not liable for their availability, quality or data processing practices.
 
-Article 8 Minors
-Users under the age of eighteen shall use this program with the consent and guidance of a guardian.
-
-Article 9 Intellectual Property
-1. This program is released under the GNU GPL v3 license; the user may use, modify and redistribute it within the scope of that license. The full text is available under Settings → About.
+Article 7 Intellectual Property
+1. This program is released under the GNU GPL v3; the full license text is available under Settings → About → Runtime and licenses. The rights granted by that license, its warranty disclaimer and its limitation of liability govern, and this Agreement adds no restriction to them.
 2. The rights in Minecraft, mods and other third-party resources belong to their respective owners; the user shall comply with the applicable license terms.
 3. This program is not affiliated with or endorsed by Mojang or Microsoft. The user's use of Minecraft is subject to its end user license agreement.
 
-Article 10 Redistribution
+Article 8 Redistribution
 Where any third party redistributes this program, distributes a modified version of it, or bundles it with other software, that third party bears the redistribution and any legal liability arising from it. The project is not liable for the integrity or security of versions distributed by third parties, nor for the consequences arising from them.
-
-Article 11 Disclaimer
-1. Model output may be erroneous, incomplete, infringing or unlawful. The user shall judge its accuracy and legality and shall not use model output directly for medical, legal, financial or other decisions that require professional qualifications.
-2. This program is provided as is, without any express or implied warranty of availability, fitness for a particular purpose or uninterrupted operation.
-
-Article 12 Amendments
-Any amendment to this Agreement is released together with a new version of the program and displayed under Settings → About → User Agreement. A user who does not accept an amendment shall stop using this program.
