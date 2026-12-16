@@ -14,7 +14,6 @@
 class MainWindowUI;
 class ServerConsolePage;
 class ServerWorkspaceController;
-class QWidget;
 
 class ServerConsoleController final : public QObject {
     Q_OBJECT
@@ -30,8 +29,8 @@ public:
         std::function<void(const QString &)> forceKill;
     };
 
-    ServerConsoleController(ServerWorkspaceController *workspace, MainWindowUI *ui,
-                            QWidget *pageParent, Host host, QObject *parent = nullptr);
+    ServerConsoleController(ServerWorkspaceController *workspace, MainWindowUI *ui, Host host,
+                            QObject *parent = nullptr);
 
     /// 开启对应服务端的控制台，已有窗口时将其带到前台。
     void open(const QString &serverId);
@@ -47,7 +46,6 @@ private:
 
     ServerWorkspaceController *m_workspace = nullptr;
     MainWindowUI *m_ui = nullptr;
-    QWidget *m_pageParent = nullptr;
     Host m_host;
     QHash<QString, QPointer<ServerConsolePage>> m_windows;
 };

@@ -744,7 +744,19 @@ void runServerSettingsPageTests() {
                   "T42.12 服务端启动中禁用列表按钮");
             if (auto *consoles = w.findChild<ServerConsoleController *>()) {
                 consoles->open(serverId);
-                if (auto *console = w.findChild<ServerConsolePage *>()) {
+                // 控制台没有主窗（见 `ServerConsoleController::open()`），所以它不是 `w` 的孩子，
+                // 得从顶层窗里挑。
+                ServerConsolePage *console = nullptr;
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (auto *candidate = qobject_cast<ServerConsolePage *>(top)) {
+                        console = candidate;
+                        break;
+                    }
+                }
+                check(console != nullptr && console->isWindow() && console->parentWidget() == nullptr &&
+                          !console->windowFlags().testFlag(Qt::WindowStaysOnTopHint),
+                      "T42.13 服务端控制台是没有主的顶层窗（有主的窗在 Windows 上永远压在主窗上面）");
+                if (console != nullptr) {
                     if (auto *stop = console->findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName())) {
                         stop->click();
                     }

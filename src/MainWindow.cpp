@@ -637,7 +637,7 @@ MainWindow::MainWindow(QWidget *parent)
     // 任务详情和实例设置写侧已经各自持有页面/状态/业务判断。MainWindow 只保留跨域协调所需的
     // Host 回调和兼容入口；具体所有权与生命周期约束写在各 Controller 的文件头，不在这里重复。
     m_serverConsole = new ServerConsoleController(
-        m_serverWorkspace, m_ui, this,
+        m_serverWorkspace, m_ui,
         ServerConsoleController::Host{
             [this](const QString &text) { appendLog(text); },
             [this](const QString &id) { m_serverRun->stop(id); },

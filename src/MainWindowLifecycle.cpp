@@ -57,6 +57,8 @@ MainWindow::~MainWindow() {
     if (m_downloadBatches) m_downloadBatches->shutdown();
     // 日志窗没有父窗口。等事件循环退出后，在这里收掉仍由控制器跟踪的窗口。
     m_gameSessionController->closeAllGameLogWindows();
+    // 服务端控制台同理：没有主窗（见 `ServerConsoleController::open()`），Qt 不会跟着这一层一起删。
+    m_serverConsole->closeAll();
     // 体检那一趟可能还在跑（几千次 stat，慢盘上要好几秒）。**先把收手旗子举起来再等它**
     // —— worker 每比几条看一眼那面旗，看到就退（见 submitIntegrityCheck 里那段）。
     //
