@@ -3691,17 +3691,17 @@ int MwAgentChecks(QApplication &app) {
         automatic.deployment = QStringLiteral("local");
         automatic.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
         controller->applyProfileForTest(automatic, secret);
-        fake.probeRequests.clear();
         const int autoStarts = fake.starts;
+        const int probesBefore = fake.probeRequests.size();
         controller->sendForTest(QStringLiteral("自动判定的一句"), {image});
-        check(fake.starts == autoStarts && fake.probeRequests.size() == 1 &&
-                  fake.probeRequests.constFirst().model == automatic.model,
+        check(fake.starts == autoStarts && fake.probeRequests.size() == probesBefore + 1 &&
+                  fake.probeRequests.constLast().model == automatic.model,
               "#389 附件：自动档先实测，不直接发也不直接拦",
-              QString::number(fake.probeRequests.size()));
+              QString::number(fake.probeRequests.size() - probesBefore));
         {
             PromptAnswerer refused({0});
             refused.start();
-            emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, true, false,
+            emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, true, false,
                                          QStringLiteral("该模型不收图片"));
             refused.stop();
             check(fake.starts == autoStarts && refused.answered.size() == 1 &&
@@ -3711,24 +3711,26 @@ int MwAgentChecks(QApplication &app) {
         }
         {
             // 结论记下来了：同一个模型再发带图的消息不重复实测，直接按结论拦。
-            fake.probeRequests.clear();
+            const int probesNow = fake.probeRequests.size();
             PromptAnswerer again({0});
             again.start();
             controller->sendForTest(QStringLiteral("再来一次"), {image});
             again.stop();
-            check(fake.probeRequests.isEmpty() && fake.starts == autoStarts,
-                  "#389 附件：已有结论时不再重复实测", QString::number(fake.probeRequests.size()));
+            check(fake.probeRequests.size() == probesNow && fake.starts == autoStarts,
+                  "#389 附件：已有结论时不再重复实测",
+                  QString::number(fake.probeRequests.size() - probesNow));
         }
         {
             // 换一个模型：重新实测；这次说支持 → 真发出去。
             AgentProviderProfile supported = automatic;
             supported.model = QStringLiteral("fake-model-vision");
             controller->applyProfileForTest(supported, secret);
-            fake.probeRequests.clear();
+            const int probesNow = fake.probeRequests.size();
             controller->sendForTest(QStringLiteral("看这张图"), {image});
-            check(fake.probeRequests.size() == 1 && fake.starts == autoStarts,
-                  "#389 附件：换模型后重新实测", QString::number(fake.probeRequests.size()));
-            emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, true, true,
+            check(fake.probeRequests.size() == probesNow + 1 && fake.starts == autoStarts,
+                  "#389 附件：换模型后重新实测",
+                  QString::number(fake.probeRequests.size() - probesNow));
+            emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, true, true,
                                          QString());
             check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
                       fake.starts == autoStarts + 1,
@@ -3739,13 +3741,13 @@ int MwAgentChecks(QApplication &app) {
             AgentProviderProfile unknown = automatic;
             unknown.model = QStringLiteral("fake-model-unknown");
             controller->applyProfileForTest(unknown, secret);
-            fake.probeRequests.clear();
+            const int probesNow = fake.probeRequests.size();
             const int unknownStarts = fake.starts;
             PromptAnswerer failed({0});
             failed.start();
             controller->sendForTest(QStringLiteral("没测出来的一句"), {image});
-            if (fake.probeRequests.size() == 1) {
-                emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, false, false,
+            if (fake.probeRequests.size() == probesNow + 1) {
+                emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, false, false,
                                              QStringLiteral("接口返回 401：密钥无效或无权访问。"));
             }
             failed.stop();
