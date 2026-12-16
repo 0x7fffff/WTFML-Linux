@@ -21,10 +21,8 @@
 #include <utility>
 
 ServerConsoleController::ServerConsoleController(ServerWorkspaceController *workspace,
-                                                 MainWindowUI *ui, QWidget *pageParent, Host host,
-                                                 QObject *parent)
-    : QObject(parent), m_workspace(workspace), m_ui(ui), m_pageParent(pageParent),
-      m_host(std::move(host)) {}
+                                                 MainWindowUI *ui, Host host, QObject *parent)
+    : QObject(parent), m_workspace(workspace), m_ui(ui), m_host(std::move(host)) {}
 
 void ServerConsoleController::open(const QString &serverId) {
     if (serverId.isEmpty()) return;
@@ -41,8 +39,15 @@ void ServerConsoleController::open(const QString &serverId) {
     }
     auto *page = m_windows.value(serverId).data();
     if (page == nullptr) {
-        page = new ServerConsolePage(m_pageParent);
+        // **父窗口传 nullptr**：Windows 上"有主的窗"永远压在自己的主窗上面 —— 用户点启动器
+        // 也翻不上来，控制台会一直遮住它（和游戏日志窗同一条平台规则，见
+        // `GameSessionController::ensureGameLogWindow()`）。代价是"跟着启动器一起关掉"
+        // 要自己接：`~MainWindow()` 里 `closeAll()`。
+        page = new ServerConsolePage(nullptr);
         page->setAttribute(Qt::WA_DeleteOnClose);
+        // 没有主窗之后它自己就是一扇"主窗"：不摘掉这一面旗，启动器收在托盘 / HUD 里
+        // 时关掉控制台会被当成"最后一扇窗关了"，整个进程跟着退，服务端也被带走。
+        page->setAttribute(Qt::WA_QuitOnClose, false);
         page->setMaxLines(ServerRun::ServerProcess::maxLogLines());
         const auto entry = ServerRegistry::describe(serverId);
         page->setServerName(entry.name.isEmpty() ? serverId : entry.name);

@@ -827,10 +827,17 @@ void runBottomBarPanelTests() {
                 srvCon->click();
                 QApplication::processEvents();
             }
-            auto *consolePage = w.findChild<ServerConsolePage *>();
+            // 控制台没有主窗（见 `ServerConsoleController::open()`），不在 `w` 的孩子里。
+            ServerConsolePage *consolePage = nullptr;
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                if (auto *candidate = qobject_cast<ServerConsolePage *>(top)) {
+                    consolePage = candidate;
+                    break;
+                }
+            }
             check(consolePage && consolePage->isVisible() && consolePage->isWindow() &&
-                      !w.ui()->overlay()->isOpen(),
-                  "AH6b 服务端控制台打开独立窗口，主窗口未进入覆盖页");
+                      consolePage->parentWidget() == nullptr && !w.ui()->overlay()->isOpen(),
+                  "AH6b 服务端控制台打开独立窗口（没有主窗），主窗口未进入覆盖页");
             if (consolePage) {
                 consolePage->close();
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
