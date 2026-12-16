@@ -99,13 +99,6 @@ QList<EncodedAttachment> AgentController::encodePending(
     return items;
 }
 
-std::optional<bool> AgentController::catalogSupportsImages() const {
-    AgentCatalogModel entry = AgentProviderCatalog::findModel(m_profile.providerId, m_profile.model);
-    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(m_profile.model);
-    if (entry.id.isEmpty()) return std::nullopt;
-    return entry.supportsImages;
-}
-
 void AgentController::showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result,
                                             int itemCount) const {
     QStringList lines;

@@ -49,13 +49,13 @@ AgentAttachmentPolicy::Issue confirm(const char *code, const QString &name, cons
 
 namespace AgentAttachmentPolicy {
 
-ImageSupport imageSupport(const QString &imageInput, std::optional<bool> catalogSupportsImages) {
+ImageSupport imageSupport(const QString &imageInput, std::optional<bool> liveSupportsImages) {
     const QString mode = imageInput.trimmed().toLower();
     if (mode == QLatin1String("yes")) return ImageSupport::Supported;
     if (mode == QLatin1String("no")) return ImageSupport::Unsupported;
-    // auto：目录命中才算数；查不到（自定义 id、`GET /models` 拉的、本地服务）按无法确认。
-    if (!catalogSupportsImages.has_value()) return ImageSupport::Unknown;
-    return catalogSupportsImages.value() ? ImageSupport::Supported : ImageSupport::Unsupported;
+    // auto：只认接口给的结论（模型列表声明或实测）；没有结论就是无法确认，不拿内置目录的旧标记充数。
+    if (!liveSupportsImages.has_value()) return ImageSupport::Unknown;
+    return liveSupportsImages.value() ? ImageSupport::Supported : ImageSupport::Unsupported;
 }
 
 bool Result::hasBlock() const {
@@ -131,12 +131,12 @@ Result evaluate(const Request &request) {
     }
 
     if (hasImage) {
-        switch (imageSupport(request.imageInput, request.catalogSupportsImages)) {
+        switch (imageSupport(request.imageInput, request.liveSupportsImages)) {
         case ImageSupport::Unsupported:
-            result.issues.append(block("model_unsupported", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "当前模型不支持图片输入")));
+            result.issues.append(block("model_unsupported", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "当前模型不接受图片输入（接口已确认）")));
             break;
         case ImageSupport::Unknown:
-            result.issues.append(block("model_unknown", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "无法确认当前模型是否支持图片输入")));
+            result.issues.append(block("model_unknown", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "还没确认当前模型收不收图片")));
             break;
         case ImageSupport::Supported:
             break;

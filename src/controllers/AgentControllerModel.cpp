@@ -32,25 +32,162 @@ using namespace AgentControllerInternals;
 
 namespace {
 
-/// 「图片输入」旁边那句判定说明（#389）：用户声明优先，否则按目录，查不到就直说。
-QString imageSupportNoteFor(const AgentProviderProfile &profile) {
-    if (profile.imageInput != QLatin1String("auto")) {
+/// 设置页的草稿与已保存的配置是不是同一个接口地址（已存的密钥只属于这个地址）。
+bool sameEndpoint(const QString &left, const QString &right) {
+    return left.trimmed().compare(right.trimmed(), Qt::CaseInsensitive) == 0;
+}
+
+}  // namespace
+
+QString AgentController::imageCapabilityKey(const QString &baseUrl, const QString &model,
+                                           const QString &authMode) const {
+    return baseUrl.trimmed() + QLatin1Char('\n') + model.trimmed() + QLatin1Char('\n') + authMode;
+}
+
+std::optional<bool> AgentController::knownImageSupport(const QString &baseUrl, const QString &model,
+                                                      const QString &authMode) const {
+    const auto cached = m_imageCapabilities.constFind(imageCapabilityKey(baseUrl, model, authMode));
+    if (cached != m_imageCapabilities.constEnd() && cached->supports.has_value()) {
+        return cached->supports;
+    }
+    const auto listed = m_listedImageSupport.constFind(baseUrl.trimmed());
+    if (listed != m_listedImageSupport.constEnd()) {
+        const auto declared = listed->constFind(model);
+        if (declared != listed->constEnd()) return *declared;  // 没声明就是 nullopt，去实测
+    }
+    return std::nullopt;
+}
+
+void AgentController::rememberImageSupport(const QString &key, std::optional<bool> supports,
+                                          const QString &source) {
+    ImageCapability capability;
+    capability.supports = supports;
+    capability.source = source;
+    m_imageCapabilities.insert(key, capability);
+}
+
+QString AgentController::imageSupportNote(const QString &imageInput, const QString &providerId,
+                                          const QString &baseUrl, const QString &model,
+                                          const QString &authMode) const {
+    if (imageInput != QLatin1String("auto")) {
         return QCoreApplication::translate("AgentController", "按你的设置处理");
     }
-    AgentCatalogModel entry = AgentProviderCatalog::findModel(profile.providerId, profile.model);
-    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(profile.model);
-    const std::optional<bool> catalog =
-        entry.id.isEmpty() ? std::optional<bool>() : std::optional<bool>(entry.supportsImages);
-    switch (AgentAttachmentPolicy::imageSupport(profile.imageInput, catalog)) {
-    case AgentAttachmentPolicy::ImageSupport::Supported:
-        return QCoreApplication::translate("AgentController", "该模型在目录中标记为支持图片输入");
-    case AgentAttachmentPolicy::ImageSupport::Unsupported:
-        return QCoreApplication::translate("AgentController", "该模型在目录中标记为不支持图片输入");
-    case AgentAttachmentPolicy::ImageSupport::Unknown:
-        break;
+    const auto cached = m_imageCapabilities.constFind(imageCapabilityKey(baseUrl, model, authMode));
+    if (cached != m_imageCapabilities.constEnd() && cached->supports.has_value()) {
+        return cached->supports.value()
+                   ? QCoreApplication::translate("AgentController", "已向接口实测：该模型接受图片输入")
+                   : QCoreApplication::translate("AgentController", "已向接口实测：该模型不接受图片输入");
     }
-    return QCoreApplication::translate("AgentController", "无法确认该模型是否支持图片输入，发送图片前会拦下");
+    const auto listed = m_listedImageSupport.constFind(baseUrl.trimmed());
+    if (listed != m_listedImageSupport.constEnd()) {
+        const auto declared = listed->constFind(model);
+        if (declared != listed->constEnd() && declared->has_value()) {
+            return declared->value()
+                       ? QCoreApplication::translate("AgentController", "接口的模型列表声明该模型接受图片输入")
+                       : QCoreApplication::translate("AgentController", "接口的模型列表声明该模型不接受图片输入");
+        }
+    }
+    AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, model);
+    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(model);
+    if (!entry.id.isEmpty() && entry.supportsImages) {
+        return QCoreApplication::translate("AgentController",
+                                           "内置清单标注支持图片输入；发送图片前仍会向接口实测一次");
+    }
+    return QCoreApplication::translate("AgentController", "尚未确认；发送图片前会先向接口实测一次");
 }
+
+void AgentController::requestImageProbe(
+    const QString &baseUrl, const QString &model, const QString &authMode, const QString &apiKey,
+    int timeoutSec, std::function<void(bool ok, bool supported, const QString &summary)> done) {
+    const QString requestId =
+        QStringLiteral("image-probe-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString key = imageCapabilityKey(baseUrl, model, authMode);
+    if (m_imageProbeWatchdog == nullptr) {
+        m_imageProbeWatchdog = new QTimer(this);
+        m_imageProbeWatchdog->setSingleShot(true);
+        connect(m_imageProbeWatchdog, &QTimer::timeout, this, [this] {
+            auto pending = std::exchange(m_imageProbeDone, nullptr);
+            if (!pending) return;
+            pending(false, false,
+                    QCoreApplication::translate("AgentController", "接口没有回应这次实测。"));
+        });
+    }
+    m_imageProbeDone = std::move(done);
+    m_imageProbeWatchdog->start(qBound(5, timeoutSec, 60) * 1000 + 5000);
+    disconnect(m_imageProbeConnection);
+    m_imageProbeConnection = connect(
+        m_client, &AgentModelClient::imageSupportProbed, this,
+        [this, requestId, key](const QString &id, bool ok, bool supported, const QString &summary) {
+            if (id != requestId) return;
+            disconnect(m_imageProbeConnection);
+            if (m_imageProbeWatchdog != nullptr) m_imageProbeWatchdog->stop();
+            auto pending = std::exchange(m_imageProbeDone, nullptr);
+            if (ok) rememberImageSupport(key, supported, QStringLiteral("probe"));
+            if (pending) pending(ok, supported, summary);
+        });
+    Agent::ModelRequest request;
+    request.requestId = requestId;
+    request.baseUrl = baseUrl;
+    request.model = model;
+    request.apiKey = apiKey;
+    request.authMode = authMode;
+    request.timeoutSec = qBound(5, timeoutSec, 60);
+    m_client->probeImageSupport(request);
+}
+
+void AgentController::onSettingsImageProbeRequested() {
+    AgentSettingsPage *page = m_settingsPage;
+    if (page == nullptr || m_imageProbePending) return;
+    const AgentView::ProviderDraft draft = page->profile();
+    if (draft.baseUrl.trimmed().isEmpty() || draft.model.trimmed().isEmpty()) return;
+    const auto refreshNote = [this, page, draft] {
+        page->setImageSupportNote(imageSupportNote(draft.imageInput, draft.providerId, draft.baseUrl,
+                                                  draft.model, draft.authMode));
+    };
+    // 已经有结论（实测过 / 列表里声明了）就只刷新说明，不重复发请求。
+    if (knownImageSupport(draft.baseUrl, draft.model, draft.authMode).has_value()) {
+        refreshNote();
+        return;
+    }
+    QString key = page->apiKey();
+    if (key.isEmpty() && !page->clearKeyRequested() && sameEndpoint(draft.baseUrl, m_profile.baseUrl)) {
+        key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id)
+                  .secret;
+    }
+    // 没密钥测不了：云端会直接 401。保持「发送前实测」那句说明，别每换一个模型就去撞一次。
+    if (key.isEmpty() && draft.authMode != QLatin1String("none") &&
+        !AgentProviderCatalog::isLocalBaseUrl(draft.baseUrl)) {
+        refreshNote();
+        return;
+    }
+    const QPointer<AgentSettingsPage> guard(page);
+    requestImageProbe(draft.baseUrl, draft.model, draft.authMode, key, qMin(draft.timeoutSec, 30),
+                      [this, guard, refreshNote](bool ok, bool supported, const QString &summary) {
+                          Q_UNUSED(ok);
+                          Q_UNUSED(supported);
+                          Q_UNUSED(summary);
+                          if (guard.isNull()) return;
+                          refreshNote();
+                      });
+}
+
+void AgentController::wireClientSignals() {
+    if (m_client == nullptr) return;
+    connect(m_client, &AgentModelClient::imageInputRejected, this,
+            [this](const QString &profileId, const QString &model) {
+                Q_UNUSED(profileId);
+                if (model.trimmed().isEmpty()) return;
+                // 带着图片真发了一次被拒：这就是最准的结论，记下来，下次发送前先拦。
+                rememberImageSupport(imageCapabilityKey(m_profile.baseUrl, model, m_profile.authMode),
+                                     false, QStringLiteral("rejected"));
+                if (m_page != nullptr) {
+                    m_page->showNotice(QCoreApplication::translate(
+                        "AgentController", "当前模型不接受图片输入；之后的图片会先拦下，不再重发。"));
+                }
+            });
+}
+
+namespace {
 
 AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     AgentView::ProviderDraft draft;
@@ -180,7 +317,9 @@ void AgentController::openSettings() {
                                        ? QStringLiteral("dpapi-fallback")
                                        : QStringLiteral("credential-manager"));
         m_settingsPage->setStrictEgress(AgentSettings::strictEgress());
-        m_settingsPage->setImageSupportNote(imageSupportNoteFor(m_profile));
+        m_settingsPage->setImageSupportNote(imageSupportNote(
+            m_profile.imageInput, m_profile.providerId, m_profile.baseUrl, m_profile.model,
+            m_profile.authMode));
         m_overlay->showPage(m_settingsPage, QCoreApplication::translate("AgentController", "API 与模型设置"));
         return;
     }
@@ -192,7 +331,9 @@ void AgentController::openSettings() {
                          ? QStringLiteral("dpapi-fallback")
                          : QStringLiteral("credential-manager"));
     page->setStrictEgress(AgentSettings::strictEgress());
-    page->setImageSupportNote(imageSupportNoteFor(m_profile));
+    page->setImageSupportNote(imageSupportNote(m_profile.imageInput, m_profile.providerId,
+                                               m_profile.baseUrl, m_profile.model,
+                                               m_profile.authMode));
     page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
     page->setRepairCases(AgentSettings::repairCasesEnabled());
@@ -200,6 +341,9 @@ void AgentController::openSettings() {
     connect(page, &AgentSettingsPage::testRequested, this, &AgentController::onSettingsTest);
     // #456：这条原先漏接，「拉取模型列表」点了什么都不发生；MwAgentCheck 有用例守着。
     connect(page, &AgentSettingsPage::modelsRequested, this, &AgentController::onSettingsModelsRequested);
+    // #389：选中的模型换了就去接口实测收不收图片，结果写回「图片输入」下面那行说明。
+    connect(page, &AgentSettingsPage::imageProbeRequested, this,
+            &AgentController::onSettingsImageProbeRequested);
     connect(page, &AgentSettingsPage::mcpSettingsRequested, this,
             &AgentController::openMcpSettings);
     connect(page, &AgentSettingsPage::deleteProfileRequested, this,
@@ -327,21 +471,36 @@ void AgentController::onSettingsModelsRequested() {
         page->setModelsNote(QCoreApplication::translate("AgentController", "请先填写接口地址。"), true);
         return;
     }
-    // 没填也没存密钥时照样去拉（客户端不带认证头）：本机网关的 /models 多半不校验密钥，
-    // 需要密钥的服务会回 401，界面按错误写清。
+    // 没填密钥时看已存的那把能不能用：它只属于**已保存的那个接口地址**。
+    // 换了厂商 / 改了地址还拿旧密钥去拉，只会换来一个 401 和一份「看起来不全」的内置清单，
+    // 所以这种情况直接说清楚要哪一家的密钥。本机网关与「不认证」不受影响，照拉不误。
     QString key = page->apiKey();
     if (key.isEmpty() && !page->clearKeyRequested()) {
-        key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id).secret;
+        if (sameEndpoint(draft.baseUrl, m_profile.baseUrl)) {
+            key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default")
+                                                                : m_profile.id)
+                      .secret;
+        } else if (draft.authMode != QLatin1String("none") &&
+                   !AgentProviderCatalog::isLocalBaseUrl(draft.baseUrl)) {
+            page->setModelsNote(
+                QCoreApplication::translate("AgentController",
+                                            "已保存的密钥属于另一个接口地址；填写这一家的 API Key "
+                                            "后会自动获取最新模型列表。"),
+                true);
+            return;
+        }
     }
     const QString requestId = QStringLiteral("models-") +
                               QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString endpoint = draft.baseUrl.trimmed();
     page->setModelsNote(QCoreApplication::translate("AgentController", "正在获取模型列表…"), false);
     // 自动拉取会连发：只认最新一次请求，旧请求的回包直接丢掉。
     disconnect(m_modelsListConnection);
     m_modelsListConnection = connect(
         m_client, &AgentModelClient::modelsListed, page,
-        [this, page, requestId](const QString &id, bool ok, const QList<Agent::ModelInfo> &models,
-                               const QString &summary) {
+        [this, page, requestId, endpoint](const QString &id, bool ok,
+                                          const QList<Agent::ModelInfo> &models,
+                                          const QString &summary) {
             if (id != requestId) return;
             disconnect(m_modelsListConnection);
             if (!ok) {
@@ -351,10 +510,24 @@ void AgentController::onSettingsModelsRequested() {
             // 核心层的值类型翻成界面那一份：ui/ 不 include src/，所以两边各有一份形状。
             QList<AgentView::ModelInfo> listed;
             listed.reserve(models.size());
+            QHash<QString, std::optional<bool>> declared;
             for (const Agent::ModelInfo &model : models) {
-                listed.append(AgentView::ModelInfo{model.id, model.contextWindow, model.maxOutput});
+                AgentView::ModelInfo view;
+                view.id = model.id;
+                view.contextWindow = model.contextWindow;
+                view.maxOutput = model.maxOutput;
+                view.name = model.name;
+                view.supportsImages = model.supportsImages;
+                listed.append(view);
+                declared.insert(model.id, model.supportsImages);
             }
+            // 接口自己声明的「收不收图片」留下来：发送图片时它比内置清单准，也省一次实测。
+            m_listedImageSupport.insert(endpoint, declared);
             page->setAvailableModels(listed);
+            const AgentView::ProviderDraft current = page->profile();
+            page->setImageSupportNote(imageSupportNote(current.imageInput, current.providerId,
+                                                       current.baseUrl, current.model,
+                                                       current.authMode));
         });
     Agent::ModelRequest request;
     request.requestId = requestId;

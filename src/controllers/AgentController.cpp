@@ -114,6 +114,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     }
     m_ownedClient = new OpenAiCompatibleClient(this);
     m_client = m_ownedClient;
+    wireClientSignals();
     m_loop = new AgentLoop(m_client, this);
     // 工具结果超过单次上限时整份落成模型可读 artifact，上下文里只留摘要与引用。
     m_loop->setResultArtifactSink([this](const QString &toolName, const QString &content) {
@@ -679,6 +680,7 @@ void AgentController::setModelClientForTest(AgentModelClient *client) {
         m_ownedClient = nullptr;
     }
     m_client = client;
+    wireClientSignals();
     m_loop->setClient(client);
 }
 

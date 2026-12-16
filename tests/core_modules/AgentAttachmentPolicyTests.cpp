@@ -54,18 +54,18 @@ void runAgentAttachmentPolicyTests() {
 
     // ---------- §7.2 判定口径 ----------
     check(AgentAttachmentPolicy::imageSupport(QStringLiteral("yes"), false) == ImageSupport::Supported,
-          "预检：用户声明支持时目录说不支持也放行");
+          "预检：用户声明支持时接口说不支持也放行");
     check(AgentAttachmentPolicy::imageSupport(QStringLiteral("no"), true) == ImageSupport::Unsupported,
-          "预检：用户声明不支持时目录说支持也拦");
+          "预检：用户声明不支持时接口说支持也拦");
     check(AgentAttachmentPolicy::imageSupport(QStringLiteral("auto"), std::optional<bool>(true)) ==
               ImageSupport::Supported,
-          "预检：auto 命中目录且支持");
+          "预检：auto 拿到接口结论且支持");
     check(AgentAttachmentPolicy::imageSupport(QStringLiteral("auto"), std::optional<bool>(false)) ==
               ImageSupport::Unsupported,
-          "预检：auto 命中目录且不支持");
+          "预检：auto 拿到接口结论且不支持");
     check(AgentAttachmentPolicy::imageSupport(QStringLiteral("auto"), std::nullopt) ==
               ImageSupport::Unknown,
-          "预检：auto 查不到目录按无法确认");
+          "预检：auto 还没结论按无法确认");
 
     // ---------- Block 十条 ----------
     {
@@ -79,11 +79,20 @@ void runAgentAttachmentPolicyTests() {
     {
         AgentAttachmentPolicy::Request request = base();
         request.imageInput = QStringLiteral("auto");
-        request.catalogSupportsImages = std::nullopt;
+        request.liveSupportsImages = std::nullopt;
         request.items = {image(QStringLiteral("a.png"), 1024)};
         const auto result = AgentAttachmentPolicy::evaluate(request);
         check(result.hasBlock() && hasCode(result, QStringLiteral("model_unknown"), Severity::Block),
               "预检：模型能力无法确认");
+    }
+    {
+        // 内置目录里标了不支持、但接口实测支持：放行（deepseek-flash 就是这样被旧标记拦错的）。
+        AgentAttachmentPolicy::Request request = base();
+        request.imageInput = QStringLiteral("auto");
+        request.liveSupportsImages = true;
+        request.items = {image(QStringLiteral("a.png"), 1024)};
+        const auto result = AgentAttachmentPolicy::evaluate(request);
+        check(!result.hasBlock(), "预检：接口实测支持时不再按内置标记拦");
     }
     {
         AgentAttachmentPolicy::Request request = base();

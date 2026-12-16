@@ -91,7 +91,10 @@ QList<AgentCatalogProvider> providers() {
         // 数字来自 DeepSeek 官方「模型 & 价格」页（2026-12）：上下文长度 1M、输出长度最大 384K，
         // 两个模型都支持思考模式。`deepseek-chat` / `deepseek-reasoner` 已不在该页的模型表里，
         // 它们的数字没人能再核实，先按原样留着，别猜。
-        p.models = {model(QStringLiteral("deepseek-flash"), 1048576, 384000, true),
+        // 图片输入：官方「图像理解」指南写明 `deepseek-flash` 支持（JPEG / PNG / GIF / WebP，base64
+        // data URL 也在内）；`deepseek-v4-pro` 的模型列表声明 `input_modalities: ["text"]`，不收图。
+        // 这一位只是界面上的提示，发送前还会向接口实测一次。
+        p.models = {model(QStringLiteral("deepseek-flash"), 1048576, 384000, true, QString(), true),
                     model(QStringLiteral("deepseek-v4-pro"), 1048576, 384000, true),
                     model(QStringLiteral("deepseek-chat"), 65536, 8192),
                     model(QStringLiteral("deepseek-reasoner"), 65536, 8192, true)};
