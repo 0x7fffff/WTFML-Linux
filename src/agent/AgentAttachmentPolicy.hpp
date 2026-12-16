@@ -29,16 +29,19 @@ struct Issue {
     QString message;
 };
 
-/// 当前模型能不能收图片。`src/agent/` 不编译目录表，所以目录那一段由控制器查好传进来。
+/// 当前模型能不能收图片。`src/agent/` 不编译目录表，所以接口那边查好的结论由控制器传进来。
 enum class ImageSupport { Supported, Unsupported, Unknown };
 
-/// `imageInput`：auto / yes / no；`catalogSupportsImages`：目录命中时给值，查不到给 `nullopt`。
-/// 用户声明最高优先；`auto` 查不到时是 Unknown（发送前按 Block 处理，不拿一次 400 换答案）。
-ImageSupport imageSupport(const QString &imageInput, std::optional<bool> catalogSupportsImages);
+/// `imageInput`：auto / yes / no；`liveSupportsImages`：这个模型现在收不收图片的**实测结论**
+/// （接口的模型列表自己声明，或向 `chat/completions` 发一张 2×2 像素图试出来的），查不到给 `nullopt`。
+/// 用户声明最高优先；auto 查不到时是 Unknown（发送前由控制器先实测一次，不拿一次 400 换答案）。
+/// 内置目录里的静态标记不参与判定：它会过期，`deepseek-flash` 就被旧标记坑过一次（#389）。
+ImageSupport imageSupport(const QString &imageInput, std::optional<bool> liveSupportsImages);
 
 struct Request {
     QString imageInput;
-    std::optional<bool> catalogSupportsImages;
+    /// 接口实测 / 声明的图片输入能力；`nullopt` = 还没结论。
+    std::optional<bool> liveSupportsImages;
     /// deployment == "local" 或 baseUrl 是本机/局域网时为 false。
     bool cloudDeployment = false;
     bool imageEgressAcknowledged = false;

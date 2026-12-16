@@ -62,6 +62,8 @@ public:
     void setModelsError(const QString &reason);
     /// 当前选中的模型 id：下拉框取选中项，手填取输入框。
     QString currentModelId() const;
+    /// 接口声明的「这个模型收不收图片」（`GET /models` 里带的）；查不到给 `nullopt`。
+    std::optional<bool> declaredImageSupport(const QString &modelId) const;
     /// 「图片输入」那一格现在的值：auto / yes / no。
     QString imageInput() const;
     void setImageInput(const QString &value);
@@ -77,6 +79,8 @@ signals:
     void deleteProfileRequested();
     /// 拉模型列表：让控制器拿当前填的地址与 key 去 `GET /models`（防抖后自动触发，或点「重新获取」）。
     void modelsRequested();
+    /// 选中的模型换了（或刚拉到列表）：让控制器去接口实测这个模型收不收图片（#389）。
+    void imageProbeRequested();
 
 private:
     void updateUrlPreview();
@@ -93,6 +97,8 @@ private:
     QLineEdit *m_modelEdit = nullptr;
     QPushButton *m_manualToggle = nullptr;
     QTimer *m_modelsDebounce = nullptr;
+    /// 图片输入实测的防抖：模型换得太快时只在停手后测一次。
+    QTimer *m_probeDebounce = nullptr;
     bool m_manualModel = false;
     void setManualModel(bool manual);
     bool autoFetchReady() const;

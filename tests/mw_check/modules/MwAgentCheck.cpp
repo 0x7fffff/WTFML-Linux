@@ -199,6 +199,10 @@ public:
     }
     // 列模型只记下请求，回包由用例手动发（好测「只认最新一次请求」）。
     void listModels(const Agent::ModelRequest &request) override { listRequests.append(request); }
+    // 图片输入实测同理：只记请求，回包由用例手动发（好测「实测回来才决定发不发」）。
+    void probeImageSupport(const Agent::ModelRequest &request) override {
+        probeRequests.append(request);
+    }
 
     int starts = 0;
     int toolRounds = 0;
@@ -212,6 +216,7 @@ public:
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
     QList<Agent::ModelRequest> listRequests;
+    QList<Agent::ModelRequest> probeRequests;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 3000) {
@@ -3678,6 +3683,77 @@ int MwAgentChecks(QApplication &app) {
 
         check(controller->deleteSessionForTest(imageSession) && !QDir(attachmentDir).exists(),
               "#389 附件：删会话后附件目录没了");
+
+        // 「自动」档：先向接口实测这个模型收不收图片，实测回来才决定发不发（#389）。
+        // 内置目录的标记不参与判定 —— deepseek-flash 就是被旧标记拦错的。
+        AgentProviderProfile automatic = profile;
+        automatic.imageInput = QStringLiteral("auto");
+        automatic.deployment = QStringLiteral("local");
+        automatic.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
+        controller->applyProfileForTest(automatic, secret);
+        fake.probeRequests.clear();
+        const int autoStarts = fake.starts;
+        controller->sendForTest(QStringLiteral("自动判定的一句"), {image});
+        check(fake.starts == autoStarts && fake.probeRequests.size() == 1 &&
+                  fake.probeRequests.constFirst().model == automatic.model,
+              "#389 附件：自动档先实测，不直接发也不直接拦",
+              QString::number(fake.probeRequests.size()));
+        {
+            PromptAnswerer refused({0});
+            refused.start();
+            emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, true, false,
+                                         QStringLiteral("该模型不收图片"));
+            refused.stop();
+            check(fake.starts == autoStarts && refused.answered.size() == 1 &&
+                      refused.answered.constFirst().title == QStringLiteral("附件不能发送"),
+                  "#389 附件：实测说不收图片就拦下并弹窗",
+                  QString::number(refused.answered.size()));
+        }
+        {
+            // 结论记下来了：同一个模型再发带图的消息不重复实测，直接按结论拦。
+            fake.probeRequests.clear();
+            PromptAnswerer again({0});
+            again.start();
+            controller->sendForTest(QStringLiteral("再来一次"), {image});
+            again.stop();
+            check(fake.probeRequests.isEmpty() && fake.starts == autoStarts,
+                  "#389 附件：已有结论时不再重复实测", QString::number(fake.probeRequests.size()));
+        }
+        {
+            // 换一个模型：重新实测；这次说支持 → 真发出去。
+            AgentProviderProfile supported = automatic;
+            supported.model = QStringLiteral("fake-model-vision");
+            controller->applyProfileForTest(supported, secret);
+            fake.probeRequests.clear();
+            controller->sendForTest(QStringLiteral("看这张图"), {image});
+            check(fake.probeRequests.size() == 1 && fake.starts == autoStarts,
+                  "#389 附件：换模型后重新实测", QString::number(fake.probeRequests.size()));
+            emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, true, true,
+                                         QString());
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                      fake.starts == autoStarts + 1,
+                  "#389 附件：实测说支持就发出去", QString::number(fake.starts - autoStarts));
+        }
+        {
+            // 实测没测出结论（认证失败 / 限流 / 网络）：拦下并写清原因，附件留在输入框。
+            AgentProviderProfile unknown = automatic;
+            unknown.model = QStringLiteral("fake-model-unknown");
+            controller->applyProfileForTest(unknown, secret);
+            fake.probeRequests.clear();
+            const int unknownStarts = fake.starts;
+            PromptAnswerer failed({0});
+            failed.start();
+            controller->sendForTest(QStringLiteral("没测出来的一句"), {image});
+            if (fake.probeRequests.size() == 1) {
+                emit fake.imageSupportProbed(fake.probeRequests.constFirst().requestId, false, false,
+                                             QStringLiteral("接口返回 401：密钥无效或无权访问。"));
+            }
+            failed.stop();
+            check(fake.starts == unknownStarts && failed.answered.size() == 1 &&
+                      failed.answered.constFirst().text.contains(QStringLiteral("401")),
+                  "#389 附件：实测没结论时拦下并写清原因",
+                  QString::number(failed.answered.size()));
+        }
         controller->applyProfileForTest(profile, secret);
     }
 

@@ -1642,6 +1642,62 @@ int UiAgentCheck() {
         }
         settingsPage.close();
     }
+    // #389：换厂商后一定去接口拉最新模型列表（地址没变时 textChanged 不响，原来会漏拉）；
+    // 接口没列出来的当前模型不从下拉里消失；接口给的显示名用在下拉标签上；接口声明的收图能力读得出来。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+        int requests = 0;
+        QObject::connect(&settingsPage, &AgentSettingsPage::modelsRequested, &settingsPage,
+                         [&requests] { ++requests; });
+        const auto settle = [] {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 900) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                QThread::msleep(10);
+            }
+        };
+        if (baseUrl != nullptr) baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+        settle();
+        // 换厂商但地址没变（「自定义」不改地址）：也要去拉一次最新的列表。
+        requests = 0;
+        if (provider != nullptr) provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+        settle();
+        check(requests == 1, "#389 换厂商后一定去拉最新模型列表（地址没变也拉）",
+              QString::number(requests));
+        if (modelCombo != nullptr) {
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")},
+                                             AgentView::ModelInfo{QStringLiteral("m-b")}});
+            QApplication::processEvents();
+            modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("m-b")));
+            QApplication::processEvents();
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")}});
+            QApplication::processEvents();
+            check(modelCombo->findData(QStringLiteral("m-b")) >= 0 &&
+                      settingsPage.profile().model == QStringLiteral("m-b"),
+                  "#389 接口没列出的当前模型仍留在下拉里，不会因为一次刷新而消失",
+                  settingsPage.profile().model);
+            AgentView::ModelInfo named;
+            named.id = QStringLiteral("named-model");
+            named.name = QStringLiteral("显示名");  // i18n-ignore
+            named.supportsImages = true;
+            settingsPage.setAvailableModels({named});
+            QApplication::processEvents();
+            check(modelCombo->count() == 1 &&
+                      modelCombo->itemText(0).contains(QStringLiteral("显示名")) &&  // i18n-ignore
+                      settingsPage.declaredImageSupport(QStringLiteral("named-model")) ==
+                          std::optional<bool>(true) &&
+                      !settingsPage.declaredImageSupport(QStringLiteral("m-a")).has_value(),
+                  "#389 接口给的显示名与收图声明都读得出来",
+                  modelCombo->count() == 1 ? modelCombo->itemText(0) : QString());
+        }
+        settingsPage.close();
+    }
     // #12：模型名在手动填写框里逐字打进去，一个字都不能丢。启动器这一侧本来就没有会改写输入的
     // 路径；这条守住它，真机重测时再用真键盘敲一次。
     {

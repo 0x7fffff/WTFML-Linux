@@ -14,6 +14,8 @@
 #include <QList>
 #include <QString>
 
+#include <optional>
+
 namespace AgentView {
 
 enum class MessageStatus { Complete, Streaming, Interrupted, Error, ToolPending, AwaitingApproval };
@@ -90,13 +92,17 @@ struct InstanceOption {
     bool server = false;
 };
 
-/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的上限（0 = 没给）。
+/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的能力与上限（0 = 没给）。
 struct ModelInfo {
     QString id;
     /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。
     int contextWindow = 0;
     /// 单次输出上限（token）；0 = 服务端没给。
     int maxOutput = 0;
+    /// 服务端给的显示名；空 = 直接用 id。
+    QString name;
+    /// 服务端自己声明的「收不收图片」；`nullopt` = 没声明，发送前要去实测。
+    std::optional<bool> supportsImages;
 };
 
 /// 设置页收集的 provider 字段（非密）。密钥永远单独走 AgentSecretEdit。

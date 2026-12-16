@@ -20,6 +20,7 @@
 #include "AgentComposer.hpp"
 #include "AgentProviderCatalog.hpp"
 #include "AgentViewTypes.hpp"
+#include "InlineMessage.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -65,7 +66,7 @@ void AgentController::sendFromHud(const QString &text) {
 
 void AgentController::onSend(const QString &text,
                              const QList<AgentView::PendingAttachment> &attachments) {
-    if (m_loop->busy()) return;
+    if (m_loop->busy() || m_imageProbePending) return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() && attachments.isEmpty()) return;
     // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
@@ -91,10 +92,67 @@ void AgentController::onSend(const QString &text,
 
     // #389：先编码再预检 —— 弹窗里列的数字就是真要发出去的数字。预检在建会话之前。
     const QList<EncodedAttachment> encoded = encodePending(attachments);
+    // 图片输入是「自动」且这个模型还没结论：先向接口实测一次收不收图片，实测回来再预检、再发。
+    // 内置目录里的标记不作数（deepseek-flash 被旧标记拦过），也不拿一次 400 换答案。
+    if (needsImageProbe(encoded)) {
+        m_imageProbePending = true;
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController",
+                                                          "正在确认当前模型是否支持图片输入…"));
+        }
+        requestImageProbe(
+            m_profile.baseUrl, m_profile.model, m_profile.authMode, currentApiKey(),
+            qMin(m_profile.timeoutSec, 30),
+            [this, trimmed, encoded, fromHud, attachSkills](bool ok, bool supported,
+                                                           const QString &summary) {
+                m_imageProbePending = false;
+                if (!ok) {
+                    showImageProbeBlocked(summary);
+                    return;
+                }
+                proceedSend(trimmed, encoded, fromHud, attachSkills);
+            });
+        return;
+    }
+    proceedSend(trimmed, encoded, fromHud, attachSkills);
+}
+
+bool AgentController::needsImageProbe(const QList<EncodedAttachment> &encoded) const {
+    const QString mode = m_profile.imageInput.trimmed().toLower();
+    if (!mode.isEmpty() && mode != QLatin1String("auto")) return false;
+    bool hasImage = false;
+    for (const EncodedAttachment &item : encoded) {
+        if (item.mimeType != QLatin1String("text/plain")) {
+            hasImage = true;
+            break;
+        }
+    }
+    if (!hasImage) return false;
+    return !knownImageSupport(m_profile.baseUrl, m_profile.model, m_profile.authMode).has_value();
+}
+
+void AgentController::showImageProbeBlocked(const QString &reason) const {
+    const QString text =
+        QCoreApplication::translate("AgentController",
+                                    "没能确认当前模型收不收图片，附件已保留在输入框。\n原因：%1\n"
+                                    "可以稍后重试，或在「API 与模型设置」里把「图片输入」改成「支持」。")
+            .arg(reason);
+    const QString title = QCoreApplication::translate("AgentController", "附件不能发送");
+    if (m_overlay != nullptr) {
+        InlineMessage::warning(m_overlay, title, text);
+    } else if (m_page != nullptr) {
+        m_page->showNotice(text);
+    }
+}
+
+void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded,
+                                  bool fromHud, const QStringList &attachSkills) {
+    if (m_loop->busy()) return;
     if (!encoded.isEmpty()) {
         AgentAttachmentPolicy::Request request;
         request.imageInput = m_profile.imageInput;
-        request.catalogSupportsImages = catalogSupportsImages();
+        request.liveSupportsImages =
+            knownImageSupport(m_profile.baseUrl, m_profile.model, m_profile.authMode);
         request.cloudDeployment = m_profile.deployment != QLatin1String("local") &&
                                   !AgentProviderCatalog::isLocalBaseUrl(m_profile.baseUrl);
         request.imageEgressAcknowledged = m_profile.imageEgressAcknowledged;
@@ -186,14 +244,15 @@ void AgentController::onSend(const QString &text,
     }
     // 旧会话：处置有 crashKey、但 crash-rescue 还没加载过（卡片转发前建的会话、或旧版本写下的
     // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
+    QStringList skills = attachSkills;
     const AgentRepairState::State repairState =
         m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
     if (!m_session.meta.instanceLock.server && !repairState.crashKey.isEmpty() &&
         !repairState.loadedSkills.contains(QStringLiteral("crash-rescue"))) {
-        attachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+        skills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     }
-    if (m_execution != nullptr && !attachSkills.isEmpty()) {
-        m_execution->attachSkillsToUserMessage(&user, attachSkills);
+    if (m_execution != nullptr && !skills.isEmpty()) {
+        m_execution->attachSkillsToUserMessage(&user, skills);
     }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();

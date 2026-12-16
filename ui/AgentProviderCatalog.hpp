@@ -36,6 +36,7 @@ struct AgentCatalogModel {
     int maxOutput = 0;     ///< 默认单次输出上限（token）；0 = 沿用 profile 里的值
     bool supportsReasoning = false;
     /// 厂商文档明确写了图片输入的模型才置 true，不按名字猜（#389）。
+    /// 只当界面上的提示用：发送图片前控制器会向接口实测，不拿这一位拦人（标记会过期）。
     bool supportsImages = false;
 };
 
