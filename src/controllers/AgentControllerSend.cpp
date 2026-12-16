@@ -105,6 +105,7 @@ void AgentController::onSend(const QString &text,
             qMin(m_profile.timeoutSec, 30),
             [this, trimmed, encoded, fromHud, attachSkills](bool ok, bool supported,
                                                            const QString &summary) {
+                Q_UNUSED(supported);  // 结论已经记进缓存，预检那边按缓存判
                 m_imageProbePending = false;
                 if (!ok) {
                     showImageProbeBlocked(summary);

@@ -1686,6 +1686,8 @@ int UiAgentCheck() {
             named.id = QStringLiteral("named-model");
             named.name = QStringLiteral("显示名");  // i18n-ignore
             named.supportsImages = true;
+            modelCombo->setCurrentIndex(-1);  // 先取消选中：不然上一条「当前模型」会被补进新列表
+            QApplication::processEvents();
             settingsPage.setAvailableModels({named});
             QApplication::processEvents();
             check(modelCombo->count() == 1 &&
