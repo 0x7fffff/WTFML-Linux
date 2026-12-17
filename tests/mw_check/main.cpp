@@ -3086,7 +3086,7 @@ int main(int argc, char *argv[]) {
     header("T. 实例分组：树怎么画、组头、跟着游戏文件夹走");
     if (const int result = MwInstanceGroupsChecks(root, versionsDir); result != 0) return result;
 
-    header("T37. 实例页的搜索与筛选：搜什么 / 四颗 chip / 清空恢复原样");
+    header("T37. 实例页的搜索与筛选：搜什么 / 三颗 chip / 清空恢复原样");
     if (const int result = MwInstanceFiltersChecks(); result != 0) return result;
 
     header("T39. 服务端那一半：模式切换的接线 + 建服务端真的落了盘");
