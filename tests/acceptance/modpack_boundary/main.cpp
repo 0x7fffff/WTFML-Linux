@@ -124,6 +124,7 @@ int importRestricted(const QString &root, int cancelAfter, bool crash) {
 }
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setOrganizationName("WTFML-Acceptance"); app.setApplicationName("ModpackBoundary");
     QCommandLineParser parser;
     parser.addOptions({QCommandLineOption("root", "New isolated acceptance directory", "path"),

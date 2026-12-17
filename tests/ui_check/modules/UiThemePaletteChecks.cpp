@@ -89,6 +89,29 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
               "★ W2 单独指定过一个语义色之后，深浅两档用的都是**他指定的那个**",
               Theme::dangerColor(artificialLight).name());
 
+        // 危险红只有一个来源：每个内置主题下 dangerColor() == 令牌 danger == 调色板 BrightText
+        // （危险档按钮字），报错色没单独设时也是它；自定义危险色后几处一起换成自定义值。
+        for (const QString &preset : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
+            for (const QColor &custom : {QColor(), QColor(0x00, 0x88, 0xff)}) {
+                Theme::Spec spec = Theme::presetSpec(preset);
+                spec.danger = custom;
+                Theme::setSpec(spec);
+                const QPalette pal = Theme::buildPalette(spec, QPalette());
+                const QColor want = custom.isValid() ? custom : Theme::tokens(preset).danger;
+                const QColor got = Theme::dangerColor(pal);
+                check(sameColor(got, want) && sameColor(Theme::tokens().danger, want) &&
+                          sameColor(Theme::tokens().dangerInk, want) &&
+                          sameColor(Theme::tokens(preset).dangerInk, Theme::tokens(preset).danger) &&
+                          sameColor(pal.color(QPalette::BrightText), want) &&
+                          sameColor(Theme::errorTextColor(pal), want),
+                      QStringLiteral("★★ W2 %1%2：dangerColor() / 令牌 danger / dangerInk / BrightText / 报错色是同一个红")
+                          .arg(preset, custom.isValid() ? QStringLiteral("（自定义危险色）") : QString()),
+                      QStringLiteral("dangerColor %1 / 令牌 %2 / BrightText %3 / 报错 %4（要 %5）")
+                          .arg(got.name(), Theme::tokens().danger.name(), pal.color(QPalette::BrightText).name(),
+                               Theme::errorTextColor(pal).name(), want.name()));
+            }
+        }
+
         // ---------- W3 角色覆盖落到应用调色板上 ----------
         // 这一拨是"调色板里本来就有位置"的那些，所以判据就是"应用调色板上那个角色变了没有"
         // —— 界面里所有读 `palette()` 的地方自动跟着走，不用挨个去改。
@@ -820,7 +843,7 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             // **内容**那一格 —— 这一套样式（6px 内边距 + 1px 边）配 `min-height: 32px`
             // 整颗量出来是 **46**（探针实测）。所以样式表里写的是
             // `actionHeight()` 减掉那一圈，而这一条盯的是最后那个数。
-            // 三条一起量：普通 32 / 主动作 36 / **图标按钮按自己那一档**（写死 22 的那颗
+            // 三条一起量：普通 34 / 主动作 36 / **图标按钮按自己那一档**（写死 22 的那颗
             // 在 `min-height: 18px` 下会量成 32 —— `setFixedSize()` 拦不住 QSS 的
             // `min-height`，只有 `markIconButton()` 那一句能把它按回去）。
             {
@@ -1065,22 +1088,37 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             // `focusRingColor()` 的返回值是不够的（环根本没上屏照样过）。
             {
                 QWidget ringHost;
-                ringHost.resize(160, 72);
+                ringHost.resize(160, 112);
+                auto *beforeEdit = new QLineEdit(&ringHost);
+                beforeEdit->setGeometry(24, 12, 112, 28);
                 auto *ringButton = new QPushButton(QStringLiteral("确定"), &ringHost);
-                ringButton->setGeometry(24, 18, 112, 36);
+                ringButton->setGeometry(24, 56, 112, 36);
+                QWidget::setTabOrder(beforeEdit, ringButton);
                 ringHost.show();
-                // 用 Tab 进来的焦点（真按 Tab 键也是这一档）——`setFocusPolicy` 没动过，
-                // 所以这一句同时也盯着"按钮默认可聚焦"这件事。
-                ringButton->setFocus(Qt::TabFocusReason);
                 ringHost.activateWindow();
-                // 这一档现在只认**真的按键**（藏起焦点控件时 Qt 交接焦点也报
-                // TabFocusReason ⇒ 不能拿那个理由当"用户按了 Tab"，见 Theme.cpp 那段）。
-                // 所以照真路先送一发普通按键，再送 FocusIn。
-                QKeyEvent keyboardInput(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
-                QApplication::sendEvent(ringButton, &keyboardInput);
-                QFocusEvent keyboardFocus(QEvent::FocusIn, Qt::TabFocusReason);
-                QApplication::sendEvent(ringButton, &keyboardFocus);
                 QApplication::processEvents();
+                // 必须先让宿主完成窗口激活，再走真实的键盘 Tab 路径：
+                // 1) `show()` / `activateWindow()` 之后的窗口激活在 `processEvents()` 里才送达，
+                //    Qt 会给窗口内的焦点控件发一发真正的 `FocusIn(ActiveWindowFocusReason)`；
+                //    若在激活前手工伪造 `Key_A` + `FocusIn(TabFocusReason)`，随后到达的
+                //    `ActiveWindowFocusReason` 会按新判据把 `wtfmlKeyboardFocus` 清掉。
+                // 2) `ControlFocusVisibility`（`ui/Theme.cpp`）同时要求最近一次输入是键盘且
+                //    `FocusIn` 理由是 Tab / Backtab / Shortcut。先聚焦前一个控件再发真实的
+                //    `Qt::Key_Tab`，让 Qt 自己沿焦点链把焦点移到 `ringButton`，与真机按 Tab
+                //    等价；`setFocusPolicy` 未动，同时也守着按钮默认可由 Tab 到达。
+                const auto pressTabFrom = [](QWidget *from) {
+                    QKeyEvent tabPress(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+                    QApplication::sendEvent(from, &tabPress);
+                    QWidget *releaseTarget = QApplication::focusWidget() != nullptr
+                                                 ? QApplication::focusWidget()
+                                                 : from;
+                    QKeyEvent tabRelease(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+                    QApplication::sendEvent(releaseTarget, &tabRelease);
+                    QApplication::processEvents();
+                };
+                beforeEdit->setFocus(Qt::OtherFocusReason);
+                QApplication::processEvents();
+                pressTabFrom(beforeEdit);
                 check(ringButton->hasFocus() &&
                           ringButton->property("wtfmlKeyboardFocus").toBool(),
                       "★★ 键盘焦点进来了 ⇒ `wtfmlKeyboardFocus` 属性摆上"
@@ -1092,16 +1130,20 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                                    ? QStringLiteral("开")
                                    : QStringLiteral("关")));
 
-                const QImage ringShot = captureWidget(ringButton);
                 const QColor ringInk = Theme::focusRingColor(ringButton->palette());
-                int ringHits = 0;
-                for (int y = 0; y < ringShot.height(); ++y) {
-                    for (int x = 0; x < ringShot.width(); ++x) {
-                        if (colorDistance(ringShot.pixelColor(x, y), ringInk) <= 40) {
-                            ++ringHits;
+                const auto countRingPixels = [&](QWidget *widget) {
+                    const QImage shot = captureWidget(widget);
+                    int hits = 0;
+                    for (int y = 0; y < shot.height(); ++y) {
+                        for (int x = 0; x < shot.width(); ++x) {
+                            if (colorDistance(shot.pixelColor(x, y), ringInk) <= 40) {
+                                ++hits;
+                            }
                         }
                     }
-                }
+                    return hits;
+                };
+                const int ringHits = countRingPixels(ringButton);
                 check(ringButton->hasFocus() && ringInk.isValid() && ringHits > 0,
                       "★★ 拿着键盘焦点的控件四周真画了一圈主题色（基样式那圈虚线上屏之后"
                       "看不见，等于没有）",
@@ -1137,14 +1179,26 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 QApplication::processEvents();
 
                 {
-                    // ① 鼠标按下先到（真点击就是这一路）：键盘那一档收掉。
+                    // ① 鼠标按下先到（真点击就是这一路）：键盘那一档收掉、不再画环。
                     const QPoint center = ringButton->rect().center();
                     QMouseEvent mousePress(QEvent::MouseButtonPress, QPointF(center),
                                            QPointF(ringButton->mapToGlobal(center)),
                                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QMouseEvent mouseRelease(QEvent::MouseButtonRelease, QPointF(center),
+                                             QPointF(ringButton->mapToGlobal(center)),
+                                             Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
                     QApplication::sendEvent(ringButton, &mousePress);
-                    check(!ringButton->property("wtfmlKeyboardFocus").toBool(),
-                          "★ 鼠标按下就把键盘那一档收掉（上面那一圈环是给键盘的）");
+                    QApplication::sendEvent(ringButton, &mouseRelease);
+                    QApplication::processEvents();
+                    const int mouseRingHits = countRingPixels(ringButton);
+                    check(!ringButton->property("wtfmlKeyboardFocus").toBool() &&
+                              mouseRingHits == 0,
+                          "★ 鼠标按下就把键盘那一档收掉、不再画环（上面那一圈环是给键盘的）",
+                          QStringLiteral("属性 %1 / 环 %2 个像素")
+                              .arg(ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关"))
+                              .arg(mouseRingHits));
 
                     // ② 切页交接过来的焦点：理由写着 TabFocusReason，前面**没有任何按键**。
                     QFocusEvent handoff(QEvent::FocusIn, Qt::TabFocusReason);
@@ -1153,12 +1207,39 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                           "★★ 切页时 Qt 交接焦点（`TabFocusReason`）**不算键盘操作** —— "
                           "新页面上那颗页面级按钮不会凭空亮一圈绿框（用户报的那一幕）");
 
-                    // ③ 反方向：真按键之后那一发照旧点亮（别把键盘用户一起挡了）。
-                    QKeyEvent realKey(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
-                    QApplication::sendEvent(ringButton, &realKey);
-                    QApplication::sendEvent(ringButton, &handoff);
-                    check(ringButton->property("wtfmlKeyboardFocus").toBool(),
-                          "★★ 真按键之后焦点进来照旧点亮（键盘那一档没被一起挡掉）");
+                    // ③ 反方向：真按 Tab 之后焦点进来照旧点亮（别把键盘用户一起挡了）。
+                    beforeEdit->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    pressTabFrom(beforeEdit);
+                    check(ringButton->hasFocus() &&
+                              ringButton->property("wtfmlKeyboardFocus").toBool(),
+                          "★★ 真按 Tab 之后焦点进来照旧点亮（键盘那一档没被一起挡掉）",
+                          QStringLiteral("焦点 %1 / 属性 %2")
+                              .arg(ringButton->hasFocus() ? QStringLiteral("有")
+                                                          : QStringLiteral("无"),
+                                   ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关")));
+
+                    // ④ 反向断言：即使最近一次输入仍是键盘（刚按过 Tab），程序直接
+                    // `setFocus(Qt::OtherFocusReason)` 给焦点也不是键盘导航 ⇒ 不挂属性、不画环。
+                    beforeEdit->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    ringButton->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    const int otherFocusRingHits = countRingPixels(ringButton);
+                    check(ringButton->hasFocus() &&
+                              !ringButton->property("wtfmlKeyboardFocus").toBool() &&
+                              otherFocusRingHits == 0,
+                          "★★ 程序直接 `setFocus(OtherFocusReason)` 不画键盘焦点环"
+                          "（即使最近一次输入是键盘）",
+                          QStringLiteral("焦点 %1 / 属性 %2 / 环 %3 个像素")
+                              .arg(ringButton->hasFocus() ? QStringLiteral("有")
+                                                          : QStringLiteral("无"),
+                                   ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关"))
+                              .arg(otherFocusRingHits));
                 }
             }
 
@@ -1309,12 +1390,13 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   QStringLiteral("%1 对页面底 %2 是 %3:1")
                       .arg(neutralInk.name(), Theme::tokens().page.name())
                       .arg(contrast(neutralInk, Theme::tokens().page), 0, 'f', 2));
+            const QColor dangerRed = Theme::tokens().danger;
             check(colorDistance(accentPure2, neutralInk) > 60 &&
-                      colorDistance(accentPure2, QColor(0xc0, 0x28, 0x28)) > 60 &&
-                      colorDistance(neutralInk, QColor(0xc0, 0x28, 0x28)) > 60,
+                      colorDistance(accentPure2, dangerRed) > 60 &&
+                      colorDistance(neutralInk, dangerRed) > 60,
                   "★★ W13 三档真的看得出不一样（主题色 / 一般性那一档黑 / 不可撤销那一档红）",
-                  QStringLiteral("主题色 %1 / 黑 %2 / 红 #c02828")
-                      .arg(accentPure2.name(), neutralInk.name()));
+                  QStringLiteral("主题色 %1 / 黑 %2 / 红 %3")
+                      .arg(accentPure2.name(), neutralInk.name(), dangerRed.name()));
 
             // 输入框 / 勾选框 / 下拉框都长在一层白底上，量的是"这一块里某个色出现了多少像素"。
             QWidget formHost;
@@ -1409,10 +1491,8 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                       "★★ W13 焦点态 QSS 里**不再出现底部边线规则**（`border-bottom` 一条都没有）",
                       QStringLiteral("样式表里 %1 处 `border-bottom`")
                           .arg(sheetNow.count(QLatin1String("border-bottom"))));
-                check(sheetNow.contains(QLatin1String("QLineEdit[wtfmlKeyboardFocus=\"true\"]:focus")) &&
-                          sheetNow.contains(QLatin1String("border-color: palette(highlight);")),
-                      "★★ W13 键盘焦点那条 3px 淡环规则在：带 `wtfmlKeyboardFocus` 的输入框聚焦时换成 "
-                      "`palette(highlight)`（强调色淡底那一档，三套预设都跟着走）");
+                check(!sheetNow.contains(QLatin1String("wtfmlKeyboardFocus")),
+                      "★★ W13 键盘焦点环不再走样式表（不再整圈染 3px 边）：由 FocusRingPainter 画 1.5px 细环");
 
                 QWidget ringHost;
                 auto *ringEdit = new QLineEdit(QStringLiteral("1280"), &ringHost);
@@ -1427,8 +1507,9 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                     ringEdit->style()->unpolish(ringEdit);
                     ringEdit->style()->polish(ringEdit);
                 };
-                const QRect ringBand(ringEdit->width() / 5, 0, ringEdit->width() * 3 / 5, 3);
-                const QColor ring = overOpaque(app.palette().color(QPalette::Highlight), inputFill);
+                // 1.5px 的环落在最外 1.5px 里：第 0 行整行都是环色（第 1 行半个），量第 0 行。
+                const QRect ringBand(ringEdit->width() / 5, 0, ringEdit->width() * 3 / 5, 1);
+                const QColor ring = overOpaque(Theme::focusRingColor(app.palette()), formBase);
                 // ① 鼠标焦点：只有底提亮一档，顶边那一带还是 `Base` 底（一个环像素都不许有）。
                 ringEdit->setProperty("wtfmlKeyboardFocus", false);
                 repolish();
@@ -1442,10 +1523,10 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 repolish();
                 const QImage keyboardShot = captureWidgetOn(ringEdit, formBase);
                 const int keyboardRing = countColorIn(keyboardShot, ringBand, ring, 24);
-                check(keyboardRing >= ringBand.width() * 3 * 6 / 10,
-                      "★★ W13 键盘焦点加那一圈 3px 淡环（顶边那一带是强调淡色，不是页底色）",
-                      QStringLiteral("环像素 %1 个 / 那一带 %2 个（该是 %3）")
-                          .arg(keyboardRing).arg(ringBand.width() * 3).arg(ring.name()));
+                check(keyboardRing >= ringBand.width() * 6 / 10,
+                      "★★ W13 键盘焦点加一圈 1.5px 细环（最外一行是环色 focusRingColor，不是页底色）",
+                      QStringLiteral("环像素 %1 个 / 那一行 %2 个（该是 %3）")
+                          .arg(keyboardRing).arg(ringBand.width()).arg(ring.name()));
                 ringEdit->setProperty("wtfmlKeyboardFocus", QVariant());
                 ringHost.hide();
             }
@@ -1484,27 +1565,92 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   "★★ W13 下拉框：框里面是 `Base` 那一档、字是调色板 `Text` 那一支（和输入框同一组颜色）",
                   QStringLiteral("底色 %1")
                       .arg(dominantColor(comboShot, plainCombo->rect()).name()));
-            // #337：下拉框收起时要和输入框分得开 —— 底色同一族，但外圈多一道 `Dark`（stroke）那一档的
-            // 1px 细边（Theme.cpp ComboOutlinePainter）。细边落在 QSS 那圈 3px 透明边的最外一行上，
-            // 而 QSS 的底只铺到边框中线（QRenderRule::borderClip）—— 最后一行底下是**页面底**，不是
-            // `Base`：所以按「stroke 叠在页面底上」量。两边同一把尺子：下拉框要大半行都是（两头圆角
-            // 那一截不算），输入框那一行要几乎没有；再要这档色离页面底够远，没画边时这条才过不了。
-            const QColor comboOutline = overOpaque(inputBorderToken, formBase);
-            const auto outlineHits = [&countColorIn, &comboOutline](const QImage &image, const QRect &area) {
-                return countColorIn(image, QRect(area.left(), area.bottom(), area.width(), 1), comboOutline, 12);
+            // 下拉框不描外圈 1px 细边（与输入框同一族底色、无描线；悬停与展开靠底色反馈，最外 1px 留给键盘焦点环）。
+            const auto firstFilledRow = [&formBase](const QImage &image, int x, bool fromTop) {
+                for (int i = 0; i < image.height(); ++i) {
+                    const int y = fromTop ? i : image.height() - 1 - i;
+                    if (colorDistance(QColor(image.pixel(x, y)), formBase) > 6) return i;
+                }
+                return -1;
             };
-            const int comboBorderHits = outlineHits(comboShot, plainCombo->rect());
-            const int editOutlineHits = outlineHits(editShot, searchEdit->rect());
-            check(comboBorderHits >= plainCombo->width() / 2 &&
-                      editOutlineHits <= searchEdit->width() / 10 &&
-                      colorDistance(comboOutline, formBase) > 24,
-                  "★★ #337 下拉框外圈有一道 1px 细边（输入框没有）—— 收起时两者分得开",
-                  QStringLiteral("最后一行细边色 %1 个（输入框 %2 个 / 宽度 %3）/ 细边 %4 离页面底 %5")
-                      .arg(comboBorderHits)
-                      .arg(editOutlineHits)
-                      .arg(plainCombo->width())
-                      .arg(comboOutline.name())
-                      .arg(colorDistance(comboOutline, formBase)));
+            const int comboX = plainCombo->width() / 2;
+            const int editX = searchEdit->width() / 2;
+            const int comboTop = firstFilledRow(comboShot, comboX, true);
+            const int editTop = firstFilledRow(editShot, editX, true);
+            const int comboBottom = firstFilledRow(comboShot, comboX, false);
+            const int editBottom = firstFilledRow(editShot, editX, false);
+            const int edgeDiff = colorDistance(QColor(comboShot.pixel(comboX, 2)),
+                                               QColor(editShot.pixel(editX, 2)));
+            check(comboTop == editTop && comboBottom == editBottom && comboTop >= 1 && comboBottom >= 1 && edgeDiff <= 6,
+                  "★★ 下拉框不描外圈 1px 细边：可见外框和输入框重合、底色边缘无额外描线、最外 1px 留给焦点环",
+                  QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 边缘色差 %5")
+                      .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(edgeDiff));
+            {
+                // 可编辑下拉框里嵌的 QLineEdit 在所有状态（常态 / 悬停 / 聚焦 / 禁用）都不自己铺底，
+                // 只露外层下拉框的圆角底，不叠出直角方形色块。
+                auto *editCombo = new QComboBox(plainCombo->parentWidget());
+                editCombo->setEditable(true);
+                editCombo->addItem(QStringLiteral("1.21.4"));
+                editCombo->setCurrentIndex(-1);
+                editCombo->clearEditText();
+                editCombo->setGeometry(plainCombo->geometry());
+                editCombo->show();
+                QApplication::processEvents();
+                const auto uniformInner = [&](const char *label, QString *detailOut) {
+                    const QImage shot = captureWidgetOn(editCombo, formBase);
+                    const int midY = shot.height() / 2;
+                    // 左端外框底色内侧（x=6 落在圆角填充里、QLineEdit 左边之外）与中央（QLineEdit 内部）应同色。
+                    const QColor outerFill = shot.pixelColor(6, midY);
+                    const QColor innerFill = shot.pixelColor(shot.width() / 2, midY);
+                    const int diff = colorDistance(outerFill, innerFill);
+                    if (detailOut) {
+                        *detailOut += QStringLiteral("%1(外%2/内%3/差%4) ")
+                                          .arg(QString::fromLatin1(label), outerFill.name(), innerFill.name())
+                                          .arg(diff);
+                    }
+                    return diff <= 4;
+                };
+                QString detail;
+                const bool okNormal = uniformInner("常态", &detail);
+                editCombo->setAttribute(Qt::WA_UnderMouse, true);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setAttribute(Qt::WA_UnderMouse, true);
+                QApplication::processEvents();
+                const bool okHover = uniformInner("悬停", &detail);
+                editCombo->setAttribute(Qt::WA_UnderMouse, false);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setAttribute(Qt::WA_UnderMouse, false);
+                editCombo->setFocus(Qt::MouseFocusReason);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setFocus(Qt::MouseFocusReason);
+                QApplication::processEvents();
+                const bool okFocus = uniformInner("聚焦", &detail);
+                editCombo->clearFocus();
+                editCombo->setEnabled(false);
+                QApplication::processEvents();
+                const bool okDisabled = uniformInner("禁用", &detail);
+                delete editCombo;
+                check(okNormal && okHover && okFocus && okDisabled,
+                      "★★ 可编辑下拉框内嵌 QLineEdit 四态均不铺底（框内无直角方形色块）", detail.trimmed());
+            }
+            {
+                // #327：展开着的下拉框，鼠标停在框上时底色仍是展开色（强调淡底），不退回悬停色。
+                // 悬停那条 `:hover:enabled` 有两个伪类，`:on` 单写压不过它。取框右段没有字的一点量。
+                const QPoint probe(plainCombo->width() - 24, plainCombo->height() / 2);
+                const auto probeColor = [&] { return QColor(captureWidgetOn(plainCombo, formBase).pixel(probe)); };
+                plainCombo->setAttribute(Qt::WA_UnderMouse, true);
+                QApplication::processEvents();
+                const QColor hoverOnly = probeColor();
+                plainCombo->showPopup();
+                QApplication::processEvents();
+                const QColor openHover = probeColor();
+                plainCombo->setAttribute(Qt::WA_UnderMouse, false);
+                QApplication::processEvents();
+                const QColor openOnly = probeColor();
+                plainCombo->hidePopup();
+                QApplication::processEvents();
+                check(colorDistance(openHover, openOnly) <= 3 && colorDistance(openOnly, hoverOnly) > 6,
+                      "★★ #327 展开着的下拉框鼠标停在上面：底色是展开色，不退回悬停色（左右不分两截）",
+                      QStringLiteral("展开+悬停 %1 / 只展开 %2 / 只悬停 %3")
+                          .arg(openHover.name(), openOnly.name(), hoverOnly.name()));
+            }
             formHost.hide();
 
             // 数字框 / 下拉框里面**也**有一颗 QLineEdit（`QAbstractSpinBox` 的编辑区、
@@ -1538,12 +1684,13 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             }
             check(sheet.contains(QLatin1String("QPushButton { background-color:")) &&
                       sheet.contains(QLatin1String("border: 1px solid transparent")) &&
-                      sheet.contains(QLatin1String("QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border-color:")),
-                  "★★ 普通按钮默认没有深色框，透明边保住几何，只有键盘焦点显示主题色边界");
-            check(sheet.contains(QLatin1String("QAbstractSpinBox QLineEdit")) &&
-                      sheet.contains(QLatin1String("QComboBox QLineEdit")) &&
+                      !sheet.contains(QLatin1String("wtfmlKeyboardFocus")),
+                  "★★ 普通按钮默认没有深色框，透明边保住几何，键盘焦点环由 FocusRingPainter 画（样式表里不再有）");
+            check(sheet.contains(QLatin1String("QAbstractSpinBox > QLineEdit")) &&
+                      sheet.contains(QLatin1String("QComboBox > QLineEdit")) &&
+                      !sheet.contains(QLatin1String("QComboBox QLineEdit")) &&
                       sheet.contains(QLatin1String("border: none")),
-                  "★★ W13 数字框/下拉框里那颗输入框被**复位**掉了（不给它们套第二圈边）");
+                  "★★ W13 数字框/下拉框里那颗直接子输入框被**复位**掉了（不给它们套第二圈边，也不误伤弹层搜索框）");
 
             // ---------- 按钮状态体系：四档 × 状态，一条条点名 ----------
             //
@@ -1722,6 +1869,48 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   QStringLiteral("边在第 %1 行到第 %2 行（%3 高，`sizeHint()` 说 %4）")
                       .arg(borderTop).arg(borderBottom).arg(borderBottom - borderTop + 1)
                       .arg(comboHeight));
+
+            // 普通按钮看得见的底和输入框一样高：并排摆进一行（竖直居中），抓图量两者底色的首末行，
+            // 上下边都得齐平。外高不同（36 / 34）是因为输入框 3px 透明边、按钮 1px，圆角底沿边框中线画。
+            {
+                QWidget fillHost;
+                auto *fillRow = new QHBoxLayout(&fillHost);
+                fillRow->setContentsMargins(0, 0, 0, 0);
+                auto *fillEdit = new QLineEdit(&fillHost);
+                fillEdit->setFocusPolicy(Qt::NoFocus);
+                fillEdit->setFixedWidth(120);
+                auto *fillButton = new QPushButton(&fillHost);  // 不写字：量的那一列不许落到字上
+                Theme::markButton(fillButton, Theme::ButtonKind::Neutral);
+                fillButton->setFocusPolicy(Qt::NoFocus);
+                fillButton->setFixedWidth(120);
+                fillRow->addWidget(fillEdit);
+                fillRow->addWidget(fillButton);
+                fillHost.show();
+                QApplication::processEvents();
+                const QColor under(0xff, 0x00, 0xff);
+                const auto fillSpan = [&under](QWidget *w) {
+                    const QImage shot = captureWidgetOn(w, under);
+                    int top = -1;
+                    int bottom = -1;
+                    for (int y = 0; y < shot.height(); ++y) {
+                        if (colorDistance(QColor(shot.pixel(shot.width() / 2, y)), under) > 8) {
+                            if (top < 0) top = w->y() + y;
+                            bottom = w->y() + y;
+                        }
+                    }
+                    return QPair<int, int>(top, bottom);
+                };
+                const auto editSpan = fillSpan(fillEdit);
+                const auto buttonSpan = fillSpan(fillButton);
+                check(fillEdit->height() == Theme::inputHeight() && fillButton->height() == Theme::actionHeight() &&
+                          editSpan.first >= 0 && editSpan == buttonSpan &&
+                          // 首末两行各是半格抗锯齿：底从 y+0.5 铺到 y+0.5+inputFillHeight
+                          editSpan.second - editSpan.first == Theme::inputFillHeight(),
+                      "★★ 普通按钮看得见的底 == 输入框看得见的底（并排一行，上下边齐平）",
+                      QStringLiteral("输入框外高 %1、底 %2–%3 行 / 按钮外高 %4、底 %5–%6 行")
+                          .arg(fillEdit->height()).arg(editSpan.first).arg(editSpan.second)
+                          .arg(fillButton->height()).arg(buttonSpan.first).arg(buttonSpan.second));
+            }
 
             // 右边那一格**没有箭头**：整块可点，8 号反馈之后不再画任何指示记号。
             // 判据：右侧 18px 宽的一条里，除了 `Base` 底什么都不许有（字在左边，够不到这里）。

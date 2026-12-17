@@ -8,6 +8,7 @@
 #include "AgentPaths.hpp"
 #include "AgentRepairState.hpp"
 #include "AgentSessionCrypto.hpp"
+#include "AgentSessionLog.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -18,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QPair>
 #include <QSaveFile>
 #include <QUuid>
 
@@ -69,6 +71,9 @@ QString AgentSessionStore::recoveryDir(const QString &id) const {
 }
 QString AgentSessionStore::artifactDir(const QString &id) const {
     return m_root + QStringLiteral("/artifacts/") + id;
+}
+QString AgentSessionStore::attachmentDir(const QString &id) const {
+    return m_root + QStringLiteral("/attachments/") + id;
 }
 
 bool AgentSessionStore::writeAtomic(const QString &path, const QByteArray &bytes,
@@ -166,6 +171,9 @@ bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString
                      {QStringLiteral("usage"), session.usage.toJson()},
                      {QStringLiteral("usageRequestCount"), session.usageRequestCount},
                      {QStringLiteral("pendingApproval"), session.pendingApproval}};
+    if (!session.autoExecuted.isEmpty()) {
+        body.insert(QStringLiteral("autoExecuted"), session.autoExecuted);
+    }
     QByteArray plain = QJsonDocument(body).toJson(QJsonDocument::Indented);
     if (plain.size() > maxBodyBytes()) {
         if (problem != nullptr) {
@@ -285,6 +293,7 @@ bool AgentSessionStore::load(const QString &sessionId, AgentSession *session, QS
     loaded.usage = Agent::Usage::fromJson(root.value(QStringLiteral("usage")).toObject());
     loaded.usageRequestCount = qMax(qint64{0}, root.value(QStringLiteral("usageRequestCount")).toInteger());
     loaded.pendingApproval = root.value(QStringLiteral("pendingApproval")).toObject();
+    loaded.autoExecuted = root.value(QStringLiteral("autoExecuted")).toArray();
 
     // 两次提交之间崩溃：正文是真相，元数据按正文重算（不删原文件）。
     const QString actualSha = sha256Hex(stored);
@@ -393,13 +402,27 @@ bool AgentSessionStore::completeDeletion(const QString &sessionId, QString *prob
             return false;
         }
     }
-    for (const QString &path : {recoveryDir(sessionId), artifactDir(sessionId)}) {
-        QDir dir(path);
+    // 档名按路径配，不靠 `endsWith` 猜：加一个附件目录就多一档，猜错会把别的东西报成别的档。
+    const QList<QPair<QString, QString>> directories{
+        {recoveryDir(sessionId), QStringLiteral("snapshots")},
+        {artifactDir(sessionId), QStringLiteral("artifacts")},
+        {attachmentDir(sessionId), QStringLiteral("attachments")}};
+    for (const QPair<QString, QString> &entry : directories) {
+        QDir dir(entry.first);
         if (dir.exists() && !dir.removeRecursively()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话附属文件删除失败：%1").arg(path);
-            if (stageOut != nullptr) *stageOut = path.endsWith(QStringLiteral("artifacts"))
-                                                    ? QStringLiteral("artifacts")
-                                                    : QStringLiteral("snapshots");
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话附属文件删除失败：%1").arg(entry.first);
+            if (stageOut != nullptr) *stageOut = entry.second;
+            return false;
+        }
+    }
+    // 按会话落盘的那份日志（`agent/logs/<id>.log`，连同轮转出来的 `<id>.log.1`）跟着会话
+    // 一起走：会话删了，诊断日志留着就是一份没人能对应的“幽灵证据”。
+    for (const QString &path : {AgentSessionLog::pathFor(sessionId),
+                                AgentSessionLog::pathFor(sessionId) + QStringLiteral(".1")}) {
+        if (path.isEmpty()) continue;
+        if (QFileInfo::exists(path) && !QFile::remove(path)) {
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话日志删除失败：%1").arg(path);
+            if (stageOut != nullptr) *stageOut = QStringLiteral("log");
             return false;
         }
     }

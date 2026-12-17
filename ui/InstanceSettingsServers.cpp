@@ -1,5 +1,6 @@
 // Server favorites, selection actions, MOTD and status rendering.
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceFilesPage.hpp"
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
 
@@ -85,25 +86,38 @@ void InstanceSettingsDialog::updateServerSelectionActions() {
     if (m_serverEdit == nullptr || m_serverJoin == nullptr || m_serverDelete == nullptr) {
         return;
     }
-    const bool hasRow = selectedServerItem() != nullptr;
+    const auto selected = selectedServerItems();
+    // 「加入」「编辑」只对一台有意义：多选时灰着。
+    const bool single = selected.size() == 1;
+    if (m_serverActionStack != nullptr) m_serverActionStack->setCurrentIndex(selected.isEmpty() ? 0 : 1);
+    if (m_serverSelectionCount != nullptr) m_serverSelectionCount->setText(tr("已选 %1 项").arg(selected.size()));
     if (m_serverFavorite) {
-        const bool favorite = hasRow && m_serverFavorites.contains(
-            selectedServerItem()->data(1, MainWindowUI::serverAddressRole()).toString());
-        m_serverFavorite->setEnabled(hasRow);
-        m_serverFavorite->setChecked(favorite);
-        m_serverFavorite->setText(favorite ? tr("取消收藏") : tr("收藏服务器"));
+        bool allFavorite = !selected.isEmpty();
+        for (const auto *item : selected)
+            allFavorite = allFavorite && m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
+        m_serverFavorite->setEnabled(!selected.isEmpty());
+        InstanceFilesPage::setSelectionActionLabel(m_serverFavorite, allFavorite ? tr("取消收藏") : tr("收藏"));
     }
     // 「添加」**不在这儿** —— 它不依赖选中行（要加的那一台还没出现在表里），常亮。
-    m_serverEdit->setEnabled(hasRow);
-    m_serverDelete->setEnabled(!selectedServerItems().isEmpty());
-    m_serverJoin->setEnabled(hasRow);
-    // 灰着的时候悬停提示换成"先说清为什么灰"—— 一颗点不动的按钮上写着"改选中的那一台
-    // 的名字和地址"，用户会以为自己点错了地方。
-    m_serverEdit->setToolTip(hasRow ? serverEditTip() : serverSelectFirstHint());
+    m_serverEdit->setEnabled(single);
+    m_serverDelete->setEnabled(!selected.isEmpty());
+    m_serverJoin->setEnabled(single);
+    // 灰着的时候悬停提示换成"先说清为什么灰"。
+    m_serverEdit->setToolTip(single ? serverEditTip() : serverSelectFirstHint());
     m_serverDelete->setToolTip(m_serverDelete->isEnabled() ? serverDeleteTip() : serverSelectFirstHint());
     if (!m_serverJoinTip.isEmpty()) {
-        m_serverJoin->setToolTip(hasRow ? m_serverJoinTip : serverSelectFirstHint());
+        m_serverJoin->setToolTip(single ? m_serverJoinTip : serverSelectFirstHint());
     }
+    // 只留图标时靠悬停提示认这一颗：先写此刻是「收藏」还是「取消收藏」。
+    if (m_serverFavorite != nullptr)
+        m_serverFavorite->setToolTip(m_serverFavorite->property("actionLabel").toString() + QLatin1Char('\n')
+                                     + tr("收藏保存在启动器中，不修改游戏的服务器列表。"));
+    fitServerSelectionActions();
+}
+
+void InstanceSettingsDialog::fitServerSelectionActions() {
+    if (m_serverActionStack == nullptr || m_serverActionStack->count() < 2) return;
+    InstanceFilesPage::fitSelectionLabels(m_serverActionStack->widget(1), m_serverActionStack->width());
 }
 
 void InstanceSettingsDialog::setServerJoinText(const QString &text, const QString &tip) {
@@ -116,7 +130,7 @@ void InstanceSettingsDialog::setServerJoinText(const QString &text, const QStrin
     }
     // 空文字 = 收起来（见 .hpp 那条 NOTE）：这一个版本没有 `--quickPlayMultiplayer`，
     // 露着它等于给用户摆一个"按下去游戏立刻报错退出"的键。
-    m_serverJoin->setText(text);
+    InstanceFilesPage::setSelectionActionLabel(m_serverJoin, text);
     m_serverJoin->setVisible(!text.isEmpty());
     m_serverJoinTip = text.isEmpty() ? QString() : tip;
     // 提示和灰/亮都跟着"有没有选中"走 —— 复用它，别在这儿再写一遍那套判断。
@@ -165,6 +179,9 @@ void InstanceSettingsDialog::setServerList(const QList<QPair<QString, QString>> 
         // NOTE: 这一页开着 uniformRowHeights(true)，所以**每一条都得是同一个高度**
         // （少设一条，那一行就是 46，屏幕上看着像"这一行矮了一截"）。
         item->setSizeHint(0, QSize(0, MainWindowUI::serverRowHeight()));
+        // 图标位一直留着：还没测到 / 服务器没给 favicon 时摆默认图标（同原版服务器列表），
+        // 名字和 MOTD 每一行从同一条竖线起。
+        item->setIcon(0, defaultServerIcon());
     }
     // 「读不动」和「读到了但一条都没有」是**两句不同的话**（和版本树那条"问到了就是
     // 没有" / "列表没取到"同一条规矩）：说成一句的话，用户会照着错的那句去修 ——
@@ -179,6 +196,12 @@ void InstanceSettingsDialog::setServerList(const QList<QPair<QString, QString>> 
     // （第一次灌）clear() 什么都不发。所以在这儿明喊一次。
     updateServerSelectionActions();
     refreshServerFavorites();
+}
+
+QIcon InstanceSettingsDialog::defaultServerIcon() {
+    // 原版没有 favicon 时画一块默认图；这里用启动器自己的石头等距方块（版本封面那一套）。
+    constexpr int kStoneBlock = 6;
+    return QIcon(VersionIcons::isoBlock(kStoneBlock, MainWindowUI::serverIconSize() * 2));
 }
 
 void InstanceSettingsDialog::setServerFavorites(const QStringList &addresses) {
@@ -204,22 +227,36 @@ QStringList InstanceSettingsDialog::serverAddresses() const {
 }
 
 void InstanceSettingsDialog::refreshServerFavorites() {
-    if (!m_serverTree || !m_serverFavoritesOnly || !m_serverListReadable) return;
+    if (!m_serverTree || !m_serverFilterFavorites) return;
+    const bool favoritesOnly = m_serverFilterFavorites->isChecked();
     int visible = 0;
+    int favorites = 0;
     for (int i = 0; i < m_serverTree->topLevelItemCount(); ++i) {
         auto *item = m_serverTree->topLevelItem(i);
         const bool favorite = m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
+        if (favorite) ++favorites;
         const auto name = item->data(0, MainWindowUI::serverNameRole()).toString();
         item->setText(0, (favorite ? QStringLiteral("★ ") : QString()) + (name.isEmpty() ? unnamedMark() : name));
-        item->setHidden(m_serverFavoritesOnly->isChecked() && !favorite);
+        item->setHidden(favoritesOnly && !favorite);
         if (!item->isHidden()) ++visible;
-        if (item->isHidden() && item->isSelected()) {
-            m_serverTree->clearSelection();
-            m_serverTree->setCurrentItem(nullptr);
-        }
+        if (item->isHidden() && item->isSelected()) item->setSelected(false);
+        if (item->isHidden() && m_serverTree->currentItem() == item)
+            m_serverTree->selectionModel()->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
     }
+    const int total = m_serverTree->topLevelItemCount();
+    for (auto *chip : {m_serverFilterAll, m_serverFilterFavorites})
+        chip->setText(QStringLiteral("%1(%2)").arg(chip->property("sourceLabel").toString())
+                          .arg(chip == m_serverFilterAll ? total : favorites));
+    if (m_serverSummary != nullptr) {
+        m_serverSummary->setText(tr("共 %1 个服务器").arg(total));
+        // 一台都没有时「共 0 个」和居中的空状态说的是一回事：只留空状态那一句。
+        m_serverSummary->setVisible(total > 0);
+    }
+    // 一台都没有时没有可筛的：筛选片那一排收起，常用行成第一行（同文件列表页目录为空）。
+    // 「收藏」里筛完一条不剩时照旧露着，要靠它切回「全部」。
+    m_serverFilterAll->parentWidget()->setVisible(total > 0);
     // Never reorder rows: ping results refer to the original servers.dat order.
-    if (m_serverTree->topLevelItemCount() > 0) {
+    if (m_serverListReadable && total > 0) {
         m_serverTree->setVisible(visible > 0);
         m_serverNotice->setVisible(visible == 0);
         if (visible == 0) m_serverNotice->setText(tr("暂无收藏服务器"));
@@ -442,7 +479,7 @@ void InstanceSettingsDialog::setServerStatuses(const QList<ServerRowStatus> &sta
         const ServerRowStatus status = i < statuses.size() ? statuses.at(i) : ServerRowStatus();
         // 图标走 `Qt::DecorationRole`（就是 setIcon 那一格）—— 代理读的正是它；
         // 第二行小字走 rowSubTextRole()（版本树上放的是发布时间，这里放 MOTD）。
-        item->setIcon(0, status.icon);
+        item->setIcon(0, status.icon.isNull() ? defaultServerIcon() : status.icon);
         item->setData(0, MainWindowUI::rowSubTextRole(), status.motd);
         // MOTD 的**原样**（带 `§` 码和换行）走另一个角色：代理按它分色、分两行画
         // （见 VersionTreeDelegate 里 rowMotdRawRole() 那一段）。两个都写 —— 代理那边

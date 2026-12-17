@@ -53,6 +53,7 @@
 #include <QDialog>
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QPair>
 #include <QString>
 #include <QStringList>
@@ -100,13 +101,16 @@ public:
         QString javaPath;
         int memoryMb = 0;
         QString jvmArguments;
+        bool nativeConsole = false;
         bool operator==(const LaunchSettings &) const = default;
     };
 
     /// 页眉身份：和实例设置同一套图标 + 名称 + 一行元信息。
     void setServerIdentity(const QString &name, const QPixmap &icon, const QString &meta);
     void setOverview(const QList<QPair<QString, QString>> &facts);
-    void setRunButtons(bool running, bool stopping);
+    void setRunButtons(bool running, bool stopping, const QString &idleAction = {},
+                       const QString &idleToolTip = {});
+    void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
     void setLaunchSettings(const LaunchSettings &settings);
     void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
@@ -396,12 +400,14 @@ private:
     QHash<int, QTreeWidgetItem *> m_contentSections;
     QFormLayout *m_overviewFacts = nullptr;
     QPushButton *m_consoleButton = nullptr;
+    QComboBox *m_launchJavaCombo = nullptr;
     QLineEdit *m_launchJava = nullptr;
     QPushButton *m_launchBrowse = nullptr;
     QSpinBox *m_launchMemory = nullptr;
     MemorySlider *m_launchMemorySlider = nullptr;
     int m_launchMemoryCapMb = 0;
     QLineEdit *m_launchJvm = nullptr;
+    QCheckBox *m_launchNativeConsole = nullptr;
     QPushButton *m_launchSave = nullptr;
     LaunchSettings m_savedLaunch;
     QComboBox *m_worldSelector = nullptr;
@@ -476,6 +482,8 @@ private:
     QPushButton *m_revertButton = nullptr;
     QPushButton *m_saveButton = nullptr;
     QPushButton *m_startButton = nullptr;
+    QString m_idleRunAction;
+    QString m_idleRunToolTip;
     QLabel *m_saveNote = nullptr;
 
     // ---------- 状态 ----------

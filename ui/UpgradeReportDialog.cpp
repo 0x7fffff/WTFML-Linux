@@ -4,6 +4,7 @@
  */
 
 #include "UpgradeReportDialog.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include "RowActivation.hpp"
 #include "Theme.hpp"
@@ -18,9 +19,12 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStyledItemDelegate>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <QtMath>
 
 #include <utility>
 
@@ -52,8 +56,25 @@ public:
         const int margin = m_tree->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &cell, m_tree) + 1;
         const int indentation = index.column() == 0 ? 2 * m_tree->indentation() : 0;
         const int width = qMax(1, m_tree->columnWidth(index.column()) - indentation - 2 * margin);
-        const int height = cell.fontMetrics.boundingRect(0, 0, width, 0,
-            Qt::TextWordWrap | Qt::TextWrapAnywhere, cell.text).height();
+        QString wrapped = cell.text;
+        wrapped.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+        wrapped.replace(QLatin1Char('\n'), QChar::LineSeparator);
+        QTextLayout layout(wrapped, cell.font);
+        QTextOption textOption;
+        textOption.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(textOption);
+        const qreal leading = qMax<qreal>(0.0, QFontMetricsF(cell.font).leading());
+        qreal textHeight = 0.0;
+        layout.beginLayout();
+        for (int lineIndex = 0;; ++lineIndex) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid()) break;
+            line.setLineWidth(width);
+            if (lineIndex > 0) textHeight += leading;
+            textHeight += line.height();
+        }
+        layout.endLayout();
+        const int height = qCeil(textHeight);
         size.setHeight(qMax(size.height(), height + 2 * margin));
         return size;
     }
@@ -81,10 +102,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->setSpacing(10);
 
     auto *tools = new QHBoxLayout;
-    m_search = new QLineEdit(this);
-    m_search->setObjectName(searchName());
-    m_search->setPlaceholderText(tr("搜索模组名或依据"));
-    m_search->setClearButtonEnabled(true);
+    m_search = MainWindowPageLayout::makeSearchEdit(this, searchName(), tr("搜索模组名或依据"));
     m_bucket = new QComboBox(this);
     m_bucket->setObjectName(bucketFilterName());
     m_bucket->addItem(tr("全部"), -1);

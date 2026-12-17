@@ -4,6 +4,7 @@
 #include "IntegrityReportPage.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
+#include "manage/MissingFilesContext.hpp"
 #include "manage/VersionManager.hpp"
 
 #include <QClipboard>
@@ -42,6 +43,12 @@ QStringList IntegrityController::flaggedPaths(const QString &versionId) const {
         return QStringList();
     }
     return m_report.problemPaths();
+}
+
+bool IntegrityController::reportFor(const QString &versionId, VersionIntegrity::Report *report) const {
+    if (report == nullptr || versionId.isEmpty() || m_reportVersionId != versionId) return false;
+    *report = m_report;
+    return true;
 }
 
 void IntegrityController::shutdown() {
@@ -212,6 +219,21 @@ void IntegrityController::openReport(const QString &versionId) {
 void IntegrityController::reportAction(int action) {
     if (action == int(IntegrityReportPage::Action::CopyReport)) {
         copyReport();
+        return;
+    }
+    if (action == int(IntegrityReportPage::Action::AskAgent)) {
+        if (m_reportVersionId.isEmpty()) return;
+        const QString id = m_reportVersionId;
+        MissingFilesContext::Input input;
+        input.instanceId = id;
+        input.instanceName = displayName(id);
+        input.report = m_report;
+        const QString context = MissingFilesContext::build(input);
+        // 先把这一页收起来（那一路要切到智能体页并可能弹问话，覆盖层得空出来），排到下一轮再叫。
+        if (m_page != nullptr) m_page->reject();
+        QTimer::singleShot(0, this, [this, id, context] {
+            if (m_host.askAgent) m_host.askAgent(context, id);
+        });
         return;
     }
     if (action != int(IntegrityReportPage::Action::Repair) || m_reportVersionId.isEmpty()) return;

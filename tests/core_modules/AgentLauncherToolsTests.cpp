@@ -17,6 +17,8 @@
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolError.hpp"
+#include "manage/LaunchHistory.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
 
@@ -44,6 +46,11 @@ void writeFile(const QString &path, const QByteArray &bytes) {
     if (file.open(QIODevice::WriteOnly)) file.write(bytes);
 }
 
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 AgentToolContext contextFor() {
     AgentToolContext context;
     context.sessionId = QStringLiteral("session-1");
@@ -58,6 +65,44 @@ AgentToolContext contextFor() {
 QString approvalIdOf(const AgentToolResult &result) {
     return result.approval.value(QStringLiteral("approvalId")).toString();
 }
+
+/// 读真盘的加载器状态夹具：默认那个假宿主只回一份固定状态，认不出扁平实例，
+/// `loader.verify` / `loader.attach` 的判据就无从验起。
+class DiskLoaderHost : public AgentLauncherTestHost {
+public:
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
+        Q_UNUSED(problem);
+        QFile file(AppPaths::versionJsonPath(instanceId));
+        const bool jsonExists = file.open(QIODevice::ReadOnly);
+        const QJsonObject object =
+            jsonExists ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject{};
+        const QString loaderId = object.value(QStringLiteral("inheritsFrom")).toString();
+        QString kind;
+        QString version;
+        for (const QJsonValue &value : object.value(QStringLiteral("libraries")).toArray()) {
+            const QStringList parts =
+                value.toObject().value(QStringLiteral("name")).toString().split(QLatin1Char(':'));
+            if (parts.size() >= 3 && parts.at(1) == QStringLiteral("fabric-loader")) {
+                kind = QStringLiteral("fabric");
+                version = parts.at(2);
+            }
+        }
+        *data = QJsonObject{
+            {QStringLiteral("instanceId"), instanceId},
+            {QStringLiteral("loaderId"), loaderId},
+            {QStringLiteral("loaderType"), kind},
+            {QStringLiteral("loaderVersion"), version},
+            {QStringLiteral("minecraftVersion"),
+             object.value(QStringLiteral("clientVersion")).toString()},
+            {QStringLiteral("jsonExists"), jsonExists},
+            {QStringLiteral("loaderDirExists"),
+             !loaderId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(loaderId))},
+            {QStringLiteral("layout"), !loaderId.isEmpty() ? QStringLiteral("inherited")
+                                    : !kind.isEmpty()     ? QStringLiteral("flat")
+                                                          : QStringLiteral("vanilla")}};
+        return true;
+    }
+};
 
 }  // namespace
 
@@ -109,6 +154,12 @@ void runAgentLauncherToolsTests() {
                                        QStringLiteral("C:/Java/bin/java.exe")}};
 
     AgentLauncherTools tools(&host, [](QString *) { return contextFor(); });
+    /// 只读会话那一把：`loader.inspect` 要如实说“装不了”。
+    AgentLauncherTools readOnlyTools(&host, [](QString *) {
+        AgentToolContext context = contextFor();
+        context.readOnly = true;
+        return context;
+    });
 
     // ---------- 只读：实例清单 ----------
     AgentToolResult result = tools.invoke(callFor(QStringLiteral("instance.list")));
@@ -161,6 +212,42 @@ void runAgentLauncherToolsTests() {
     check(!logContent.contains(QStringLiteral("hunter2")), "启动器工具：日志里的口令被遮挡");
     check(result.data.value(QStringLiteral("autoReadNotice")).toBool(),
           "启动器工具：自动读取带“可能发送给模型服务”的告知");
+
+    // 服务端异常退出没有客户端实例锁：日志工具按 serverPath 读自己的 logs/latest.log。
+    {
+        QTemporaryDir serverRoot;
+        QDir().mkpath(serverRoot.filePath(QStringLiteral("logs")));
+        QFile serverLog(serverRoot.filePath(QStringLiteral("logs/latest.log")));
+        check(serverLog.open(QIODevice::WriteOnly), "启动器工具：写服务端日志夹具");
+        serverLog.write("[12:00:00] [Server thread/INFO]: Starting minecraft server\n"
+                        "[12:00:01] [Server thread/ERROR]: server side failure\n");
+        serverLog.close();
+        AgentToolContext serverContext = contextFor();
+        serverContext.instanceId.clear();
+        serverContext.instanceName.clear();
+        serverContext.serverId = QStringLiteral("Server1");
+        serverContext.serverPath = serverRoot.path();
+        AgentLauncherTools serverTools(&host, [serverContext](QString *) { return serverContext; });
+        const AgentToolResult serverTail = serverTools.invoke(
+            callFor(QStringLiteral("logs.tail"), QJsonObject{{QStringLiteral("lines"), 5}}));
+        check(serverTail.status == AgentToolResult::Status::Ok &&
+                  serverTail.data.value(QStringLiteral("content")).toString().contains(
+                      QStringLiteral("server side failure")),
+              "启动器工具：服务端日志按 serverPath 读取，不依赖客户端实例锁",
+              serverTail.summary);
+        const auto serverSnapshot = serverTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(serverSnapshot.status == AgentToolResult::Status::Ok &&
+                  serverSnapshot.data.value(QStringLiteral("serverId")).toString() == serverContext.serverId,
+              "启动器工具：服务端崩溃快照可从服务端日志取证", serverSnapshot.summary);
+        QDir().mkpath(serverRoot.filePath(QStringLiteral("crash-reports")));
+        QFile report(serverRoot.filePath(QStringLiteral("crash-reports/crash-server.txt")));
+        if (report.open(QIODevice::WriteOnly)) report.write("Description: server crash fixture");
+        report.close();
+        const auto reportList = serverTools.invoke(callFor(QStringLiteral("crash.list")));
+        check(reportList.status == AgentToolResult::Status::Ok &&
+                  reportList.data.value(QStringLiteral("count")).toInt() == 1,
+              "启动器工具：服务端崩溃报告来自自己的目录");
+    }
 
     // ---------- 崩溃报告清单 ----------
     result = tools.invoke(callFor(QStringLiteral("crash.list")));
@@ -411,17 +498,278 @@ void runAgentLauncherToolsTests() {
               inspected.summary);
         check(inspected.data.value(QStringLiteral("available")).toBool(),
               "启动器工具：0.20.1 在可用列表里");
-        check(!inspected.data.value(QStringLiteral("canInstall")).toBool() &&
-                  inspected.data.value(QStringLiteral("requiredCapability")).toString() ==
+        // 可写会话里如实说“能装”，并给出下一步；只读会话才说装不了、缺哪个能力。
+        check(inspected.data.value(QStringLiteral("canInstall")).toBool() &&
+                  !inspected.data.contains(QStringLiteral("requiredCapability")) &&
+                  inspected.data.value(QStringLiteral("note")).toString().contains(
+                      QStringLiteral("loader.install")),
+              "★★★★ loader.inspect：可写会话如实说能装并给下一步",
+              inspected.data.value(QStringLiteral("note")).toString());
+
+        AgentToolResult readOnlyInspected = readOnlyTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.20.1")}}));
+        check(!readOnlyInspected.data.value(QStringLiteral("canInstall")).toBool() &&
+                  readOnlyInspected.data.value(QStringLiteral("requiredCapability")).toString() ==
                       QStringLiteral("loader.install"),
-              "启动器工具：只读模式如实说装不了、缺哪个能力");
+              "★★★★ loader.inspect：只读会话如实说装不了、缺哪个能力");
 
         AgentToolResult missing = tools.invoke(callFor(
             QStringLiteral("loader.inspect"),
             QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
         check(missing.status == AgentToolResult::Status::Ok &&
-                  !missing.data.value(QStringLiteral("available")).toBool(),
-              "启动器工具：不存在的版本如实报不可用");
+                  !missing.data.value(QStringLiteral("available")).toBool() &&
+                  !missing.data.value(QStringLiteral("canInstall")).toBool(),
+              "启动器工具：不存在的版本如实报不可用、装不了");
+    }
+
+    // ---------- 新旧判断：按列表索引位置比，不做字符串大小比较 ----------
+    {
+        AgentLauncherTestHost versionedHost;
+        AgentDiagnosticProjection::InstanceFacts versioned;
+        versioned.instanceId = QStringLiteral("1.20.1-Fabric");
+        versioned.minecraftVersion = QStringLiteral("1.20.1");
+        versioned.loaderName = QStringLiteral("Fabric");
+        versioned.loaderVersion = QStringLiteral("0.19.5");
+        versionedHost.instances.append(versioned);
+        AgentLauncherTools versionedTools(&versionedHost, [](QString *) { return contextFor(); });
+        const AgentToolResult newer = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.20.1")}}));
+        check(newer.data.value(QStringLiteral("isNewerKnown")).toBool() &&
+                  newer.data.value(QStringLiteral("isNewer")).toBool(),
+              "★★★★ loader.inspect：0.20.1 比当前 0.19.5 新");
+        const AgentToolResult older = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.18.0")}}));
+        check(older.data.value(QStringLiteral("isNewerKnown")).toBool() &&
+                  !older.data.value(QStringLiteral("isNewer")).toBool(),
+              "★★★★ loader.inspect：0.18.0 比当前 0.19.5 旧");
+        const AgentToolResult unknown = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
+        check(!unknown.data.value(QStringLiteral("isNewerKnown")).toBool(),
+              "loader.inspect：目标不在列表里时不装懂，比不了新旧");
+    }
+
+    // ---------- M4：扁平 Forge 识别、java.list / java.select、超时错误码 ----------
+    {
+        AgentLauncherTestHost forgeHost;
+        AgentDiagnosticProjection::InstanceFacts forge;
+        forge.instanceId = QStringLiteral("1.20.1-forge-flat");
+        forge.instanceName = QStringLiteral("扁平 Forge");
+        forge.minecraftVersion = QStringLiteral("1.20.1");
+        forge.loaderName = QStringLiteral("Forge");
+        forge.loaderVersion = QStringLiteral("47.3.22");
+        forgeHost.instances.append(forge);
+        AgentLauncherTools forgeTools(&forgeHost, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("1.20.1-forge-flat");
+            context.instanceName = QStringLiteral("扁平 Forge");
+            return context;
+        });
+        const AgentToolResult inspected = forgeTools.invoke(callFor(QStringLiteral("loader.inspect")));
+        const QString targetVersion =
+            inspected.data.value(QStringLiteral("targetVersion")).toString();
+        check(inspected.status == AgentToolResult::Status::Ok &&
+                  inspected.data.value(QStringLiteral("available")).toBool() &&
+                  targetVersion.startsWith(QStringLiteral("47.")) &&
+                  !targetVersion.contains(QStringLiteral("0.20.1")),
+              "★★★★ 扁平 Forge 实例 loader.inspect 返回 Forge 版本列表",
+              targetVersion);
+        check(inspected.data.value(QStringLiteral("note")).toString().contains(
+                  QStringLiteral("profile")),
+              "loader.inspect：扁平 Forge 提示 loader.install 可补自包含 profile",
+              inspected.data.value(QStringLiteral("note")).toString());
+
+        const AgentToolResult javaListed = tools.invoke(callFor(QStringLiteral("java.list")));
+        const QJsonArray details =
+            javaListed.data.value(QStringLiteral("details")).toArray();
+        bool detailsOk = details.size() == 3;
+        for (const QJsonValue &value : details) {
+            const QJsonObject item = value.toObject();
+            if (!item.contains(QStringLiteral("major")) ||
+                !item.value(QStringLiteral("available")).toBool() ||
+                !item.contains(QStringLiteral("autoSelected"))) {
+                detailsOk = false;
+            }
+        }
+        check(javaListed.status == AgentToolResult::Status::Ok &&
+                  javaListed.data.value(QStringLiteral("majors")).toArray().size() == 3 && detailsOk,
+              "java.list：majors 不变、details 带 major/available/autoSelected");
+
+        const AgentToolResult badSelect = tools.invoke(callFor(
+            QStringLiteral("java.select"), QJsonObject{{QStringLiteral("major"), 99}}));
+        check(badSelect.status == AgentToolResult::Status::Error &&
+                  badSelect.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  approvalIdOf(badSelect).isEmpty() && host.selectedJavaMajor == 0,
+              "java.select：未知主版本报 invalid_arguments，不出卡也不写设置",
+              badSelect.summary);
+
+        host.selectedJavaMajor = 0;
+        const AgentToolResult selectCard = tools.invoke(callFor(
+            QStringLiteral("java.select"), QJsonObject{{QStringLiteral("major"), 17}}));
+        check(selectCard.status == AgentToolResult::Status::ApprovalRequired,
+              "java.select：选择主版本要审批", selectCard.summary);
+        const AgentToolResult selected = tools.resolveApproval(approvalIdOf(selectCard), true);
+        const QString selectedText = QString::fromUtf8(
+            QJsonDocument(selected.data).toJson(QJsonDocument::Compact));
+        check(selected.status == AgentToolResult::Status::Ok &&
+                  selected.data.value(QStringLiteral("selected")).toInt() == 17 &&
+                  selected.data.value(QStringLiteral("ok")).toBool() &&
+                  host.selectedJavaMajor == 17 && !selectedText.contains(QStringLiteral("java.exe")) &&
+                  !selectedText.contains(QStringLiteral("C:")),
+              "java.select：批准后写入并只回主版本，不返回路径", selectedText);
+
+        host.loaderVersionsStarts = false;
+        host.loaderVersionsProblem = QStringLiteral("获取加载器版本列表超时（35 秒）。");
+        host.loaderVersionsErrorCode = QStringLiteral("timeout");
+        const AgentToolResult timeout = tools.invoke(callFor(
+            QStringLiteral("loader.listVersions"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")}}));
+        check(timeout.status == AgentToolResult::Status::Error &&
+                  timeout.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("timeout") &&
+                  AgentToolError::describe(timeout).retryable,
+              "loader.listVersions：超时错误码 timeout 且可重试", timeout.summary);
+        host.loaderVersionsStarts = true;
+        host.loaderVersionsProblem.clear();
+        host.loaderVersionsErrorCode.clear();
+    }
+
+    // ---------- M3：陈旧崩溃报告、profile 与未知退出码 ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir staleDir;
+        AppPaths::setMinecraftDir(staleDir.path());
+        AgentLauncherTestHost staleHost;
+        AgentDiagnosticProjection::InstanceFacts staleFacts;
+        staleFacts.instanceId = QStringLiteral("1.20.1-Fabric");
+        staleFacts.instanceName = QStringLiteral("我的整合包");
+        staleFacts.minecraftVersion = QStringLiteral("1.20.1");
+        staleFacts.loaderName = QStringLiteral("Forge");
+        staleFacts.loaderVersion = QStringLiteral("47.3.22");
+        staleHost.instances.append(staleFacts);
+
+        const QString reportPath = staleDir.filePath(QStringLiteral("crash-reports/crash-old.txt"));
+        writeFile(reportPath,
+                  QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                                    "Description: old mod crash\n"
+                                    "java.lang.RuntimeException: old failure\n"));
+        AgentHostCrashReport oldReport;
+        oldReport.fileName = QStringLiteral("crash-old.txt");
+        oldReport.path = reportPath;
+        oldReport.label = QStringLiteral("crash-reports/crash-old.txt");
+        oldReport.modifiedAt = QDateTime::fromString(QStringLiteral("2026-01-01T12:00:00Z"), Qt::ISODate);
+        oldReport.bytes = QFileInfo(reportPath).size();
+        staleHost.crashEntries.append(oldReport);
+        const QString launcherPath = staleDir.filePath(QStringLiteral("logs/wtfml.log"));
+        writeFile(launcherPath,
+                  QByteArrayLiteral(
+                      "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: "
+                      "[C:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+                      "forge-1.20.1-47.3.22-client.jar, "
+                      "C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                      "client-1.20.1-20230612.114412-srg.jar, "
+                      "C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                      "client-1.20.1-20230612.114412-extra.jar]\n"));
+        staleHost.launcherLogPath = launcherPath;
+        LaunchHistory::Record recent;
+        recent.instanceId = QStringLiteral("1.20.1-Fabric");
+        recent.instanceName = QStringLiteral("我的整合包");
+        recent.startedAt = QDateTime::fromString(QStringLiteral("2026-12-15T10:00:00Z"), Qt::ISODate);
+        recent.result = LaunchHistory::Result::Crash;
+        recent.exitCode = -1073741819;
+        check(LaunchHistory::save(LaunchHistory::historyPath(), {recent}),
+              "M3 夹具：写入最近一次启动记录");
+        AgentLauncherTools staleTools(&staleHost, [](QString *) { return contextFor(); });
+        const AgentToolResult snapshot =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject snapshotData = snapshot.data;
+        QStringList staleReasons;
+        for (const QJsonValue &value : snapshotData.value(QStringLiteral("staleReasons")).toArray()) {
+            staleReasons.append(value.toString());
+        }
+        const QJsonObject latestLaunch = snapshotData.value(QStringLiteral("latestLaunch")).toObject();
+        const QJsonObject crash = snapshotData.value(QStringLiteral("crash")).toObject();
+        check(snapshot.status == AgentToolResult::Status::Ok &&
+                  snapshotData.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  staleReasons.contains(QStringLiteral("latest_launch_newer_than_report")),
+              "★★★★ 旧崩溃报告被标成陈旧并说明原因", staleReasons.join(QStringLiteral(",")));
+        check(latestLaunch.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  latestLaunch.value(QStringLiteral("exitCode")).toInt() == -1073741819 &&
+                  latestLaunch.value(QStringLiteral("logSource")).toString() == QStringLiteral("launcher") &&
+                  latestLaunch.value(QStringLiteral("summary")).toString().contains(
+                      QStringLiteral("核心库缺失")),
+              "★★★★ latestLaunch 带最近启动、退出码与最新失败摘要",
+              QString::fromUtf8(QJsonDocument(latestLaunch).toJson(QJsonDocument::Compact)));
+        bool sawLoaderRule = false;
+        for (const QJsonValue &value : snapshotData.value(QStringLiteral("matchedRules")).toArray()) {
+            if (value.toString() == QStringLiteral("LOADER_LIBRARIES_MISSING")) sawLoaderRule = true;
+        }
+        check(sawLoaderRule && crash.value(QStringLiteral("missingPaths")).toArray().size() == 3,
+              "★★★★ 陈旧快照合并最新启动失败：命中 LOADER_LIBRARIES_MISSING，missingPaths 3 项",
+              QString::number(crash.value(QStringLiteral("missingPaths")).toArray().size()));
+        check(snapshotData.value(QStringLiteral("suggestedAction")).toString() ==
+                  QStringLiteral("check_latest_launch_log") &&
+                  snapshot.summary.contains(QStringLiteral("最新启动日志")),
+              "陈旧快照提示以最新启动日志为准", snapshot.summary);
+
+        GameExitDiagnosis::Facts unknownExit;
+        unknownExit.crashed = true;
+        unknownExit.exitCode = 0;
+        unknownExit.exitCodeKnown = false;
+        staleHost.exitFacts = unknownExit;
+        const AgentToolResult crashDiag = staleTools.invoke(callFor(QStringLiteral("diagnostics.crash")));
+        check(crashDiag.status == AgentToolResult::Status::Ok &&
+                  !crashDiag.data.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  crashDiag.summary.contains(QStringLiteral("退出码未知")) &&
+                  !crashDiag.summary.contains(QStringLiteral("退出码 0")),
+              "diagnostics.crash：未知退出码不写成退出码 0", crashDiag.summary);
+
+        staleHost.useIntegrityReport = true;
+        staleHost.integrityReport = VersionIntegrity::Report{};
+        staleHost.integrityReport.checked = 10;
+        staleHost.integrityReport.profile.ok = false;
+        staleHost.integrityReport.profile.issues.append(
+            {QStringLiteral("declaration_missing"),
+             QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+             QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                            "client-1.20.1-20230612.114412-srg.jar")});
+        const AgentToolResult integrity =
+            staleTools.invoke(callFor(QStringLiteral("instance.integrity")));
+        check(integrity.status == AgentToolResult::Status::Ok &&
+                  !integrity.data.value(QStringLiteral("profile")).toObject()
+                       .value(QStringLiteral("ok")).toBool() &&
+                  integrity.data.value(QStringLiteral("profile")).toObject()
+                          .value(QStringLiteral("issues")).toArray().size() == 1 &&
+                  integrity.summary.contains(QStringLiteral("profile")),
+              "instance.integrity：返回 profile 问题并写进摘要", integrity.summary);
+
+        const QString mismatchPath = staleDir.filePath(QStringLiteral("crash-reports/crash-mismatch.txt"));
+        writeFile(mismatchPath,
+                  QByteArrayLiteral("--gameDir C:\\game\\versions\\other-instance\n"));
+        AgentHostCrashReport mismatchReport = oldReport;
+        mismatchReport.fileName = QStringLiteral("crash-mismatch.txt");
+        mismatchReport.path = mismatchPath;
+        mismatchReport.label = QStringLiteral("crash-reports/crash-mismatch.txt");
+        mismatchReport.modifiedAt = QDateTime::fromString(QStringLiteral("2026-12-16T12:00:00Z"), Qt::ISODate);
+        staleHost.crashEntries = {mismatchReport};
+        const AgentToolResult mismatch =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        QStringList mismatchReasons;
+        for (const QJsonValue &value : mismatch.data.value(QStringLiteral("staleReasons")).toArray()) {
+            mismatchReasons.append(value.toString());
+        }
+        check(mismatch.status == AgentToolResult::Status::Ok &&
+                  mismatch.data.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")) &&
+                  !QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact))
+                       .contains(QStringLiteral("other-instance")),
+              "旧报告的 --gameDir 指向别的实例时标陈旧且不回显实例名",
+              mismatchReasons.join(QStringLiteral(",")));
+        AppPaths::setMinecraftDir(previousDir);
     }
 
     // ---------- #303：装完核对撞上扁平版本目录时回可行动的 invalid_arguments ----------
@@ -431,12 +779,10 @@ void runAgentLauncherToolsTests() {
         AppPaths::setMinecraftDir(flatFixture.path());
         const QString flatId = QStringLiteral("fabric-loader-0.18.0-26.2");
         QDir().mkpath(AppPaths::versionDir(flatId));
-        QFile flatJson(AppPaths::versionJsonPath(flatId));
-        check(flatJson.open(QIODevice::WriteOnly), "★ #303 扁平日录夹具：写版本 json",
-              flatJson.fileName());
-        // 自带客户端与库、没有 inheritsFrom：正是“装一半就停了”的那个形状。
-        flatJson.write(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})");
-        flatJson.close();
+        // 残缺的扁平目录：只有 id 与 mainClass（没有 libraries / clientVersion / 客户端 jar）。
+        // 那是“装一半就停了”的形状，核对必须不过。
+        writeFile(AppPaths::versionJsonPath(flatId),
+                  QByteArrayLiteral(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})"));
 
         host.installedLoader.clear();
         AgentToolResult installCard = tools.invoke(callFor(
@@ -444,21 +790,48 @@ void runAgentLauncherToolsTests() {
             QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
                         {QStringLiteral("loaderVersion"), QStringLiteral("0.18.0")}}));
         check(installCard.status == AgentToolResult::Status::ApprovalRequired,
-              "★ #303 loader.install 照常出卡", installCard.summary);
-        const AgentToolResult flatResult =
+              "★ loader.install 照常出卡", installCard.summary);
+        const AgentToolResult brokenResult =
             tools.resolveApproval(approvalIdOf(installCard), true);
-        check(flatResult.status == AgentToolResult::Status::Error &&
-                  flatResult.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("invalid_arguments") &&
-                  flatResult.summary.contains(QStringLiteral("inheritsFrom")) &&
-                  flatResult.summary.contains(QStringLiteral("loader.attach")) &&
-                  flatResult.summary.contains(flatId),
-              "★ #303 loader.install：扁平版本目录回 invalid_arguments 并指向 loader.attach",
-              flatResult.summary);
+        check(brokenResult.status == AgentToolResult::Status::Error &&
+                  brokenResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("integrity_failure"),
+              "★ loader.install：残缺的扁平目录如实报核对失败", brokenResult.summary);
         check(QFileInfo::exists(AppPaths::versionJsonPath(flatId)),
-              "★ #303 loader.install：扁平目录不是自己造的半成品，原样留着不删");
+              "★ loader.install：不是本次新建的目录，原样留着不删");
 
+        // 本次装出来的**完整**扁平目录（自带客户端与库）算装好，layout=flat。
         const QString target = QStringLiteral("fabric-loader-0.20.1-26.2");
+        const auto writeFlat = [&](const QString &) {
+            QDir().mkpath(AppPaths::versionDir(target));
+            writeFile(AppPaths::versionJsonPath(target),
+                      QByteArrayLiteral(
+                          R"({"id":"fabric-loader-0.20.1-26.2",)"
+                          R"("mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+                          R"("clientVersion":"26.2",)"
+                          R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+            writeFile(AppPaths::versionJarPath(target), QByteArrayLiteral("client-jar-bytes"));
+            writeFile(AppPaths::versionMetaPath(target),
+                      QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                        R"("realVersion":"26.2","schemaVersion":1})"));
+        };
+        host.loaderInstallFixture = writeFlat;
+        const AgentToolResult flatCard = tools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("0.20.1")}}));
+        const AgentToolResult flatResult = tools.resolveApproval(approvalIdOf(flatCard), true);
+        host.loaderInstallFixture = {};
+        check(flatResult.status == AgentToolResult::Status::Ok &&
+                  flatResult.data.value(QStringLiteral("layout")).toString() ==
+                      QStringLiteral("flat") &&
+                  flatResult.data.value(QStringLiteral("verified")).toBool() &&
+                  flatResult.data.value(QStringLiteral("nextStep")).toString() ==
+                      QStringLiteral("loader.attach"),
+              "★★★★ loader.install：完整的扁平自包含目录算装好，并报 layout=flat",
+              flatResult.summary);
+        QDir(AppPaths::versionDir(target)).removeRecursively();
+
         const auto writeIncomplete = [&](const QString &) {
             QDir().mkpath(AppPaths::versionDir(target));
             QFile json(AppPaths::versionJsonPath(target));
@@ -483,6 +856,166 @@ void runAgentLauncherToolsTests() {
         check(existing.data.value(QStringLiteral("removedVersionDir")).isUndefined() &&
                   QFileInfo::exists(AppPaths::versionJsonPath(target)),
               "#303 安装前已存在的目录保留", existing.summary);
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
+    // ---------- 扁平实例切加载器：整份换核心 + 同步 meta + 回滚整份还原 ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir flatFixture;
+        AppPaths::setMinecraftDir(flatFixture.path());
+        const QString instanceId = QStringLiteral("1.20.1-Fabric");
+        const QString loaderId = QStringLiteral("fabric-loader-0.20.1-26.2");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QByteArray oldJson = QByteArrayLiteral(
+            R"({"id":"1.20.1-Fabric","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+            R"("clientVersion":"26.2","customField":"keep-me",)"
+            R"("arguments":{"default-user-jvm":[{"value":["-Xmx4G"]}],"game":["--username"]},)"
+            R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]})");
+        const QByteArray oldMeta = QByteArrayLiteral(
+            R"({"instanceId":"uuid-1","loaderName":"Fabric","loaderVersion":"0.19.5",)"
+            R"("realVersion":"26.2","schemaVersion":1})");
+        const QByteArray oldJar = QByteArrayLiteral("old-client-jar");
+        writeFile(AppPaths::versionJsonPath(instanceId), oldJson);
+        writeFile(AppPaths::versionMetaPath(instanceId), oldMeta);
+        writeFile(AppPaths::versionJarPath(instanceId), oldJar);
+        writeFile(AppPaths::versionJsonPath(loaderId),
+                  QByteArrayLiteral(
+                      R"({"id":"fabric-loader-0.20.1-26.2",)"
+                      R"("mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+                      R"("clientVersion":"26.2",)"
+                      R"("arguments":{"game":["--username","${auth_player_name}"]},)"
+                      R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+        writeFile(AppPaths::versionJarPath(loaderId), oldJar);
+        writeFile(AppPaths::versionMetaPath(loaderId),
+                  QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                    R"("realVersion":"26.2","schemaVersion":1})"));
+
+        DiskLoaderHost diskHost;
+        AgentLauncherTools diskTools(&diskHost, [](QString *) { return contextFor(); });
+
+        // 切之前：loader.verify 认得出扁平实例与真实版本号。
+        const AgentToolResult before = diskTools.invoke(callFor(
+            QStringLiteral("loader.verify"),
+            QJsonObject{{QStringLiteral("expectLoaderVersion"), QStringLiteral("0.19.5")}}));
+        check(before.status == AgentToolResult::Status::Ok &&
+                  before.data.value(QStringLiteral("layout")).toString() == QStringLiteral("flat") &&
+                  before.data.value(QStringLiteral("loaderAvailable")).toBool() &&
+                  before.data.value(QStringLiteral("matches")).toBool(),
+              "★★★★ loader.verify：扁平实例认得出加载器与版本（不再报“没有可用目录”）",
+              before.summary);
+
+        const AgentToolResult attachCard = diskTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(attachCard.status == AgentToolResult::Status::ApprovalRequired,
+              "loader.attach 照常出卡", attachCard.summary);
+        const AgentToolResult attached = diskTools.resolveApproval(approvalIdOf(attachCard), true);
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  attached.data.value(QStringLiteral("changed")).toBool() &&
+                  attached.data.value(QStringLiteral("layout")).toString() == QStringLiteral("flat"),
+              "★★★★ loader.attach：扁平实例走整份换核心", attached.summary);
+
+        const QByteArray newJson = readFile(AppPaths::versionJsonPath(instanceId));
+        check(newJson.contains("net.fabricmc:fabric-loader:0.20.1") &&
+                  !newJson.contains("0.19.5") && !newJson.contains("inheritsFrom"),
+              "★★★★ loader.attach：旧加载器坐标被彻底换掉，不留 inheritsFrom");
+        check(newJson.contains("keep-me") && newJson.contains("-Xmx4G"),
+              "★★★★ loader.attach：非核心自定义字段与用户 JVM 参数原样保留");
+        const QByteArray newMeta = readFile(AppPaths::versionMetaPath(instanceId));
+        check(newMeta.contains("uuid-1") && newMeta.contains("0.20.1"),
+              "★★★★ loader.attach：wtfml.meta 的加载器版本换了，instanceId 保留");
+
+        const AgentToolResult after = diskTools.invoke(callFor(
+            QStringLiteral("loader.verify"),
+            QJsonObject{{QStringLiteral("expectLoaderVersion"), QStringLiteral("0.20.1")}}));
+        check(after.data.value(QStringLiteral("matches")).toBool(),
+              "★★★★ loader.verify：切完之后 matches=true", after.summary);
+
+        // 已经是目标版本：幂等，不再重写。
+        const AgentToolResult again = diskTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(again.status == AgentToolResult::Status::Ok &&
+                  !again.data.value(QStringLiteral("changed")).toBool(),
+              "★★★★ loader.attach：扁平实例已是目标版本时幂等成功", again.summary);
+
+        // 回滚：三份一起还原。
+        const AgentToolResult rollbackCard =
+            diskTools.invoke(callFor(QStringLiteral("loader.rollback")));
+        check(rollbackCard.status == AgentToolResult::Status::ApprovalRequired,
+              "loader.rollback 照常出卡", rollbackCard.summary);
+        const AgentToolResult rolled = diskTools.resolveApproval(approvalIdOf(rollbackCard), true);
+        check(rolled.status == AgentToolResult::Status::Ok, "★★★★ loader.rollback：回滚成功",
+              rolled.summary);
+        check(readFile(AppPaths::versionJsonPath(instanceId)) == oldJson,
+              "★★★★ loader.rollback：版本 json 逐字节还原");
+        check(readFile(AppPaths::versionMetaPath(instanceId)) == oldMeta,
+              "★★★★ loader.rollback：wtfml.meta 逐字节还原");
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
+    // ---------- 扁平实例挂到**继承型**加载器目录：清掉旧核心，写成干净的薄壳 json ----------
+    // 源是扁平、目标是继承型时不能整份换核心（那会剥掉目标的 inheritsFrom、丢掉整个原版库链），
+    // 但也不能只改 id / inheritsFrom —— 源里那套旧 libraries 会靠「子赢」规则盖住目标加载器。
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir thinFixture;
+        AppPaths::setMinecraftDir(thinFixture.path());
+        const QString instanceId = QStringLiteral("flat-to-thin");
+        const QString loaderId = QStringLiteral("fabric-loader-0.20.1-26.2");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QByteArray oldJson = QByteArrayLiteral(
+            R"({"id":"flat-to-thin","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+            R"("clientVersion":"26.2","customField":"keep-me",)"
+            R"("arguments":{"default-user-jvm":[{"value":["-Xmx4G"]}],"game":["--username"]},)"
+            R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]})");
+        const QByteArray oldMeta = QByteArrayLiteral(
+            R"({"instanceId":"uuid-thin","loaderName":"Fabric","loaderVersion":"0.19.5",)"
+            R"("realVersion":"26.2","schemaVersion":1})");
+        writeFile(AppPaths::versionJsonPath(instanceId), oldJson);
+        writeFile(AppPaths::versionMetaPath(instanceId), oldMeta);
+        // 目标是继承型薄壳目录：inheritsFrom 指向原版，库链靠它。
+        writeFile(AppPaths::versionJsonPath(loaderId),
+                  QByteArrayLiteral(
+                      R"({"id":"fabric-loader-0.20.1-26.2","inheritsFrom":"26.2","type":"release",)"
+                      R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+        writeFile(AppPaths::versionMetaPath(loaderId),
+                  QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                    R"("realVersion":"26.2","schemaVersion":1})"));
+
+        DiskLoaderHost thinHost;
+        AgentToolContext thinContext = contextFor();
+        thinContext.instanceId = instanceId;
+        thinContext.rootPath = AppPaths::versionDir(instanceId);
+        AgentLauncherTools thinTools(&thinHost, [thinContext](QString *) { return thinContext; });
+        const AgentToolResult card = thinTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(card.status == AgentToolResult::Status::ApprovalRequired, "薄壳挂载：loader.attach 出卡",
+              card.summary);
+        const AgentToolResult attached = thinTools.resolveApproval(approvalIdOf(card), true);
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  attached.data.value(QStringLiteral("layout")).toString() ==
+                      QStringLiteral("inherited"),
+              "★★★★ loader.attach：扁平实例挂继承型目录写成薄壳 json", attached.summary);
+        const QByteArray newJson = readFile(AppPaths::versionJsonPath(instanceId));
+        check(newJson.contains("\"inheritsFrom\": \"fabric-loader-0.20.1-26.2\"") ||
+                  newJson.contains("\"inheritsFrom\":\"fabric-loader-0.20.1-26.2\""),
+              "★★★★ loader.attach：薄壳 json 的 inheritsFrom 指向目标目录", newJson.left(200));
+        check(!newJson.contains("0.19.5") && !newJson.contains("KnotClient") &&
+                  !newJson.contains("\"libraries\""),
+              "★★★★ loader.attach：源里那套旧核心（libraries / mainClass）一个不剩");
+        check(newJson.contains("keep-me") && newJson.contains("-Xmx4G"),
+              "★★★★ loader.attach：非核心自定义字段与用户 JVM 参数原样保留");
+        check(readFile(AppPaths::versionMetaPath(instanceId)).contains("0.20.1"),
+              "★★★★ loader.attach：wtfml.meta 的加载器版本换成目标的");
+
+        const AgentToolResult rollbackCard = thinTools.invoke(callFor(QStringLiteral("loader.rollback")));
+        const AgentToolResult rolled = thinTools.resolveApproval(approvalIdOf(rollbackCard), true);
+        check(rolled.status == AgentToolResult::Status::Ok &&
+                  readFile(AppPaths::versionJsonPath(instanceId)) == oldJson &&
+                  readFile(AppPaths::versionMetaPath(instanceId)) == oldMeta,
+              "★★★★ loader.rollback：薄壳化之后逐字节还原", rolled.summary);
         AppPaths::setMinecraftDir(previousDir);
     }
 
@@ -619,7 +1152,7 @@ void runAgentLauncherToolsTests() {
         const AgentToolResult approved = tools.resolveApproval(approvalIdOf(restore), true);
         check(approved.status == AgentToolResult::Status::Ok &&
                   approved.summary.contains(
-                      QStringLiteral("以下文件在安装或修复后被改动过，已保留：mods/jei.jar")) &&
+                      QStringLiteral("以下文件在安装或修复后被改动过或无法确认，已保留：mods/jei.jar")) &&
                   approved.data.value(QStringLiteral("keptModified")).toArray() ==
                       QJsonArray{QStringLiteral("mods/jei.jar")},
               "★★ D2-1 backup.restore 结果里列出保留的文件", approved.summary);
@@ -755,6 +1288,87 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("not_found") &&
                   result.summary.contains(QStringLiteral("instance")),
               "启动器工具：没有的日志来源报 not_found 并列出可用键", result.summary);
+
+        // M2：logs.tail 支持 source / resolvedSource / availableSources；
+        // logs.search source=auto 在首源 0 命中时继续查 launcher 源。
+        {
+            const QString launcherPath = snapshotDir.filePath(QStringLiteral("launcher.log"));
+            {
+                QFile file(launcherPath);
+                check(file.open(QIODevice::WriteOnly), "启动器工具：写启动器日志夹具");
+                file.write(QStringLiteral(
+                    "[Game Error] java.io.UncheckedIOException: java.io.IOException: "
+                    "Invalid paths argument, contained no existing paths: "
+                    "[C:\\game\\libraries\\net\\minecraft\\client\\client-1.20.1-srg.jar]\n").toUtf8());
+            }
+            AgentHostLogSource extra;
+            extra.key = QStringLiteral("launcher");
+            extra.label = QStringLiteral("logs/wtfml.log");
+            extra.path = launcherPath;
+            extra.bytes = QFileInfo(launcherPath).size();
+            extra.modifiedAt = QFileInfo(launcherPath).lastModified();
+            host.extraLogSources = {extra};
+
+            AgentToolResult tailLauncher = tools.invoke(
+                callFor(QStringLiteral("logs.tail"),
+                        QJsonObject{{QStringLiteral("source"), QStringLiteral("launcher")},
+                                    {QStringLiteral("lines"), 80}}));
+            check(tailLauncher.status == AgentToolResult::Status::Ok &&
+                      tailLauncher.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("launcher") &&
+                      tailLauncher.data.value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("logs/wtfml.log") &&
+                      tailLauncher.data.value(QStringLiteral("content")).toString().contains(
+                          QStringLiteral("Invalid paths argument")),
+                  "启动器工具：logs.tail 按 source 选 launcher 并回 resolvedSource",
+                  tailLauncher.summary);
+            const QJsonArray available =
+                tailLauncher.data.value(QStringLiteral("availableSources")).toArray();
+            check(available.contains(QJsonValue(QStringLiteral("instance"))) &&
+                      available.contains(QJsonValue(QStringLiteral("launcher"))),
+                  "启动器工具：logs.tail 返回 availableSources",
+                  QString::fromUtf8(QJsonDocument(available).toJson(QJsonDocument::Compact)));
+
+            AgentToolResult autoSearch = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("Invalid paths")},
+                                    {QStringLiteral("source"), QStringLiteral("auto")}}));
+            check(autoSearch.status == AgentToolResult::Status::Ok &&
+                      autoSearch.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("launcher") &&
+                      autoSearch.data.value(QStringLiteral("totalMatches")).toInt() == 1,
+                  "启动器工具：logs.search auto 首源 0 命中后命中 launcher 源",
+                  autoSearch.summary);
+            const QJsonArray searched =
+                autoSearch.data.value(QStringLiteral("searchedSources")).toArray();
+            check(searched.size() == 2 &&
+                      searched.at(0).toObject().value(QStringLiteral("key")).toString() ==
+                          QStringLiteral("instance") &&
+                      searched.at(0).toObject().value(QStringLiteral("totalMatches")).toInt() == 0 &&
+                      searched.at(1).toObject().value(QStringLiteral("key")).toString() ==
+                          QStringLiteral("launcher") &&
+                      searched.at(1).toObject().value(QStringLiteral("totalMatches")).toInt() == 1,
+                  "启动器工具：logs.search auto 的 searchedSources 列出扫描过的源",
+                  QString::fromUtf8(QJsonDocument(searched).toJson(QJsonDocument::Compact)));
+
+            AgentToolResult explicitSearch = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("Invalid paths")},
+                                    {QStringLiteral("source"), QStringLiteral("instance")}}));
+            check(explicitSearch.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("instance") &&
+                      explicitSearch.data.value(QStringLiteral("searchedSources")).toArray().size() == 1,
+                  "启动器工具：logs.search 显式 source 只查该源");
+
+            AgentToolResult readRange = tools.invoke(
+                callFor(QStringLiteral("logs.readRange"),
+                        QJsonObject{{QStringLiteral("startLine"), 1},
+                                    {QStringLiteral("lineCount"), 1}}));
+            check(readRange.data.value(QStringLiteral("availableSources")).toArray().contains(
+                      QJsonValue(QStringLiteral("instance"))),
+                  "启动器工具：logs.readRange 返回 availableSources");
+            host.extraLogSources.clear();
+        }
 
         // 严格模式下日志读取要逐次确认，拒绝后不给内容。
         tools.setStrictEgress(true);
@@ -1099,16 +1713,17 @@ void runAgentLauncherToolsTests() {
         const AgentToolSpec searchSpec = AgentToolRegistry::find(QStringLiteral("resources.search"));
         const AgentToolSpec installSpec =
             AgentToolRegistry::find(QStringLiteral("resources.install"));
-        check(searchSpec.description.contains(QStringLiteral("当前会话锁定实例")) &&
-                  searchSpec.description.contains(QStringLiteral("不返回下载地址")),
-              "启动器工具：resources.search 说明写清当前实例过滤与不返回下载地址",
+        check(searchSpec.description.contains(QStringLiteral("锁定实例")) &&
+                  searchSpec.description.contains(QStringLiteral("不含下载地址")),
+              "启动器工具：resources.search 说明写清实例范围与不含下载地址",
               searchSpec.description);
-        check(installSpec.description.contains(QStringLiteral("当前会话锁定的实例")) &&
-                  installSpec.description.contains(QStringLiteral("每次都要玩家确认")) &&
+        // #317 工具定义压缩后描述变短，但「装进锁定实例 / 只新增 / 换版本走 mods.installFix /
+        // 结果带 backupId」这几条约束仍要写明；审批说明不再写进描述（模型视图不背审批矩阵）。
+        check(installSpec.description.contains(QStringLiteral("锁定实例")) &&
                   installSpec.description.contains(QStringLiteral("只新增文件")) &&
                   installSpec.description.contains(QStringLiteral("mods.installFix")) &&
                   installSpec.description.contains(QStringLiteral("backupId")),
-              "启动器工具：resources.install 说明写清实例范围、逐次确认、只新增、修复改用 mods.installFix 与 backupId",
+              "启动器工具：resources.install 说明写清实例范围、只新增、修复改用 mods.installFix 与 backupId",
               installSpec.description);
 
         QList<AgentToolResult> delivered;
@@ -1169,6 +1784,103 @@ void runAgentLauncherToolsTests() {
                   delivered.constLast().status == AgentToolResult::Status::Ok,
               "启动器工具：resources.search 同一会话同一实例不再询问",
               delivered.isEmpty() ? QString() : delivered.constLast().summary);
+
+        // 不传 source：两源都搜，标题去重、下载量降序，保留来源与 alsoOn。
+        {
+            AgentHostResourceHit shared = hit;
+            shared.source = QStringLiteral("modrinth");
+            shared.projectId = QStringLiteral("sodium-mr");
+            shared.title = QStringLiteral("Sodium");
+            shared.downloads = 200;
+            AgentHostResourceHit sameOnCf = shared;
+            sameOnCf.source = QStringLiteral("curseforge");
+            sameOnCf.projectId = QStringLiteral("999");
+            sameOnCf.downloads = 50;
+            AgentHostResourceHit cfOnly;
+            cfOnly.source = QStringLiteral("curseforge");
+            cfOnly.projectId = QStringLiteral("1380105");
+            cfOnly.title = QStringLiteral("Duplicationless");
+            cfOnly.summary = QStringLiteral("CurseForge only");
+            cfOnly.downloads = 30;
+            AgentHostResourceSearchResult mr;
+            mr.ok = true;
+            mr.hits = {shared};
+            AgentHostResourceSearchResult cf;
+            cf.ok = true;
+            cf.hits = {sameOnCf, cfOnly};
+            host.resourceSearchBySource.insert(QStringLiteral("modrinth"), mr);
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            host.searchCalls = 0;
+            delivered.clear();
+            result = tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("sodium")}}));
+            check(result.status == AgentToolResult::Status::Pending && delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok,
+                  "启动器工具：不传 source 时合并两源搜索", delivered.isEmpty() ? QString() : delivered.constLast().summary);
+            const AgentToolResult merged = delivered.constLast();
+            const QJsonArray mergedRows = merged.data.value(QStringLiteral("results")).toArray();
+            check(host.searchCalls == 2 &&
+                      merged.data.value(QStringLiteral("searchedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("modrinth"), QStringLiteral("curseforge")},
+                  "启动器工具：默认合并源按两源各发一次并列出 searchedSources",
+                  QString::number(host.searchCalls));
+            check(mergedRows.size() == 2 &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("title")).toString() ==
+                          QStringLiteral("Sodium") &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("modrinth") &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("alsoOn")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")} &&
+                      mergedRows.at(1).toObject().value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("curseforge") &&
+                      mergedRows.at(1).toObject().value(QStringLiteral("projectId")).toString() ==
+                          QStringLiteral("1380105"),
+                  "启动器工具：两源合并去重并按下载量排序",
+                  QString::fromUtf8(QJsonDocument(mergedRows).toJson(QJsonDocument::Compact)));
+            check(!merged.data.contains(QStringLiteral("partial")),
+                  "启动器工具：两源都成功时不带 partial");
+
+            // 一个源失败：仍返回另一源结果，带 partial 与 failedSources。
+            cf.ok = false;
+            cf.error = QStringLiteral("CurseForge 暂时不可用");
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            delivered.clear();
+            tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("sodium")}}));
+            check(delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok &&
+                      delivered.constLast().data.value(QStringLiteral("partial")).toBool() &&
+                      delivered.constLast().data.value(QStringLiteral("failedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")} &&
+                      delivered.constLast().data.value(QStringLiteral("results")).toArray().size() == 1 &&
+                      delivered.constLast().summary.contains(QStringLiteral("CurseForge 未返回")),
+                  "启动器工具：单源失败返回另一源结果并标 partial",
+                  delivered.isEmpty() ? QString() : delivered.constLast().summary);
+
+            // 显式 source=curseforge：只搜这一家，行为不变。
+            cf.ok = true;
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            host.searchCalls = 0;
+            delivered.clear();
+            tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("duplicationless")},
+                            {QStringLiteral("source"), QStringLiteral("curseforge")}}));
+            check(host.searchCalls == 1 &&
+                      host.lastSearchRequest.source == QStringLiteral("curseforge") &&
+                      delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok &&
+                      delivered.constLast().data.value(QStringLiteral("results")).toArray().size() == 2 &&
+                      delivered.constLast().data.value(QStringLiteral("searchedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")},
+                  "启动器工具：显式 source 只查询指定平台");
+            host.resourceSearchBySource.clear();
+        }
 
         // 安装：卡片行按类型/版本/前置/大小/来源/已存在排列；不带地址。
         host.resourcePreviewResult = AgentHostResourcePreviewResult{};
@@ -1467,6 +2179,31 @@ void runAgentLauncherToolsTests() {
                                   : QString::fromUtf8(QJsonDocument(delivered.constLast().data)
                                                           .toJson(QJsonDocument::Compact)));
 
+        // 无界面依赖检查无法确认：失败结果带 reason / suggestion / unverified。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.errorCode = QStringLiteral("dependency_unverified");
+        host.resourcePreviewResult.error = QStringLiteral("无法确认实例中已安装的模组是否包含前置：dep-1。");
+        host.resourcePreviewResult.suggestion =
+            QStringLiteral("可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
+        host.resourcePreviewResult.unverified = QStringList{QStringLiteral("dep-1")};
+        delivered.clear();
+        tools.invoke(callFor(QStringLiteral("resources.install"),
+                             QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                         {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Error &&
+                  delivered.constLast().data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("dependency_unverified") &&
+                  !delivered.constLast().data.value(QStringLiteral("reason")).toString().isEmpty() &&
+                  delivered.constLast().data.value(QStringLiteral("suggestion")).toString() ==
+                      host.resourcePreviewResult.suggestion &&
+                  delivered.constLast().data.value(QStringLiteral("unverified")).toArray() ==
+                      QJsonArray{QStringLiteral("dep-1")},
+              "★ 启动器工具：dependency_unverified 带 reason/suggestion/unverified",
+              delivered.isEmpty() ? QString()
+                                  : QString::fromUtf8(QJsonDocument(delivered.constLast().data)
+                                                          .toJson(QJsonDocument::Compact)));
+
         // 卡片还挂着时会话结束：宿主里的 plan 一并丢掉。
         host.resourcePreviewResult = AgentHostResourcePreviewResult{};
         host.resourcePreviewResult.ok = true;
@@ -1543,10 +2280,9 @@ void runAgentLauncherToolsTests() {
     // ---------- resources.install 不直写原实例（#299）----------
     {
         // 实例 id 用一个没人用过的：同一次运行里别的用例可能给「1.20.1-Fabric」留了事务记录。
-        const auto contextFor299 = [](const QString &skillId) {
+        const auto contextFor299 = [] {
             AgentToolContext context = contextFor();
             context.instanceId = QStringLiteral("inst-299");
-            context.skillId = skillId;
             return context;
         };
         const QJsonObject installArgs{{QStringLiteral("kind"), QStringLiteral("mod")},
@@ -1562,31 +2298,9 @@ void runAgentLauncherToolsTests() {
         host.resourceInstallResult.ok = true;
         host.resourceInstallResult.files = {QStringLiteral("mods/sodium.jar")};
         host.discardedResourceTokens.clear();
-
-        // (1) 崩溃急救、还没开事务：先 repair.begin，不给直写。
-        QList<AgentToolResult> rescueDelivered;
-        AgentLauncherTools rescueTools(
-            &host, [contextFor299](QString *) { return contextFor299(QStringLiteral("crash-rescue")); });
-        rescueTools.setCompletionSink(
-            [&rescueDelivered](const Agent::ToolCall &, const AgentToolResult &result) {
-                rescueDelivered.append(result);
-            });
-        const int previewBefore = host.previewCalls;
-        const AgentToolResult refused =
-            rescueTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
-        check(refused.status == AgentToolResult::Status::Error &&
-                  refused.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("transaction_conflict") &&
-                  refused.summary.contains(QStringLiteral("repair.begin")) &&
-                  refused.summary.contains(QStringLiteral("mods.installFix")) &&
-                  host.previewCalls == previewBefore && rescueDelivered.isEmpty(),
-              "★ resources.install：崩溃急救模式下没开事务就拒绝，连预览都不发",
-              refused.summary);
-
-        // (2) 主入口、没有事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
+        // 没有活动事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
         QList<AgentToolResult> delivered;
-        AgentLauncherTools mainTools(
-            &host, [contextFor299](QString *) { return contextFor299(QString()); });
+        AgentLauncherTools mainTools(&host, [contextFor299](QString *) { return contextFor299(); });
         mainTools.setCompletionSink(
             [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
                 delivered.append(result);

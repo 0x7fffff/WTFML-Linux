@@ -30,6 +30,7 @@ bool lock(AgentSession *session, const AgentInstanceInfo &info, QString *problem
     value.id = info.id;
     value.name = info.name;
     value.gameRootId = info.gameRootId;
+    value.server = info.server;
     value.lockedAt = QDateTime::currentDateTimeUtc();
     session->meta.instanceLock = value;
     return true;
@@ -41,7 +42,7 @@ bool switchTo(AgentSession *session, const AgentInstanceInfo &info, QString *pro
 
 bool isUsable(const AgentInstanceLock &lock, const AgentInstanceInfo &current) {
     if (!lock.isValid() || !current.isValid() || !current.exists) return false;
-    return lock.id == current.id && lock.gameRootId == current.gameRootId;
+    return lock.id == current.id && lock.gameRootId == current.gameRootId && lock.server == current.server;
 }
 
 QString chipText(const AgentInstanceLock &lock, const AgentInstanceInfo &current) {

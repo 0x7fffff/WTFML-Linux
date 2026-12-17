@@ -21,6 +21,7 @@
 
 #include <climits>
 #include <memory>
+#include <utility>
 
 namespace {
 
@@ -41,6 +42,7 @@ constexpr int kSrvMaxBudgetMs = 2000;
 /// （或者故意使坏的）服务器报一个 20 亿的长度，我们会一直等一堆永远不来的字节
 /// —— 那正好是"超时"这条路上最难看的一种死法。真实的状态包（含图标）几 KB。
 constexpr int kMaxPacketBytes = 1024 * 1024;
+constexpr int kMaxVarIntBytes = 5;
 
 /// 协议里那个"我是什么版本"的数。**发 -1**（= 我不说）而不是我们自己猜一个：
 /// 猜错的话，带版本检查的服务器（代理、跨版本插件）会照着我们报的那个数答一句
@@ -598,28 +600,28 @@ Address splitAddress(const QString &text) {
 }
 
 bool readVarInt(const QByteArray &data, int *offset, int *out) {
-    if (offset == nullptr || out == nullptr) {
+    if (offset == nullptr || out == nullptr || *offset < 0) {
         return false;
     }
-    int result = 0;
+    quint32 result = 0;
     int shift = 0;
     int pos = *offset;
     while (true) {
-        // 两种情况都只是"现在读不了"：手上这些字节还不够一个完整的 VarInt，
-        // 或者连着 5 个字节都还带着"后面还有"那一位（VarInt 最多 5 字节）。
-        if (pos >= data.size() || shift > 28) {
+        if (pos >= data.size()) {
             return false;
         }
         const unsigned char byte = static_cast<unsigned char>(data.at(pos));
+        // 前四个字节已占 28 位，最后一个字节只剩低四位可用，不能再有续位。
+        if (shift == 28 && byte > 0x0F) return false;
         ++pos;
-        result |= (byte & 0x7F) << shift;
+        result |= (byte & 0x7Fu) << shift;
         shift += 7;
         if ((byte & 0x80) == 0) {
             break;
         }
     }
     *offset = pos;
-    *out = result;
+    *out = static_cast<int>(result);
     return true;
 }
 
@@ -737,6 +739,7 @@ Status ping(const QString &address) {
     const Address target = resolved.address;
 
     QTcpSocket socket;
+    socket.setReadBufferSize(kMaxPacketBytes + kMaxVarIntBytes);
 
     socket.connectToHost(resolved.connectHost, static_cast<quint16>(resolved.connectPort));
     if (!socket.waitForConnected(left())) {
@@ -778,40 +781,20 @@ Status ping(const QString &address) {
     // 收：一个长度前缀 + 它说那么长的正文。**按长度收全再解析**（响应可能分好几包到，
     // 尤其是带图标的那种），少一个字节都不能当成"这个包就这样"。
     QByteArray buffer;
-    int bodyStart = -1;
-    int need = -1;
     while (true) {
-        if (need < 0 && !buffer.isEmpty()) {
-            int offset = 0;
-            int size = 0;
-            if (readVarInt(buffer, &offset, &size)) {
-                if (size < 0 || size > kMaxPacketBytes) {
-                    status.kind = Kind::Protocol;
-                    status.error = QCoreApplication::translate("ServerPing", "服务器响应长度无效");
-                    return status;
-                }
-                bodyStart = offset;
-                need = offset + size;
-            } else if (buffer.size() > 5) {
-                status.kind = Kind::Protocol;
-                status.error =
-                    QCoreApplication::translate("ServerPing", "服务器响应缺少有效的长度字段");
-                return status;
-            }
-        }
-        if (need >= 0 && buffer.size() >= need) {
-            break;
-        }
-        if (!socket.waitForReadyRead(left())) {
+        if (!socket.bytesAvailable() && !socket.waitForReadyRead(left())) {
             // 「等不到东西」有两种，而**它们不能用 error() 分**：Qt 在 waitForReadyRead 超时
             // 时也会把 error() 设成 SocketTimeoutError（"网络不通"那句），可这时候连接明明
             // 已经建起来了（上面 waitForConnected 过了）—— 该说的是"它没答话"。所以这里按
             // **走到哪一步了**分：连接这一段的错误（对面把连接断了之类）照表翻，剩下的一律
             // 是"连上了、但它一个字都没回"。
+            //
+            // 给用户的那句结论写「无法连接」（#368）：这一趟没问出结果。代码这一档仍是上面
+            // 说的"连上了、没答话"。
             if (socket.error() == QAbstractSocket::SocketTimeoutError ||
                 socket.error() == QAbstractSocket::UnknownSocketError) {
                 status.kind = Kind::NoAnswer;
-                status.error = QCoreApplication::translate("ServerPing", "已连接，但服务器无响应（等待超时）");
+                status.error = QCoreApplication::translate("ServerPing", "无法连接，服务器未响应（等待超时）");
                 status.timedOut = true;
             } else {
                 status.kind = kindForSocketError(socket.error());
@@ -820,27 +803,54 @@ Status ping(const QString &address) {
             }
             return status;
         }
-        buffer += socket.readAll();
+        const qint64 remaining = kMaxPacketBytes + kMaxVarIntBytes - buffer.size();
+        buffer += socket.read(qMin(remaining, socket.bytesAvailable()));
+        const int elapsed = static_cast<int>(roundTrip.elapsed());
+        if (auto frame = parseStatusFrame(buffer)) {
+            frame->connectHost = resolved.connectHost;
+            frame->connectPort = resolved.connectPort;
+            frame->srvUsed = resolved.srvUsed;
+            if (frame->ok) frame->latencyMs = elapsed;
+            return std::move(*frame);
+        }
     }
+}
 
-    int pos = bodyStart;
+std::optional<Status> parseStatusFrame(const QByteArray &buffer) {
+    Status status;
+    int bodyStart = 0;
+    int size = 0;
+    if (!readVarInt(buffer, &bodyStart, &size)) {
+        if (buffer.size() < kMaxVarIntBytes) return std::nullopt;
+        status.kind = Kind::Protocol;
+        status.error = QCoreApplication::translate("ServerPing", "服务器响应缺少有效的长度字段");
+        return status;
+    }
+    if (size < 0 || size > kMaxPacketBytes) {
+        status.kind = Kind::Protocol;
+        status.error = QCoreApplication::translate("ServerPing", "服务器响应长度无效");
+        return status;
+    }
+    if (buffer.size() - bodyStart < size) return std::nullopt;
+
+    // TCP 可能一次带回多帧。包号、长度和 JSON 都只能取自首帧。
+    const QByteArray frame = QByteArray::fromRawData(buffer.constData() + bodyStart, size);
+    int pos = 0;
     int packetId = 0;
-    if (!readVarInt(buffer, &pos, &packetId) || packetId != 0x00) {
+    if (!readVarInt(frame, &pos, &packetId) || packetId != 0x00) {
         status.kind = Kind::Protocol;
         status.error = QCoreApplication::translate("ServerPing", "服务器未返回状态包");
         return status;
     }
     int jsonLength = 0;
-    // 先做减法：`pos + jsonLength` 在 jsonLength 接近 INT_MAX 时会**有符号溢出**（UB），
-    // 于是这道"长度不对"的闸被绕过。`buffer.size() - pos` 一定非负（pos 由上面的
-    // readVarInt 保证不超过 size），拿它去比既不会溢出，也不会放宽判据。
-    if (!readVarInt(buffer, &pos, &jsonLength) || jsonLength < 0
-        || jsonLength > buffer.size() - pos) {
+    // JSON 是最后一个字段，必须恰好占满剩下的字节。用减法避免长度相加溢出。
+    if (!readVarInt(frame, &pos, &jsonLength) || jsonLength != frame.size() - pos) {
         status.kind = Kind::Protocol;
         status.error = QCoreApplication::translate("ServerPing", "服务器响应的正文长度无效");
         return status;
     }
-    const QJsonDocument document = QJsonDocument::fromJson(buffer.mid(pos, jsonLength));
+    const QJsonDocument document =
+        QJsonDocument::fromJson(QByteArray::fromRawData(frame.constData() + pos, jsonLength));
     if (!document.isObject()) {
         status.kind = Kind::Protocol;
         status.error = QCoreApplication::translate("ServerPing", "服务器响应不是有效的 JSON");
@@ -850,7 +860,6 @@ Status ping(const QString &address) {
 
     status.ok = true;
     status.kind = Kind::Ok;
-    status.latencyMs = static_cast<int>(roundTrip.elapsed());
     status.motd = motdText(root.value(QStringLiteral("description")));
     // 同一格东西的**另一种写法**：留着 `§` 码和换行，给"照游戏里的样子画出来"用
     // （见 motdRaw 那段）。两个都留着是有意的 —— 洗过的那份进 tooltip 和日志（一行、

@@ -18,15 +18,18 @@
  * 一颗藏着的 `QToolButton`（`m_buttonProbe`，样式表照样作用在它身上），开关是
  * `ToggleSwitch::switchWidth/Height()`。
  *
- * 不在这儿：扫目录（`refresh()`）、筛选、统计、选择与批量操作、悬浮操作条、事件过滤。
+ * 不在这儿：扫目录（`refresh()`）、筛选、统计、选择与批量操作、批量行、事件过滤。
  */
 
 #include "InstanceFilesPage.hpp"
 
 #include "Animations.hpp"
+#include "InlineMessage.hpp"
 #include "InstanceFilesPageInternals.hpp"
+#include "OverlayHost.hpp"
 #include "Popups.hpp"
 #include "MainWindowUI.hpp"
+#include "DesignDefaults.hpp"
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
 #include "VersionIcons.hpp"
@@ -61,12 +64,28 @@ namespace {
 ///
 /// 文件夹和文件分开：文件夹的形状（folderMark）是它**本来的**长相、不是"没查到"，
 /// 而文件那一片用拼图（见 VersionIcons::puzzleMark 那段为什么是它）。
-QPixmap placeholderIcon(bool isDir, const QColor &color) {
+/// 资源那几页（模组 / 资源包 / 数据包 / 光影）的文件用拼图，别的页用通用的文件字形。
+QPixmap placeholderIcon(bool isDir, bool resource, const QColor &color) {
     const int size = MainWindowUI::instanceFileIconSize();
     if (isDir) {
         return VersionIcons::folderMark(size, color);
     }
-    return VersionIcons::puzzleMark(size, color);
+    return resource ? VersionIcons::puzzleMark(size, color) : VersionIcons::documentMark(size, color);
+}
+
+/// 缩略图还没到时那一格：同尺寸的淡色圆角块（和网上图标没到时的 iconPlaceholder 同一个意思），
+/// 缩略图到了原位换上，不先闪一下文件图标。
+QPixmap thumbnailPlaceholder(const QSize &slot) {
+    constexpr qreal kDpr = 2.0;
+    QPixmap pixmap(slot * kDpr);
+    pixmap.setDevicePixelRatio(kDpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::tokens().subtle);
+    painter.drawRoundedRect(QRectF(QPointF(0, 0), QSizeF(slot)), 4, 4);
+    return pixmap;
 }
 
 /// 把**接口给的那张真图**缩到这一格的大小。
@@ -85,12 +104,15 @@ QPixmap placeholderIcon(bool isDir, const QColor &color) {
 /// 缩放走 `SmoothTransformation`：这是给眼睛看的图，不是拿来逐像素比对的。
 /// NOTE: **本来就装得下的图一个像素都不动**：放大只会糊（图标真有 16 px 的），
 /// 而且小图原样交给 QLabel 时它按对齐方式摆在那一格里（见 makeRow 里的 AlignCenter）。
-QPixmap scaleToIconSlot(const QPixmap &icon) {
-    const int slot = MainWindowUI::instanceFileIconSize();
-    if (icon.isNull() || (icon.width() <= slot && icon.height() <= slot)) {
+QPixmap scaleToIconSlot(const QPixmap &icon, const QSize &slot) {
+    const QSize shown = icon.deviceIndependentSize().toSize();
+    if (icon.isNull() || (shown.width() <= slot.width() && shown.height() <= slot.height())) {
         return icon;
     }
-    return icon.scaled(slot, slot, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const qreal dpr = icon.devicePixelRatio();
+    QPixmap scaled = icon.scaled(slot * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(dpr);
+    return scaled;
 }
 
 /// 目录自带的 icon.png；未压缩的资源包、数据包也读取 pack.png。
@@ -161,7 +183,7 @@ public:
             text = m_page->actionToolTip(item, action);
         } else if (g.icon.contains(event->pos()) || g.name.contains(event->pos())) {
             // 行首图标和名字两格挂整条路径（名字被省略掉的那一截靠它看全）。
-            text = item->toolTip();
+            text = item->data(pathTipRole()).toString();
         }
         if (text.isEmpty()) {
             Popups::hideTooltip();
@@ -185,14 +207,9 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         const RowGeometry g = m_page->layoutRow(option.rect, isDir);
-        if (selected || hovered) {
-            const Theme::Tokens t = Theme::tokens();
-            painter->setPen(Qt::NoPen);
-            // 选中色和行尾按钮的底同一个出处（selectionFill），否则按钮会在行上留色块。
-            painter->setBrush(selected ? Theme::selectionFill(Theme::rowBase(palette)) : t.hover);
-            painter->drawRoundedRect(QRectF(g.row).adjusted(0, 1, 0, -1), Theme::controlRadius(),
-                                     Theme::controlRadius());
-        }
+        // 选中色和行尾按钮的底同一个出处（selectionFill），否则按钮会在行上留色块。
+        DesignDefaults::paintFileRowBlock(painter, option.rect, DesignDefaults::fileRowBlock(g.row), selected, hovered,
+                                          palette);
 
         // 新冒出来的那几行淡进来（只淡内容，行底照常）。
         const QString identity = identityPath(path);
@@ -231,8 +248,7 @@ public:
         if (hasUpdate && name.endsWith(updateSuffix)) name.chop(updateSuffix.size());
         painter->setFont(nameFont);
         const QFontMetrics nameMetrics = painter->fontMetrics();
-        const int updateSize = hasUpdate ? 18 : 0;
-        const int updateSpace = hasUpdate ? updateSize + 6 : 0;
+        const int updateSpace = hasUpdate ? InstanceFilesPage::updateMarkSpace(nameMetrics) : 0;
         const QString nameShown = nameMetrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - updateSpace));
         if (nameShown != name) {
             m_page->m_elidedNames.insert(path);
@@ -240,15 +256,15 @@ public:
             m_page->m_elidedNames.remove(path);
         }
         painter->setPen(nameInk);
-        QRect textBounds;
         const QRect textRect = g.name.adjusted(0, 0, -updateSpace, 0);
+        QRect textBounds;
         painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, nameShown, &textBounds);
+        // 箭头紧跟**这次实际画出来的**文字边界（跟随画笔解析后的字体和设备 DPI），并记下来给命中用：
+        // 命中区域就是画出来的这个矩形，不靠另一套度量去估。
+        QRect updateMark;
         if (hasUpdate && g.name.width() >= updateSpace) {
-            // 使用这次 drawText 的实际边界，跟随画笔解析后的字体和设备 DPI。
-            const int left = qMin(textBounds.right() + 7, g.name.right() - updateSize + 1);
-            const QRect mark(left,
-                             g.name.center().y() - updateSize / 2 + 1, updateSize, updateSize);
-            UpdateGlyph::icon(nameInk).paint(painter, mark);
+            updateMark = InstanceFilesPage::updateMarkAfter(g.name, textBounds.right(), nameMetrics);
+            m_page->m_drawnUpdateMarks.insert(path, {g.name, updateMark});
         }
 
         const QFont metaFont = Theme::textFont(option.font, Theme::TextRole::Caption);
@@ -265,37 +281,83 @@ public:
         const auto hoveredAction = [&](RowAction action) {
             return hovered && m_page->m_hoverAction == action;
         };
-        const auto drawButton = [&](const QRect &rect, RowAction action, VersionIcons::Action glyph) {
+        const auto drawButton = [&](const QRect &rect, RowAction action, const QIcon &icon, int side) {
             if (rect.isNull()) return;
+            const bool enabled = m_page->actionEnabled(item, action);
+            const bool isHovered = hoveredAction(action);
             QStyleOptionToolButton button;
             button.initFrom(m_page->m_buttonProbe);
             button.rect = rect;
             button.palette = palette;
             button.state = QStyle::State_AutoRaise;
-            if (m_page->actionEnabled(item, action)) button.state |= QStyle::State_Enabled;
-            if (hoveredAction(action)) button.state |= QStyle::State_MouseOver;
-            if (pressed(action) && hoveredAction(action)) button.state |= QStyle::State_Sunken;
+            if (enabled) button.state |= QStyle::State_Enabled;
+            if (isHovered) button.state |= QStyle::State_MouseOver;
+            if (pressed(action) && isHovered) button.state |= QStyle::State_Sunken;
             button.subControls = QStyle::SC_ToolButton;
-            button.activeSubControls = hoveredAction(action) ? QStyle::SC_ToolButton : QStyle::SC_None;
+            button.activeSubControls = isHovered ? QStyle::SC_ToolButton : QStyle::SC_None;
             button.toolButtonStyle = Qt::ToolButtonIconOnly;
             button.features = QStyleOptionToolButton::None;
-            const int side = MainWindowUI::instanceFileActionGlyphSize();
             button.iconSize = QSize(side, side);
-            button.icon = VersionIcons::actionIcon(glyph);
+            // 只交由样式画悬停 / 按下圆角底，不经 QStyleSheetStyle 的不对称 padding（1px 2px 1px 1px）摆图标：
+            // 否则 28×27 钮里 20×20 图标在 125% 下会左偏、上偏（与底边差 2 物理像素），悬停出底时显得图标往左上错位。
+            // 图标按设备像素居中贴在 rect 正中，静止与悬停落点完全一致。
+            button.icon = QIcon();
             QStyle *style = m_page->m_buttonProbe->style();
             style->drawComplexControl(QStyle::CC_ToolButton, &button, painter, m_page->m_buttonProbe);
+            if (!icon.isNull() && side > 0) {
+                const QIcon::Mode mode = !enabled ? QIcon::Disabled
+                                       : isHovered ? QIcon::Active
+                                                   : QIcon::Normal;
+                const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+                const QPixmap pm = icon.pixmap(QSize(side, side), dpr, mode, QIcon::Off);
+                if (!pm.isNull()) {
+                    const QTransform dev = painter->deviceTransform();
+                    const QPointF devCenter = dev.map(QRectF(rect).center());
+                    const QPointF devTopLeft(qRound(devCenter.x() - pm.width() / 2.0),
+                                             qRound(devCenter.y() - pm.height() / 2.0));
+                    bool invertible = false;
+                    const QTransform inv = dev.inverted(&invertible);
+                    const QPointF at = invertible
+                        ? inv.map(devTopLeft)
+                        : QPointF(rect.x() + (rect.width() - pm.deviceIndependentSize().width()) / 2.0,
+                                  rect.y() + (rect.height() - pm.deviceIndependentSize().height()) / 2.0);
+                    painter->drawPixmap(at, pm);
+                }
+            }
         };
         // 键盘走到这一行时同样露出（鼠标悬停之外的另一条路）。
+        const int glyphSide = MainWindowUI::instanceFileActionGlyphSize();
         if (hovered || Theme::isKeyboardCurrentRow(option, index)) {
-            drawButton(g.detail, RowAction::Detail, VersionIcons::Action::Details);
+            drawButton(g.detail, RowAction::Detail, VersionIcons::actionIcon(VersionIcons::Action::Details),
+                       glyphSide);
         }
         if (!g.toggle.isNull()) {
             ToggleSwitch::paintSwitch(painter, g.toggle, palette.color(QPalette::Accent),
                                       item->checkState() == Qt::Checked, hoveredAction(RowAction::Toggle),
                                       pressed(RowAction::Toggle) && hoveredAction(RowAction::Toggle), true);
         }
-        drawButton(g.edit, RowAction::Edit, VersionIcons::Action::Edit);
-        drawButton(g.remove, RowAction::Delete, VersionIcons::Action::QuietDelete);
+        drawButton(g.edit, RowAction::Edit, VersionIcons::actionIcon(VersionIcons::Action::Edit), glyphSide);
+        drawButton(g.remove, RowAction::Delete, VersionIcons::actionIcon(VersionIcons::Action::QuietDelete),
+                   glyphSide);
+        if (!updateMark.isNull()) {
+            if (hoveredAction(RowAction::Update) || pressed(RowAction::Update)) {
+                // 悬停 / 按下：底就是点击区域，箭头居中。
+                // 不能直接借用 QToolButton 样式画底：.QToolButton[autoRaise="true"] 写死 border-radius: 10px，
+                // 而更新箭头格只有字高大小（约 16–18px < 2×10px），QSS 半径超半边长会退化成直角方底。
+                // 这里直接按行尾按钮同一圆角比例（10/27 ≈ 0.37，上限 buttonRadius）自绘抗锯齿圆角底，
+                // 色值仍沿用 QToolButton 的 Light（悬停）/ Midlight（按下），既保圆角又不撑大点击格、不压字。
+                const bool isPressed = pressed(RowAction::Update) && hoveredAction(RowAction::Update);
+                const qreal radius = qMin<qreal>(Theme::buttonRadius(),
+                                                 qMin(updateMark.width(), updateMark.height()) * 0.36);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing, true);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(palette.color(isPressed ? QPalette::Midlight : QPalette::Light));
+                painter->drawRoundedRect(QRectF(updateMark), radius, radius);
+                painter->restore();
+            }
+            UpdateGlyph::paint(painter, InstanceFilesPage::updateGlyphRect(updateMark), nameInk);
+        }
         painter->restore();
     }
 
@@ -326,6 +388,11 @@ QStyledItemDelegate *InstanceFilesPage::createRowDelegate() {
 // 几何与命中
 // ============================================================================
 
+QSize InstanceFilesPage::iconSlot() const {
+    const int side = MainWindowUI::instanceFileIconSize();
+    return m_iconSlot.isValid() ? m_iconSlot : QSize(side, side);
+}
+
 QSize InstanceFilesPage::actionButtonSize() const {
     return m_buttonProbe != nullptr ? m_buttonProbe->sizeHint() : QSize(28, 28);
 }
@@ -345,9 +412,9 @@ InstanceFilesPage::RowGeometry InstanceFilesPage::layoutRow(const QRect &rowRect
     int left = rowRect.x() + kMargin;
     int right = rowRect.x() + rowRect.width() - kMargin;  // 右边界（不含）
     if (m_rowIconsVisible) {
-        const int side = MainWindowUI::instanceFileIconSize();
-        g.icon = centered(left, QSize(side, side));
-        left += side + kSpacing;
+        const QSize slot = iconSlot();
+        g.icon = centered(left, slot);
+        left += slot.width() + kSpacing;
     }
     const QSize button = actionButtonSize();
     const auto takeRight = [&](const QSize &size) {
@@ -359,7 +426,7 @@ InstanceFilesPage::RowGeometry InstanceFilesPage::layoutRow(const QRect &rowRect
     if (m_canDelete) g.remove = takeRight(button);
     if (m_canEdit && isDir) g.edit = takeRight(button);
     if (m_canToggle && !isDir) g.toggle = takeRight(QSize(ToggleSwitch::switchWidth(), ToggleSwitch::switchHeight()));
-    if (m_batchMode) g.detail = takeRight(button);
+    if (m_batchMode || m_detailAction) g.detail = takeRight(button);
 
     // 名字一行、小字一行，两行合成一块竖直居中，行间距 4（原来那一列 QVBoxLayout 的样子）。
     const QFont font = m_list != nullptr ? m_list->font() : QFont();
@@ -377,10 +444,11 @@ bool InstanceFilesPage::rowHasAction(const QListWidgetItem *item, RowAction acti
     if (item == nullptr) return false;
     const bool isDir = item->data(isDirRole()).toBool();
     switch (action) {
-    case RowAction::Detail: return m_batchMode;
+    case RowAction::Detail: return m_batchMode || m_detailAction;
     case RowAction::Toggle: return m_canToggle && !isDir;
     case RowAction::Edit: return m_canEdit && isDir;
     case RowAction::Delete: return m_canDelete;
+    case RowAction::Update: return m_outdatedPaths.contains(item->data(pathRole()).toString());
     case RowAction::None: break;
     }
     return false;
@@ -390,6 +458,8 @@ bool InstanceFilesPage::actionEnabled(const QListWidgetItem *item, RowAction act
     if (!rowHasAction(item, action)) return false;
     // 「详情」的判据只有一处：`m_resourceTips` 里有这一条 = 认出来了（见 setResourceForPath）。
     // 取的是 `identityPath(path)` 那一格 —— 禁用/启用只改了名字，认出来的还是同一个资源。
+    if (action == RowAction::Detail && m_detailAction)
+        return !item->data(isDirRole()).toBool();
     if (action == RowAction::Detail)
         return m_resourceTips.contains(identityPath(item->data(pathRole()).toString()));
     return true;
@@ -400,6 +470,7 @@ QString InstanceFilesPage::actionToolTip(const QListWidgetItem *item, RowAction 
     const bool isDir = item->data(isDirRole()).toBool();
     switch (action) {
     case RowAction::Detail: {
+        if (m_detailAction) return tr("查看文件信息。");
         const auto tip = m_resourceTips.constFind(identityPath(item->data(pathRole()).toString()));
         return tip != m_resourceTips.constEnd() ? tip.value() : tr("未识别资源，暂无详情。");
     }
@@ -408,6 +479,21 @@ QString InstanceFilesPage::actionToolTip(const QListWidgetItem *item, RowAction 
                                                    : tr("%1所选文件，保留原文件。").arg(toggleOnText());
     case RowAction::Edit: return tr("编辑存档名称和游戏规则。");
     case RowAction::Delete: return isDir ? tr("删除文件夹及其内容。") : tr("删除文件。");
+    case RowAction::Update: {
+        const QString path = item->data(pathRole()).toString();
+        const UpdateArrowInfo info = m_updateInfo.value(path);
+        QStringList lines;
+        if (!info.currentVersion.isEmpty())
+            lines.append(info.currentAge.isEmpty()
+                             ? tr("当前版本：%1").arg(info.currentVersion)
+                             : tr("当前版本：%1（%2）").arg(info.currentVersion, info.currentAge));
+        if (!info.latestVersion.isEmpty())
+            lines.append(info.latestAge.isEmpty()
+                             ? tr("最新版本：%1").arg(info.latestVersion)
+                             : tr("最新版本：%1（%2）").arg(info.latestVersion, info.latestAge));
+        lines.append(changelogUrls(path).isEmpty() ? tr("单击以更新。") : tr("单击以更新，右键查看更新日志。"));
+        return lines.join(QLatin1Char('\n'));
+    }
     case RowAction::None: break;
     }
     return QString();
@@ -420,6 +506,7 @@ InstanceFilesPage::RowAction InstanceFilesPage::actionAt(const QPoint &pos, int 
     if (item == nullptr) return RowAction::None;
     if (rowOut != nullptr) *rowOut = m_list->row(item);
     const RowGeometry g = layoutRow(m_list->visualItemRect(item), item->data(isDirRole()).toBool());
+    if (updateMarkRect(item, g, m_list->font()).contains(pos)) return RowAction::Update;
     if (g.toggle.contains(pos)) return RowAction::Toggle;
     if (g.edit.contains(pos)) return RowAction::Edit;
     if (g.remove.contains(pos)) return RowAction::Delete;
@@ -434,8 +521,87 @@ void InstanceFilesPage::triggerRowAction(const QString &path, RowAction action) 
     case RowAction::Toggle: requestToggle(path); break;
     case RowAction::Edit: emit editRequested(path); break;
     case RowAction::Delete: emit deleteRequested(path); break;
+    case RowAction::Update: emit batchUpdateRequested({path}); break;
     case RowAction::None: break;
     }
+}
+
+namespace {
+constexpr int kUpdateHitPad = 2;  // 点击区域比可见箭头每边多出的像素
+
+// 箭头的尺寸全从名字字体的度量来：边长 = 中文字的墨迹高度，间距 = 一个空格宽。
+struct UpdateMarkSize {
+    int side;
+    int gap;
+    int inkTop;  // 相对基线（负数 = 在基线上方）
+};
+
+UpdateMarkSize updateMarkSize(const QFontMetrics &metrics) {
+    const QRect ink = metrics.tightBoundingRect(QStringLiteral("字"));  // i18n-ignore
+    const int side = ink.height() > 0 ? ink.height() : metrics.ascent();
+    const int top = ink.height() > 0 ? ink.top() : -metrics.ascent();
+    return {side, qMax(metrics.horizontalAdvance(QLatin1Char(' ')), kUpdateHitPad + 1), top};
+}
+} // namespace
+
+int InstanceFilesPage::updateMarkSpace(const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    return size.gap + size.side + kUpdateHitPad;
+}
+
+QRect InstanceFilesPage::updateGlyphRect(const QRect &hitRect) {
+    return hitRect.adjusted(kUpdateHitPad, kUpdateHitPad, -kUpdateHitPad, -kUpdateHitPad);
+}
+
+QRect InstanceFilesPage::updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    // drawText 竖直居中画一行：行顶 = 格顶 + (格高 - 行高) / 2，基线 = 行顶 + ascent。
+    const int baseline = nameCell.top() + (nameCell.height() - metrics.height()) / 2 + metrics.ascent();
+    const int left = qMin(textRight + 1 + size.gap, nameCell.right() + 1 - kUpdateHitPad - size.side);
+    return QRect(left, baseline + size.inkTop, size.side, size.side)
+        .adjusted(-kUpdateHitPad, -kUpdateHitPad, kUpdateHitPad, kUpdateHitPad);
+}
+
+QRect InstanceFilesPage::updateMarkRect(const QListWidgetItem *item, const RowGeometry &g,
+                                        const QFont &font) const {
+    const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
+    if (!m_outdatedPaths.contains(path)) return QRect();
+    // 画过的行：用画的时候量出来的矩形（名字格没变就有效）。
+    const auto drawn = m_drawnUpdateMarks.constFind(path);
+    if (drawn != m_drawnUpdateMarks.constEnd() && drawn->first == g.name) return drawn->second;
+    // 还没画过（或名字格变了）：按视口这个设备量，和画笔用的是同一套度量。
+    // 名字那一格的字符串尾巴上缀着 " ↑"（见 nameTextWithUpdateMark），量名字时先去掉。
+    QString name = item->data(Qt::AccessibleTextRole).toString();
+    const QString suffix = QStringLiteral(" ") + updateArrowText();
+    if (name.endsWith(suffix)) name.chop(suffix.size());
+    const QFontMetrics metrics(font, m_list != nullptr ? static_cast<const QPaintDevice *>(m_list->viewport()) : nullptr);
+    const int space = updateMarkSpace(metrics);
+    if (g.name.width() < space) return QRect();
+    const QString shown = metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - space));
+    const int textWidth = qMax(metrics.horizontalAdvance(shown), metrics.boundingRect(shown).width());
+    return updateMarkAfter(g.name, g.name.left() + textWidth - 1, metrics);
+}
+
+QStringList InstanceFilesPage::changelogUrls(const QString &path) const {
+    const UpdateArrowInfo info = m_updateInfo.value(path);
+    QStringList urls;
+    if (!info.modrinthChangelogUrl.isEmpty()) urls.append(info.modrinthChangelogUrl);
+    if (!info.curseforgeChangelogUrl.isEmpty()) urls.append(info.curseforgeChangelogUrl);
+    return urls;
+}
+
+void InstanceFilesPage::requestUpdateChangelog(const QString &path) {
+    const QStringList urls = changelogUrls(path);
+    if (urls.isEmpty()) return;
+    int choice = 0;
+    if (urls.size() > 1) {
+        choice = InlineMessage::ask(OverlayHost::forWidget(this), MessageKind::Question,
+                                    tr("查看更新日志"), tr("要在哪个网站上查看更新日志？"),
+                                    {QStringLiteral("Modrinth"), QStringLiteral("CurseForge"), tr("取消")},
+                                    -1, -1, true);
+        if (choice < 0 || choice >= urls.size()) return;
+    }
+    emit updateChangelogRequested(urls.at(choice));
 }
 
 QListWidgetItem *InstanceFilesPage::itemForPath(const QString &path) const {
@@ -456,12 +622,6 @@ void InstanceFilesPage::setHover(const QString &path, RowAction action) {
     QWidget *viewport = m_list->viewport();
     if (before != nullptr) viewport->update(m_list->visualItemRect(before));
     if (QListWidgetItem *now = itemForPath(m_hoverPath)) viewport->update(m_list->visualItemRect(now));
-    // 开关那一格和原来那枚 ToggleSwitch 一样给手形光标（它是一件可以点的事，不是一行字）。
-    if (m_hoverAction == RowAction::Toggle) {
-        viewport->setCursor(Qt::PointingHandCursor);
-    } else {
-        viewport->unsetCursor();
-    }
 }
 
 // ============================================================================
@@ -482,6 +642,9 @@ QRect InstanceFilesPage::rowActionRect(int row, RowAction action) const {
     case RowAction::Toggle: return g.toggle;
     case RowAction::Edit: return g.edit;
     case RowAction::Delete: return g.remove;
+    case RowAction::Update:
+        if (m_list == nullptr) return QRect();
+        return updateMarkRect(m_list->item(row), g, m_list->font());
     case RowAction::None: break;
     }
     return QRect();
@@ -497,7 +660,7 @@ QString InstanceFilesPage::rowActionToolTip(int row, RowAction action) const {
 
 bool InstanceFilesPage::rowDetailShown(int row) const {
     const QListWidgetItem *item = m_list != nullptr ? m_list->item(row) : nullptr;
-    return m_batchMode && item != nullptr && item->data(pathRole()).toString() == m_hoverPath;
+    return (m_batchMode || m_detailAction) && item != nullptr && item->data(pathRole()).toString() == m_hoverPath;
 }
 
 bool InstanceFilesPage::rowNameElided(int row) const {
@@ -567,9 +730,11 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
     // 名字尾巴上那颗 ↑（"这一条查出来有新版本"）是这一串的一部分：紧挨着名字、和名字一个
     // 字号，省略从中间截，尾巴上的 ↑ 和「（已禁用）」都留着。
     item->setData(Qt::AccessibleTextRole,
-                  nameTextWithUpdateMark(entry.displayName, m_outdatedPaths.contains(entry.path)));
+                  nameTextWithUpdateMark(shownFileName(entry), m_outdatedPaths.contains(entry.path)));
     // 整条路径挂在悬停提示上（行首图标和名字两格，见 RowDelegate::helpEvent）。
-    item->setToolTip(QDir::toNativeSeparators(entry.path));
+    // 不放 ToolTipRole：全局提示驱动（Popups）见到条目有 ToolTipRole 就整行都弹它，
+    // 行尾那几格和更新箭头自己的提示就被盖掉了。
+    item->setData(pathTipRole(), QDir::toNativeSeparators(entry.path));
 
     // 「12.3 MB / 12:00」。文件夹没有有意义的大小（Windows 上 info.size() 对目录给的是
     // 目录项自己的字节数），给一个破折号比给一个假数字好；可编辑的目录（存档）递归统计，
@@ -588,6 +753,7 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
             meta += QStringLiteral(" / ") + entry.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
         }
     }
+    if (!entry.note.isEmpty()) meta = entry.note + QStringLiteral(" / ") + meta;
     item->setData(metaRole(), meta);
     item->setData(Qt::AccessibleDescriptionRole, meta);
 
@@ -607,6 +773,37 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
     return item;
 }
 
+QString InstanceFilesPage::shownFileName(const Entry &entry) const {
+    if (!m_modMenu) return entry.displayName;
+    const QString key = identityPath(entry.path);
+    QString name = m_modAliases.value(QFileInfo(key).fileName());
+    if (name.isEmpty()) name = m_modDisplayNames.value(key);
+    return name.isEmpty() ? entry.displayName : name + (entry.disabled ? disabledMark() : QString());
+}
+
+void InstanceFilesPage::setModDisplayName(const QString &path, const QString &name) {
+    if (!m_modMenu || path.isEmpty()) return;
+    const QString key = identityPath(path);
+    if (m_modDisplayNames.value(key) == name) return;
+    if (name.isEmpty()) m_modDisplayNames.remove(key);
+    else m_modDisplayNames.insert(key, name);
+    if (m_searchText.trimmed().isEmpty()) {
+        auto *item = itemForPath(path);
+        if (item == nullptr) return;
+        const auto entry = std::find_if(m_entries.cbegin(), m_entries.cend(),
+            [&path](const Entry &value) { return value.path == path; });
+        if (entry != m_entries.cend())
+            item->setData(Qt::AccessibleTextRole, nameTextWithUpdateMark(shownFileName(*entry), m_outdatedPaths.contains(path)));
+        return;
+    }
+    if (m_modNamesRefreshPending) return;
+    m_modNamesRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_modNamesRefreshPending = false;
+        rebuildRows();
+    });
+}
+
 void InstanceFilesPage::rebuildRows() {
     if (m_list == nullptr) {
         return;
@@ -621,7 +818,7 @@ void InstanceFilesPage::rebuildRows() {
     // 这一段（clear + 逐条加条目）**把信号挡着** —— 见 .hpp 里 m_selectedPaths 那段：
     // `clear()` 会发一次 itemSelectionChanged，按路径还的选择也会发。不挡的话那一发会拿
     // "还没排完的列表"去重算 m_selectedPaths，等于**把用户的选择在自己重列的过程中抹掉**。
-    // ⚠ 挡住之后，重列末尾必须**自己**把账和那条操作条摆对（下面那两句）。
+    // ⚠ 挡住之后，重列末尾必须**自己**把账和批量行摆对（下面那两句）。
     //
     // 身份**只在"那一条刚刚改过名"时才拿来还选择**。身份是把 `.disabled` 抹掉算的（见
     // `identityPath`），于是 `X.jar` 和 `X.jar.disabled` **同时在场**时两行同身份 —— 重列不能
@@ -704,9 +901,8 @@ void InstanceFilesPage::rebuildRows() {
     m_filteredEmpty = !m_empty && m_list->count() == 0;
 
     fillStateButtons();
-    // 可见性 + 底下那条悬浮操作条的显隐/灰化（applyState 末尾会喊 updateSelectionBar）。
+    // 可见性 + 常用行 / 批量行的切换与灰化（applyState 末尾会喊 updateSelectionBar）。
     applyState();
-    updateInfoPanel();
 
     // **滚回原来那个位置**、按光标重认悬停那一行，都排到下一趟事件循环：滚动条能滚多远、
     // 条目在哪儿，要等视图那一趟欠着的排版（Qt 自己用 0 毫秒定时器补，登记在我们前面）算完。
@@ -728,12 +924,16 @@ QPixmap InstanceFilesPage::iconForPath(const QString &path, bool isDir,
     // `contains` 而不是"取出来看不看是空"：**空 pixmap 也是一条回答**（"这一条问过了、
     // 没有"），它和"还没问"在屏幕上都是占位图，但只有前者不该再问一次（见 m_icons 那段）。
     const QString key = identityPath(path);
+    // 缩略图那一页（截图）：还没回话的先摆占位块；回了空图（读不出来的坏图）才退回文件图标。
+    if (m_iconSlot.isValid() && !isDir && !m_icons.contains(key)) {
+        return thumbnailPlaceholder(m_iconSlot);
+    }
     if (m_icons.contains(key)) {
         const QPixmap icon = m_icons.value(key);
         if (!icon.isNull()) {
             // 缩到这一格的大小（见 scaleToIconSlot 那段）。`m_icons` 里存的是**原样那张**
             // —— 这一层不篡改别人给的东西，缩放只发生在"往条目上摆"这一步。
-            return scaleToIconSlot(icon);
+            return scaleToIconSlot(icon, iconSlot());
         }
     }
     // 判据是**这个目录里有没有那张图**，不是"这一页是不是存档页"：文件夹自带缩略图这个约定
@@ -741,10 +941,10 @@ QPixmap InstanceFilesPage::iconForPath(const QString &path, bool isDir,
     if (isDir) {
         const QPixmap own = directoryThumbnail(path);
         if (!own.isNull()) {
-            return scaleToIconSlot(own);
+            return scaleToIconSlot(own, iconSlot());
         }
     }
-    return placeholderIcon(isDir, placeholderColor);
+    return placeholderIcon(isDir, m_batchMode, placeholderColor);
 }
 
 bool InstanceFilesPage::setIconForPath(const QString &path, const QPixmap &icon) {
@@ -801,8 +1001,8 @@ bool InstanceFilesPage::setResourceForPath(const QString &path, const QString &t
 
 void InstanceFilesPage::syncRowHover() {
     // 重列 / 滚动之后鼠标**可能没动过**，没有 MouseMove 可等：当场问一句光标底下是谁。
-    // 只在光标真压在这一页的视口上时才重认（`widgetAt` 走真正的命中测试，光标在那条悬浮
-    // 操作条上、在另一扇窗上都会被排除）；不在的话保持原样 —— 离开视口时 Leave 已经清过了。
+    // 只在光标真压在这一页的视口上时才重认（`widgetAt` 走真正的命中测试，光标在列表外的
+    // 控件上、在另一扇窗上都会被排除）；不在的话保持原样 —— 离开视口时 Leave 已经清过了。
     if (m_list == nullptr) {
         return;
     }

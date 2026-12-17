@@ -98,6 +98,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/auth/AccountStore.hpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.hpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.hpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/SkinApi.hpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp
@@ -139,6 +141,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSkill.hpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.cpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.cpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.hpp
     ${REPO_ROOT}/src/agent/AgentLaunchHost.hpp
@@ -157,6 +163,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentRepairCases.cpp
     ${REPO_ROOT}/src/agent/AgentRepairCases.hpp
     ${REPO_ROOT}/assets/agent/agent.qrc
+    # 用户协议正文（两份 .txt）；`UserAgreement.cpp` 里的 Q_INIT_RESOURCE(legal) 负责静态库场景的初始化。
+    ${REPO_ROOT}/assets/legal/legal.qrc
     ${REPO_ROOT}/src/agent/AgentWinPath.cpp
     ${REPO_ROOT}/src/agent/AgentWinPath.hpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
@@ -180,6 +188,11 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
+    # #389：用户显式附加的图片与文本（存储、预检）。
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.hpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.hpp
     ${REPO_ROOT}/src/agent/AgentInstanceLock.cpp
@@ -211,6 +224,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
+    # 模组平台查询与下载地址解析：AgentModTests 直接钉双平台请求/响应（不联网）。
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.hpp
     # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
     # 它 include MainWindow，而这一套验证工程不链主窗口。
     ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
@@ -255,6 +271,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModToolEngineBisect.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngineVersion.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.hpp
     ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
@@ -293,6 +311,9 @@ set(PROJECT_SOURCES
     # 一片 undefined reference。
     ${REPO_ROOT}/src/util/DownloadDiagnostics.cpp
     ${REPO_ROOT}/src/util/DownloadDiagnostics.hpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源）。
+    ${REPO_ROOT}/src/util/UserAgreement.cpp
+    ${REPO_ROOT}/src/util/UserAgreement.hpp
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/launcher/LauncherManager.hpp
     ${REPO_ROOT}/src/launcher/LibraryRules.hpp
@@ -347,6 +368,9 @@ set(PROJECT_SOURCES
     # 临时游戏文件夹跑。
     ${REPO_ROOT}/src/manage/VersionIntegrity.cpp
     ${REPO_ROOT}/src/manage/VersionIntegrity.hpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数，不读盘）。
+    ${REPO_ROOT}/src/manage/MissingFilesContext.cpp
+    ${REPO_ROOT}/src/manage/MissingFilesContext.hpp
     # 更新中心那两层：判据（忽略 / 固定那一档，纯值 + 一次文件读写）和
     # 回滚点（真拷文件、真还原）。都放进来 —— ZX / ZT 两节直接对着临时目录钉。
     ${REPO_ROOT}/src/manage/UpdatePolicy.cpp
@@ -494,6 +518,9 @@ set(PROJECT_SOURCES
     # 「这块盘还在不在」：启动点、启动前检查、下载入口都要问一句。
     ${REPO_ROOT}/src/util/StorageAvailability.cpp
     ${REPO_ROOT}/src/util/StorageAvailability.hpp
+    # 「这个文件夹要不要管理员才能写」：智能体的写类工具与下载落盘都要问一句。
+    ${REPO_ROOT}/src/util/Elevation.cpp
+    ${REPO_ROOT}/src/util/Elevation.hpp
     # ServerPing：服务器列表那个"连上去问一句"（状态协议）。ZH 节**真起一台假服务器**
     # 连一次 —— 纯函数那半只证明"我按我写的规则拆了包"，协议那头对不对得看那一趟。
     ${REPO_ROOT}/src/util/ServerPing.cpp
@@ -591,6 +618,13 @@ endif()
 if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp
                                 ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
+endif()
+
+# 启动包装器（wrapper）：LauncherManager / LaunchController / 导出脚本 / 设置页都要它。
+# 理由同上：存在才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
 endif()
 
 # LoaderMeta.hpp 是"Fabric 安装"那次改动引入的（纯头文件：地址怎么拼、回复怎么挑）。
@@ -792,6 +826,9 @@ set_tests_properties(wtfml.test-modules PROPERTIES LABELS "tooling" TIMEOUT 60)
 # 表面登记：新写的对话框 / showPage 页面没登记进 sweep 的表面清单就红（见 tools/check-surface-registry.ps1）。
 wtfml_add_test(NAME wtfml.surface-registry COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-surface-registry.ps1")
 set_tests_properties(wtfml.surface-registry PROPERTIES LABELS "tooling" TIMEOUT 120)
+# 智能体发布检查：提示词/知识文件预算、审批闸调用点、危险开关默认值（见 tools/check-agent-release.ps1）。
+wtfml_add_test(NAME wtfml.agent-release COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-agent-release.ps1")
+set_tests_properties(wtfml.agent-release PROPERTIES LABELS "tooling" TIMEOUT 120)
 if(NOT DEFINED WTFML_BUILD_NETWORK_DIAG OR WTFML_BUILD_NETWORK_DIAG)
     wtfml_add_test(NAME wtfml.ci-partitions COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-ci-partitions.ps1"
         -BuildDir "${CMAKE_BINARY_DIR}")

@@ -14,7 +14,7 @@ Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run i
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
-  <a href="https://hyperlands.github.io"><img src="https://img.shields.io/badge/Website-hyperlands.github.io-6C68BC" alt="Website"></a>
+  <a href="https://hyperlands.github.io/wtfml/en/"><img src="https://img.shields.io/badge/Website-hyperlands.github.io%2Fwtfml-6C68BC" alt="Website"></a>
   <a href="https://discord.gg/FUWDcnDGVp"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
   <a href="https://x.com/WTFML_mc"><img src="https://img.shields.io/badge/@WTFML__mc-000000?logo=x&amp;logoColor=white" alt="X: @WTFML_mc"></a>
   <a href="https://www.youtube.com/@WTFML-mc"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
@@ -31,16 +31,16 @@ Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run i
 ## <img src="assets/readme/h-features-en.svg" alt="Features" height="40">
 
 - **All in one** — Vanilla, Fabric, Quilt, Forge and NeoForge, plus Paper, Purpur and Spigot servers.
-- **Accounts** — Microsoft or offline; keep several, switch freely, change skins and capes.
+- **Accounts** — Microsoft, offline, or third-party accounts from a Yggdrasil authentication server such as LittleSkin; keep several and switch freely. Microsoft accounts can also change skins and capes.
 - **Modpacks** — Import ZIP, mrpack, CurseForge or MultiMC / Prism instances; RAR and 7z too with 7-Zip.
-- **Instances** — Group and favorite; mods, resource packs, shaders, data packs, worlds and servers in one place.
+- **Instances** — Group and favorite; mods, resource packs, shaders, data packs, worlds and servers in one place. Update mods one by one, or copy or move them to another instance.
 - **Safe upgrades** — Move to a new game version as a copy, or in place behind a verified full snapshot you can roll back to.
 - **Fast downloads** — Concurrent, resumable, speed limit and proxy; existing files verified and reused.
 - **Java** — Finds installed Java or fetches one from Adoptium.
-- **Servers** — Console, `server.properties` editor, whitelist / ops / bans, backups.
+- **Servers** — Console, `server.properties` editor, whitelist / ops / bans, importing or creating worlds, backups.
 - **Toolbox** — Enchanting order, coordinates, beacons, brewing, banners, colored text, server ping and more.
-- **Agent** — Connect an OpenAI-compatible model to read logs and crash reports with you; nothing changes without your approval.
-- **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent.
+- **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval. You can paste or drop images and long text into the composer; the model service is your own.
+- **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent. One sentence is enough for the agent to install a game and start it.
 - **Looks** — Three scenic themes over frosted glass; your own background and accent color.
 
 <details>
@@ -55,11 +55,15 @@ Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run i
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-settings-en.webp" alt="Settings page"><br><sub>Settings — changes save as you go</sub></td>
-    <td width="50%"><img src="assets/readme/shot-toolbox-en.webp" alt="Toolbox"><br><sub>Toolbox — calculators and helpers for play</sub></td>
+    <td width="50%"><img src="assets/readme/shot-toolbox-en.webp" alt="Toolbox"><br><sub>Toolbox — tools for play, plus game settings</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-agent-en.webp" alt="Agent page"><br><sub>Agent — chat about the current instance</sub></td>
     <td width="50%"><img src="assets/readme/themes-en.webp" alt="The home page in all three themes"><br><sub>Themes — the same home page in all three</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/shot-hud-en.webp" alt="HUD: confirming an install by the agent"><br><sub>HUD — install and start a game in one sentence</sub></td>
+    <td width="50%"><img src="assets/readme/shot-account-en.webp" alt="Accounts and skins page"><br><sub>Accounts — Microsoft, third-party and offline</sub></td>
   </tr>
 </table>
 
@@ -72,11 +76,11 @@ Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run i
 
 **Where is my data stored?**
 
-Linux stores game data in the selected game directory. The default is `~/.local/share/WTFML/.minecraft`. Launcher settings follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`. Saving Microsoft credentials requires an unlocked system keyring.
+Game files stay in the game folder you selected (default: `~/.local/share/WTFML/.minecraft`). The launcher keeps its logs, downloaded Java, skin cache, task history and download recovery records in `~/.local/share/WTFML`; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The launcher's own settings and account list follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`; sign-in tokens go into the system keyring, which must be unlocked.
 
 **Where is the log?**
 
-`<game folder>/logs/wtfml.log`, rewritten on every start. The game's own output goes to a separate log window, not this file.
+`~/.local/share/WTFML/logs/wtfml.log`, rewritten on every start. The game's own output stays in the instance's `logs/` and a separate log window, not this file.
 
 **Can I open two windows?**
 
@@ -90,7 +94,7 @@ On Linux, agent data is under `WTFML/agent` in the XDG data directory. Conversat
 
 ## <img src="assets/readme/h-contributing-en.svg" alt="Contributing" height="40">
 
-Issues and pull requests are welcome. When reporting a problem, attaching `logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
+Issues and pull requests are welcome. When reporting a problem, attaching `WTFML/logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
 
 - Building, running and source layout: [docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - Running the tests: [docs/dev/TESTING.md](docs/dev/TESTING.md)

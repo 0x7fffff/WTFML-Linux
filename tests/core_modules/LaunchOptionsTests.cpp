@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/AssetNames.hpp"
 #include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
 #include "launcher/LibraryRules.hpp"
@@ -33,7 +34,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 已驻留内存计入系统读数，超出上限或无法读取时保守处理");
     check(MemoryBudget::lowMemory(2048, 0) && MemoryBudget::packHeapLimitMb(0, 1024) == 0,
           "MB2 可用量读到零时给出内存警告");
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#ifdef Q_OS_WIN
     check(SystemMemory::processResidentMb(QCoreApplication::applicationPid()) >= 0 &&
               SystemMemory::processResidentMb(0) == -1,
           "MB2 系统可以读取当前进程的物理内存占用");
@@ -268,6 +269,33 @@ void runLaunchOptionsTests(const QString &sandbox) {
                   args.contains(QStringLiteral("-Dtest.separator=:")),
               "ZD4 Linux classpath 及 classpath_separator 占位符都使用冒号");
 #endif
+
+        {
+            const QString indexId = QStringLiteral("34");
+            const QByteArray legacy("legacy index fixture");
+            const QByteArray updated("updated index fixture");
+            const QString legacySha1 = synth::sha1Of(legacy);
+            const QString updatedSha1 = synth::sha1Of(updated);
+            const QString storedId = AssetNames::storedIndexId(indexId, updatedSha1);
+            const QString root = sandbox + QStringLiteral("/launch-shared-index");
+            const LaunchRoots roots{root, root, root, root, root, root, root};
+            writeFileAt(AssetNames::indexPath(root, indexId), legacy);
+            writeFileAt(AssetNames::indexPath(root, storedId), updated);
+            const auto launchIndex = [&](const QString &sha1, qsizetype size) {
+                QJsonObject json = modern;
+                json[QStringLiteral("assetIndex")] = QJsonObject{
+                    {QStringLiteral("id"), indexId}, {QStringLiteral("sha1"), sha1},
+                    {QStringLiteral("size"), size}};
+                const auto args = launcher.generateJvmArguments(
+                    {}, QStringLiteral("1.19"), indexId, json, jvm, true, 17,
+                    {}, {}, {}, {}, {}, {}, &roots);
+                return valueOfFlag(args, QStringLiteral("--assetIndex"));
+            };
+            check(launchIndex(legacySha1, legacy.size()) == indexId &&
+                      launchIndex(updatedSha1, updated.size()) == storedId &&
+                      launchIndex({}, 0) == indexId,
+                  "ZD4 共用资源索引编号的实例按摘要选择实际文件，无摘要时沿用原编号");
+        }
 
         // ---- (a) 真夹具（那条规则挂在 has_custom_resolution 上，我们传空 feature）----
         {

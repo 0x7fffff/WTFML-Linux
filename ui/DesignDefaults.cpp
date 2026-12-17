@@ -6,7 +6,11 @@
 #include "DesignDefaults.hpp"
 
 #include "Animations.hpp"
+#include "GroupListDelegate.hpp"
+#include "InstanceGroupDelegate.hpp"
+#include "ListRowDelegate.hpp"
 #include "Theme.hpp"
+#include "VersionTreeDelegate.hpp"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -157,10 +161,17 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, c
     const int scrollGap = opt.widget != nullptr
                               ? opt.widget->property("wtfmlScrollContentGap").toInt()
                               : 0;
-    if (scrollGap > 0 && (roundRight || tile) && opt.rect.width() > scrollGap) {
-        opt.rect.adjust(0, 0, -scrollGap, 0);
+    const auto *view = qobject_cast<const QAbstractItemView *>(opt.widget);
+    if (view != nullptr && view->property(fileRowBlockProperty()).toBool()) {
+        // 整行一块（文件列表行那一块），这一格只画自己那一段。
+        paintFileRowBlock(painter, opt.rect, fileRowBlock(view, opt.rect), selected, hovered, opt.palette);
+        if (scrollGap > 0 && roundRight && opt.rect.width() > scrollGap) opt.rect.adjust(0, 0, -scrollGap, 0);
+    } else {
+        if (scrollGap > 0 && (roundRight || tile) && opt.rect.width() > scrollGap) {
+            opt.rect.adjust(0, 0, -scrollGap, 0);
+        }
+        paintRowBlock(painter, opt.rect, selected, hovered, roundLeft || tile, roundRight || tile);
     }
-    paintRowBlock(painter, opt.rect, selected, hovered, roundLeft || tile, roundRight || tile);
     // 底已经画好了：样式那边只印内容（不铺选中底、不画焦点框），墨按这块底换。
     opt.state &= ~(QStyle::State_Selected | QStyle::State_MouseOver | QStyle::State_HasFocus);
     opt.palette = Theme::selectionPalette(opt.palette, selected);
@@ -198,10 +209,71 @@ bool isRowDelegate(const QAbstractItemDelegate *delegate) {
     return delegate != nullptr && typeid(*delegate) == typeid(RowDelegate);
 }
 
+SelectionBlock listRowBlock(const QRect &cell) { return {QRectF(cell), 10}; }
+
+SelectionBlock rowBlock(const QRect &cell, bool roundLeft, bool roundRight) {
+    const qreal r = Theme::controlRadius();
+    return {QRectF(cell).adjusted(roundLeft ? 3 : -r - 1, 2, roundRight ? -3 : r + 1, -2), r};
+}
+
+SelectionBlock navRowBlock(const QRect &cell) { return {QRectF(cell.adjusted(3, 2, -3, -2)), Theme::controlRadius()}; }
+
+SelectionBlock cellBlock(const QRect &cell) { return {QRectF(cell), 0}; }
+
+SelectionBlock fileRowBlock(const QRect &row) { return {QRectF(row).adjusted(0, 1, 0, -1), Theme::controlRadius()}; }
+
+SelectionBlock fileRowBlock(const QAbstractItemView *view, const QRect &cell) {
+    const int gap = view->property("wtfmlScrollContentGap").toInt();
+    return fileRowBlock(QRect(0, cell.top(), view->viewport()->width() - gap, cell.height()));
+}
+
+void paintFileRowBlock(QPainter *painter, const QRect &clip, const SelectionBlock &block, bool selected, bool hovered,
+                       const QPalette &palette) {
+    if (!selected && !hovered) return;
+    painter->save();
+    painter->setClipRect(clip);
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(Qt::NoPen);
+    // 选中色和文件行行尾按钮的底同一个出处（selectionFill）。
+    painter->setBrush(selected ? Theme::selectionFill(Theme::rowBase(palette)) : Theme::tokens().hover);
+    painter->drawRoundedRect(block.rect, block.radius, block.radius);
+    painter->restore();
+}
+
+SelectionBlock selectionBlock(const QAbstractItemView *view, const QModelIndex &index) {
+    if (view == nullptr || !index.isValid()) return {};
+    const QAbstractItemDelegate *delegate = view->itemDelegateForIndex(index);
+    const QRect cell = view->visualRect(index);
+    if (view->property(fileRowBlockProperty()).toBool()) return fileRowBlock(view, cell);
+    if (const auto *group = dynamic_cast<const InstanceGroupDelegate *>(delegate)) {
+        return group->usesListRow(index) ? listRowBlock(cell) : cellBlock(InstanceGroupDelegate::cardRect(cell));
+    }
+    if (dynamic_cast<const ListRowDelegate *>(delegate) != nullptr) return listRowBlock(cell);
+    if (const auto *tree = dynamic_cast<const VersionTreeDelegate *>(delegate)) {
+        return tree->navRow() ? navRowBlock(cell) : cellBlock(cell);
+    }
+    if (dynamic_cast<const GroupListDelegate *>(delegate) != nullptr) return rowBlock(GroupListDelegate::contentRect(cell));
+    if (isRowDelegate(delegate)) {
+        // 多列：首格圆左边、末格圆右边，整行一块（和 RowDelegate::paint 同一套）；末格让出滚动条那一截。
+        const QAbstractItemModel *model = view->model();
+        QRect span = cell;
+        if (model != nullptr) {
+            const QModelIndex first = index.sibling(index.row(), 0);
+            const QModelIndex last = index.sibling(index.row(), model->columnCount(index.parent()) - 1);
+            span = view->visualRect(first).united(view->visualRect(last));
+            const int gap = view->property("wtfmlScrollContentGap").toInt();
+            if (gap > 0 && span.width() > gap) span.adjust(0, 0, -gap, 0);
+        }
+        return rowBlock(span);
+    }
+    return cellBlock(cell);
+}
+
 void paintRowBlock(QPainter *painter, const QRect &cell, bool selected, bool hovered, bool roundLeft, bool roundRight) {
     if (!selected && !hovered) return;
-    const qreal r = Theme::controlRadius();
-    const QRectF block = QRectF(cell).adjusted(roundLeft ? 3 : -r - 1, 2, roundRight ? -3 : r + 1, -2);
+    const SelectionBlock shape = rowBlock(cell, roundLeft, roundRight);
+    const qreal r = shape.radius;
+    const QRectF block = shape.rect;
     const Theme::Tokens t = Theme::tokens();
     QColor fill = selected ? t.focus : t.text;
     fill.setAlpha(selected ? (t.page.lightness() < 128 ? 34 : 30) : 14);

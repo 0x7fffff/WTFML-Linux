@@ -79,7 +79,7 @@
 #include <QSettings>     // W7/W8：主题落盘那一趟（读写都在一个各自独立的窝里，见那一段）
 #include <QSlider>       // #74：应用级滚轮规矩也要盖住滑条（文字不透明度、着色强度…）
 #include <QSpinBox>
-#include <QTableWidget>  // U40c：附魔那张表的「和上一行同一件」那一列
+#include <QTableWidget>
 #include <QStackedWidget>
 #include <QStandardItemModel>  // Z13：rowActionTip() 只要一个真 model 的 index（不挂视图）
 #include <QStyleHints>   // W2：深浅那一档是平台给的（`colorScheme()`），offscreen 上恒 Unknown
@@ -216,10 +216,10 @@ inline bool rowCellHidden(QWidget *dialog, const QString &field) {
 inline void check(bool ok, const QString &what, const QString &detail = QString()) {
     if (ok) {
         ++g_pass;
-        std::printf("  PASS  %s\n", qPrintable(what));
+        std::printf("  PASS  %s\n", qUtf8Printable(what));
     } else {
         ++g_fail;
-        std::printf("  FAIL  %s   %s\n", qPrintable(what), qPrintable(detail));
+        std::printf("  FAIL  %s   %s\n", qUtf8Printable(what), qUtf8Printable(detail));
     }
     std::fflush(stdout);
 }
@@ -489,6 +489,7 @@ int UiLoadingStateShots(QApplication &app);
 int UiDetailChipShots(QApplication &app);
 int UiHomeGreetingShots(QApplication &app);
 int UiAccountKindShots(QApplication &app);
+int UiAccountFixShots(QApplication &app);
 // 自定义背景图的离屏样张（设置页那一组 + 设了图之后的主页与设置页）。
 int UiBackgroundShots(QApplication &app);
 int UiThemeCheck(QApplication &app);

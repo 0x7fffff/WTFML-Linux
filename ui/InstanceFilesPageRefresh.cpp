@@ -34,6 +34,47 @@
 #include <QListWidget>
 #include <QSignalBlocker>
 
+QList<InstanceFilesPage::ListedFile> InstanceFilesPage::listDataPacks(
+    const QString &instancePacksDir, const QString &savesDir) {
+    const auto ordinaryDir = [](const QFileInfo &info) {
+        return info.isDir() && !info.isSymLink() && !info.isJunction();
+    };
+    QList<ListedFile> listed;
+    const auto append = [&](const QFileInfo &folder, const QString &world) {
+        if (!ordinaryDir(folder)) return;
+        const auto entries = QDir(folder.absoluteFilePath()).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+            QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+        for (const auto &entry : entries) {
+            if (entry.isJunction()) continue;
+            if (!world.isEmpty()) {
+                if (entry.isDir()) {
+                    const QFileInfo metadata(QDir(entry.absoluteFilePath()).filePath(QStringLiteral("pack.mcmeta")));
+                    if (!metadata.isFile() || metadata.isSymLink()) continue;
+                } else if (entry.suffix().compare(QStringLiteral("zip"), Qt::CaseInsensitive) != 0) {
+                    continue;
+                }
+            }
+            listed.append({entry, world});
+        }
+    };
+
+    append(QFileInfo(instancePacksDir), {});
+    if (!ordinaryDir(QFileInfo(savesDir))) return listed;
+    const auto worlds = QDir(savesDir).entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::IgnoreCase);
+    // 实例目录中的暂存数据包和各存档实际使用的路径分别保留。
+    const QString packFolderName = QFileInfo(instancePacksDir).fileName();
+    if (packFolderName.isEmpty()) return listed;
+    for (const auto &world : worlds) {
+        if (!ordinaryDir(world)) continue;
+        const QDir folder(world.absoluteFilePath());
+        if (!QFileInfo(folder.filePath(QStringLiteral("level.dat"))).isFile()) continue;
+        append(QFileInfo(folder.filePath(packFolderName)), world.fileName());
+    }
+    return listed;
+}
+
 void InstanceFilesPage::refresh() {
     QElapsedTimer refreshClock;
     refreshClock.start();
@@ -44,25 +85,12 @@ void InstanceFilesPage::refresh() {
         return;
     }
     rememberScrollAnchor();
-    // 上面那一排那一格写"A 在看哪个目录"。**在目录存在性判断之前**就写：目录还不存在
-    // （第一次开 mods/ 之前它本来就不在盘上）也得让人看见路径 —— 那时候这一页正是
-    // "这个目录是空的/不存在"，路径恰恰是最该看见的东西。
-    // 分隔符统一成 Windows 那种反斜杠：这是给用户看的字，不是喂给接口的路径。
-    //
-    // 这一趟要读的目录**可能不止一个**（「结构/原理图」那一页那两个来源，
-    // 见 scanDirectories()）。那几排下拉框自己就写着这一页在看哪些来源，「路径」这一格
-    // 于是把**它们现在选中的那几个**一起报出来（一眼看得全"这一页正在列哪几个文件夹"）。
-    // 别的七页永远只有一个 ⇒ 那边走的就是这一条。
     const QStringList dirs = scanDirectories();
-    const QString shownDir = QDir::toNativeSeparators(dirs.join(QStringLiteral("   /   ")));
-    m_pathLabel->setText(shownDir);
-    // 装不下时是从中间省略的，两头那几段还能看；整条路径靠悬停提示给（见构造里那段 NOTE）。
-    m_pathLabel->setToolTip(shownDir);
     // **这一发也得把信号挡着**（真机踩到）。`clear()` 会发一次
     // `itemSelectionChanged`，而那一发接的是「重算 m_selectedPaths」—— 此刻表已经空了，
     // 于是**用户的选择在这一句上就被抹平**；紧接着 rebuildRows() 想按路径把选择还回去，
     // 手里那份账却已经是空的，什么都还不上。屏幕上：点「启用」把一条改回来了，那一行
-    // 却没选上、底下那条悬浮操作条也一起消失（真机 + 日志双重确认）。
+    // 却没选上、批量行也一起换回了常用行（真机 + 日志双重确认）。
     // `rebuildRows()` 自己那段 blocker 挡的是**它那一次** clear —— 挡不住这里这一发，
     // 这正是「注释说防住了、其实漏在外面」那一类。两处都得挡。
     {
@@ -74,6 +102,31 @@ void InstanceFilesPage::refresh() {
     // 先当空的，下面每加一条翻过来 —— 这样"目录不存在"和"目录是空的"自然走同一条路。
     m_empty = true;
     m_entries.clear();
+
+    // 调用方给了列文件的函数（按后缀挑、按时间排、跨多个目录）：照它给的那份摆。
+    if (m_lister) {
+        for (const ListedFile &file : m_lister()) {
+            Entry entry;
+            entry.displayName = file.info.fileName();
+            entry.raw = file.info.absoluteFilePath();  // 搜索也认路径（结构所在的世界在路径里）
+            entry.path = file.info.absoluteFilePath();
+            entry.isDir = file.info.isDir();
+            entry.size = file.info.size();
+            entry.modified = file.info.lastModified();
+            entry.note = file.note;
+            entry.source = file.source;
+            m_entries.append(entry);
+        }
+        m_empty = m_entries.isEmpty();
+        if (m_empty) {
+            m_filteredEmpty = false;
+            m_selectedPaths.clear();
+            applyState();
+            return;
+        }
+        rebuildRows();
+        return;
+    }
 
     // 一个都不存在（或者压根没有要读的目录）⇒ 走下面这条早退路。
     bool anyExists = false;

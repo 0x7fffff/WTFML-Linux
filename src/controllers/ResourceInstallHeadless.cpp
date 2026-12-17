@@ -22,7 +22,7 @@
  * 下载清单在**真正轮到这一单开始下载时**才定稿：那时才把“盘上已经有的同名文件”剔出去，
  * 也才记下“这一趟新增了哪些文件”。排队期间别人放进去的同名文件不算我们新增的，取消或失败时
  * 也不会被删。下载完按盘上的实际字节重算大小和 SHA-1；失败或校验不过时删掉本次新增的文件，
- * 不留部分安装。记录在 `<数据目录>/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
+ * 不留部分安装。记录在 `<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
  *
  * 限制：检查点续装能在重启后把这单下完，但内存里的任务已经不在，那些文件不会进记录，
  * 因而不能用安装记录撤销。
@@ -51,10 +51,13 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/InstanceIconController.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/InstanceIconLookup.hpp"
+#include "operations/ModDeclarations.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "util/ZipUtil.hpp"
 #include "tasks/TaskManager.hpp"
 #include "util/AppPaths.hpp"
 
@@ -152,13 +155,46 @@ QStringList headlessModCandidates(const QString &modsDir) {
     return candidates;
 }
 
+/// `mods/` 里各 JAR 声明的 mod id / provides（本地声明兜底：网络反查失败时还能认出自己
+/// 改过的或离线放进来的模组；只读顶层声明，不展开嵌套）。
+QSet<QString> localProvidedModIds(const QString &modsDir) {
+    QSet<QString> ids;
+    const QStringList candidates = headlessModCandidates(modsDir);
+    if (candidates.isEmpty()) return ids;
+    QStringList jars;
+    for (const QString &path : candidates) {
+        const QString name = QFileInfo(path).fileName();
+        if (name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive) ||
+            name.endsWith(QStringLiteral(".jar.disabled"), Qt::CaseInsensitive)) {
+            jars.append(path);
+        }
+    }
+    if (jars.isEmpty()) return ids;
+    QString problem;
+    const QHash<QString, ZipUtil::ArchiveMetadata> metadata =
+        ZipUtil::readMetadataBatch(jars, ModDeclarations::metadataEntries(), &problem);
+    for (const QString &path : jars) {
+        const ZipUtil::ArchiveMetadata record = metadata.value(path);
+        if (!record.problem.isEmpty() || record.entries.isEmpty()) continue;
+        ModDeclarations::Mod mod;
+        ModDeclarations::parse(QFileInfo(path).fileName(), record.entries, record.entryProblems,
+                               &mod);
+        for (const QString &id : mod.providedIds) {
+            const QString lowered = id.trimmed().toLower();
+            if (!lowered.isEmpty()) ids.insert(lowered);
+        }
+        if (!mod.modId.isEmpty()) ids.insert(mod.modId.trimmed().toLower());
+    }
+    return ids;
+}
+
 /// 已装模组清单里这一个项目叫什么文件名（`<来源>-<项目号>` → 盘上那个 jar）。
 ///
 /// 清单是 D1 解析前置时读的那一张：`MainWindow::installedModKeys()` → `InstanceIconController`
 /// 的「这一条文件是哪个资源」表（键 `路径\n大小\n时间`，值 `Hit::iconCacheId()` =
 /// `<来源>-<项目号>`）。那张表在预览这一步**通常是空的** —— 它只在本会话进过这个实例的文件页
 /// 之后才有货，而智能体安装前不会去开那一页；于是这里读它的**盘上那一份**
-/// （`InstanceIconLookup` 的 `<数据目录>/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
+/// （`InstanceIconLookup` 的 `<当前游戏目录>/versions/.wtfml/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
 /// 那边每次反查完就写回去）。`cacheOnly` 让那一趟只读这个 json：不算哈希、不发请求、不写盘。
 ///
 /// 这里只回答"缓存里有没有"；缓存里没有时由 `startHeadlessInstalledLookup()` 起一趟
@@ -173,6 +209,10 @@ QString installedModFileName(const QString &instanceId, const QString &installed
     options.cacheKey = instanceId;
     options.cacheOnly = true;
     const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
+    // 这一问是**「这个项目装没装」**（键 `<来源>-<项目号>`），不是「这个文件是哪个资源」：
+    // 两家都认出来的文件两条身份都算数。收成一条（只留 Modrinth）的话，从 CurseForge 装
+    // 一个和 Modrinth 上另一个项目同文件的项目时这里就答「没装」—— 于是装上第二个 jar，
+    // 游戏启动时报重复模组（#283 D2-2 挡的正是这个）。
     for (const InstanceIconLookup::Found &found : result.found) {
         if (found.hit.iconCacheId() == installedKey) return QFileInfo(found.path).fileName();
     }
@@ -488,14 +528,57 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
         return;
     }
     bool installedKnown = false;
-    const QSet<QString> installed =
+    QSet<QString> installed =
         m_owner.installedModKeys(job->request.instanceId, &installedKnown);
-    // 界面在认不全这个实例的 mods 时默认不下载（弹框里那句「尚未核对实例中已安装的依赖」）。
-    // 无界面没有第二个人能回答，只能如实失败，不能可能装出两份前置。
+    // 无界面安装不该依赖玩家先打开过实例文件页：没认过就先按需反查一次 mods/。
+    if (!installedKnown && !job->dependencyRecognitionAttempted) {
+        job->dependencyRecognitionAttempted = true;
+        if (m_owner.m_instanceIconController != nullptr) {
+            QPointer<ResourceInstallController> guard(this);
+            const QString instanceId = job->request.instanceId;
+            m_owner.m_instanceIconController->recognizeInstanceHeadless(
+                instanceId, [guard, id](bool, const QString &) {
+                    if (!guard) return;
+                    if (guard->headlessJob(id) == nullptr) return;
+                    guard->startHeadlessDependencyCheck(id);
+                });
+            return;
+        }
+    }
+    const QList<ResourceCatalog::Dependency> requiredDependencies =
+        ModDependencies::requiredDependenciesOf(job->version);
     if (!installedKnown) {
-        concludeHeadless(id, headlessFailure(QStringLiteral("dependency_unverified"),
-                                             MainWindow::tr("无法确认实例中已安装的模组，未开始安装。")));
-        return;
+        // 反查失败/超时：先按本地 JAR 声明（mod id / provides）对能确认的前置；仍然认不出的
+        // 项才报 dependency_unverified，并给出只装本体或去文件页核对的降级路径。
+        if (requiredDependencies.isEmpty()) {
+            startHeadlessDownload(id, {});
+            return;
+        }
+        const QString modsDir =
+            m_owner.instanceFileDirs(job->request.instanceId).value(QStringLiteral("mod"));
+        const QSet<QString> localIds = localProvidedModIds(modsDir);
+        QStringList unresolved;
+        for (const ResourceCatalog::Dependency &dependency : requiredDependencies) {
+            const QString key = job->dependencyTarget.installedKey(dependency.projectId);
+            if (installed.contains(key)) continue;
+            if (localIds.contains(dependency.projectId.trimmed().toLower())) {
+                installed.insert(key);
+                continue;
+            }
+            if (!unresolved.contains(dependency.projectId)) {
+                unresolved.append(dependency.projectId);
+            }
+        }
+        if (!unresolved.isEmpty()) {
+            HeadlessInstallResult failure = headlessFailure(
+                QStringLiteral("dependency_unverified"),
+                MainWindow::tr("无法确认实例中已安装的模组是否包含前置：%1。")
+                    .arg(unresolved.join(MainWindow::tr("、"))));
+            failure.unverified = unresolved;
+            failure.suggestion = MainWindow::tr("可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
+            concludeHeadless(id, failure);
+            return;
+        }
     }
     job->missing =
         ModDependencies::missingRequiredDependencies(job->version, installed, job->dependencyTarget);
@@ -538,53 +621,33 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
 }
 
 void ResourceInstallController::startHeadlessInstalledLookup(quint64 id, const QString &modsDir) {
+    Q_UNUSED(modsDir);
     auto *job = headlessJob(id);
     if (job == nullptr) return;
-    const QStringList candidates = headlessModCandidates(modsDir);
-    if (candidates.isEmpty()) {
-        // `mods/` 里没有可反查的文件：这一道没有可问的，直接往下走。
-        startHeadlessDependencyCheck(id);
-        return;
-    }
     // 反查期间把阶段移出 `Versions`：同一把钥匙再来一发版本列表（重复回信）时不能把这一单
     // 当成"还没挑版本"再走一遍，否则会再起一条线程。
     job->stage = HeadlessJob::Stage::Dependencies;
-    InstanceIconLookup::Options options;
-    // 三个口子和 `InstanceUpdateCheckController::checkInstanceUpdates()` 那一段**同一份设置**：
-    // CurseForge 的 key 是用户自己填的那一份，两个 override 只有验证工程会写。
-    options.curseForgeApiKey = m_owner.m_settings->curseForgeApiKey();
-    options.modrinthApiBaseOverride = m_owner.m_settings->modrinthApiBaseOverride();
-    options.curseForgeApiBaseOverride = m_owner.m_settings->curseForgeApiBaseOverride();
-    // 缓存在 `lookup()` 里自己先命中（命中就不算哈希、不发请求），没命中的那几个才现场算；
-    // 这一趟的结果顺手写回同一份缓存（这个实例的文件页那一趟读的就是它）。
-    // NOTE: 这一趟**故意不设 `cacheOnly`** —— 它就是为"缓存里没有"准备的。
-    options.cacheDir = AppPaths::instanceIconCacheDir();
-    options.cacheKey = job->request.instanceId;
+    // 这一趟同时就是依赖检查前对 mods/ 的那一次反查：回来没有已装文件时直接进依赖检查，
+    // 失败也按本地声明兜底，不再起第二趟。
+    job->dependencyRecognitionAttempted = true;
+    if (m_owner.m_instanceIconController == nullptr) {
+        finishHeadlessInstalledLookup(id, QString());
+        return;
+    }
+    QPointer<ResourceInstallController> guard(this);
+    const QString instanceId = job->request.instanceId;
     const QString installedKey = job->dependencyTarget.installedKey(job->projectId);
-
-    // 写法照 `InstanceUpdateCheckController::checkInstanceUpdates()`：自己 new 一个 QNAM、
-    // 在**这个**线程里阻塞（`InstanceIconLookup::lookup()` 的文档要求如此），结果用
-    // `invokeMethod` 回主线程。回来时**按 id 重新取 job**：这一单可能已经被取消 / 收尾，
-    // 那时结果整个丢掉，绝不碰已经不在的那一格。
-    QThread *thread = QThread::create([this, candidates, options, id, installedKey]() {
-        const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
-        QString installedFile;
-        for (const InstanceIconLookup::Found &found : result.found) {
-            if (found.hit.iconCacheId() != installedKey) continue;
-            installedFile = QFileInfo(found.path).fileName();
-            break;
-        }
-        QMetaObject::invokeMethod(
-            this, [this, id, installedFile]() { finishHeadlessInstalledLookup(id, installedFile); },
-            Qt::QueuedConnection);
-    });
-    thread->setParent(this);
-    m_installedLookups.append(thread);
-    connect(thread, &QThread::finished, this, [this, thread] {
-        m_installedLookups.removeAll(thread);
-        thread->deleteLater();
-    });
-    thread->start();
+    m_owner.m_instanceIconController->recognizeInstanceHeadless(
+        instanceId, [guard, id, instanceId, installedKey](bool, const QString &) {
+            if (!guard) return;
+            auto *current = guard->headlessJob(id);
+            if (current == nullptr) return;
+            const QString modsDir =
+                guard->m_owner.instanceFileDirs(instanceId).value(QStringLiteral("mod"));
+            const QString installedFile =
+                installedModFileName(instanceId, installedKey, modsDir);
+            guard->finishHeadlessInstalledLookup(id, installedFile);
+        });
 }
 
 void ResourceInstallController::finishHeadlessInstalledLookup(quint64 id,

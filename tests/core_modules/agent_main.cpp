@@ -27,6 +27,8 @@ void runAgentContextTests();
 void runAgentCompactionTests();
 void runAgentLoopTests();
 void runAgentSkillsTests();
+void runAgentSkillLibraryTests();
+void runAgentSkillAttachTests();
 void runAgentWorkspaceStoreTests();
 void runAgentTestLaunchTests();
 void runAgentPlayToolsTests();
@@ -69,6 +71,9 @@ void runAgentPathLayoutTests();
 void runAgentReliabilityTests();
 void runAgentTaskStateTests();
 void runAgentIntelligenceTests();
+void runAgentRescueRegressionTests();
+void runAgentAttachmentStoreTests();
+void runAgentAttachmentPolicyTests();
 
 
 // ---------------------------------------------------------------------------
@@ -219,6 +224,7 @@ int main(int argc, char **argv) {
     requireIsolatedSettings(fixture.path(), "verify agent");
     const StillIsolatedOnExit stillIsolated("verify agent");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", fixture.filePath(QStringLiteral("minecraft")));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", fixture.filePath(QStringLiteral("agent")));
 
     runAgentSseParserTests();
@@ -272,8 +278,12 @@ int main(int argc, char **argv) {
     runAgentReliabilityTests();
     runAgentTaskStateTests();
     runAgentIntelligenceTests();
+    runAgentRescueRegressionTests();
+    runAgentSkillLibraryTests();
+    runAgentSkillAttachTests();
+    runAgentAttachmentStoreTests();
+    runAgentAttachmentPolicyTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;
 }
-

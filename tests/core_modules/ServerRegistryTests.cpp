@@ -88,6 +88,139 @@ void runServerRegistryTests() {
         check(entry.note.isEmpty(), "ZX3 装好之后那句「缺 …」就没了", entry.note);
     }
 
+    // ---------- 单个带后缀的入口：认名字，不打开 JAR ----------
+    {
+        const QString id = QStringLiteral("RenamedVanillaServer");
+        QDir().mkpath(AppPaths::serverDir(id));
+        QFile jar(AppPaths::serverDir(id) + QStringLiteral("/26.2-snapshot-1-server.jar"));
+        if (jar.open(QIODevice::WriteOnly)) {
+            jar.write("not a zip, but the only root jar");
+            jar.close();
+        }
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.launchJar == QStringLiteral("26.2-snapshot-1-server.jar"),
+              "单个 *-server.jar 按名字直接认成入口，不启动归档扫描",
+              entry.note);
+    }
+
+    // ---------- Fabric 安装器命名的服务端 JAR：类型和版本从文件名认 ----------
+    {
+        const QString id = QStringLiteral("FabricNamedServer");
+        QDir().mkpath(AppPaths::serverDir(id));
+        QFile jar(AppPaths::serverDir(id)
+                  + QStringLiteral("/fabric-server-mc.1.20.2-loader.0.16.10-launcher.1.0.1.jar"));
+        if (jar.open(QIODevice::WriteOnly)) {
+            jar.write("not a zip, but the only root jar");
+            jar.close();
+        }
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.flavor == ServerInstall::Flavor::Fabric &&
+                  entry.gameVersion == QStringLiteral("1.20.2") &&
+                  entry.loaderVersion == QStringLiteral("0.16.10"),
+              "Fabric 服务端按文件名识别类型、游戏版本和加载器版本",
+              QStringLiteral("%1 / %2 / %3").arg(int(entry.flavor)).arg(entry.gameVersion,
+                                                                         entry.loaderVersion));
+    }
+
+    // ---------- 改名的启动 JAR ----------
+    {
+        const QString id = QStringLiteral("ExistingJarServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.filePath(QStringLiteral("plugins")));
+        const auto writeFixture = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(temp.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const QString manifest = QStringLiteral("META-INF/MANIFEST.MF");
+        const QString versions = QStringLiteral("META-INF/versions.list");
+        const QString jarName = QStringLiteral("自定义 Paper 服务器.jar");
+        const QString installer = dir.filePath(QStringLiteral("installer.jar"));
+        const QString paper = dir.filePath(jarName);
+        check(writeFixture(QStringLiteral("paper.mf"), "Manifest-Version: 1.0\r\nMain-Class: io.papermc.paperclip.\r\n Main\r\n\r\n") &&
+                  writeFixture(QStringLiteral("versions.list"), "hash\t1.21.8\t1.21.8/paper-1.21.8.jar\n") &&
+                  writeFixture(QStringLiteral("installer.mf"), "Manifest-Version: 1.0\nMain-Class: net.minecraftforge.installer.SimpleInstaller\n\n") &&
+                  ZipUtil::createZip(paper, {{manifest, temp.filePath(QStringLiteral("paper.mf"))},
+                                             {versions, temp.filePath(QStringLiteral("versions.list"))}}) &&
+                  ZipUtil::createZip(installer, {{manifest, temp.filePath(QStringLiteral("installer.mf"))}}) &&
+                  QFile::copy(paper, dir.filePath(QStringLiteral("plugins/ignored.jar"))),
+              "写入改名的 Paper、安装器及子目录 JAR 夹具");
+
+        auto entry = ServerRegistry::describe(id);
+        auto plan = ServerRegistry::jarLaunchPlan(entry);
+        check(entry.installed && !entry.flavorKnown && entry.flavor == ServerInstall::Flavor::Paper &&
+                  entry.gameVersion == QStringLiteral("1.21.8") && entry.launchJar == jarName && plan.ok &&
+                  plan.launchTokens == QStringList{QStringLiteral("-jar"), jarName, QStringLiteral("nogui")} &&
+                  !QFileInfo::exists(AppPaths::serverMetaPath(id)),
+              "没有安装记录时按改名 JAR 的清单识别 Paper，用实际文件名作为单个启动参数");
+
+        const QString second = dir.filePath(QStringLiteral("other-paper.jar"));
+        check(QFile::copy(paper, second), "写入第二个可启动的 JAR");
+        entry = ServerRegistry::describe(id);
+        check(!entry.installed && !ServerRegistry::jarLaunchPlan(entry).ok &&
+                  entry.launchJarProblem.contains(jarName) && entry.launchJarProblem.contains(QStringLiteral("other-paper.jar")),
+              "多个可启动的 JAR 时列出候选，阻止自动挑选");
+
+        ServerModel::Info info;
+        info.flavor = ServerInstall::Flavor::Paper;
+        info.flavorKnown = true;
+        check(QFile::remove(second) && ServerRegistry::writeMeta(id, info), "写入已有 Paper 安装记录");
+        entry = ServerRegistry::describe(id);
+        check(entry.flavorKnown && entry.installed && entry.launchJar == jarName,
+              "已有安装记录的 Paper 也可识别改名后的 JAR");
+        check(QFile::remove(paper), "只留下根目录的安装器和子目录的 JAR");
+        entry = ServerRegistry::describe(id);
+        check(!entry.installed && entry.launchJar.isEmpty() && !ServerRegistry::jarLaunchPlan(entry).ok,
+              "安装器和子目录中的 JAR 均不能充当启动入口");
+    }
+
+    // 在启动准备时从本地 JAR 读取版本，列表识别不触发这一轮读取。
+    {
+        const QString id = QStringLiteral("RuntimeMetadataServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        QFile version(temp.filePath(QStringLiteral("runtime-version.json")));
+        check(version.open(QIODevice::WriteOnly), "写入原版 JAR 的运行时声明");
+        version.write(R"({"id":"1.20.4","java_version":17})");
+        version.close();
+        check(ZipUtil::createZip(dir.filePath(QStringLiteral("server.jar")),
+                                {{QStringLiteral("version.json"), version.fileName()}}),
+              "创建不依赖客户端版本文件的服务端 JAR 夹具");
+        auto runtime = ServerRegistry::launchRuntimeVersion(ServerRegistry::describe(id));
+        check(runtime.gameVersion == QStringLiteral("1.20.4") && runtime.javaMajor == 17,
+              "服务端 JAR 声明直接提供 Java 17");
+        const QString fabric = dir.filePath(QStringLiteral("fabric-server-launch.jar"));
+        check(ZipUtil::createZip(fabric, {{QStringLiteral("irrelevant"), version.fileName()}}),
+              "创建独立 Fabric 启动入口");
+        auto entry = ServerRegistry::describe(id);
+        runtime = ServerRegistry::launchRuntimeVersion(entry);
+        check(runtime.gameVersion == QStringLiteral("1.20.4") && runtime.javaMajor == 17,
+              "Fabric 启动入口从原版伴随 JAR 获取 Java 版本");
+        entry.gameVersion = QStringLiteral("1.21");
+        runtime = ServerRegistry::launchRuntimeVersion(entry);
+        check(runtime.gameVersion == QStringLiteral("1.21") && runtime.javaMajor == 0,
+              "游戏版本不同的伴随 JAR 不覆盖 Java 需求");
+    }
+    {
+        const QString id = QStringLiteral("LegacyRuntimeServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        QFile version(temp.filePath(QStringLiteral("catserver-version.json")));
+        QFile manifest(temp.filePath(QStringLiteral("catserver-manifest.mf")));
+        check(version.open(QIODevice::WriteOnly) && manifest.open(QIODevice::WriteOnly),
+              "写入 CatServer 运行时夹具");
+        version.write(R"({"id":"1.12.2-CatServer4168d848"})");
+        manifest.write("Manifest-Version: 1.0\r\nMain-Class: catserver.server.CatServerLaunch\r\n\r\n");
+        version.close();
+        manifest.close();
+        check(ZipUtil::createZip(dir.filePath(QStringLiteral("CatServer-universal.jar")),
+                                {{QStringLiteral("version.json"), version.fileName()},
+                                 {QStringLiteral("META-INF/MANIFEST.MF"), manifest.fileName()}}),
+              "创建旧版 CatServer 入口");
+        const auto runtime = ServerRegistry::launchRuntimeVersion(ServerRegistry::describe(id));
+        check(runtime.gameVersion == QStringLiteral("1.12.2") && runtime.javaMajor == 8,
+              "旧版 CatServer 使用 Java 8");
+    }
+
     // ---------- ZX4. EULA 真存真读 ----------
     {
         QString problem;

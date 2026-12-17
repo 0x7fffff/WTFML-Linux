@@ -14,6 +14,7 @@
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentTool.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/AgentToolError.hpp"
@@ -28,6 +29,7 @@
 #include <QPair>
 #include <QString>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace {
 
@@ -258,7 +260,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -349,7 +351,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -419,7 +421,7 @@ void runAgentExecutionControllerTests() {
               badArgs.data.value(QStringLiteral("errorCode")).toString());
 
         AgentWorkflow workflow;
-        // 生产里没有只读模式了；把白名单收窄成一条，钉住「白名单拒掉的没派发」这条分支。
+        // 生产里没有只读会话了；把白名单收窄成一条，钉住「白名单拒掉的没派发」这条分支。
         AgentSkill restricted = AgentSkillRegistry::find(QStringLiteral("general"));
         restricted.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
         workflow.setSkill(restricted);
@@ -492,7 +494,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -530,7 +532,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.approvalTools = {QStringLiteral("repair.begin")};
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
         composite.setWorkflow(&workflow);
@@ -622,7 +624,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -710,7 +712,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        // 生产里每个模式的白名单都不含这条以外的工具；把白名单收窄成一条，钉住控制器这层的拦截。
+        // 生产里那一份白名单不含这条以外的工具；把白名单收窄成一条，钉住控制器这层的拦截。
         AgentSkill narrow = AgentSkillRegistry::find(QStringLiteral("general"));
         narrow.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
         workflow.setSkill(narrow);
@@ -723,7 +725,7 @@ void runAgentExecutionControllerTests() {
                      {QStringLiteral("content"), QStringLiteral("body")},
                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
         check(write.status == AgentToolResult::Status::Error &&
-                  write.summary.contains(QStringLiteral("不允许")),
+                  write.summary.contains(QStringLiteral("在当前会话中不可用")),
               "执行控制器：白名单外的写在控制器这层就拒", write.summary);
         check(inner.invokes == 0, "执行控制器：白名单拒掉的没派发");
 
@@ -752,21 +754,15 @@ void runAgentExecutionControllerTests() {
             check(suggested.status == AgentToolResult::Status::Error &&
                       suggested.summary.contains(QStringLiteral("logs_tail")),
                   "#290/#294-3 白名单里的工具照旧给出最相近的线上名", suggested.summary);
-            // play 模式的白名单只有 play.*：不该推荐 general 那套里的工具。
-            AgentWorkflow playWorkflow;
-            playWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("play")));
+            // 只剩一种会话后白名单是全部内置工具：play.* 也能被推荐（#317 E3）。
             AgentExecutionController play;
             play.setEngine(&wide);
-            play.setWorkflow(&playWorkflow);
+            play.setWorkflow(&openWorkflow);
             play.beginIncident();
-            const AgentToolResult playMiss = play.invoke(callFor(QStringLiteral("resources.searchs")));
-            check(playMiss.status == AgentToolResult::Status::Error &&
-                      !playMiss.summary.contains(QStringLiteral("resources_search")),
-                  "#294-3 play 模式不推荐被禁用的 resources_search", playMiss.summary);
             const AgentToolResult playHit = play.invoke(callFor(QStringLiteral("play.launchh")));
             check(playHit.status == AgentToolResult::Status::Error &&
                       playHit.summary.contains(QStringLiteral("play_launch")),
-                  "#294-3 play 模式推荐白名单里的 play_launch", playHit.summary);
+                  "#294-3 唯一会话也推荐 play_launch", playHit.summary);
         }
         const AgentToolResult far = controller.invoke(callFor(QStringLiteral("zzzzzzzzzz")));
         check(far.status == AgentToolResult::Status::Error &&
@@ -972,7 +968,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.approvalTools = {QStringLiteral("repair.begin")};
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
         composite.setWorkflow(&workflow);
@@ -1321,7 +1317,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -1393,7 +1389,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentWorkflowEngine wfEngine(&workflow);
         AgentCompositeToolEngine composite;
         composite.addEngine(&wfEngine);
@@ -1544,7 +1540,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
 
         AgentRepairState::State restored = AgentRepairState::fresh(
@@ -1667,8 +1663,8 @@ void runAgentExecutionControllerTests() {
               "C1-3：工作区里的测试启动/验证崩溃不写 crashKey",
               controller.repairState().crashKey);
 
-        // 2) general 会话里 crashSnapshot 发现真实崩溃：写入 crashKey，切到 crash-rescue，
-        //    incidentId 不变，计划和证据都保留。
+        // 2) general 会话里 crashSnapshot 发现真实崩溃：写入 crashKey，incidentId 不变，
+        //    计划和证据都保留；crash-rescue / repair-plan 附在这条工具结果上（#317 E3）。
         inner.extraData = QJsonObject{
             {QStringLiteral("crashDetected"), true},
             {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
@@ -1683,13 +1679,19 @@ void runAgentExecutionControllerTests() {
               "C1-3：首次发现崩溃不标 newCrash");
         const AgentRepairState::State afterFirst = controller.repairState();
         check(afterFirst.crashKey == QStringLiteral("inst-1|crash-first.txt") &&
-                  afterFirst.skill == QStringLiteral("crash-rescue") &&
-                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  afterFirst.skill == QStringLiteral("general") &&
+                  workflow.skill().id == QStringLiteral("general") &&
                   afterFirst.incidentId == originalIncidentId && workflow.planApproved() &&
                   workflow.planSteps().size() == 2 &&
                   controller.evidenceIds().contains(evidenceBefore.constFirst()),
-              "C1-3：general 首次发现崩溃 → 写 crashKey、切急救、incidentId 不变、计划与证据保留",
+              "C1-3：首次发现崩溃 → 写 crashKey、系统提示不换、incidentId 不变、计划与证据保留",
               afterFirst.crashKey + QLatin1Char('/') + afterFirst.skill);
+        check(firstSnap.attachedSkills.contains(QStringLiteral("Attached skill: crash-rescue")) &&
+                  firstSnap.attachedSkills.contains(QStringLiteral("Attached skill: repair-plan")) &&
+                  afterFirst.loadedSkills.contains(QStringLiteral("crash-rescue")) &&
+                  afterFirst.loadedSkills.contains(QStringLiteral("repair-plan")),
+              "C1-3：首次发现崩溃后那条工具结果带上 crash-rescue + repair-plan",
+              firstSnap.attachedSkills.left(80));
         check(detected.size() == 1 && detected.first().first == QStringLiteral("inst-1|crash-first.txt") &&
                   !detected.first().second,
               "C1-3：首次发现崩溃触发 onCrashDetected(isNew=false)");
@@ -1753,7 +1755,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.tools.removeAll(QStringLiteral("workflow.startNewIncident"));
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentWorkflowEngine wfEngine(&workflow);
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
@@ -1950,9 +1952,10 @@ void runAgentExecutionControllerTests() {
             controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
         check(crashSnap.status == AgentToolResult::Status::Ok &&
                   crashSnap.data.value(QStringLiteral("crashDetected")).toBool() &&
-                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  workflow.skill().id == QStringLiteral("general") &&
+                  crashSnap.attachedSkills.contains(QStringLiteral("Attached skill: crash-rescue")) &&
                   !controller.repairState().crashKey.isEmpty() && notified,
-              "C1-3 R3：异常退出后读游戏日志才切进急救并写 crashKey",
+              "C1-3 R3：异常退出后读游戏日志才写 crashKey 并附崩溃手册",
               controller.repairState().crashKey);
     }
 
@@ -2104,5 +2107,378 @@ void runAgentExecutionControllerTests() {
               "#294-1 状态变化后同批缓存失效（读→写→读 不拿旧内容）",
               QStringLiteral("invokes=%1").arg(inner.invokes));
     }
+
+    // ---------------------------------------------------------------- 阶段 C：工具调用失败的那几条
+    {
+        // 1) 模型自己给了真值的引用字段：不再被 `$from` 覆盖，步骤结果断档也不拒执行。
+        const auto runWrite = [](bool stepOutputsRestored, bool literalArgument) {
+            FakeInnerEngine inner;
+            inner.extraData = QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                          {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+            AgentWorkflow workflow;
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&inner);
+            composite.setWorkflow(&workflow);
+            AgentExecutionController controller;
+            controller.setEngine(&composite);
+            controller.setWorkflow(&workflow);
+            controller.beginIncident();
+
+            AgentPlanStep beginStep;
+            beginStep.tool = QStringLiteral("repair.begin");
+            beginStep.arguments =
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+            beginStep.reason = QStringLiteral("开事务");
+            AgentPlanStep writeStep;
+            writeStep.tool = QStringLiteral("fs.write");
+            writeStep.arguments = QJsonObject{
+                {QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                {QStringLiteral("content"), QStringLiteral("body")},
+                {QStringLiteral("workspaceId"),
+                 QJsonObject{{QStringLiteral("$from"),
+                              QStringLiteral("step:0.result.data.workspaceId")}}}};
+            writeStep.reason = QStringLiteral("改配置");
+            AgentPlanStep verifyStep;
+            verifyStep.tool = QStringLiteral("logs.search");
+            verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+            verifyStep.reason = QStringLiteral("验证");
+            verifyStep.verify = true;
+            QString planProblem;
+            const bool submitted = workflow.submitPlan(
+                QStringLiteral("阶段 C 字面值"), {beginStep, writeStep, verifyStep}, &planProblem);
+            workflow.approvePlan(true);
+            // 先把第 1 步跑完：计划停在第 2 步（fs.write），`$from` 指的就是第 1 步的结果。
+            const AgentToolResult begun = controller.invoke(callFor(
+                QStringLiteral("repair.begin"),
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+            const int invokesAfterBegin = inner.invokes;
+
+            // 重启之后的样子：内存里没有上一步的结果，状态文件里留着（或者连状态文件也没有）。
+            AgentRepairState::State restored;
+            restored.incidentId = QStringLiteral("incident-literal");
+            restored.sessionId = QStringLiteral("session-literal");
+            if (stepOutputsRestored) {
+                restored.plan.stepOutputs = QJsonObject{
+                    {QStringLiteral("0"),
+                     QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                 {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}}};
+            }
+            controller.setRepairState(restored.sessionId, restored, nullptr);
+
+            QJsonObject arguments{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                  {QStringLiteral("content"), QStringLiteral("body")}};
+            // 模型要么给真值，要么干脆不给（`{"$from":…}` 占位过不了参数校验）。
+            if (literalArgument) arguments.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-literal"));
+            const AgentToolResult result = controller.invoke(callFor(QStringLiteral("fs.write"), arguments));
+            return QJsonObject{{QStringLiteral("submitted"), submitted},
+                               {QStringLiteral("begun"), begun.status == AgentToolResult::Status::Ok},
+                               {QStringLiteral("status"), int(result.status)},
+                               {QStringLiteral("errorCode"),
+                                result.data.value(QStringLiteral("errorCode")).toString()},
+                               {QStringLiteral("summary"), result.summary},
+                               {QStringLiteral("invokes"), inner.invokes - invokesAfterBegin},
+                               {QStringLiteral("routedWorkspaceId"),
+                                inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString()}};
+        };
+
+        const QJsonObject restoredLiteral = runWrite(true, true);
+        check(restoredLiteral.value(QStringLiteral("submitted")).toBool() &&
+                  restoredLiteral.value(QStringLiteral("begun")).toBool() &&
+                  restoredLiteral.value(QStringLiteral("status")).toInt() ==
+                      int(AgentToolResult::Status::Ok) &&
+                  restoredLiteral.value(QStringLiteral("routedWorkspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+              "阶段 C：状态文件里有上一步结果时，模型给的 workspaceId 真值不被 $from 覆盖",
+              restoredLiteral.value(QStringLiteral("routedWorkspaceId")).toString());
+
+        const QJsonObject emptyLiteral = runWrite(false, true);
+        check(emptyLiteral.value(QStringLiteral("status")).toInt() ==
+                  int(AgentToolResult::Status::Ok) &&
+                  emptyLiteral.value(QStringLiteral("invokes")).toInt() == 1 &&
+                  emptyLiteral.value(QStringLiteral("routedWorkspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+              "阶段 C：步骤结果断档时，模型给的字面值照样执行",
+              emptyLiteral.value(QStringLiteral("summary")).toString());
+
+        const QJsonObject emptyPlaceholder = runWrite(false, false);
+        check(emptyPlaceholder.value(QStringLiteral("status")).toInt() ==
+                  int(AgentToolResult::Status::Error) &&
+                  emptyPlaceholder.value(QStringLiteral("invokes")).toInt() == 0 &&
+                  emptyPlaceholder.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("missing_required_context"),
+              "阶段 C：模型没给真值且步骤结果断档时照旧拒，并说明缺哪一步",
+              emptyPlaceholder.value(QStringLiteral("summary")).toString());    }
+
+    {
+        // 1b) 步骤结果里的 id 类小标量落进状态文件。
+        FakeInnerEngine inner;
+        inner.extraData = QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("落盘步骤结果"), {beginStep, verifyStep}, &planProblem),
+              "阶段 C 夹具：计划可提交", planProblem);
+        workflow.approvePlan(true);
+        const AgentToolResult begun = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+        const QJsonObject outputs = controller.repairState().plan.stepOutputs;
+        check(begun.status == AgentToolResult::Status::Ok &&
+                  outputs.value(QStringLiteral("0")).toObject().value(QStringLiteral("workspaceId")) ==
+                      QStringLiteral("ws-1") &&
+                  outputs.value(QStringLiteral("0")).toObject().value(QStringLiteral("transactionId")) ==
+                      QStringLiteral("tx-1"),
+              "阶段 C：步骤结果里的 workspaceId / transactionId 落进持久化状态",
+              QString::fromUtf8(QJsonDocument(outputs).toJson(QJsonDocument::Compact)));
+    }
+
+    {
+        // 2) 现场指纹变了（又崩了一次 / 文件被改过）：按故障事件计的预算跟着作废。
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        QString fingerprint = QStringLiteral("fp-1");
+        AgentRepairState::State state;
+        state.incidentId = QStringLiteral("incident-fp");
+        state.sessionId = QStringLiteral("session-fp");
+        controller.setRepairState(state.sessionId, state, [&fingerprint] { return fingerprint; });
+
+        check(controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                         {{QStringLiteral("reportId"),
+                                           QStringLiteral("crash-1.txt")}}))
+                  .status == AgentToolResult::Status::Ok,
+              "阶段 C 夹具：第一次快照照常执行");
+        controller.noteStateChange(QStringLiteral("test"));
+        // 换一份报告 = 另一个签名：证据复用与去重都拦不住，预算才是这一发的闸。
+        const AgentToolResult sameScene =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                      {{QStringLiteral("reportId"), QStringLiteral("crash-2.txt")}}));
+        check(sameScene.status == AgentToolResult::Status::Error &&
+                  sameScene.summary.contains(QStringLiteral("预算")),
+              "阶段 C：现场没变时快照预算照旧用完就拒", sameScene.summary);
+
+        fingerprint = QStringLiteral("fp-2");
+        const AgentToolResult newScene =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                      {{QStringLiteral("reportId"), QStringLiteral("crash-2.txt")}}));
+        check(newScene.status == AgentToolResult::Status::Ok,
+              "阶段 C：现场指纹变了就当新现场，快照可以再采一次", newScene.summary);
+    }
+
+    {
+        // 3) 证据 id 统一编号：三个诊断工具各回一个 `E1`，控制器重编成 E1 / E2 / E3。
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("diagnostics.startup"));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        const AgentToolResult first = controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const AgentToolResult second =
+            controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
+        const AgentToolResult third = controller.invoke(callFor(QStringLiteral("logs.search"),
+                                                                {{QStringLiteral("query"),
+                                                                  QStringLiteral("ERROR")}}));
+        const auto idOf = [](const AgentToolResult &result) {
+            const QJsonArray evidence = result.data.value(QStringLiteral("evidence")).toArray();
+            return evidence.isEmpty()
+                       ? QString()
+                       : evidence.at(0).toObject().value(QStringLiteral("id")).toString();
+        };
+        const QStringList ids{idOf(first), idOf(second), idOf(third)};
+        check(ids == QStringList{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")} &&
+                  controller.evidenceIds() ==
+                      QStringList{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")},
+              "阶段 C：证据 id 按事故内全局编号，不再全是 E1", ids.join(QLatin1Char(',')));
+
+        // 已经是全局号的 `evidenceIds`（`workflow.finish` 回显已知证据）不能再编一次：
+        // 再编会把模型引用的 id 换成一条对不上的新号。
+        FakeInnerEngine echoInner;
+        echoInner.tools.append(QStringLiteral("diagnostics.startup"));
+        echoInner.extraData =
+            QJsonObject{{QStringLiteral("evidenceIds"), QJsonArray{QStringLiteral("E7")}}};
+        AgentExecutionController echoController;
+        echoController.setEngine(&echoInner);
+        echoController.beginIncident();
+        const AgentToolResult echo = echoController.invoke(callFor(QStringLiteral("logs.search"),
+                                                                   {{QStringLiteral("query"),
+                                                                     QStringLiteral("ERROR")}}));
+        check(echo.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                  QJsonArray{QStringLiteral("E7")},
+              "阶段 C：结果里回显的已知证据 id 原样保留，不再被重编",
+              QString::fromUtf8(QJsonDocument(echo.data.value(QStringLiteral("evidenceIds")).toArray())
+                                    .toJson(QJsonDocument::Compact)));
+    }
+
+    {
+        // 4) `workflow.reportBlocked` 的文本上限放宽：1000+ 字的 detail 不再被本地校验拒。
+        const QJsonObject blocked = AgentExecutionController::blockedSchema();
+        const QJsonObject properties = blocked.value(QStringLiteral("properties")).toObject();
+        check(properties.value(QStringLiteral("detail")).toObject().value(QStringLiteral("maxLength")) ==
+                  2000 &&
+                  properties.value(QStringLiteral("task")).toObject().value(QStringLiteral("maxLength")) ==
+                  400,
+              "阶段 C：reportBlocked 的 detail / task 上限放宽",
+              QString::number(properties.value(QStringLiteral("detail")).toObject()
+                                  .value(QStringLiteral("maxLength")).toInt()));
+        QString problem;
+        check(AgentToolRegistry::validateArguments(
+                  blocked,
+                  QJsonObject{{QStringLiteral("task"), QString(300, QLatin1Char('a'))},
+                              {QStringLiteral("reason"), QStringLiteral("missing_information")},
+                              {QStringLiteral("detail"), QString(1200, QLatin1Char('b'))}},
+                  &problem),
+              "阶段 C：1200 字的 detail 通过本地校验", problem);
+    }
+
+    // ---------------------------------------------------------------- M7：事务上下文自动注入
+    {
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = QStringLiteral("m7-inject-") +
+                        QUuid::createUuid().toString(QUuid::WithoutBraces);
+        tx.workspaceId = QStringLiteral("ws-m7-injected");
+        tx.state = QStringLiteral("ready");
+        tx.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        QString txProblem;
+        check(store.create(tx, &txProblem), "M7 注入：活动事务夹具创建", txProblem);
+
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("mods.remove"));
+        inner.tools.append(QStringLiteral("settings.set"));
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        workflow.setInstanceId(tx.instanceId);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        const QJsonObject writeArgs{{QStringLiteral("projectId"), QStringLiteral("123456")}};
+        const QJsonObject verifyArgs{{QStringLiteral("milestone"), QStringLiteral("main_menu")}};
+        QString planProblem;
+        QList<AgentPlanStep> steps;
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        steps.append(beginStep);
+        AgentPlanStep writeStep;
+        writeStep.tool = QStringLiteral("mods.installFix");
+        writeStep.arguments = writeArgs;
+        writeStep.reason = QStringLiteral("装模组");
+        steps.append(writeStep);
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("repair.verify");
+        verifyStep.arguments = verifyArgs;
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        steps.append(verifyStep);
+        check(workflow.submitPlan(QStringLiteral("M7 自动注入"), steps, &planProblem),
+              "M7 注入：计划可省略 workspaceId / transactionId 提交", planProblem);
+        workflow.approvePlan(true);
+
+        const AgentToolResult begun = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        check(begun.status == AgentToolResult::Status::Ok && workflow.nextStepIndex() == 1,
+              "M7 注入：计划第 1 步 repair.begin 照常推进", begun.summary);
+
+        const AgentToolResult wrote = controller.invoke(
+            callFor(QStringLiteral("mods.installFix"), writeArgs));
+        check(wrote.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      tx.workspaceId,
+              "M7 注入：mods.installFix 省略 workspaceId 自动填入活动事务工作区",
+              inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString());
+        check(workflow.nextStepIndex() == 2,
+              "M7 注入：注入后的参数仍算计划这一步",
+              QString::number(workflow.nextStepIndex()));
+
+        const AgentToolResult verified = controller.invoke(
+            callFor(QStringLiteral("repair.verify"), verifyArgs));
+        check(verified.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("transactionId")).toString() ==
+                      tx.id,
+              "M7 注入：repair.verify 省略 transactionId 自动填入活动事务",
+              inner.lastCall.arguments.value(QStringLiteral("transactionId")).toString());
+        check(workflow.nextStepIndex() == 3,
+              "M7 注入：repair.verify 步骤推进完成",
+              QString::number(workflow.nextStepIndex()));
+
+        // 显式给出的值不被注入覆盖：错误值保留到引擎，由引擎按原规则报 transaction_conflict /
+        // invalid_arguments。
+        FakeInnerEngine explicitInner;
+        AgentWorkflow explicitWorkflow;
+        explicitWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        explicitWorkflow.setInstanceId(tx.instanceId);
+        AgentCompositeToolEngine explicitComposite;
+        explicitComposite.addEngine(&explicitInner);
+        explicitComposite.setWorkflow(&explicitWorkflow);
+        AgentExecutionController explicitController;
+        explicitController.setEngine(&explicitComposite);
+        explicitController.setWorkflow(&explicitWorkflow);
+        explicitController.beginIncident();
+        const AgentToolResult explicitWrong = explicitController.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-wrong")}}));
+        check(explicitWrong.status == AgentToolResult::Status::Ok &&
+                  explicitInner.lastCall.arguments.value(QStringLiteral("workspaceId"))
+                          .toString() == QStringLiteral("ws-wrong"),
+              "M7 注入：显式 workspaceId 不被活动事务覆盖（由引擎判不匹配）",
+              explicitInner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString());
+
+        // 没有活动事务时不注入，维持原来的缺少必填字段错误。
+        FakeInnerEngine noTxInner;
+        AgentWorkflow noTxWorkflow;
+        noTxWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        noTxWorkflow.setInstanceId(QStringLiteral("m7-no-tx-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces));
+        AgentCompositeToolEngine noTxComposite;
+        noTxComposite.addEngine(&noTxInner);
+        noTxComposite.setWorkflow(&noTxWorkflow);
+        AgentExecutionController noTxController;
+        noTxController.setEngine(&noTxComposite);
+        noTxController.setWorkflow(&noTxWorkflow);
+        noTxController.beginIncident();
+        const int before = noTxInner.invokes;
+        const AgentToolResult noTx = noTxController.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")}}));
+        check(noTx.status == AgentToolResult::Status::Error &&
+                  noTx.summary.contains(QStringLiteral("workspaceId")) &&
+                  noTxInner.invokes == before,
+              "M7 注入：没有活动事务时省略 workspaceId 仍按原规则被拒", noTx.summary);
+
+        check(store.updateState(tx.id, QStringLiteral("rolled_back"), QString(), &txProblem),
+              "M7 注入：活动事务夹具收尾", txProblem);
+    }
+
 
 }

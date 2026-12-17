@@ -1,6 +1,6 @@
 /**
  * @file ThemeImage.cpp
- * @brief ThemeImage 的实现：读一张图、缩到长边 2560 以内、写进 cache/theme。
+ * @brief ThemeImage 的实现：读一张图、缩到长边 2560 以内、写进 versions/.wtfml/cache/theme。
  */
 
 #include "ThemeImage.hpp"

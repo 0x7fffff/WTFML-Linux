@@ -10,6 +10,10 @@
 #include <QDir>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include "launcher/ProcessPathLimit.hpp"
 #include "server/ServerRun.hpp"
 
@@ -51,7 +55,7 @@ bool ServerProcess::isRunning() const {
 }
 
 void ServerProcess::start(const QString &serverId, const QString &dir, const QString &program,
-                          const QStringList &arguments, int gracefulMs) {
+                          const QStringList &arguments, int gracefulMs, bool nativeConsole) {
     if (isRunning()) {
         return;  // 同一个服务端已经在跑了 —— 调用方该先拦住（"重复运行提醒"）
     }
@@ -67,7 +71,12 @@ void ServerProcess::start(const QString &serverId, const QString &dir, const QSt
         m_process = new QProcess(this);
         // 两路合并：服务端把一部分话写在 stderr（崩栈、mod 的报错），分开收的话控制台里
         // 那一行的上下文会缺一半。合并之后顺序就是它真实吐出来的顺序。
-        m_process->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_process, &QProcess::started, this, [this] {
+            if (!m_nativeConsole) return;
+            // 输入输出属于 Windows 控制台，因此这里以 Java 进程创建成功为启动交接点。
+            m_started = true;
+            setStatus(ServerModel::Status::Running);
+        });
         connect(m_process, &QProcess::readyReadStandardOutput, this, &ServerProcess::drainOutput);
         connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
                 [this](int exitCode, QProcess::ExitStatus) {
@@ -115,6 +124,20 @@ void ServerProcess::start(const QString &serverId, const QString &dir, const QSt
     m_dir = dir;
     m_program = program;
     m_gracefulMs = gracefulMs;
+#ifdef Q_OS_WIN
+    m_nativeConsole = nativeConsole;
+    m_process->setCreateProcessArgumentsModifier(nativeConsole
+        ? QProcess::CreateProcessArgumentModifier([](QProcess::CreateProcessArguments *args) {
+            args->flags = (args->flags & ~CREATE_NO_WINDOW) | CREATE_NEW_CONSOLE;
+            args->startupInfo->dwFlags &= ~(STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW);
+        }) : QProcess::CreateProcessArgumentModifier{});
+#else
+    Q_UNUSED(nativeConsole);
+#endif
+    m_process->setInputChannelMode(m_nativeConsole ? QProcess::ForwardedInputChannel
+                                                   : QProcess::ManagedInputChannel);
+    m_process->setProcessChannelMode(m_nativeConsole ? QProcess::ForwardedChannels
+                                                     : QProcess::MergedChannels);
     m_pending.clear();
     m_log.clear();
     m_forceKillAllowed = false;
@@ -133,7 +156,7 @@ void ServerProcess::start(const QString &serverId, const QString &dir, const QSt
 }
 
 bool ServerProcess::requestStop() {
-    if (!isRunning() || m_process == nullptr) {
+    if (m_nativeConsole || !isRunning() || m_process == nullptr) {
         return false;
     }
     if (m_status == ServerModel::Status::Stopping) {
@@ -164,6 +187,7 @@ bool ServerProcess::stopAndWait() {
     if (!isRunning() || m_process == nullptr) {
         return true;  // 已经不在跑了 —— "停干净了"是事实
     }
+    if (m_nativeConsole) return false;
     // 已经在停止中（用户先按过「停止服务端」）就不必再写一句 —— 那一句已经在路上了，
     // 这一趟只是接着等它。
     const bool asked = (m_status == ServerModel::Status::Stopping) ? true : requestStop();
@@ -205,7 +229,7 @@ void ServerProcess::detach() {
 }
 
 bool ServerProcess::sendCommand(const QString &command) {
-    if (!isRunning() || m_process == nullptr) {
+    if (m_nativeConsole || !isRunning() || m_process == nullptr) {
         return false;
     }
     // 换行**必须补**（见头文件那段）。和 `stop` 那句走的是同一条通道，顺带也是同一个

@@ -1,5 +1,6 @@
 #include "ListRowDelegate.hpp"
 
+#include "DesignDefaults.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -75,7 +76,8 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     }
     if (hovered || selected) {
         QPainterPath bg;
-        bg.addRoundedRect(QRectF(r), kRadius, kRadius);
+        const DesignDefaults::SelectionBlock block = DesignDefaults::listRowBlock(r);
+        bg.addRoundedRect(block.rect, block.radius, block.radius);
         painter->fillPath(bg, selected ? t.selected : t.hover);
     }
 
@@ -239,7 +241,7 @@ bool ListRowDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, cons
         if (mouse->button() == Qt::LeftButton) {
             for (const Action a : {Action::Folder, Action::More, Action::Launch}) {
                 if (actionRect(option.rect, a).contains(mouse->position().toPoint())) {
-                    emit actionTriggered(index, a);
+                    if (a != Action::Launch || launchEnabled(index)) emit actionTriggered(index, a);
                     return true;
                 }
             }

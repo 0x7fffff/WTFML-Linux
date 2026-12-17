@@ -7,6 +7,7 @@
 
 #include "AgentController.hpp"
 
+#include "AgentComposer.hpp"
 #include "AgentPage.hpp"
 
 #include "AgentControllerInternals.hpp"
@@ -31,16 +32,6 @@ using namespace AgentControllerInternals;
 
 namespace {
 
-QList<AgentView::Message> viewMessages(const QList<Agent::Message> &messages) {
-    QList<AgentView::Message> views;
-    views.reserve(messages.size());
-    for (const Agent::Message &message : messages) {
-        if (message.role == Agent::Role::Tool) continue;  // 工具结果用 tool card 呈现
-        views.append(viewMessage(message));
-    }
-    return views;
-}
-
 AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
     AgentView::SessionMeta view;
     view.id = meta.id;
@@ -55,7 +46,16 @@ AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
 QList<AgentView::SessionMeta> viewMetas(const QList<AgentSessionMeta> &metas) {
     QList<AgentView::SessionMeta> views;
     views.reserve(metas.size());
-    for (const AgentSessionMeta &meta : metas) views.append(viewMeta(meta));
+    for (const AgentSessionMeta &meta : metas) {
+        // 空「新对话」在第一条消息之前只是编辑器里的空白页，不进历史列表：
+        // 否则它会带着创建时的时间戳（甚至几天前）占一行，看起来像一条旧会话。
+        // 改过名 / 固定 / 加密 / 关联实例的空会话仍是用户主动留下的，照常显示。
+        if (meta.messageCount == 0 && !meta.pinned && !meta.encrypted &&
+            !meta.instanceLock.isValid() && AgentSessionTitle::isDefault(meta.title)) {
+            continue;
+        }
+        views.append(viewMeta(meta));
+    }
     return views;
 }
 
@@ -114,7 +114,10 @@ void AgentController::loadInitialSession() {
 /// UTF-8 字节被当成 Latin-1，跟盘上读回的标题永远不相等，条件一次都没成立过（r109）。
 void AgentController::discardBlankCurrent(const QString &nextId) {
     const AgentSessionMeta &meta = m_session.meta;
-    if (meta.id.isEmpty() || meta.id == nextId || !m_session.messages.isEmpty()) return;
+    if (meta.id.isEmpty() || meta.id == nextId || !m_session.messages.isEmpty() ||
+        !m_session.autoExecuted.isEmpty()) {
+        return;
+    }
     if (meta.pinned || meta.encrypted || meta.instanceLock.isValid() ||
         !AgentSessionTitle::isDefault(meta.title)) {
         return;
@@ -135,9 +138,15 @@ void AgentController::refreshSessions() {
 }
 
 void AgentController::selectSession(const QString &sessionId) {
+    openSession(sessionId, /*resetHud=*/true);
+}
+
+void AgentController::openSession(const QString &sessionId, bool resetHud) {
     if (sessionId.isEmpty()) return;
     // 上一会话还没排上去的那段正文先刷进它自己，再切换。
     flushAssistantUpdate();
+    // #389：缩略图与 data URL 按会话缓存，换会话就清。
+    m_attachments.clearCaches();
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
@@ -151,6 +160,12 @@ void AgentController::selectSession(const QString &sessionId) {
         return;
     }
     m_session = loaded;
+    // 打开一条空「新对话」就算一次新的新对话：列表时间按打开这一刻算，不沿用旧文件里的时间。
+    if (m_session.messages.isEmpty() && !m_session.meta.pinned && !m_session.meta.encrypted &&
+        !m_session.meta.instanceLock.isValid() && AgentSessionTitle::isDefault(m_session.meta.title)) {
+        m_session.meta.updatedAt = QDateTime::currentDateTimeUtc();
+        m_store.save(m_session, false, nullptr);
+    }
     if (!m_session.pendingApproval.isEmpty()) {
         // 重启/切回后旧审批不能自动执行，只能作废并重新请求。
         m_session.pendingApproval = {};
@@ -161,8 +176,9 @@ void AgentController::selectSession(const QString &sessionId) {
     }
     m_savePending = false;
     m_saveTimer->stop();
+    if (resetHud) emit hudConversationReset();
     updateHeader();
-    // 会话里记着它上一轮用哪个模式；换会话时工作流从头开始，旧计划不留。
+    // 会话里记着它上一轮挂在哪个处置上；换会话时工作流从头开始，旧计划不留。
     resumeIncident();
     // 会话日志文件名 = 会话 id，和 sessions/<id>.json 一一对应。
     AgentSessionLog::begin(m_session.meta.id, m_workflow.skill().id, m_profile.model);
@@ -188,8 +204,9 @@ void AgentController::updateHeader() {
     if (m_page == nullptr) return;
     m_page->setCurrentSession(m_session.meta.id);
     m_page->setTitle(m_session.meta.title);
-    m_page->setMessages(viewMessages(m_session.messages));
+    m_page->setMessages(viewMessagesOf(m_session.messages));
     m_page->setToolCards(toolCardsFromHistory());
+    m_page->setAutoExecutedCards(autoExecutedCardsFromSession());
     if (!m_session.pendingApproval.isEmpty()) {
         showPageApproval(m_session.pendingApproval);
     } else {
@@ -233,7 +250,7 @@ void AgentController::upsertAssistant(const Agent::Message &message) {
     if (!replaced) {
         m_session.messages.append(message);
     }
-    upsertPageMessage(viewMessage(message));
+    upsertPageMessage(viewMessageOf(message));
     scheduleSave();
 }
 
@@ -262,12 +279,11 @@ void AgentController::upsertPageMessage(const AgentView::Message &message) {
             m_page->upsertMessage(message);
         }
     }
-    if (isHudSession()) emit hudMessage(message);
+    emit hudMessage(message);
 }
 
 void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
     if (m_page != nullptr) m_page->upsertToolCard(card);
-    if (!isHudSession()) return;
     // HUD 不画工具卡，只留一行状态（方案 §4.2）：进行中写「<显示名>…」，结束就收起这一行。
     const bool running = card.status == AgentView::ToolCardStatus::Running;
     emit hudToolStatus(running ? card.title + QStringLiteral("…") : QString(),
@@ -276,17 +292,30 @@ void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
 
 void AgentController::showPageApproval(const QJsonObject &request) {
     if (m_page != nullptr) m_page->showApproval(request);
-    if (isHudSession()) emit hudApproval(request);
+    emit hudApproval(request);
 }
 
 void AgentController::hidePageApproval() {
     if (m_page != nullptr) m_page->hideApproval();
-    if (isHudSession()) emit hudApprovalHidden();
+    emit hudApprovalHidden();
 }
 
 void AgentController::setPageStreaming(bool streaming) {
     if (m_page != nullptr) m_page->setStreaming(streaming);
-    if (isHudSession()) emit hudStreaming(streaming);
+    emit hudStreaming(streaming);
+}
+
+bool AgentController::isCurrentSessionUsable() {
+    if (m_session.meta.id.isEmpty()) return false;
+    if (m_session.meta.corrupt || m_session.meta.archived ||
+        m_session.meta.deletionState != QLatin1String("none")) {
+        return false;
+    }
+    if (m_session.meta.encrypted) {
+        AgentSession probe;
+        if (!m_store.load(m_session.meta.id, &probe, nullptr)) return false;
+    }
+    return true;
 }
 
 void AgentController::removeTrailingFailedAssistant() {
@@ -299,14 +328,17 @@ void AgentController::removeTrailingFailedAssistant() {
     }
 }
 
-bool AgentController::ensureBlankSession() {
+bool AgentController::ensureBlankSession(bool resetHud) {
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
     }
-    // 空会话复用：当前这条还没内容就继续用它；否则盘上已有现成的空「新对话」就切过去，
+    // 空会话复用：当前这条还没内容且可用就继续用它；否则盘上已有现成的空「新对话」就切过去，
     // 不再多建一条同名空会话。
-    if (m_session.meta.id.isEmpty() || !m_session.messages.isEmpty() || m_session.meta.instanceLock.isValid()) {
+    if (m_session.meta.id.isEmpty() || !m_session.messages.isEmpty() ||
+        !m_session.autoExecuted.isEmpty() || m_session.meta.instanceLock.isValid() ||
+        m_session.meta.corrupt || m_session.meta.archived ||
+        m_session.meta.deletionState != QLatin1String("none")) {
         QString reuseId;
         QList<AgentSessionMeta> metas;
         m_store.list(&metas, nullptr);
@@ -319,7 +351,7 @@ bool AgentController::ensureBlankSession() {
             }
         }
         if (!reuseId.isEmpty()) {
-            selectSession(reuseId);
+            openSession(reuseId, resetHud);
             if (m_session.meta.id == reuseId) return true;
         }
         AgentSession created;
@@ -333,16 +365,24 @@ bool AgentController::ensureBlankSession() {
         // 一并作废（#209 B2-4 P1）。
         startIncident(AgentRepairState::Reason::kNewSession);
     }
+    // 空「新对话」可能从盘上复用了很早以前的一条；它现在就是当前新会话，列表里的
+    // 相对时间应从现在算，而不是保留旧 updatedAt（否则会显示「14 分钟前」而内容为空）。
+    if (!m_session.meta.id.isEmpty()) {
+        m_session.meta.updatedAt = QDateTime::currentDateTimeUtc();
+        m_store.save(m_session, false, nullptr);
+    }
     return true;
 }
 
-void AgentController::onNewSession() {
-    if (!ensureBlankSession()) return;
+bool AgentController::onNewSession() {
+    if (!ensureBlankSession(/*resetHud=*/true)) return false;
+    emit hudConversationReset();
     m_lastContextPercent = 0;
     updateLongConversationHint();
     refreshSessions();
     updateHeader();
     refreshApiState();
+    return true;
 }
 
 void AgentController::onRename(const QString &sessionId, const QString &title) {
@@ -373,8 +413,8 @@ void AgentController::onDelete(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "删除会话"),
-        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照和本会话 artifacts；"
-                                                       "文件维护备份会保留。确认删除？"),
+        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照、本会话 artifacts "
+                                                       "和该会话的日志；文件维护备份会保留。确认删除？"),
         QStringList{QCoreApplication::translate("AgentController", "删除"), QCoreApplication::translate("AgentController", "取消")}, 1, 0);
     if (choice != 0) return;
 
@@ -407,10 +447,13 @@ void AgentController::onDelete(const QString &sessionId) {
             m_page->clearMessages();
             m_page->setTitle(QCoreApplication::translate("AgentController", "新对话"));
         }
+        emit hudConversationReset();
     } else {
         selectSession(metas.constFirst().id);
     }
     refreshSessions();
+    // 删掉的是当前会话时，Auto-safe 绑的是一条已经没有的会话：按当前权限档重新认领（#317 E3）。
+    syncAutoSafeForPermissionMode();
 }
 
 void AgentController::onEncryptToggled(bool encrypted) {
@@ -456,10 +499,13 @@ bool AgentController::deleteSessionForTest(const QString &sessionId) {
             m_page->setCurrentSession(QString());
             m_page->clearMessages();
         }
+        emit hudConversationReset();
     } else {
         selectSession(metas.constFirst().id);
     }
     refreshSessions();
+    // 删掉当前会话之后没有可绑的会话：Auto-safe 按当前权限档重新认领（#317 E3）。
+    syncAutoSafeForPermissionMode();
     return true;
 }
 
@@ -492,10 +538,15 @@ void AgentController::onExport(const QString &sessionId) {
 
 QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
     QList<AgentView::ToolCard> cards;
+    QString lastVisibleMessageId;
     for (const Agent::Message &message : m_session.messages) {
-        if (message.role != Agent::Role::Tool) continue;
+        if (message.role != Agent::Role::Tool) {
+            lastVisibleMessageId = message.id;
+            continue;
+        }
         AgentView::ToolCard card;
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;
+        card.afterMessageId = lastVisibleMessageId;
         card.title = toolCardTitle(message.toolName);
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();

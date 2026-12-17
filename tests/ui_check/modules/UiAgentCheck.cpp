@@ -7,6 +7,7 @@
 #include "Support.hpp"
 
 #include "AgentMarkdown.hpp"
+#include "AgentAttachmentStrip.hpp"
 #include "AgentComposer.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentMcpPage.hpp"
@@ -25,18 +26,21 @@
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontDatabase>
 #include <QComboBox>
 #include <QGroupBox>
 #include <QHoverEvent>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QFormLayout>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -48,6 +52,7 @@
 #include <QThread>
 #include <QTest>
 #include <QToolButton>
+#include <QUrl>
 
 namespace {
 AgentView::Message messageFor(bool user, const QString &text, AgentView::MessageStatus status) {
@@ -58,6 +63,11 @@ AgentView::Message messageFor(bool user, const QString &text, AgentView::Message
     message.status = status;
     return message;
 }
+
+/// `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
+struct ComposerProbe : AgentComposer {
+    using AgentComposer::insertFromMimeData;
+};
 }  // namespace
 
 int UiAgentCheck() {
@@ -100,6 +110,35 @@ int UiAgentCheck() {
     tabs->setCurrentIndex(MainWindowUI::agentTabIndex());
     QApplication::processEvents();
     AgentPage *page = ui.getAgentPage();
+    if (page) {
+        QList<AgentView::InstanceOption> entries;
+        for (int i = 0; i < 32; ++i)
+            entries.append({QString::number(i), QStringLiteral("Client %1").arg(i), {}, false});
+        entries.append({QStringLiteral("server:paper"), QStringLiteral("Main server"), QStringLiteral("Paper 1.21.8"), true});
+        QString chosen;
+        const auto selection = QObject::connect(page, &AgentPage::instanceChosen, page,
+                                                [&](const QString &id) { chosen = id; });
+        page->showInstanceMenu(entries, QString());
+        auto *popup = page->findChild<QWidget *>(QStringLiteral("agentInstanceMenu"));
+        auto *search = popup ? popup->findChild<QLineEdit *>(QStringLiteral("agentInstanceSearch")) : nullptr;
+        auto *scroll = popup ? popup->findChild<QScrollArea *>() : nullptr;
+        QApplication::processEvents();
+        check(popup && search && scroll && popup->height() < window.height() &&
+                  scroll->verticalScrollBar()->maximum() > 0,
+              "智能体实例菜单高度有上限，长列表可以滚动");
+        if (search) {
+            search->setText(QStringLiteral("paper 1.21.8"));
+            const auto *server = popup->findChild<QPushButton *>(QStringLiteral("agentInstanceOption32"));
+            const auto *client = popup->findChild<QPushButton *>(QStringLiteral("agentInstanceOption0"));
+            check(server && !server->isHidden() && client && client->isHidden(),
+                  "智能体实例搜索支持服务端类型与版本");
+            QTest::keyClick(search, Qt::Key_Return);
+            check(chosen == QStringLiteral("server:paper"), "搜索后回车选择匹配服务端");
+        }
+        if (popup && chosen.isEmpty()) popup->close();
+        QObject::disconnect(selection);
+        QApplication::processEvents();
+    }
     check(page != nullptr && page->objectName() == MainWindowUI::agentTabName(),
           "智能体 UI：按 objectName 找得到页面");
     QWidget *sidebar = page != nullptr ? page->findChild<QWidget *>(QStringLiteral("agentSidebar"))
@@ -230,6 +269,76 @@ int UiAgentCheck() {
               QStringLiteral("圆内 %1 / 钮外 %2").arg(inside.name(), outside.name()));
     }
     page->setStreaming(false);
+
+    // ---------- #389：粘贴图片 / 长文本、拖入文件、附件条与删除 ----------
+    {
+        ComposerProbe probe;
+        int provided = 0;
+        QList<AgentView::PendingAttachment> got;
+        QStringList dropped;
+        QObject::connect(&probe, &AgentComposer::attachmentsProvided, &probe,
+                         [&](const QList<AgentView::PendingAttachment> &list) {
+                             provided += list.size();
+                             got = list;
+                         });
+        QObject::connect(&probe, &AgentComposer::filesProvided, &probe,
+                         [&](const QStringList &paths) { dropped = paths; });
+
+        QImage pasted(320, 240, QImage::Format_RGB32);
+        pasted.fill(QColor(20, 120, 200));
+        QMimeData imageMime;
+        imageMime.setImageData(pasted);
+        probe.insertFromMimeData(&imageMime);
+        check(provided == 1 && !got.isEmpty() && !got.constFirst().image.isNull() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：粘贴图片变附件，不插文本");
+
+        QMimeData shortText;
+        shortText.setText(QString(AgentComposer::pasteAttachmentChars() - 1, QLatin1Char('a')));
+        probe.insertFromMimeData(&shortText);
+        check(provided == 1 && probe.toPlainText().size() == AgentComposer::pasteAttachmentChars() - 1,
+              "#389 输入框：1999 字符照常插入");
+        probe.clear();
+
+        QMimeData longText;
+        longText.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('b')));
+        probe.insertFromMimeData(&longText);
+        check(provided == 2 && probe.toPlainText().isEmpty() &&
+                  got.constFirst().name == QStringLiteral("pasted-text-1.txt") &&
+                  !got.constFirst().text.isEmpty(),
+              "#389 输入框：2000 字符转成文本附件");
+
+        QMimeData fileMime;
+        fileMime.setUrls({QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("dropped.png")))});
+        probe.insertFromMimeData(&fileMime);
+        check(dropped.size() == 1 && dropped.constFirst().endsWith(QStringLiteral("dropped.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：本地文件只发路径，不读盘");
+
+        // 页面那一侧：附件条、发送按钮与删除。
+        page->composer()->clear();
+        page->clearPendingAttachments();
+        QApplication::processEvents();
+        AgentAttachmentStrip *strip = page->attachmentStrip();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty(),
+              "#389 附件条：空表时整条收着");
+
+        AgentView::PendingAttachment pending;
+        pending.name = QStringLiteral("截图.png");
+        pending.image = pasted;
+        page->addPendingAttachments({pending});
+        QApplication::processEvents();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1 &&
+                  page->composer()->toPlainText().isEmpty() && send != nullptr && send->isEnabled(),
+              "#389 附件条：只带附件时发送可用");
+
+        auto *remove = page->findChild<QPushButton *>(QStringLiteral("agentAttachmentRemove"));
+        if (remove != nullptr) remove->click();
+        QApplication::processEvents();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty() &&
+                  send != nullptr && !send->isEnabled(),
+              "#389 附件条：删掉最后一份后条子收起、发送灰");
+    }
 
     QList<AgentView::SessionMeta> sessions;
     for (int i = 0; i < 2; ++i) {
@@ -835,38 +944,127 @@ int UiAgentCheck() {
                          {QStringLiteral("egress"),
                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
                                       {QStringLiteral("reason"), QStringLiteral("逐次确认")}}}};
-    // 胶囊行：没有模式按钮，只剩 Auto-safe 与思考强度；两颗都不显示时整行收起。
+    // 胶囊行：没有技能胶囊与旧 Auto-safe 胶囊，只剩思考强度；不显示时整行收起。
     check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
           "智能体 UI：没有模式胶囊（agentSkill_*）");
+    check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
+          "智能体 UI：旧 Auto-safe 胶囊已移除");
     auto *chipBar = page->findChild<QWidget *>(QStringLiteral("agentChipBar"));
     check(chipBar != nullptr, "智能体 UI：胶囊行 agentChipBar 存在");
     QApplication::processEvents();
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：两颗胶囊都不显示时整行收起");
-    // Auto-safe（S5.7）：只在崩溃急救/模组维护显示；勾选后发信号、可外部复位。
-    auto *autoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-    check(autoSafe != nullptr && autoSafe->isHidden(), "智能体 UI：Auto-safe 默认不出现");
-    page->setAutoSafeVisible(true);
+    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：思考胶囊不显示时整行收起");
+
+    // 权限档下拉选择器（#317 E5）：位于输入框工具条里，默认「自动审批」，支持点击与键盘选档。
+    auto *permComposerRow = page->findChild<QWidget *>(QStringLiteral("agentComposerRow"));
+    auto *permBtn = permComposerRow != nullptr
+                        ? permComposerRow->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"))
+                        : nullptr;
+    check(permBtn != nullptr && !permBtn->isHidden(),
+          "智能体 UI：输入框里存在权限档下拉按钮 agentPermissionButton");
+    check(page->permissionMode() == QStringLiteral("auto") &&
+              page->permissionModeText() == QStringLiteral("自动审批"),
+          "智能体 UI：权限档默认自动审批", page->permissionModeText());
+    QStringList chosenModes;
+    QObject::connect(page, &AgentPage::permissionModeChosen, page,
+                     [&chosenModes](const QString &mode) { chosenModes.append(mode); });
+    if (permBtn != nullptr) permBtn->click();
     QApplication::processEvents();
-    check(autoSafe != nullptr && !autoSafe->isHidden(), "智能体 UI：修复模式下 Auto-safe 出现");
-    check(chipBar != nullptr && chipBar->isVisible(), "智能体 UI：Auto-safe 出现时胶囊行展开");
-    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：Auto-safe 默认关闭");
-    bool autoSafeSignal = false;
-    QObject::connect(page, &AgentPage::autoSafeToggled, page,
-                     [&autoSafeSignal](bool enabled) { autoSafeSignal = enabled; });
-    if (autoSafe != nullptr) autoSafe->click();
+    QWidget *permMenu = page->permissionMenu();
+    check(permMenu != nullptr && permMenu->isVisible(), "智能体 UI：点权限档按钮展开浮层菜单");
+    auto *optAsk = permMenu != nullptr
+                       ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_ask"))
+                       : nullptr;
+    auto *optAuto = permMenu != nullptr
+                        ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_auto"))
+                        : nullptr;
+    auto *optFull = permMenu != nullptr
+                        ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_full"))
+                        : nullptr;
+    check(optAsk != nullptr && optAuto != nullptr && optFull != nullptr &&
+              optAuto->property("on").toBool() && !optAsk->property("on").toBool(),
+          "智能体 UI：菜单含三档且当前档高亮");
+    if (permMenu != nullptr && permComposerRow != nullptr && permComposerRow->width() > 0) {
+        check(permMenu->width() <= permComposerRow->width(),
+              "智能体 UI：权限档菜单宽度不超过输入框宽度",
+              QStringLiteral("menu=%1 composer=%2").arg(permMenu->width()).arg(permComposerRow->width()));
+        check(permMenu->width() >= 420 || permMenu->width() == permComposerRow->width(),
+              "智能体 UI：中文说明行按最长文本给足宽度不拆词",
+              QStringLiteral("menu=%1").arg(permMenu->width()));
+    }
+    if (optFull != nullptr) optFull->click();
     QApplication::processEvents();
-    check(autoSafeSignal && autoSafe != nullptr && autoSafe->isChecked(),
-          "智能体 UI：点 Auto-safe 发出开启信号");
-    page->setAutoSafeEnabled(false);
-    QApplication::processEvents();
-    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：外部可以复位 Auto-safe");
-    page->setAutoSafeEnabled(true);
-    check(page->autoSafeEnabled(), "智能体 UI：Auto-safe 勾选态可读");
-    page->setAutoSafeVisible(false);
-    QApplication::processEvents();
-    check(autoSafe != nullptr && autoSafe->isHidden() && !page->autoSafeEnabled(),
-          "智能体 UI：离开展示后 Auto-safe 收起并复位");
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：Auto-safe 收起后整行跟着收起");
+    check(page->permissionMode() == QStringLiteral("full") &&
+              page->permissionModeText() == QStringLiteral("完全访问") &&
+              chosenModes == QStringList{QStringLiteral("full")},
+          "智能体 UI：选中完全访问后更新按钮文案并发出信号", page->permissionModeText());
+    // 键盘交互：回车打开、方向键切换、Esc 关闭。
+    if (permBtn != nullptr) {
+        QKeyEvent enterKey(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(permBtn, &enterKey);
+        QApplication::processEvents();
+    }
+    check(page->permissionMenu() != nullptr && page->permissionMenu()->isVisible(),
+          "智能体 UI：权限档按钮按回车打开菜单");
+    if (page->permissionMenu() != nullptr) {
+        QKeyEvent escKey(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(page->permissionMenu(), &escKey);
+        QApplication::processEvents();
+    }
+    check(page->permissionMenu() == nullptr || !page->permissionMenu()->isVisible(),
+          "智能体 UI：权限档菜单按 Esc 关闭");
+    page->setPermissionMode(QStringLiteral("auto"));
+
+    // 「已自动执行」卡（#317 E5）：标题、工具名、摘要、还原按钮、已还原禁用态与错误提示。
+    {
+        QString undoneId;
+        QObject::connect(page, &AgentPage::autoExecutedUndoRequested, page,
+                         [&undoneId](const QString &id) { undoneId = id; });
+        AgentView::AutoExecutedCard card;
+        card.id = QStringLiteral("ui-auto-1");
+        card.toolName = QStringLiteral("resources.install");
+        card.displayName = QStringLiteral("安装资源");
+        card.summary = QStringLiteral("已安装 Sodium 0.5.8");
+        card.undoLabel = QStringLiteral("还原");
+        card.canUndo = true;
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        auto *cardWidget = page->findChild<AgentAutoExecutedCard *>();
+        auto *undoBtn = cardWidget != nullptr
+                            ? cardWidget->findChild<QPushButton *>(
+                                  QStringLiteral("agentAutoExecutedUndoButton"))
+                            : nullptr;
+        auto *titleLbl = cardWidget != nullptr
+                             ? cardWidget->findChild<QLabel *>(
+                                   QStringLiteral("agentAutoExecutedTitle"))
+                             : nullptr;
+        check(cardWidget != nullptr && titleLbl != nullptr &&
+                  titleLbl->text() == QStringLiteral("已自动执行") && undoBtn != nullptr &&
+                  undoBtn->isEnabled() && undoBtn->text() == QStringLiteral("还原"),
+              "智能体 UI：已自动执行卡渲染标题与还原按钮");
+        if (undoBtn != nullptr) undoBtn->click();
+        QApplication::processEvents();
+        check(undoneId == QStringLiteral("ui-auto-1"),
+              "智能体 UI：点已自动执行卡还原按钮发出 undoRequested");
+        card.errorText = QStringLiteral("备份文件缺失");
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        auto *errLbl = cardWidget != nullptr
+                           ? cardWidget->findChild<QLabel *>(
+                                 QStringLiteral("agentAutoExecutedError"))
+                           : nullptr;
+        check(errLbl != nullptr && !errLbl->isHidden() &&
+                  errLbl->text() == QStringLiteral("备份文件缺失"),
+              "智能体 UI：还原失败时在卡片上展示失败原因");
+        card.undone = true;
+        card.errorText.clear();
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        check(undoBtn != nullptr && !undoBtn->isEnabled() &&
+                  undoBtn->text() == QStringLiteral("已还原"),
+              "智能体 UI：还原成功后按钮变成禁用的「已还原」");
+        page->clearAutoExecutedCards();
+    }
+
     page->setReasoningLevels({{QString(), QStringLiteral("不发送")}, {QStringLiteral("low"), QStringLiteral("低")}},
                              QString());
     QApplication::processEvents();
@@ -1444,6 +1642,64 @@ int UiAgentCheck() {
         }
         settingsPage.close();
     }
+    // #389：换厂商后一定去接口拉最新模型列表（地址没变时 textChanged 不响，原来会漏拉）；
+    // 接口没列出来的当前模型不从下拉里消失；接口给的显示名用在下拉标签上；接口声明的收图能力读得出来。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+        int requests = 0;
+        QObject::connect(&settingsPage, &AgentSettingsPage::modelsRequested, &settingsPage,
+                         [&requests] { ++requests; });
+        const auto settle = [] {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 900) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                QThread::msleep(10);
+            }
+        };
+        if (baseUrl != nullptr) baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+        settle();
+        // 换厂商但地址没变（「自定义」不改地址）：也要去拉一次最新的列表。
+        requests = 0;
+        if (provider != nullptr) provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+        settle();
+        check(requests == 1, "#389 换厂商后一定去拉最新模型列表（地址没变也拉）",
+              QString::number(requests));
+        if (modelCombo != nullptr) {
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")},
+                                             AgentView::ModelInfo{QStringLiteral("m-b")}});
+            QApplication::processEvents();
+            modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("m-b")));
+            QApplication::processEvents();
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")}});
+            QApplication::processEvents();
+            check(modelCombo->findData(QStringLiteral("m-b")) >= 0 &&
+                      settingsPage.profile().model == QStringLiteral("m-b"),
+                  "#389 接口没列出的当前模型仍留在下拉里，不会因为一次刷新而消失",
+                  settingsPage.profile().model);
+            AgentView::ModelInfo named;
+            named.id = QStringLiteral("named-model");
+            named.name = QStringLiteral("显示名");  // i18n-ignore
+            named.supportsImages = true;
+            modelCombo->setCurrentIndex(-1);  // 先取消选中：不然上一条「当前模型」会被补进新列表
+            QApplication::processEvents();
+            settingsPage.setAvailableModels({named});
+            QApplication::processEvents();
+            check(modelCombo->count() == 1 &&
+                      modelCombo->itemText(0).contains(QStringLiteral("显示名")) &&  // i18n-ignore
+                      settingsPage.declaredImageSupport(QStringLiteral("named-model")) ==
+                          std::optional<bool>(true) &&
+                      !settingsPage.declaredImageSupport(QStringLiteral("m-a")).has_value(),
+                  "#389 接口给的显示名与收图声明都读得出来",
+                  modelCombo->count() == 1 ? modelCombo->itemText(0) : QString());
+        }
+        settingsPage.close();
+    }
     // #12：模型名在手动填写框里逐字打进去，一个字都不能丢。启动器这一侧本来就没有会改写输入的
     // 路径；这条守住它，真机重测时再用真键盘敲一次。
     {
@@ -1542,6 +1798,77 @@ int UiAgentCheck() {
                             : nullptr;
     check(shortToggle != nullptr && !shortToggle->isVisible(),
           "智能体 UI（#136）：短审批卡不显示「展开全文」");
+
+    // 审批卡上写明「为什么还要人工确认」：策略回退到逐次确认的原因（严格外发等）。
+    {
+        QJsonObject reasonApproval = approval;
+        reasonApproval.insert(QStringLiteral("approvalId"), QStringLiteral("a-reason"));
+        reasonApproval.insert(QStringLiteral("autoSafeReason"),
+                              QStringLiteral("严格外发模式已开启，此操作需逐次确认。"));
+        page->showApproval(reasonApproval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *reasonCard = page->findChild<AgentApprovalCard *>();
+        auto *reasonLabel = reasonCard != nullptr
+                                ? reasonCard->findChild<QLabel *>(
+                                      QStringLiteral("agentApprovalReason"))
+                                : nullptr;
+        check(reasonLabel != nullptr && reasonLabel->isVisible() &&
+                  reasonLabel->text().contains(QStringLiteral("严格外发")),
+              "智能体 UI：审批卡显示逐次确认的原因",
+              reasonLabel != nullptr ? reasonLabel->text() : QString());
+        // 外发行已经显示了同一句话时不再重复画一遍。
+        QJsonObject dupApproval = approval;
+        dupApproval.insert(QStringLiteral("approvalId"), QStringLiteral("a-dup-reason"));
+        const QString sameReason = QStringLiteral("严格模式：日志、崩溃报告与 artifact 需逐次确认。");
+        dupApproval.insert(QStringLiteral("egress"),
+                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("log")},
+                                       {QStringLiteral("decision"), QStringLiteral("confirm")},
+                                       {QStringLiteral("reason"), sameReason}});
+        dupApproval.insert(QStringLiteral("autoSafeReason"), sameReason);
+        page->showApproval(dupApproval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *dupCard = page->findChild<AgentApprovalCard *>();
+        auto *dupEgress = dupCard != nullptr
+                              ? dupCard->findChild<QLabel *>(QStringLiteral("agentApprovalEgress"))
+                              : nullptr;
+        auto *dupReason = dupCard != nullptr
+                              ? dupCard->findChild<QLabel *>(QStringLiteral("agentApprovalReason"))
+                              : nullptr;
+        check(dupEgress != nullptr && dupEgress->isVisible() &&
+                  dupReason != nullptr && !dupReason->isVisible(),
+              "智能体 UI：外发行与拦截原因相同时不重复显示两行");
+        // 换回没有拦截原因的那一张：那一行要收起来。
+        page->showApproval(approval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *plainCard = page->findChild<AgentApprovalCard *>();
+        auto *plainReason = plainCard != nullptr
+                                ? plainCard->findChild<QLabel *>(
+                                      QStringLiteral("agentApprovalReason"))
+                                : nullptr;
+        check(plainReason != nullptr && !plainReason->isVisible(),
+              "智能体 UI：没有拦截原因时不显示那一行");
+    }
+
+    // 严格外发与权限档正交：开着时输入框旁亮一颗胶囊，点它发「关掉严格外发」的信号。
+    {
+        auto *strictChip = page->findChild<QPushButton *>(QStringLiteral("agentStrictEgressChip"));
+        check(strictChip != nullptr && !strictChip->isVisible(),
+              "智能体 UI：默认不显示严格外发胶囊");
+        page->setStrictEgressHint(true);
+        QApplication::processEvents();
+        check(strictChip != nullptr && strictChip->isVisible(),
+              "智能体 UI：严格外发开着时亮出胶囊");
+        bool requested = false;
+        QObject::connect(page, &AgentPage::strictEgressDisableRequested, page,
+                         [&requested] { requested = true; });
+        if (strictChip != nullptr) strictChip->click();
+        QApplication::processEvents();
+        check(requested, "智能体 UI：点胶囊请求关掉严格外发");
+        page->setStrictEgressHint(false);
+        QApplication::processEvents();
+        check(strictChip != nullptr && !strictChip->isVisible(),
+              "智能体 UI：关掉后胶囊收起");
+    }
 
     // 长审批卡（> 8 行）：默认收起到 8 行高、无内部滑条、点击/键盘可展开全文与收起。
     {
@@ -1947,7 +2274,7 @@ int UiAgentCheck() {
         auto *sw = new ToggleSwitch(group);
         sw->setObjectName(QStringLiteral("guardToggleSwitch"));
         group->addRow(SettingsParts::RowSpec{QStringLiteral("开关"), QString(), QString(),
-                                             SettingsParts::Placement::Column},
+                                             SettingsParts::Placement::Column, QString()},
                       sw);
         layout->addWidget(group);
         guardHost.show();

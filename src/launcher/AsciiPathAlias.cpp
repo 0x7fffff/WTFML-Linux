@@ -297,7 +297,7 @@ QString targetOfAlias(const QString &link) {
 /// 只判 `actual.isEmpty() || samePath(...)` 会把**普通目录**也算成可用：`createJunction()`
 /// 是"先 `mkpath` 再 `mklink /J`"，中间那一步失败（或者用户/杀软在位置上手建了一个空
 /// 目录）留下的正是一个同名普通目录 —— 于是这一套别名被判"可用"，`--gameDir` 指向
-/// `cache/ascii/<hash>/game` 这个空壳，游戏把存档、截图、logs 全写进缓存目录，
+/// `versions/.wtfml/cache/ascii/<hash>/game` 这个空壳，游戏把存档、截图、logs 全写进缓存目录，
 /// 而实例文件夹里一份都没有；下次清缓存就没了。natives 那一份同理（空的
 /// java.library.path ⇒ UnsatisfiedLinkError）。
 /// 反过来"每次启动都重做"的风险由另一条守住：目标读得出来时照旧比路径，
@@ -425,7 +425,7 @@ QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
 
     // 先清掉过期的那几套（上一次改名/删实例留下的那些**兄弟目录**），再做自己这一套。
     //
-    // NOTE: 这里扫的是别名**集合**那一层（`cache/ascii`），不是自己这一套的里面。过期的那几套
+    // NOTE: 这里扫的是别名**集合**那一层（`versions/.wtfml/cache/ascii`），不是自己这一套的里面。过期的那几套
     // 是兄弟：实例一改名，实例 id 就变了，哈希跟着变，新根目录是另一个名字，旧的留在
     // 原地指着已经不存在的目录。不扫的话它们会一直攒着（每一套里还有一个指向旧 jar 的
     // 硬链接，那个 jar 被删掉之后数据就只靠它保着了 —— 越攒越占地方）。

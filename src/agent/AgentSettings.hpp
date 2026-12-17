@@ -14,6 +14,13 @@
 #include <QList>
 #include <QString>
 
+/// 智能体权限档（#317）：全局一份，存在 `Agent/PermissionMode`，缺省 Auto。
+enum class AgentPermissionMode {
+    Ask,   ///< 逐项确认（"ask"）
+    Auto,  ///< 自动审批（"auto"，缺省）
+    Full,  ///< 完全访问（"full"）
+};
+
 struct AgentProviderProfile {
     QString id = QStringLiteral("default");
     QString name = QCoreApplication::translate("AgentSettings", "默认模型服务");
@@ -46,6 +53,10 @@ struct AgentProviderProfile {
     /// 首次使用外发说明的确认记录（providerId + host + policyVersion）。
     bool egressAcknowledged = false;
     int egressPolicyVersion = 0;
+    /// 图片输入：auto / yes / no。auto = 按内置目录判定，判不出来按「无法确认」处理（#389）。
+    QString imageInput = QStringLiteral("auto");
+    /// 云端首次发送图片的外发确认（#389）。
+    bool imageEgressAcknowledged = false;
     /// credential-manager / dpapi-fallback；只用于界面显示，不代表值本身。
     QString storageBackend = QStringLiteral("credential-manager");
 
@@ -66,6 +77,11 @@ public:
     static AgentProviderProfile profile(const QString &profileId);
     static bool strictEgress();
     static void setStrictEgress(bool strict);
+    /// 全局权限档（`Agent/PermissionMode`：ask / auto / full，缺省 auto）。
+    static AgentPermissionMode permissionMode();
+    static void setPermissionMode(AgentPermissionMode mode);
+    static QString permissionModeKey(AgentPermissionMode mode);
+    static AgentPermissionMode permissionModeFromKey(const QString &key);
     static QString activeProfileId();
     static void setActiveProfileId(const QString &profileId);
 
@@ -86,4 +102,5 @@ public:
     static QString profilesKey() { return QStringLiteral("Agent/Profiles"); }
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }
     static QString strictEgressKey() { return QStringLiteral("Agent/StrictEgress"); }
+    static QString permissionModeSettingKey() { return QStringLiteral("Agent/PermissionMode"); }
 };

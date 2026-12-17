@@ -18,7 +18,7 @@
  * 【目标函数】
  *
  * `代价 = 100 × 禁用数 + 10 × 版本变更数 + 安装数`。也就是"少禁用 > 少改 > 不升游戏版本"：
- * 升 Minecraft 不是求解器能决定的（那是 `upgrade` 模式的事），这里只在候选里筛掉不支持
+ * 升 Minecraft 不是求解器能决定的（那是 `upgrade` 技能的事），这里只在候选里筛掉不支持
  * 目标版本的版本。同等代价下取搜索顺序里先到的那一个，保证同一输入同一输出。
  *
  * 【搜索边界】
@@ -46,13 +46,21 @@
 
 namespace AgentModSolve {
 
+/// 一条必需依赖（被依赖的 id + 声明的版本区间）。
+struct Constraint {
+    QString id;
+    QString range;
+};
+
 /// 盘上现在已经有的一个模组。
 struct Installed {
     QString modId;
+    QString projectId;      ///< 平台项目号（知道时填，用来跨源识别）
     QString fileName;
     QString version;        ///< 声明里的版本号；空 = 不知道
     bool enabled = true;
     QStringList provides;   ///< 自己声明的别名 + 嵌套 id（不含自己）
+    QList<Constraint> depends;  ///< 这个文件声明的必需前置与区间
 };
 
 /// 一个可选的版本（来自 `mods.listVersions`）。
@@ -66,6 +74,7 @@ struct Candidate {
     QStringList depends;        ///< 必需前置的 mod id / projectId
     QStringList breaks;         ///< 明确声明与之冲突的 id
     QStringList provides;       ///< 这个版本提供的别名
+    QString source;             ///< 候选来自哪个平台（modrinth / curseforge）
     bool stable = true;
 };
 
@@ -102,6 +111,7 @@ struct Change {
     QString fromVersion;    ///< 空 = 原来没有
     QString toVersion;
     QString versionId;      ///< 要装的那个
+    QString source;         ///< 这个候选来自哪个平台
     QString reason;
 
     QJsonObject toJson() const;

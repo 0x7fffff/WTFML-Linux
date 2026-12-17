@@ -360,6 +360,39 @@ void runResourceStoreBudgetTests() {
                   .arg(RequestBudget::snapshot().control));
     }
 
+    {
+        api.clear();
+        QTemporaryDir names(QDir(AppPaths::minecraftDir()).filePath(QStringLiteral("mod-search-XXXXXX")));
+        const QString savedRoot = AppPaths::localDataRootOverride();
+        QFile table(names.filePath(QStringLiteral("mod-map.json")));
+        const bool wroteTable = names.isValid() && table.open(QIODevice::WriteOnly) && table.write(R"({"format":1,"entries":[
+            {"mcmod_id":99000001,"name_zh":"候选测试甲","name_en":"Alpha"},
+            {"mcmod_id":99000002,"name_zh":"候选测试乙","name_en":"Beta"},
+            {"mcmod_id":99000003,"name_zh":"候选测试丙","name_en":"Gamma"},
+            {"mcmod_id":99000004,"name_zh":"候选测试丁","name_en":"Delta"}
+        ]})") > 0;
+        table.close();
+        check(wroteTable, "Write isolated partial mod search fixture");
+        if (wroteTable) {
+            AppPaths::setLocalDataRootOverride(names.path());
+            int answers = 0;
+            ResourceCatalog::SearchResult result;
+            const auto connection = QObject::connect(&store, &ResourceStore::searchFinished, &store,
+                [&](const QString &, const ResourceCatalog::SearchResult &reply) { ++answers; result = reply; });
+            store.search(QStringLiteral("mod-partial"), ResourceCatalog::Kind::Mod, ResourceCatalog::Source::CurseForge,
+                         QStringLiteral("1.21.1 候选测试"), {}, QStringLiteral("4"), QStringLiteral("6"), true);
+            const bool completed = pumpUntil([&] { return answers > 0; }, 2500);
+            const auto requests = api.matching("/v1/mods/search");
+            check(completed && answers == 1 && result.ok && result.hits.size() == 1 &&
+                  result.searchTerms == QStringList{QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")} &&
+                  requests.size() == 3 && std::all_of(requests.cbegin(), requests.cend(), [](const auto &line) {
+                      return line.contains("gameVersion=1.21.1") && line.contains("modLoaderType=4") && line.contains("categoryId=6");
+                  }), "Partial search limits platform requests, retains filters and deduplicates repeated project hits");
+            QObject::disconnect(connection);
+            AppPaths::setLocalDataRootOverride(savedRoot);
+        }
+    }
+
     check(RequestBudget::snapshot().control == baseline,
           "ZI 收尾：这几发都收干净了，Control 名额一个都没占着",
           QString::number(RequestBudget::snapshot().control));

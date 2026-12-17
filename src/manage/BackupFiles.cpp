@@ -25,6 +25,11 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <limits>
+#include <QScopeGuard>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #include "manage/FolderManager.hpp"
 #include "manage/RestoreJournal.hpp"
@@ -858,6 +863,11 @@ qint64 restoreSpaceNeeded(const Manifest &manifest) {
     return sum + qMax(kSpaceHeadroomBytes, sum * kSpaceHeadroomPercent / 100);
 }
 
+qint64 backupSpaceNeeded(qint64 bytes) {
+    if (bytes <= 0) return 0;
+    return bytes + qMax(kSpaceHeadroomBytes, bytes * kSpaceHeadroomPercent / 100);
+}
+
 bool hasRoomFor(qint64 freeBytes, qint64 neededBytes) {
     if (freeBytes < 0) {
         return true;  // 问不出来 ⇒ 不拦（见头文件那一句）
@@ -1276,7 +1286,7 @@ QString keptModifiedLine(const QStringList &paths) {
     if (paths.size() > kListed) {
         listed = QObject::tr("%1 等 %2 个文件").arg(listed).arg(paths.size());
     }
-    return QObject::tr("以下文件在安装或修复后被改动过，已保留：%1").arg(listed);
+    return QObject::tr("以下文件在安装或修复后被改动过或无法确认，已保留：%1").arg(listed);
 }
 
 namespace {
@@ -1294,9 +1304,66 @@ bool writeBytes(const QString &path, const QByteArray &bytes) {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
 }
 
+enum class Removal { Removed, Keep, Failed };
+
+#ifdef Q_OS_WIN
+QByteArray removalIdentity(HANDLE handle) {
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) return {};
+    return QByteArray::number(info.dwVolumeSerialNumber) + ':' +
+           QByteArray::number(info.nFileIndexHigh) + ':' + QByteArray::number(info.nFileIndexLow);
+}
+
+HANDLE openRemovalTarget(const QString &path, DWORD access, DWORD share) {
+    const auto native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    return CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), access, share, nullptr,
+                       OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+}
+#endif
+
+QByteArray removalIdentity(const QString &path) {
+#ifdef Q_OS_WIN
+    const HANDLE handle = openRemovalTarget(path, FILE_READ_ATTRIBUTES,
+                                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    if (handle == INVALID_HANDLE_VALUE) return {};
+    const auto close = qScopeGuard([handle] { CloseHandle(handle); });
+    return removalIdentity(handle);
+#else
+    return QFileInfo(path).canonicalFilePath().toUtf8();
+#endif
+}
+
+// 同一打开句柄上复核并删除，避免校验后被编辑器换成另一个同名文件。
+Removal removeUnchanged(const QString &path, const QByteArray &identity, const QString &sha1) {
+    if (identity.isEmpty() || sha1.isEmpty()) return Removal::Keep;
+#ifdef Q_OS_WIN
+    const HANDLE handle = openRemovalTarget(path, GENERIC_READ | DELETE, FILE_SHARE_READ);
+    if (handle == INVALID_HANDLE_VALUE) return Removal::Keep;
+    const auto close = qScopeGuard([handle] { CloseHandle(handle); });
+    if (removalIdentity(handle) != identity) return Removal::Keep;
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    DWORD n = 0;
+    do {
+        if (!ReadFile(handle, buffer.data(), DWORD(buffer.size()), &n, nullptr)) return Removal::Keep;
+        hash.addData(QByteArrayView(buffer.constData(), n));
+    } while (n != 0);
+    if (QString::fromLatin1(hash.result().toHex()) != sha1) return Removal::Keep;
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    return SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition))
+               ? Removal::Removed : Removal::Failed;
+#else
+    if (isLinkToElsewhere(QFileInfo(path)) || removalIdentity(path) != identity ||
+        sha1OfFile(path) != sha1) return Removal::Keep;
+    return QFile::remove(path) ? Removal::Removed : Removal::Failed;
+#endif
+}
+
 /// 流式拷一份文件，边拷边算 sha1。内存占用只有一个块（1 MB），不随文件大小长。
 bool copyFileHashed(const QString &from, const QString &to, qint64 *sizeOut, QString *sha1Out,
-                    QString *problem) {
+                    QString *problem, const FileRecord *expected = nullptr,
+                    qint64 remaining = std::numeric_limits<qint64>::max(), bool *tooLarge = nullptr) {
     QFile source(from);
     if (!source.open(QIODevice::ReadOnly)) {
         if (problem != nullptr) {
@@ -1319,6 +1386,11 @@ bool copyFileHashed(const QString &from, const QString &to, qint64 *sizeOut, QSt
     while (true) {
         const QByteArray chunk = source.read(1024 * 1024);
         if (chunk.isEmpty()) break;
+        if (chunk.size() > remaining - total) {
+            target.cancelWriting();
+            if (tooLarge) *tooLarge = true;
+            return false;
+        }
         hash.addData(chunk);
         total += chunk.size();
         if (target.write(chunk) != chunk.size()) {
@@ -1332,12 +1404,19 @@ bool copyFileHashed(const QString &from, const QString &to, qint64 *sizeOut, QSt
         if (problem != nullptr) *problem = QObject::tr("读取要备份的文件失败：%1").arg(from);
         return false;
     }
+    // 校验失败的路径不会进入回滚清单，必须在替换旧文件之前核对。
+    const QString digest = QString::fromLatin1(hash.result().toHex());
+    if (expected && (total != expected->size ||
+                     (!expected->sha1.isEmpty() && digest != expected->sha1))) {
+        target.cancelWriting();
+        return false;
+    }
     if (!target.commit()) {
         if (problem != nullptr) *problem = QObject::tr("无法提交备份文件：%1").arg(to);
         return false;
     }
     if (sizeOut != nullptr) *sizeOut = total;
-    if (sha1Out != nullptr) *sha1Out = QString::fromLatin1(hash.result().toHex());
+    if (sha1Out != nullptr) *sha1Out = digest;
     return true;
 }
 
@@ -1394,7 +1473,8 @@ WriteResult writeFilesBackup(const Manifest &manifest, const QList<FilePayload> 
 
 WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &sourceRoot,
                                      const QStringList &relativePaths, const QString &targetDir,
-                                     const std::function<bool()> &cancelled, bool skipUnreadable) {
+                                     const std::function<bool()> &cancelled, bool skipUnreadable,
+                                     qint64 maxBytes) {
     WriteResult result;
     result.manifest = manifest;
     result.manifest.kind = Kind::Files;
@@ -1420,12 +1500,13 @@ WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &so
             result.problem = QObject::tr("读取不到要备份的文件：%1").arg(relative);
             return result;
         }
-        total += QFileInfo(absolute).size();
-        if (total > kMaxFilesBackupBytes) {
+        const qint64 size = QFileInfo(absolute).size();
+        if (size < 0 || maxBytes < total || size > maxBytes - total) {
             result.tooLarge = true;
-            result.problem = QObject::tr("要备份的文件超过 512 MB。");
+            result.problem = QObject::tr("要备份的文件超过 %1 MB。").arg(maxBytes / (1024 * 1024));
             return result;
         }
+        total += size;
         sources.append({relative, absolute});
     }
     if (sources.isEmpty() && result.manifest.added.isEmpty() && result.manifest.settings.isEmpty()) {
@@ -1438,8 +1519,7 @@ WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &so
     QStorageInfo storage(targetParent);
     storage.refresh();
     const qint64 freeBytes = storage.isValid() && storage.isReady() ? storage.bytesAvailable() : -1;
-    const qint64 needed =
-        total + qMax(kSpaceHeadroomBytes, total * kSpaceHeadroomPercent / 100);
+    const qint64 needed = backupSpaceNeeded(total);
     if (!hasRoomFor(freeBytes, needed)) {
         result.noSpace = true;
         result.problem = QObject::tr("磁盘空间不足，无法备份这些文件。");
@@ -1468,7 +1548,12 @@ WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &so
         QString problem;
         written = copyFileHashed(sources.at(i).second,
                                  payloadRoot + QLatin1Char('/') + record.path, &record.size,
-                                 &record.sha1, &problem);
+                                 &record.sha1, &problem, nullptr,
+                                 maxBytes - result.manifest.totalBytes, &result.tooLarge);
+        if (result.tooLarge) {
+            result.problem = QObject::tr("要备份的文件超过 %1 MB。").arg(maxBytes / (1024 * 1024));
+            break;
+        }
         if (written) {
             result.manifest.files.append(record);
             result.manifest.totalBytes += record.size;
@@ -1556,7 +1641,8 @@ QList<FilesBackup> listFilesBackups(const QString &instanceId) {
 RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> &files,
                            const Manifest &safetyTemplate, const QStringList &removePaths,
                            const QHash<QString, QString> &addedHashes,
-                           const std::function<bool()> &cancelled) {
+                           const std::function<bool()> &cancelled, qint64 safetyBudget,
+                           const QJsonArray &settings, const QSet<QString> &removeUnverified) {
     RestoreResult result;
     result.targetPath = instanceDir;
     const auto fail = [&result](RestoreResult::Stage stage, const QString &problem) {
@@ -1564,7 +1650,12 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
         result.problem = problem;
         return result;
     };
-    if (files.isEmpty() && removePaths.isEmpty()) {
+    const bool settingsOnly = files.isEmpty() && removePaths.isEmpty();
+    if (settingsOnly && std::none_of(settings.cbegin(), settings.cend(), [](const QJsonValue &value) {
+            const auto entry = value.toObject();
+            return !entry.value(QStringLiteral("key")).toString().isEmpty() &&
+                   entry.contains(QStringLiteral("old")) && entry.contains(QStringLiteral("new"));
+        })) {
         return fail(RestoreResult::Stage::ReadManifest, QObject::tr("备份中没有文件。"));
     }
     const QFileInfo rootInfo(instanceDir);
@@ -1608,17 +1699,24 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
     // 玩家装完/修完又改过的（sha1 不同）留着，记进 `keptModified` —— 撤销不能连人家后来的
     // 改动一起抹掉。整份没记 hash 的旧备份（C2-3 时期写的）照旧全删，兼容不变。
     QStringList removeTargets;
+    QHash<QString, QByteArray> identities;
+    QHash<QString, QString> expectedRemovals;
+    const auto remember = [&](const QString &path, const QString &hash) {
+        identities.insert(path, removalIdentity(QDir(instanceDir).filePath(path)));
+        expectedRemovals.insert(path, hash);
+        removeTargets.append(path);
+    };
     for (const QString &path : removePaths) {
         const QString recorded = addedHashes.value(path);
         if (recorded.isEmpty()) {
-            removeTargets.append(path);
+            remember(path, {});
             continue;
         }
         const QString full = instanceDir + QLatin1Char('/') + path;
         if (QFileInfo(full).exists()) {
             const QString current = sha1OfFile(full);
             if (!current.isEmpty() && current == recorded) {
-                removeTargets.append(path);
+                remember(path, recorded);
             } else {
                 result.keptModified.append(path);
             }
@@ -1637,18 +1735,18 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
                                 QObject::tr("备份中的路径无效或目标含链接，已拒绝还原：%1")
                                     .arg(path + disabled));
                 }
-                removeTargets.append(path + disabled);
+                remember(path + disabled, recorded);
             } else {
                 result.keptModified.append(path + disabled);
             }
         }
         // 两个都不在：玩家自己删掉了，还原要的就是这个状态，不报也不记。
     }
-    // ② 空间：写回这些文件，外加安全备份那一份。
+    // 两个卷分别预检；同卷时，快照完成后再按实际余量检查一次。
     QStorageInfo storage(instanceDir);
     storage.refresh();
     const qint64 freeBytes = storage.isValid() && storage.isReady() ? storage.bytesAvailable() : -1;
-    if (!hasRoomFor(freeBytes, restoreSpaceNeeded(wanted) * 2)) {
+    if (!files.isEmpty() && !hasRoomFor(freeBytes, restoreSpaceNeeded(wanted))) {
         return fail(RestoreResult::Stage::Space, QObject::tr("磁盘空间不足，未还原任何文件。"));
     }
     const QString gameRoot = InstanceFiles::canonicalPath(AppPaths::minecraftDir());
@@ -1658,6 +1756,10 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
     }
     if (cancelled && cancelled()) {
         return fail(RestoreResult::Stage::SafetySnapshot, QObject::tr("还原已取消，未改动任何文件。"));
+    }
+    if (settingsOnly) {
+        result.ok = true;
+        return result;
     }
     // ③ 安全备份：要被覆盖的 + 要删除的当前内容一起备一份（流式）；原先不存在的记下来。
     QStringList existing;
@@ -1684,6 +1786,7 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
         }
         existing.append(relative);
     }
+    QHash<QString, FileRecord> originals;
     QString safetyRoot = QStringLiteral("files");
     if (!existing.isEmpty()) {
         Manifest safety = safetyTemplate;
@@ -1691,6 +1794,7 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
         safety.safety = true;
         safety.trigger = QStringLiteral("before-restore");
         safety.added.clear();
+        safety.addedHashes.clear();
         safety.settings = QJsonArray();
         safety.transactionId.clear();
         safety.createdAt = QDateTime::currentDateTime();
@@ -1701,12 +1805,18 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
                                    .filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
         QDir().mkpath(backupDir(Kind::Files));
         const WriteResult written =
-            writeFilesBackupFromDisk(safety, instanceDir, existing, target);
+            writeFilesBackupFromDisk(safety, instanceDir, existing, target, {}, false, safetyBudget);
         if (!written.ok) {
             return fail(RestoreResult::Stage::SafetySnapshot,
                         QObject::tr("无法备份当前文件，已中止还原：%1").arg(written.problem));
         }
         result.safetyZip = target;
+        for (const auto &record : written.manifest.files) originals.insert(record.path, record);
+        storage.refresh();
+        if (!files.isEmpty() && storage.isValid() && storage.isReady() &&
+            !hasRoomFor(storage.bytesAvailable(), restoreSpaceNeeded(wanted))) {
+            return fail(RestoreResult::Stage::Space, QObject::tr("磁盘空间不足，未还原任何文件。"));
+        }
     }
     const QString safetyFiles =
         result.safetyZip.isEmpty() ? QString()
@@ -1718,10 +1828,11 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
     QSet<QString> written;
     QStringList removed;
     const auto restoreOriginal = [&](const QString &relative) {
-        if (safetyFiles.isEmpty()) return false;
+        const auto record = originals.constFind(relative);
+        if (record == originals.cend()) return false;
         return copyFileHashed(safetyFiles + QLatin1Char('/') + relative,
                               instanceDir + QLatin1Char('/') + relative, nullptr, nullptr,
-                              nullptr);
+                              nullptr, &record.value(), record->size);
     };
     const auto rollBack = [&]() {
         bool restored = true;
@@ -1749,10 +1860,8 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
         if (file.sourcePath.isEmpty()) {
             ok = writeBytes(target, file.data);
         } else {
-            QString problem;
-            QString sha1;
-            ok = copyFileHashed(file.sourcePath, target, nullptr, &sha1, &problem) &&
-                 (file.sha1.isEmpty() || sha1 == file.sha1);
+            const FileRecord expected{file.path, file.size, file.sha1};
+            ok = copyFileHashed(file.sourcePath, target, nullptr, nullptr, nullptr, &expected, file.size);
         }
         if (!ok) {
             return failAndRollBack(RestoreResult::Stage::Extract,
@@ -1763,7 +1872,21 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
     for (const QString &relative : removeTargets) {
         const QString path = instanceDir + QLatin1Char('/') + relative;
         if (!QFileInfo::exists(path)) continue;  // 已经不在了：还原要的就是这个状态
-        if (!QFile::remove(path)) {
+        // 旧备份也只能删除刚才确实备到的版本。快照后才出现的文件、以及没有新增摘要的
+        // 旧备份都保留：后者无法确认玩家在修复后有没有改过，不能把「无法确认」当成没改。
+        const auto snapshot = originals.constFind(relative);
+        const QString expected = expectedRemovals.value(relative);
+        const bool noDigest = removeUnverified.contains(relative.toLower());
+        const bool changedAfterSnapshot = snapshot != originals.cend() &&
+                                          !expected.isEmpty() && snapshot->sha1 != expected;
+        const Removal action = snapshot == originals.cend() || noDigest || changedAfterSnapshot
+                                   ? Removal::Keep
+                                   : removeUnchanged(path, identities.value(relative), snapshot->sha1);
+        if (action == Removal::Keep) {
+            result.keptModified.append(relative);
+            continue;
+        }
+        if (action == Removal::Failed) {
             return failAndRollBack(RestoreResult::Stage::Extract,
                                    QObject::tr("无法删除修复新增的文件：%1").arg(relative));
         }

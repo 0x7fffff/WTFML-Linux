@@ -31,9 +31,12 @@
 #include <QBoxLayout>
 #include <QColor>
 #include <QFileDialog>
+#include <QFutureWatcher>
 #include <QMetaObject>
 #include <QPalette>
+#include <QPointer>
 #include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 
@@ -48,12 +51,15 @@ QString enchantmentText(const QString &id, int level) {
 }
 
 /// 一件东西的显示名（`锋利 III 的书` / `锋利 IV + 耐久 III 的装备`）。
-QString unitText(const QMap<QString, int> &enchantments, bool isBook) {
+QString unitText(const QMap<QString, int> &enchantments, bool isBook, const QString &itemType = {}) {
     QStringList parts;
     for (auto it = enchantments.constBegin(); it != enchantments.constEnd(); ++it) {
         parts.append(enchantmentText(it.key(), it.value()));
     }
     const QString body = parts.isEmpty() ? QCoreApplication::translate("ToolboxController", "（无附魔）") : parts.join(QStringLiteral(" + "));
+    if (const auto *type = Anvil::findItemType(itemType)) {
+        return QCoreApplication::translate("ToolboxController", "%1 · %2").arg(type->name, body);
+    }
     return isBook ? QCoreApplication::translate("ToolboxController", "%1 的书").arg(body) : QCoreApplication::translate("ToolboxController", "%1 的装备").arg(body);
 }
 
@@ -101,9 +107,21 @@ ToolboxController::ToolboxController(OverlayHost *overlay, QWidget *pageHost, Ho
     m_directDownload = new DirectDownloadController(m_host.activity, overlay, this);
 }
 
+void ToolboxController::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                                std::function<bool(bool, const QVariantMap &)> edit) {
+    m_loadGameDefaults = std::move(load);
+    m_editGameDefaults = std::move(edit);
+    if (m_page) m_page->setGameDefaultsHandlers(m_loadGameDefaults, m_editGameDefaults);
+}
+
+void ToolboxController::reloadGameDefaults(bool keys) {
+    if (m_page) m_page->reloadGameDefaults(keys);
+}
+
 void ToolboxController::ensurePage() {
     if (m_page != nullptr) return;
     m_page = new ToolboxPage(m_pageHost);
+    m_page->setGameDefaultsHandlers(m_loadGameDefaults, m_editGameDefaults);
     if (auto *hostLayout = qobject_cast<QBoxLayout *>(m_pageHost->layout())) hostLayout->addWidget(m_page);
     // 工具页第一次进才搭（见 ToolboxPage 文件头）：下拉表、恢复输入、初值都等那一片搭出来再做。
     connect(m_page, &ToolboxPage::toolBuilt, this, [this](ToolboxPage::Tool tool) { setupTool(tool); });
@@ -222,7 +240,7 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
     // 次序和原先一次全搭时一样：先灌下拉表（恢复输入要按下标落到表里），再摆回记住的输入，最后算初值。
     switch (tool) {
     case Tool::Anvil: {
-        QList<QPair<QString, QString>> enchantments;
+        QList<ToolboxPage::AnvilChoice> enchantments;
         for (const Anvil::EnchantInfo &info : Anvil::enchantmentTable()) {
             // 中英同名（`Mending` 那种两边写法一样的）不重复写一遍。
             const QString label =
@@ -233,9 +251,13 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
                     : QCoreApplication::translate("ToolboxController", "%1（%2，上限 %3 级）")
                           .arg(info.name, info.english)
                           .arg(info.maxLevel);
-            enchantments.append({info.id, label});
+            enchantments.append({info.id, label, info.maxLevel});
         }
-        m_page->setEnchantmentChoices(enchantments);
+        QList<ToolboxPage::AnvilItemChoice> itemTypes;
+        for (const auto &type : Anvil::itemTypes()) {
+            itemTypes.append({type.id, type.name, type.supportedEnchantments});
+        }
+        m_page->setEnchantmentChoices(enchantments, itemTypes);
         break;
     }
     case Tool::Text: {
@@ -319,6 +341,8 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
     }
     case Tool::Download:
         m_directDownload->attach(m_page->downloadPanel());
+        break;
+    case Tool::GameSettings:
         break;
     }
 
@@ -426,41 +450,15 @@ void ToolboxController::open(const QString &toolKey) {
 // 一、附魔顺序助手
 // ---------------------------------------------------------------------------
 
-void ToolboxController::runAnvilPlan() {
-    const QList<ToolboxPage::AnvilRow> rows = m_page->anvilRows();
-    if (rows.isEmpty()) {
-        InlineMessage::information(m_overlay, tr("无可合并的内容"),
-                                   tr("请先在表中添加至少一行：选择附魔并填写等级。"));
-        return;
-    }
-    QList<Anvil::Unit> units;
-    for (const ToolboxPage::AnvilRow &row : rows) {
-        const QString id = Anvil::normalizeId(row.id);
-        // 勾了「和上一行同一件」的，并进上一行那一件：一本书上能带好几条附魔，一件装备
-        // 本来也可能已经有好几条 —— 它们不是"几件东西"，拆开算会把前科算重。
-        if (row.sameAsPrevious && !units.isEmpty()) {
-            Anvil::Unit &unit = units.last();
-            // 同一件上写了两遍同一条附魔（手滑）：取高的那一档，别让低的那条把它盖回去。
-            unit.enchantments.insert(id, qMax(unit.enchantments.value(id, 0), row.level));
-            unit.label = unitText(unit.enchantments, unit.isBook);
-            continue;
-        }
-        Anvil::Unit unit;
-        unit.enchantments.insert(id, row.level);
-        unit.penalty = Anvil::penaltyForUses(row.uses);
-        unit.isBook = row.isBook;
-        unit.label = unitText(unit.enchantments, unit.isBook);
-        units.append(unit);
-    }
+namespace {
 
-    const Anvil::Plan plan = Anvil::plan(units, m_page->anvilRename());
+ToolboxPage::AnvilView describeAnvilPlan(const Anvil::Plan &plan, const QList<Anvil::Unit> &units,
+                                        const QString &title) {
     ToolboxPage::AnvilView view;
+    view.title = title;
     view.ok = plan.ok;
     view.error = plan.error;
-    if (!plan.ok) {
-        m_page->setAnvilView(view);
-        return;
-    }
+    if (!plan.ok) return view;
     // 每一步一行：`第 1 步：锋利 III 的书 + 锋利 III 的书 → 锋利 IV 的书（代价 3 级）`。
     const auto nodeText = [&units, &plan](const Anvil::Step &step, bool target) {
         const int index = target ? step.targetIndex : step.sacrificeIndex;
@@ -472,7 +470,7 @@ void ToolboxController::runAnvilPlan() {
             const Anvil::Step &produced = plan.steps.at(node - units.size());
             return QCoreApplication::translate("ToolboxController", "第 %1 步的合并产物（%2）")
                 .arg(node - units.size() + 1)
-                .arg(unitText(produced.result, produced.resultIsBook));
+                .arg(unitText(produced.result, produced.resultIsBook, produced.resultItemType));
         }
         return QCoreApplication::translate("ToolboxController", "（无法识别的物品）");
     };
@@ -482,7 +480,7 @@ void ToolboxController::runAnvilPlan() {
         QString line = QCoreApplication::translate("ToolboxController", "第 %1 步：左槽 %2 + 右槽 %3 → %4（代价 %5 级")
                            .arg(stepNumber)
                            .arg(nodeText(step, true), nodeText(step, false),
-                                unitText(step.result, step.resultIsBook))
+                                unitText(step.result, step.resultIsBook, step.resultItemType))
                            .arg(step.cost.total);
         if (step.cost.penalties > 0) {
             line.append(QCoreApplication::translate("ToolboxController", "，其中先前工作惩罚 %1").arg(step.cost.penalties));
@@ -491,71 +489,135 @@ void ToolboxController::runAnvilPlan() {
             line.append(QCoreApplication::translate("ToolboxController", "，含不兼容 +%1").arg(step.cost.incompatible));
         }
         line.append(QChar(')'));
+        if (step.cost.tooExpensive) {
+            line.append(ToolboxController::tr(" · 过于昂贵"));
+        }
         view.steps.append(line);
         // 互斥顶掉的那几条**点名说清楚**：不解释的话，用户会以为那一条悄悄丢了
         // （代价里那 +1 是照旧的，所以要说明"合不上来但还是要多花一级"）。
         for (auto it = step.cost.dropped.constBegin(); it != step.cost.dropped.constEnd(); ++it) {
-            view.notes.append(tr("第 %1 步：「%2」与目标已有的附魔互斥，此步骤无法合入；"
-                                 "目标保留原有附魔（铁砧仍按每条互斥 +1 级）。若要保留该附魔，"
-                                 "请先将其所在的物品放到左槽合并。")
+            view.notes.append(ToolboxController::tr("第 %1 步因互斥跳过了 %2。")
                                   .arg(stepNumber)
                                   .arg(enchantmentText(it.key(), it.value())));
         }
+        if (!step.cost.inapplicable.isEmpty()) {
+            QStringList names;
+            for (const QString &id : step.cost.inapplicable) names.append(Anvil::enchantmentName(id));
+            view.notes.append(ToolboxController::tr("第 %1 步跳过不适用的附魔：%2。")
+                                  .arg(stepNumber).arg(names.join(ToolboxController::tr("、"))));
+        }
     }
-    const QString finalText = unitText(plan.finalEnchantments, plan.finalIsBook)
-                                  .replace(QCoreApplication::translate("ToolboxController", " 的书"), QString())
-                                  .replace(QCoreApplication::translate("ToolboxController", " 的装备"), QString());
-    view.summary = plan.steps.isEmpty()
-                       ? (plan.renameCost > 0
-                              ? tr("只有一件，无需合并；重命名需要 %1 级。").arg(plan.renameCost)
-                              : tr("只有一件，无需合并。"))
-                       : tr("合计 %1 级%2，合并后为 %3。")
-                             .arg(plan.totalCost)
-                             .arg(plan.withinSurvival ? tr("（每一步都在 39 级以内）") : QString(),
-                                  finalText);
-    view.anyTooExpensive = plan.anyTooExpensive;
+    view.summary = ToolboxController::tr("消耗 %1 级经验 · 使用铁砧 %2 次 · 成品：%3")
+                       .arg(plan.totalCost)
+                       .arg(plan.operationCount())
+                       .arg(unitText(plan.finalEnchantments, plan.finalIsBook, plan.finalItemType));
     if (plan.approximate) {
-        // 搜索额度到顶：这一条仍然照常给，但不能说它是最省的那条。
-        view.notes.append(tr("材料组合较多，当前结果为近似最优。减少材料数量可计算精确最优解。"));
+        view.notes.append(ToolboxController::tr("材料组合较多，当前结果为近似最优。减少材料数量可计算精确最优解。"));
     }
     if (plan.anyTooExpensive) {
-        view.notes.append(tr("★ 计划中有一步的代价超过 39 级；生存模式下铁砧会拒绝该步骤（创造模式不受限制）。请调整顺序，或先降低部分材料的先前工作惩罚。"));
+        view.notes.append(ToolboxController::tr("过于昂贵：标出的操作需要至少 40 级，生存模式下无法完成。"));
     }
     if (!plan.unused.isEmpty()) {
         QStringList leftover;
         for (int index : plan.unused) {
-            if (index >= 0 && index < units.size()) {
-                leftover.append(units.at(index).label);
-            }
+            leftover.append(units.at(index).label);
         }
-        view.notes.append(tr("未使用的材料：%1（加入后也无法提升；无需使用全部材料）。")
-                              .arg(leftover.join(QCoreApplication::translate("ToolboxController", "、"))));
+        view.notes.append(ToolboxController::tr("未使用的材料：%1")
+                              .arg(leftover.join(ToolboxController::tr("、"))));
     }
     if (plan.finalPenalty > 0) {
-        view.notes.append(tr("合并后该件的先前工作惩罚为 %1（相当于在铁砧上使用过 %2 次）。")
-                              .arg(plan.finalPenalty)
-                              .arg(Anvil::usesForPenalty(plan.finalPenalty)));
+        const int uses = Anvil::usesForPenalty(plan.finalPenalty);
+        const QString count = uses == 31 ? QStringLiteral("31+") : QString::number(uses);
+        view.notes.append(ToolboxController::tr("成品的铁砧次数：%1").arg(count));
     }
-    // 改名那 1 级只花在**一次**操作上：某一步顺手改，或者合完单独改一次。
     if (plan.renameCost > 0) {
-        if (plan.renameStep >= 0 && plan.renameStep < plan.steps.size()) {
-            view.notes.append(tr("第 %1 步合并时同时重命名，总代价增加 1 级（该步骤本身按 %2 级计；"
-                                 "一条计划只重命名一次）。")
-                                  .arg(plan.renameStep + 1)
-                                  .arg(plan.steps.at(plan.renameStep).cost.total));
-        } else {
-            view.notes.append(tr("合并完成后单独重命名：%1 级（单独重命名 = 该物品先前工作惩罚 + 1，上限 39；"
-                                 "不会再提高该惩罚）。")
-                                  .arg(plan.renameCost));
+        view.notes.append(plan.renameStep >= 0
+                              ? ToolboxController::tr("第 %1 步同时重命名，费用额外加 1 级。").arg(plan.renameStep + 1)
+                              : ToolboxController::tr("合并前先单独重命名成品的底子，费用 %1 级。").arg(plan.renameCost));
+    }
+    return view;
+}
+
+}  // namespace
+
+void ToolboxController::runAnvilPlan() {
+    const auto materials = m_page->anvilMaterials();
+    Anvil::Goal goal;
+    goal.minimumLevels = m_page->anvilGoal();
+    goal.objective = m_page->anvilMinimizeOperations() ? Anvil::Objective::Operations : Anvil::Objective::Levels;
+    goal.rename = m_page->anvilRename();
+    const auto showError = [this](const QString &message) {
+        ToolboxPage::AnvilView view;
+        view.error = message;
+        m_page->setAnvilViews({view});
+    };
+    if (materials.isEmpty()) {
+        showError(tr("请先添加物品或附魔书。"));
+        return;
+    }
+    if (goal.minimumLevels.isEmpty() && !goal.rename) {
+        showError(tr("请至少选择一项目标附魔。"));
+        return;
+    }
+
+    QList<Anvil::Unit> units;
+    for (const auto &material : materials) {
+        if (material.isBook && material.enchantments.isEmpty()) {
+            showError(tr("请为附魔书 %1 填写已有附魔。").arg(units.size() + 1));
+            return;
         }
+        if (!material.isBook && !Anvil::findItemType(material.itemType)) {
+            showError(tr("请为物品 %1 选择类型。").arg(units.size() + 1));
+            return;
+        }
+        Anvil::Unit unit;
+        unit.penalty = Anvil::penaltyForUses(material.uses);
+        unit.isBook = material.isBook;
+        unit.itemType = material.itemType;
+        unit.enchantments = material.enchantments;
+        unit.label = tr("#%1 %2").arg(units.size() + 1).arg(unitText(unit.enchantments, unit.isBook, unit.itemType));
+        units.append(unit);
     }
-    m_page->setAnvilView(view);
-    if (m_host.log) {
-        m_host.log(tr("附魔顺序助手：%1 件，合计 %2 级%3")
-                       .arg(units.size())
-                       .arg(plan.totalCost)
-                       .arg(plan.anyTooExpensive ? tr("（其中一步超过 39 级）") : QString()));
-    }
+
+    m_page->setAnvilViews({});
+    m_page->setAnvilPlanning(true);
+    auto *watcher = new QFutureWatcher<Anvil::Routes>(this);
+    connect(watcher, &QFutureWatcher<Anvil::Routes>::finished, this, [this, watcher, units, page = QPointer(m_page)]() {
+        const Anvil::Routes routes = watcher->result();
+        watcher->deleteLater();
+        if (!page) return;
+        QList<ToolboxPage::AnvilView> views;
+        if (routes.grindstone.ok) {
+            auto resetUnits = units;
+            auto &base = resetUnits[routes.baseIndex];
+            QStringList removed;
+            for (auto it = routes.removedEnchantments.cbegin(); it != routes.removedEnchantments.cend(); ++it) {
+                base.enchantments.remove(it.key());
+                removed.append(enchantmentText(it.key(), it.value()));
+            }
+            base.label = tr("#%1 %2（砂轮处理后）").arg(routes.baseIndex + 1)
+                             .arg(unitText(base.enchantments, false, base.itemType));
+            auto view = describeAnvilPlan(routes.grindstone, resetUnits, tr("先用砂轮，再用铁砧"));
+            view.notes.prepend(removed.isEmpty()
+                                   ? tr("先用砂轮处理物品 %1，保留诅咒。").arg(routes.baseIndex + 1)
+                                   : tr("先用砂轮处理物品 %1，移除 %2，保留诅咒。")
+                                         .arg(routes.baseIndex + 1).arg(removed.join(tr("、"))));
+            views.append(view);
+        }
+        views.append(describeAnvilPlan(routes.direct, units, tr("直接用铁砧")));
+        page->setAnvilPlanning(false);
+        page->setAnvilViews(views);
+        if (m_host.log) {
+            const Anvil::Plan &preferred = routes.grindstone.ok ? routes.grindstone : routes.direct;
+            if (preferred.ok) {
+                m_host.log(tr("附魔顺序助手：%1 件，合计 %2 级%3")
+                               .arg(units.size())
+                               .arg(preferred.totalCost)
+                               .arg(preferred.anyTooExpensive ? tr("（其中一步超过 39 级）") : QString()));
+            }
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([units, goal]() { return Anvil::planForGoal(units, goal); }));
 }
 
 // ---------------------------------------------------------------------------

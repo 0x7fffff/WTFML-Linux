@@ -37,7 +37,7 @@ int UiLongInstanceNameShots(QApplication &app) {
                            const QLabel *label) {
         const bool cut = label != nullptr &&
                          label->fontMetrics().horizontalAdvance(label->text()) > label->contentsRect().width();
-        std::printf("px %s %s %s %s %d %s\n", qPrintable(preset), qPrintable(size), surface, qPrintable(key),
+        std::printf("px %s %s %s %s %d %s\n", qUtf8Printable(preset), qUtf8Printable(size), surface, qUtf8Printable(key),
                     label != nullptr ? label->font().pixelSize() : -1, cut ? "cut" : "full");
         std::fflush(stdout);
     };
@@ -82,6 +82,6 @@ int UiLongInstanceNameShots(QApplication &app) {
             }
         }
     }
-    std::printf("saved %d shots to %s\n", saved, qPrintable(QDir::toNativeSeparators(out)));
+    std::printf("saved %d shots to %s\n", saved, qUtf8Printable(QDir::toNativeSeparators(out)));
     return saved > 0 ? 0 : 1;
 }

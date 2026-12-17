@@ -59,6 +59,7 @@ int main(int argc, char **argv) {
     if (designShots && offscreenPlatform && qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
         qputenv("QT_QPA_FONTDIR", (qgetenv("WINDIR").isEmpty() ? QByteArray("C:\\Windows") : qgetenv("WINDIR")) + "\\Fonts");
     QApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     if (designShots && offscreenPlatform) {
         QFont font = app.font();
         font.setFamilies({QStringLiteral("Microsoft YaHei UI")});

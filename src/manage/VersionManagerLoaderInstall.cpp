@@ -1098,7 +1098,7 @@ void VersionManager::probeInstallerOptions() {
                                     QStringLiteral("--help")});
     // 环境用**系统的**：探针不该带 OptiFine 那个换过 APPDATA 的环境（那条路本来也不探）。
     installerProcess->setProcessEnvironment(QProcessEnvironment::systemEnvironment());
-    // 工作目录挑安装器 jar 自己所在的那个目录（cache/installers/）：老安装器起来会往 cwd
+    // 工作目录挑安装器 jar 自己所在的那个目录（versions/.wtfml/cache/installers/）：老安装器起来会往 cwd
     // 里写一个 `<jar 名>.log`，扔在缓存目录里比扔进用户的游戏目录干净。
     installerProcess->setWorkingDirectory(
         QFileInfo(m_loaderInstall.installerPath).absolutePath());
@@ -1293,7 +1293,7 @@ void VersionManager::writeLegacyProfile(const QJsonObject &parentJson) {
                      m_loaderInstall.installerFileName, namedVersion));
     };
 
-    // 两个条目都从 cache/installers/ 下那份安装器 jar 里读（只读，不动别的任何东西）。
+    // 两个条目都从 versions/.wtfml/cache/installers/ 下那份安装器 jar 里读（只读，不动别的任何东西）。
     QByteArray profileBytes;
     QString error;
     const QString readWhat = tr("读取 %1 的安装说明").arg(m_loaderInstall.installerFileName);

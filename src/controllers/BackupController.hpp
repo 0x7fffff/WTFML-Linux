@@ -110,7 +110,7 @@ private:
                                     const QList<AgentBackups::Item> &group,
                                     const QStringList &removePaths,
                                     const QHash<QString, QString> &addedHashes,
-                                    const QJsonArray &settings, const QString &title);
+                                    const QJsonArray &settings, qint64 safetyBudget, const QString &title);
     /// 在后台线程跑一趟还原（@p job 拿停止条件），收尾走 restoreFinished()。
     void runRestoreJob(std::function<BackupFiles::RestoreResult(const std::function<bool()> &)> job,
                        const QString &successTitle, const QString &failureTitle);

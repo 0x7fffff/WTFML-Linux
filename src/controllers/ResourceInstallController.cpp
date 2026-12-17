@@ -11,6 +11,7 @@
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSet>
+#include <QSettings>
 #include <QStringList>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
@@ -24,6 +25,7 @@
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourcePageController.hpp"
 #include "download/ModDependencies.hpp"
+#include "download/ModNameIndex.hpp"
 #include "download/DownloadCheckpoint.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
@@ -139,6 +141,7 @@ struct ResourceInstallController::QueuedDownload {
     QString dependencyDir;
     bool dependenciesOnly = false;  // 只补前置：提示换一句
     bool preserveExisting = false;
+    QStringList otherModFileNames;
 };
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {
@@ -252,7 +255,7 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
                     [](const auto &dependency) { return dependency.required() && dependency.projectId.isEmpty(); });
                 if (!required.isEmpty() || hasUnidentified) {
                     startDependencyCheck(kind, displayTitle, version, *destination, target, required, false,
-                                         /*dependenciesOnly=*/false, /*reviewInstalled=*/true);
+                                         /*dependenciesOnly=*/false, /*reviewInstalled=*/true, projectIconId);
                     return;
                 }
             }
@@ -261,7 +264,8 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
             const QList<ModDependencies::Lookup> missing =
                 ModDependencies::missingRequiredDependencies(version, installed, target);
             if (!missing.isEmpty()) {
-                startDependencyCheck(kind, displayTitle, version, *destination, target, missing, installedKnown);
+                startDependencyCheck(kind, displayTitle, version, *destination, target, missing, installedKnown,
+                                     /*dependenciesOnly=*/false, /*reviewInstalled=*/false, projectIconId);
                 return;
             }
         }
@@ -341,7 +345,8 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
                                                      const ModDependencies::Target &target,
                                                      const QList<ModDependencies::Lookup> &missing,
                                                      bool installedKnown,
-                                                     bool dependenciesOnly, bool reviewInstalled) {
+                                                     bool dependenciesOnly, bool reviewInstalled,
+                                                     const QString &projectIconId) {
     MainWindow &owner = m_owner;
     m_check = DependencyCheck{};
     m_check.active = true;
@@ -349,6 +354,7 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
     m_check.reviewInstalled = reviewInstalled;
     m_check.kind = kind;
     m_check.title = displayTitle;
+    m_check.projectIconId = projectIconId;
     m_check.version = version;
     m_check.destination = destination;
     m_check.target = target;
@@ -699,7 +705,7 @@ void ResourceInstallController::presentInstanceDependencies(
             extras.append(plan.choices.value(check.missing.at(i).dependency.projectId).at(index));
         }
     }
-    installNow(check.kind, check.title, check.version, extras, check.destination, {}, true);
+    installNow(check.kind, check.title, check.version, extras, check.destination, check.projectIconId, true);
 }
 
 void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
@@ -771,7 +777,7 @@ void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
         }
     }
 
-    installNow(check.kind, check.title, check.version, extras, check.destination);
+    installNow(check.kind, check.title, check.version, extras, check.destination, check.projectIconId);
 }
 
 bool ResourceInstallController::installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
@@ -908,6 +914,30 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     resourceFile.filename = file->filename;
     resourceFile.sha1 = file->sha1;
     resourceFile.size = file->size;
+    QStringList otherModFileNames;
+    if (kind == ResourceCatalog::Kind::Mod) {
+        const qsizetype separator = projectIconId.indexOf(QLatin1Char('-'));
+        ResourceCatalog::Source source;
+        if (separator > 0 && ResourceCatalog::sourceFromKey(projectIconId.left(separator), &source)) {
+            const auto known = owner.m_resourceHits.constFind(projectIconId);
+            const auto match = ModNameIndex::local().match(source, projectIconId.mid(separator + 1),
+                known == owner.m_resourceHits.cend() ? QString()
+                    : ResourceCatalog::projectPageUrl(source, kind, known->slug),
+                known == owner.m_resourceHits.cend() ? displayTitle : known->title);
+            if (match.entry && !match.entry->chinese.isEmpty()) {
+                const QString format = QSettings().value(QStringLiteral("Resource/ModFileNameFormat")).toString();
+                const QString chosen = ModNameIndex::formatJarName(file->filename, match.entry->chinese, format);
+                if (InstanceFiles::validateFileName(chosen).isEmpty()) resourceFile.filename = chosen;
+                for (const auto &style : ModNameIndex::fileNameFormats()) {
+                    const QString name = ModNameIndex::formatJarName(file->filename, match.entry->chinese, style);
+                    if (name.compare(resourceFile.filename, Qt::CaseInsensitive) != 0 &&
+                        InstanceFiles::validateFileName(name).isEmpty() && !otherModFileNames.contains(name)) {
+                        otherModFileNames.append(name);
+                    }
+                }
+            }
+        }
+    }
     files.append(resourceFile);
 
     // 前置**永远是模组**（光影那一类的必装前置是 iris 之类）—— 落点必须按模组算，
@@ -1036,6 +1066,7 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     request.displayTitle = displayTitle;
     request.dependencyCount = static_cast<int>(extras.size());
     request.dependencyDir = dependencyDir;
+    request.otherModFileNames = std::move(otherModFileNames);
     // 整合包那一支在上面就交出去了（`installModpackConfirmed()`，问完名字之后）；
     // 走到这里的一定不是整合包。
     request.preserveExisting = preserveExisting;
@@ -1245,6 +1276,19 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
             == InstanceFiles::ImportNameVerdict::Taken) {
             problem = nameProblem;
         }
+    }
+    if (problem.isEmpty() && !request.otherModFileNames.isEmpty()) {
+        const QDir dir(destinationDir);
+        const QString selectedDisabled = request.files.first().filename + QStringLiteral(".disabled");
+        QString existing = occupiedDownloadPath(dir.filePath(selectedDisabled)) ? selectedDisabled : QString();
+        for (const auto &name : request.otherModFileNames) {
+            if (!existing.isEmpty()) break;
+            const QString disabled = name + QStringLiteral(".disabled");
+            existing = occupiedDownloadPath(dir.filePath(name)) ? name
+                : (occupiedDownloadPath(dir.filePath(disabled)) ? disabled : QString());
+        }
+        if (!existing.isEmpty())
+            problem = MainWindow::tr("目标位置已有文件「%1」，未重复下载。").arg(existing);
     }
     if (!problem.isEmpty()) {
         owner.appendLog(MainWindow::tr("未开始下载 %1：%2").arg(label, problem));

@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "JavaRuntimeCombo.hpp"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -375,7 +376,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_contentAddButton = new QPushButton(MainWindowUI::serverSettingsContentAddText(), row);
             m_contentAddButton->setObjectName(MainWindowUI::serverSettingsContentAddButtonName());
             Theme::markButton(m_contentAddButton, Theme::ButtonKind::Accent);
-            m_contentAddButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentAddButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentAddRequested);
             rowLayout->addWidget(m_contentAddButton);
@@ -386,7 +386,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsContentToggleButtonName());
             // 改名而已，不做危险动作那一档（文件一个字节都不动，随时能改回来）。
             Theme::markButton(m_contentToggleButton, Theme::ButtonKind::Neutral);
-            m_contentToggleButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentToggleButton, &QPushButton::clicked, this, [this] {
                 const QString name = selectedContentName();
                 if (name.isEmpty()) {
@@ -402,7 +401,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsContentOpenFolderButtonName());
             // 看一眼而已 ⇒ 一般性那一档；服务端在跑的时候照样能按。
             Theme::markButton(m_contentOpenFolderButton, Theme::ButtonKind::Ghost);
-            m_contentOpenFolderButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentOpenFolderButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentOpenFolderRequested);
             rowLayout->addWidget(m_contentOpenFolderButton);
@@ -411,7 +409,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_contentRefreshButton->setObjectName(
                 MainWindowUI::serverSettingsContentRefreshButtonName());
             Theme::markButton(m_contentRefreshButton, Theme::ButtonKind::Ghost);
-            m_contentRefreshButton->setCursor(Qt::PointingHandCursor);
             connect(m_contentRefreshButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentRefreshRequested);
             rowLayout->addWidget(m_contentRefreshButton);
@@ -509,7 +506,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_backupNowButton->setObjectName(MainWindowUI::serverSettingsBackupNowButtonName());
         // 做一份备份 = 这一页的确认性动作，走主题色那一档。
         Theme::markButton(m_backupNowButton, Theme::ButtonKind::Accent);
-        m_backupNowButton->setCursor(Qt::PointingHandCursor);
         connect(m_backupNowButton, &QPushButton::clicked, this,
                 &ServerSettingsPage::backupNowRequested);
         rowLayout->addWidget(m_backupNowButton);
@@ -520,7 +516,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         // 看一眼而已 ⇒ 一般性那一档；服务端在跑的时候它照样能按（开个文件夹不碰盘上那些
         // 正被写着的文件）。
         Theme::markButton(m_openBackupFolderButton, Theme::ButtonKind::Ghost);
-        m_openBackupFolderButton->setCursor(Qt::PointingHandCursor);
         connect(m_openBackupFolderButton, &QPushButton::clicked, this,
                 &ServerSettingsPage::openBackupFolderRequested);
         rowLayout->addWidget(m_openBackupFolderButton);
@@ -529,7 +524,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_deleteBackupButton->setObjectName(MainWindowUI::serverSettingsDeleteBackupButtonName());
         // 删了就拿不回来 ⇒ 危险那一档的红。
         Theme::markButton(m_deleteBackupButton, Theme::ButtonKind::Danger);
-        m_deleteBackupButton->setCursor(Qt::PointingHandCursor);
         connect(m_deleteBackupButton, &QPushButton::clicked, this, [this] {
             const QString path = selectedBackup();
             if (!path.isEmpty()) {
@@ -542,7 +536,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         // 把世界换回旧那一份 —— 现在这一份会被先存成一张安全快照（`BackupFiles::restoreBackup`
         // 那五步），所以它不是"删了拿不回来"那一档。
         Theme::markButton(m_restoreButton, Theme::ButtonKind::Accent);
-        m_restoreButton->setCursor(Qt::PointingHandCursor);
         connect(m_restoreButton, &QPushButton::clicked, this, [this] {
             const QString path = selectedBackup();
             if (!path.isEmpty()) {
@@ -605,7 +598,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsPlayerAddText(m_playerListIndex), row);
             m_playerAddButton->setObjectName(MainWindowUI::serverSettingsPlayerAddButtonName());
             Theme::markButton(m_playerAddButton, Theme::ButtonKind::Accent);
-            m_playerAddButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerAddButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::playerAddRequested);
             rowLayout->addWidget(m_playerAddButton);
@@ -616,7 +608,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 MainWindowUI::serverSettingsPlayerRemoveButtonName());
             // 从名单上拿掉一个人 = 他会进不来 / 不再是管理员 —— 危险那一档。
             Theme::markButton(m_playerRemoveButton, Theme::ButtonKind::Danger);
-            m_playerRemoveButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerRemoveButton, &QPushButton::clicked, this, [this] {
                 const QString identity = selectedPlayerIdentity();
                 if (!identity.isEmpty()) emit playerRemoveRequested(identity);
@@ -629,7 +620,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_playerKickButton->setObjectName(
                 MainWindowUI::serverSettingsPlayerKickButtonName());
             Theme::markButton(m_playerKickButton, Theme::ButtonKind::Neutral);
-            m_playerKickButton->setCursor(Qt::PointingHandCursor);
             connect(m_playerKickButton, &QPushButton::clicked, this, [this] {
                 const QString name = selectedPlayerName();
                 if (!name.isEmpty()) emit playerKickRequested(name);
@@ -679,7 +669,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_recheckButton->setObjectName(MainWindowUI::serverSettingsRecheckButtonName());
         // 重查一遍 = 一般性那一档；在跑的时候也留着（它只读、不改任何东西）。
         Theme::markButton(m_recheckButton, Theme::ButtonKind::Ghost);
-        m_recheckButton->setCursor(Qt::PointingHandCursor);
         connect(m_recheckButton, &QPushButton::clicked, this, &ServerSettingsPage::recheckRequested);
         rowLayout->addWidget(m_recheckButton, 0);
         Theme::addScrollGutterAligned(layout, row);
@@ -726,13 +715,16 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
         auto *java = new QHBoxLayout;
-        m_launchJava = new QLineEdit;
+        m_launchJavaCombo = JavaRuntimeCombo::create(this);
+        m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
+        m_launchJavaCombo->setAccessibleName(tr("Java 路径"));
+        m_launchJava = m_launchJavaCombo->lineEdit();
         m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
         m_launchJava->setAccessibleName(tr("Java 路径"));
         m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
         m_launchBrowse = new QPushButton(tr("浏览…"));
         java->addWidget(new QLabel(tr("Java 路径")));
-        java->addWidget(m_launchJava, 1);
+        java->addWidget(m_launchJavaCombo, 1);
         java->addWidget(m_launchBrowse);
         connect(m_launchBrowse, &QPushButton::clicked, this, [this] {
             const QString path = QFileDialog::getOpenFileName(this, tr("选择 Java 可执行文件"), m_launchJava->text());
@@ -763,6 +755,11 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJvm->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -Dfile.encoding=UTF-8"));
         layout->addWidget(new QLabel(tr("JVM 参数")));
         layout->addWidget(m_launchJvm);
+        m_launchNativeConsole = new QCheckBox(tr("使用原生命令行窗口"));
+        m_launchNativeConsole->setObjectName(QStringLiteral("serverSettingsNativeConsole"));
+        m_launchNativeConsole->setToolTip(tr("启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。"));
+        layout->addWidget(m_launchNativeConsole);
+        connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
         layout->addWidget(m_launchSave, 0, Qt::AlignRight);
@@ -868,12 +865,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_revertButton = new QPushButton(MainWindowUI::serverSettingsRevertText(), row);
         m_revertButton->setObjectName(MainWindowUI::serverSettingsRevertButtonName());
         Theme::markButton(m_revertButton, Theme::ButtonKind::Neutral);
-        m_revertButton->setCursor(Qt::PointingHandCursor);
         connect(m_revertButton, &QPushButton::clicked, this, &ServerSettingsPage::revertRequested);
         m_saveButton = new QPushButton(MainWindowUI::serverSettingsSaveText(), row);
         m_saveButton->setObjectName(MainWindowUI::serverSettingsSaveButtonName());
         Theme::markButton(m_saveButton, Theme::ButtonKind::Neutral);
-        m_saveButton->setCursor(Qt::PointingHandCursor);
         connect(m_saveButton, &QPushButton::clicked, this, &ServerSettingsPage::saveRequested);
         layout->addWidget(m_revertButton);
         layout->addWidget(m_saveButton);
@@ -957,10 +952,17 @@ void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts
     }
 }
 
-void ServerSettingsPage::setRunButtons(bool running, bool stopping) {
+void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QString &idleAction,
+                                      const QString &idleToolTip) {
     m_running = running;
     m_stopping = stopping;
+    m_idleRunAction = idleAction;
+    m_idleRunToolTip = idleToolTip;
     refreshSaveBar();
+}
+
+void ServerSettingsPage::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
+    JavaRuntimeCombo::fill(m_launchJavaCombo, choices, tr("跟随全局 Java 设置"));
 }
 
 void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
@@ -970,6 +972,7 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchMemory->setValue(settings.memoryMb);
     m_launchJvm->setText(settings.jvmArguments);
     m_launchJvm->setCursorPosition(0);
+    m_launchNativeConsole->setChecked(settings.nativeConsole);
     refreshSectionActions();
 }
 
@@ -985,7 +988,8 @@ void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
 }
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
-    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed()};
+    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed(),
+            m_launchNativeConsole->isChecked()};
 }
 
 void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -1846,10 +1850,12 @@ void ServerSettingsPage::refreshSaveBar() {
         m_saveButton->setEnabled(m_editable && m_saveAllowed && dirty);
     }
     if (m_startButton != nullptr) {
-        m_startButton->setText(m_running ? tr("停止服务端") : tr("启动服务端"));
+        const QString idleText = m_idleRunAction.isEmpty() ? tr("启动服务端") : m_idleRunAction;
+        m_startButton->setText(m_running ? tr("停止服务端") : idleText);
         const bool pending = dirty || (m_launchJava && launchSettingsChanged());
         m_startButton->setEnabled(m_running ? !m_stopping : m_editable && !pending);
-        m_startButton->setToolTip(!m_running && pending ? tr("请先保存或放弃修改") : QString());
+        m_startButton->setToolTip(m_running ? QString()
+            : pending ? tr("请先保存或放弃修改") : m_idleRunToolTip);
     }
     if (m_revertButton != nullptr) {
         m_revertButton->setEnabled(m_editable && dirty);
@@ -1857,11 +1863,13 @@ void ServerSettingsPage::refreshSaveBar() {
 }
 
 void ServerSettingsPage::refreshSectionActions() {
+    m_launchJavaCombo->setEnabled(m_editable);
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);
     m_launchMemorySlider->setEnabled(m_editable);
     m_launchJvm->setReadOnly(!m_editable);
+    m_launchNativeConsole->setEnabled(m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
     m_addWorld->setEnabled(m_editable);
@@ -1912,7 +1920,6 @@ void ServerSettingsPage::refreshCheckActions() {
             continue;
         }
         auto *button = new QPushButton(text, m_checkActions);
-        button->setCursor(Qt::PointingHandCursor);
         // 看一眼 / 挪个地方那两颗（"去「常用设置」""去「世界备份」"）服务端在跑的时候也
         // 留着能按 —— 只翻页、不改任何东西；其余三颗（重装 / 同意 EULA / 改回缺省值）
         // 都要动盘，跟表单一起被锁上。

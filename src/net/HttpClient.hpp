@@ -1,6 +1,6 @@
 /**
  * @file HttpClient.hpp
- * @brief 一次**同步** HTTP 请求（QEventLoop + 超时），返回状态码、正文和解析出来的 JSON。
+ * @brief 同步 HTTP 请求，返回状态码、受限正文和按需解析的 JSON。
  * @note 从 AuthManager.cpp 里搬出来的。原来那套 `sendJson()` 是它文件内的匿名函数、只支持
  * GET/POST，够登录链用；换成皮肤/披风那几条接口之后要 PUT 和 DELETE，于是把它提出来
  * 共用 —— 不是为了少写代码，是为了**超时那一段只有一份**（"超时了要 abort、abort
@@ -27,14 +27,21 @@ class QNetworkAccessManager;
 class HttpClient {
 public:
     enum class Verb { Get, Post, Put, Delete };
+    enum class ResponseFormat { Json, Raw };
 
-    /// 一次请求的结果。分成"拿到了 HTTP 响应"（status 有值）和"根本没连上/超时"
-    /// （networkError 有值）两种。
+    /// 平台的批量版本查询也用这条通道；认证等小响应在各自的入口收紧。
+    static constexpr int kDefaultMaxBodyBytes = 16 * 1024 * 1024;
+
+    /// 超时、连接失败或超限时只返回错误，不交付半截正文或成功状态。
     struct Reply {
         int status = -1;
         QJsonObject json;
         QByteArray raw;
+        /// 原始响应头（名字大小写按服务器发来的那份）。现在是第三方认证发现要读
+        /// `X-Authlib-Injector-API-Location`。
+        QList<QPair<QByteArray, QByteArray>> headers;
         QString networkError;
+        bool bodyTooLarge = false;
         bool ok() const { return status >= 200 && status < 300; }
     };
 
@@ -77,6 +84,8 @@ public:
      * 才带（见 ModpackImport::curseForgeApiBase 与 VersionManager::resolveCurseForgeFiles）。
      * NOTE: 名字里带连字符的头**必须**走 setRawHeader（QNetworkRequest 那几个枚举
      * 里没有它），这也正是这里收原始字节对而不是 QVariant 的原因。
+     * @param maxBodyBytes 响应正文上限，按实际读取的字节数计，包含 HTTP 错误正文。
+     * @param format 二进制和自行解析的调用方选 Raw，避免重复解析。
      * @return 见 Reply。超时会把请求 abort 掉（**之后别再去读那个 reply**）。
      */
     static Reply send(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
@@ -84,5 +93,7 @@ public:
                       const QByteArray &contentType = QByteArray(),
                       const QByteArray &bearer = QByteArray(),
                       int timeoutMs = kDefaultTimeoutMs,
-                      const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {});
+                      const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
+                      int maxBodyBytes = kDefaultMaxBodyBytes,
+                      ResponseFormat format = ResponseFormat::Json);
 };

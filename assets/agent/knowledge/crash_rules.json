@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026-12-02.1",
+  "version": "2026-12-15.1",
   "rules": [
     {
       "id": "MANUAL_DEBUG_CRASH",
@@ -47,6 +47,21 @@
       "confidenceBasis": "InvalidInjectionException",
       "recommendedTests": ["inspect_mixin_ownership", "bisect_mod_pair"],
       "suggestedActions": ["check_mod_compatibility"]
+    },
+    {
+      "id": "LOADER_LIBRARIES_MISSING",
+      "priority": 84,
+      "phase": "startup",
+      "match": [
+        "Invalid paths argument, contained no existing paths",
+        "contained no existing paths:"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.8,
+      "confidenceBasis": "Forge MinecraftLocator reported missing classpath jars",
+      "recommendedTests": ["inspect_loader_libraries"],
+      "suggestedActions": ["repair_core", "install_loader"]
     },
     {
       "id": "JAVA_VERSION_MISMATCH",
@@ -461,4 +476,3 @@
     }
   ]
 }
-

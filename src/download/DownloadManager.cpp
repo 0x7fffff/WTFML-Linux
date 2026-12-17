@@ -1404,7 +1404,7 @@ void DownloadManager::startDownload(const PendingJob &job) {
                                        officialFallbackForRedirect);
                 reply->abort();
             });
-    const auto stream = QSharedPointer<StreamedFile>::create(destinationPath, m_allowOverwrite);
+    const auto stream = QSharedPointer<StreamedFile>::create(destinationPath, m_allowOverwrite, expectedSize);
     stream->commitGuard = checkpointGuard(destinationPath);
     m_streamedFiles.insert(reply, stream);
     // 文件作业才量首字节（元数据那几条走的是别的槽，没有 readyRead 这一截）。
@@ -1633,7 +1633,8 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
     // 索引号是要拼进 `<assets>/indexes/<id>.json` 的 —— version.json 是外部输入，
     // 一个 `../..` 就能把"写索引"变成"往资产目录外面写文件"。当数据看，不安全的直接
     // 记一笔失败（照 scheduleFile() 早退那套账：进分母、发终态，整批就不会被当成成功）。
-    if (!AssetNames::isSafeIndexId(assetIndex.id)) {
+    const QString storedId = AssetNames::storedIndexId(assetIndex.id, assetIndex.sha1);
+    if (storedId.isEmpty()) {
         qWarning() << "Refusing an unsafe asset index id:" << assetIndex.id;
         m_batchEmitted = false;
         ++m_totalJobs;
@@ -1646,30 +1647,33 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
         return;
     }
 
-    // 第一步，下载资产索引 JSON 文件。
-    // 目录**不接参数**：索引和下面 parseAndDownloadAssets() 写 objects 用的必须是同一个
-    // 根（AppPaths::assetsDir()，也就是 --assetsDir 指的地方），否则游戏去
-    // <assetsDir>/indexes/<id>.json 找索引会扑空 —— 索引和 objects 各算各的，
-    // 等于把"资源在哪儿"这个知识存两份。
-    const QString indexPath = AppPaths::assetsDir() + "/indexes/" + assetIndex.id + ".json";
-    QDir().mkpath(QFileInfo(indexPath).absolutePath());
-
+    const QString assetsRoot = AppPaths::assetsDir();
+    const QString indexPath = AssetNames::indexPath(assetsRoot, storedId);
     m_batchEmitted = false;
-    // 索引这一条**不进 done/total**（见 DownloadStats 那段）。它是"清单"
-    // 不是"这个实例的文件"，而且每次都要重取 —— 让它占一格的话，一个什么都没缺的实例点
-    // 一次「补全文件」也会报出"下载了 1 个"，用户读到的就是那个说不通的「n-1 个已存在」。
-    // 收尾那边照样等它（它进 pendingDownloads / activeDownloads），一个字节都没少做。
     m_currentFile = indexPath;
 
-    // NOTE: 索引文件必须无条件重取（走不了"已存在就跳过"）。Mojang 修订索引后
-    // SHA1 和 objects 都会变，只按存在性判断会永远沿用旧索引，新资源一个都下不到。
-    //
-    // 镜像源下按索引号重拼。这一条映射是整套镜像里最没把握的一个（/indexes/<id>.json）。
-    //
-    // 所以这里**登记一份官方地址当备用**：镜像那份不管因为什么没拿到（404 / 内容不对 /
-    // 超时），就退回官方再试一次 —— 见 onAssetIndexDownloaded()。不这么做的话，镜像源下
-    // 任何一个版本都装不全（索引拿不到 → 那几千个资源对象一个都不知道要下谁），
-    // 而用户的感受是"换到镜像源之后下载全失败了"。
+    // 校验通过的本地索引可直接列出资源对象。点名补全索引时重新下载。
+    if (AssetNames::isSha1Hex(assetIndex.sha1) && !m_flaggedPaths.contains(indexPath)) {
+        const QString localId = AssetNames::localIndexId(assetsRoot, assetIndex.id, assetIndex.sha1, assetIndex.size);
+        const QString localPath = AssetNames::indexPath(assetsRoot, localId);
+        if (!m_flaggedPaths.contains(localPath)) {
+            const auto bytes = AssetNames::readIndex(localPath);
+            if (AssetNames::matchesIndex(bytes, assetIndex.sha1, assetIndex.size)) {
+                const auto objects = parseAssetIndex(bytes, nullptr);
+                if (!objects.isEmpty()) {
+                    // 对象登记可能同步跳过，全部登记完再允许这一批收尾。
+                    ++pendingDownloads;
+                    scheduleAssetObjects(objects);
+                    --pendingDownloads;
+                    emitBatchProgress(localPath);
+                    checkAllDownloadsFinished();
+                    return;
+                }
+            }
+        }
+    }
+
+    // 镜像按官方编号取索引，内容不符或请求失败时回退到清单中的地址。
     const QString indexUrl =
         mirrorPreferred() ? mirrorAssetIndexUrl(assetIndex.id) : assetIndex.url;
     // NOTE: 这几个 URL 先落到具名的 QUrl 变量上，不写 `QNetworkRequest request(QUrl(x))`：
@@ -1682,6 +1686,7 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
     request.setTransferTimeout(30000);
     QNetworkReply *indexReply = networkManager->get(request);
     indexReply->setProperty("wtfmlStartMs", m_clock.elapsed());
+    limitAssetIndexReply(indexReply);
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral(
                                "asset-index send id=%1 url=%2 official=%3 expectedSha1=%4")
@@ -1706,11 +1711,22 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
     if (!assetIndex.sha1.isEmpty()) {
         expectedSha1s[indexReply] = assetIndex.sha1;
     }
-    pendingDownloads++;
-    indexReply->setProperty("wtfmlAssetIndex", true);
+    if (assetIndex.size > 0) expectedSizes[indexReply] = assetIndex.size;
+    ++pendingDownloads;
     connect(indexReply, &QNetworkReply::finished, this, &DownloadManager::onAssetIndexDownloaded);
     connect(indexReply, &QNetworkReply::downloadProgress, this,
             &DownloadManager::onDownloadReplyProgress);
+}
+
+void DownloadManager::limitAssetIndexReply(QNetworkReply *reply) {
+    reply->setProperty("wtfmlAssetIndex", true);
+    reply->setReadBufferSize(AssetNames::kMaxIndexBytes + 1);
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > AssetNames::kMaxIndexBytes) {
+            reply->setProperty("wtfmlAssetIndexTooLarge", true);
+            reply->abort();
+        }
+    });
 }
 
 void DownloadManager::onAssetIndexDownloaded() {
@@ -1746,73 +1762,33 @@ void DownloadManager::onAssetIndexDownloaded() {
     QString errorMessage;
 
     if (reply->error() == QNetworkReply::NoError) {
-        // 和 onDownloadReplyFinished() 是同一套：QSaveFile 原子落盘（半截的索引留在
-        // indexPath 上后果更重 —— parseAndDownloadAssets() 会拿它当"资源列表"去下几千个
-        // 东西，而它本身再也不会被重下）。
-        QSaveFile file(indexPath);
-        QDir().mkpath(QFileInfo(indexPath).absolutePath());
-        // 按块搬，不 `readAll()`：读出来那份和 reply 自己缓存的那份在内存里是同一份
-        // 内容的两份拷贝，而这里做的事只是"把它挪到盘上"。
-        constexpr qint64 kChunkBytes = 256 * 1024;
-        qint64 bodyBytes = 0;
-        bool writeFailed = false;
-        const bool opened = file.open(QIODevice::WriteOnly);
-        if (opened) {
-            while (reply->bytesAvailable() > 0) {
-                const QByteArray chunk = reply->read(kChunkBytes);
-                if (chunk.isEmpty()) break;
-                if (file.write(chunk) != chunk.size()) {
-                    writeFailed = true;
-                    break;
-                }
-                bodyBytes += chunk.size();
-            }
-        }
-        if (bodyBytes == 0) {
-            errorMessage = QStringLiteral("Server returned an empty body");
-        } else if (!opened || writeFailed || !file.commit()) {
-            errorMessage = QStringLiteral("Failed to save asset index file");
+        const QByteArray bytes = reply->read(AssetNames::kMaxIndexBytes + 1);
+        if (bytes.size() > AssetNames::kMaxIndexBytes) {
+            errorMessage = QStringLiteral("Asset index exceeds the size limit");
+        } else if (!AssetNames::matchesIndex(bytes, expectedSha1s.value(reply), expectedSizes.value(reply, -1))) {
+            errorMessage = QStringLiteral("Asset index size or SHA1 verification failed");
         } else {
-            // 和 onDownloadReplyFinished() 一样必须核 SHA1：镜像源下这条地址是拿索引号
-            // **拼**出来的（/indexes/<id>.json），拼错时回来的可能是一份别的索引，也可能是
-            // 一个 404 页面 —— 不拦住就会拿它去下几千个内容不对的资源。期望值在
-            // downloadAssets() 里就登记好了（version.json 的 assetIndex.sha1）。
-            const QString expectedSha1 = expectedSha1s.value(reply);
-            if (expectedSha1.isEmpty() || verifyFileSha1(indexPath, expectedSha1)) {
-                // 已经放弃的那一批**不往下发**资源对象：那几千个作业会被算进**当前**
-                // 这一批的总数里（用户点了取消却看见进度条的分母又涨了几千）。
-                if (stale) {
-                    success = true;
+            const auto objects = parseAssetIndex(bytes, &errorMessage);
+            if (!objects.isEmpty()) {
+                QSaveFile file(indexPath);
+                file.setDirectWriteFallback(false);
+                if (!QDir().mkpath(QFileInfo(indexPath).absolutePath()) ||
+                    !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+                    errorMessage = QStringLiteral("Failed to save asset index file");
                 } else {
-                    // 解析失败必须让这一条作业**算失败**。资源对象故意
-                    // 不占 total/done 的格子（见 downloadAssets），所以这里
-                    // `qWarning` 一句就 return 的话，整批会以"0 个资源、全部成功"收尾
-                    // —— 版本装好了，材质音效一个都没有，界面上找不到任何异常。
-                    // 失败走下面同一条退路：先退官方地址重下一次，确实不行才
-                    // handleDownloadError 弹出来。
-                    QString parseProblem;
-                    if (parseAndDownloadAssets(indexPath, &parseProblem)) {
-                        success = true;
-                        if (DownloadDiag::enabled()) {
-                            DownloadDiag::line(
-                                QStringLiteral("asset-index saved path=%1 bytes=%2")
-                                    .arg(QDir::toNativeSeparators(indexPath))
-                                    .arg(bodyBytes));
-                        }
-                    } else {
-                        errorMessage = parseProblem;
-                        // 坏索引同样不留盘：留着它下次还是解析失败，而且没有任何价值。
-                        QFile::remove(indexPath);
+                    success = true;
+                    if (!stale) scheduleAssetObjects(objects);
+                    if (DownloadDiag::enabled()) {
+                        DownloadDiag::line(QStringLiteral("asset-index saved path=%1 bytes=%2")
+                                               .arg(QDir::toNativeSeparators(indexPath)).arg(bytes.size()));
                     }
                 }
-            } else {
-                // 坏文件不留盘：它是"资源列表"本身，留在那儿没有任何价值，只会误导排查。
-                errorMessage = QStringLiteral("SHA1 verification failed");
-                QFile::remove(indexPath);
             }
         }
     } else {
-        errorMessage = DownloadRetryPolicy::displayError(reply->error(), reply->errorString());
+        errorMessage = reply->property("wtfmlAssetIndexTooLarge").toBool()
+            ? QStringLiteral("Asset index exceeds the size limit")
+            : DownloadRetryPolicy::displayError(reply->error(), reply->errorString());
     }
 
     if (success) {
@@ -1992,8 +1968,8 @@ bool DownloadManager::retryWithOfficialUrl(QNetworkReply *reply, const QString &
     request.setTransferTimeout(30000);
     QNetworkReply *retry = networkManager->get(request);
     retry->setProperty("wtfmlStartMs", m_clock.elapsed());
-    // 和 startDownload 同源：限速时缓冲要小，否则换路之后这一条又能把整份正文提前收进来。
-    retry->setReadBufferSize(m_speedBucket->limit > 0 ? throttledReadBufferBytes() : 256 * 1024);
+    // 这个分支的索引元数据在 finished 后读，不能套用普通文件的流式缓冲上限。
+    if (finishedSlot == &DownloadManager::onAssetIndexDownloaded) limitAssetIndexReply(retry);
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("fallback resend: dest=%1 official=%2 previous=%3")
                                .arg(QDir::toNativeSeparators(destinationPath),
@@ -2338,7 +2314,7 @@ void DownloadManager::onDownloadReplyFinished() {
         return;
     }
     // 限速那条路上，"结束"意味着以后不会再有人泵它了 —— 当场摘表。下面那一大段里
-    // 收尾用的是 stream->drain(reply)（不限量），缓冲区里剩的字节一个都不会漏。
+    // 收尾用 stream->drain(reply) 读完剩余正文，超出预期长度时提前停止。
     m_throttledReplies.remove(reply);
 
     // 这一条属于**已经被放弃的那一批**吗（用户点了取消、之后又开了一批）。它回来的文件照样
@@ -2380,11 +2356,9 @@ void DownloadManager::onDownloadReplyFinished() {
         // 都绕过令牌桶（实测 1000 × 32 KiB、限 4 MiB/s：1.25 s 下完，≈6.25 倍于上限）。
         // 为不丢数据仍然当场写完，把这笔字节记成**负余额**，由后面几拍的补充还上；
         // 欠账没还清之前 pumpDownloadQueue() 不新开作业（见那里的说明），平均速率才回得去。
-        if (m_speedBucket->limit > 0) {
-            m_speedBucket->tokens -= double(reply->bytesAvailable());
-        }
-        stream->drain(reply);
-        errorMessage = stream->finish(expectedSha1s.value(reply), expectedSizes.value(reply, -1),
+        const qint64 taken = stream->drain(reply);
+        if (m_speedBucket->limit > 0) m_speedBucket->tokens -= double(taken);
+        errorMessage = stream->finish(expectedSha1s.value(reply),
                                       !range.active() && shouldBeZipArchive(destPath));
         success = errorMessage.isEmpty();
     }
@@ -2407,6 +2381,7 @@ void DownloadManager::onDownloadReplyFinished() {
         if (success) updateBatchFileBytes(destPath, stream->bytes, stream->bytes);
         else updateBatchFileBytes(destPath, 0);
     }
+    const bool oversized = stream && stream->sizeExceeded;
     if (success) {
         const qint64 elapsedMs = diagElapsedMs(reply, m_clock.elapsed());
         if (!stale && elapsedMs >= 60000) {
@@ -2435,12 +2410,14 @@ void DownloadManager::onDownloadReplyFinished() {
             emit downloadFinished(QFileInfo(destPath).fileName(), true, QString());
         }
     } else if (!stale && m_resourceRoutes.contains(reply)) {
-        retryQueued = (!stream || stream->error.isEmpty()) &&
-                      (reply->error() != QNetworkReply::OperationCanceledError || resourceTimeout.isValid() ||
-                       reply->property("wtfmlResourceSourceSwitch").toBool()) &&
-                      requeueResourceFailure(reply, destPath);
+        // 长度超标会主动 abort，仍按内容校验失败尝试下一来源。写盘错误和用户取消不重试。
+        const bool localError = stream && !stream->error.isEmpty() && !oversized;
+        const bool cancelled = reply->error() == QNetworkReply::OperationCanceledError &&
+                               !oversized && !resourceTimeout.isValid() &&
+                               !reply->property("wtfmlResourceSourceSwitch").toBool();
+        retryQueued = !localError && !cancelled && requeueResourceFailure(reply, destPath);
         if (!retryQueued) handleDownloadError(reply, errorMessage);
-    } else if (!stale && retryStalledFromMirror(reply, destPath)) {
+    } else if (!stale && !oversized && retryStalledFromMirror(reply, destPath)) {
         // 看门狗 abort 掉的镜像作业（302 转手之后卡住的那一类）：先回**镜像入口**再试
         // 一次 —— 它会重新挑一台落点。直接退官方的话，在官方整条都不通的网络上，
         // 等于把还能用的镜像换成了死路。镜像只重试一次，之后仍按原来的顺序退官方。

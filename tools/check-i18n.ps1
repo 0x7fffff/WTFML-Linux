@@ -391,4 +391,3 @@ if ($pointerTr) {
 Write-Host 'PASS 没有指针形式的 tr() 调用'
 Write-Host 'PASS 没有新增未包中文'
 exit 0
-

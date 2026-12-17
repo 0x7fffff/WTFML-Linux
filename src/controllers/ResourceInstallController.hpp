@@ -178,6 +178,8 @@ public:
         /// 开始下载前就存在、因此没有下载的同名文件（绝对路径）。
         QStringList skippedFiles;
         QStringList unresolved;  ///< 解不开的必装前置，一条一句。
+        QStringList unverified;  ///< 无法确认是否已装的前置（dependency_unverified）。
+        QString suggestion;      ///< 失败时的降级建议（dependency_unverified）。
         QString errorCode;       ///< 失败代码（成功时为空）。
         QString error;           ///< 给调用方看的原因。
         QString recordProblem;   ///< 记录没写成时的那一句（文件已经落盘）。
@@ -218,7 +220,7 @@ public:
     /// 收尾、不许弹「下载完成」。
     bool handleHeadlessDownloadFinished(const QString &label, bool success, const QString &message);
 
-    /// 安装记录落在哪（`<数据目录>/cache/resource-install-records/<id>.json`）。
+    /// 安装记录落在哪（`<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`）。
     static QString installRecordPath(const QString &installId);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
@@ -274,6 +276,7 @@ private:
         bool reviewInstalled = false;
         ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
         QString title;
+        QString projectIconId;
         ResourceCatalog::VersionEntry version;
         InstallTarget destination;
         ModDependencies::Target target;
@@ -308,7 +311,8 @@ private:
                               const InstallTarget &destination,
                               const ModDependencies::Target &target,
                               const QList<ModDependencies::Lookup> &missing, bool installedKnown,
-                              bool dependenciesOnly = false, bool reviewInstalled = false);
+                              bool dependenciesOnly = false, bool reviewInstalled = false,
+                              const QString &projectIconId = {});
     /// 全问完了：算 Plan、弹框、按用户那一按继续装（或者只装主模组）。
     void finishDependencyCheck();
     void presentDependencyPlan(DependencyCheck check, ModDependencies::Plan plan,
@@ -350,6 +354,8 @@ private:
         QString titleRequestKey;
         QSet<QString> pendingDependencyKeys;
         QHash<QString, QList<ResourceCatalog::VersionEntry>> answers;
+        /// 无界面依赖检查前的按需 mods 反查是否已经起过（每单只补一次）。
+        bool dependencyRecognitionAttempted = false;
         ResourceCatalog::VersionEntry version;
         QList<VersionManager::ResourceFile> files;
         QString targetDir;

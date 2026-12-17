@@ -3,6 +3,91 @@
 void runAnvilPlannerTests() {
     section("ZAD. 附魔顺序助手：铁砧那套账（前科 / 价值 / 39 级上限）（工具箱第 5 件）");
 
+    {
+        using namespace Anvil;
+        const QString protection = QStringLiteral("protection");
+        const QString knockback = QStringLiteral("knockback");
+        const Unit helmet{QString(), {}, 0, false, QStringLiteral("helmet")};
+        const Unit mixedBook{QString(), {{protection, 4}, {knockback, 2}}};
+        const Unit unrelatedBook{QString(), {{knockback, 2}}, penaltyForUses(6)};
+        const auto result = planForGoal({helmet, mixedBook, unrelatedBook}, Goal{{{protection, 4}}}).direct;
+        check(result.withinSurvival && result.totalCost == 4 && result.steps.size() == 1
+                  && result.finalEnchantments == QMap<QString, int>{{protection, 4}}
+                  && result.steps.first().cost.inapplicable == QStringList{knockback}
+                  && result.unused == QList<int>{2},
+              "头盔只接收混合书的保护并按保护收费，忽略整本击退书");
+        const auto rejected = planForGoal({helmet, mixedBook}, Goal{{{knockback, 2}}}).direct;
+        check(!rejected.ok && rejected.error.contains(QStringLiteral("头盔")),
+              "头盔无法获得击退目标，提示物品类型");
+        const auto bookResult = planForGoal({mixedBook}, Goal{{{knockback, 2}, {protection, 4}}}).direct;
+        check(bookResult.ok && bookResult.finalEnchantments.size() == 2,
+              "附魔书作为最终产物时仍保留不同物品的附魔");
+        const Unit boots{QString(), {{protection, 4}}, 0, false, QStringLiteral("boots")};
+        const auto mismatched = planForGoal({helmet, boots}, Goal{{{protection, 4}}}).direct;
+        check(!mismatched.ok, "头盔和靴子不能直接合并");
+        check(findItemType(QStringLiteral("spear"))->supportedEnchantments.contains(QStringLiteral("lunge"))
+                  && !findItemType(QStringLiteral("sword"))->supportedEnchantments.contains(QStringLiteral("lunge"))
+                  && !findItemType(QStringLiteral("shears"))->supportedEnchantments.contains(QStringLiteral("silk_touch")),
+              "Java 版突进只用于矛，剪刀不接受精准采集");
+    }
+
+    {
+        using namespace Anvil;
+        const QString protection = QStringLiteral("protection");
+        const QString mending = QStringLiteral("mending");
+        const QString thorns = QStringLiteral("thorns");
+        const QString curse = QStringLiteral("binding_curse");
+        const Unit armor{QString(), {}, 0, false};
+        const Unit protectionBook{QString(), {{protection, 1}}};
+        const Unit mendingBook{QString(), {{mending, 1}}};
+        const Unit multiBook{QString(), {{protection, 1}, {mending, 1}, {thorns, 3}}};
+        Goal goal{{{protection, 1}, {mending, 1}}};
+        const QList<Unit> materials{armor, protectionBook, mendingBook, multiBook};
+        const auto cheap = planForGoal(materials, goal).direct;
+        goal.objective = Objective::Operations;
+        const auto quick = planForGoal(materials, goal).direct;
+        check(cheap.withinSurvival && cheap.totalCost == 4 && cheap.operationCount() == 2
+                  && cheap.unused == QList<int>{3} && !cheap.finalIsBook,
+              "最低经验路线可以跳过昂贵的多附魔书");
+        check(quick.withinSurvival && quick.operationCount() == 1 && quick.totalCost == 15
+                  && quick.finalEnchantments.value(thorns) == 3,
+              "最少铁砧次数优先合并多附魔书，保留附带效果");
+
+        Unit worn = armor;
+        worn.penalty = penaltyForUses(6);
+        worn.enchantments = {{protection, 1}, {thorns, 3}, {curse, 1}};
+        goal.objective = Objective::Levels;
+        const auto restored = planForGoal({worn, protectionBook, mendingBook}, goal);
+        check(restored.direct.anyTooExpensive && restored.grindstone.withinSurvival
+                  && restored.grindstone.totalCost == 6 && restored.grindstone.finalEnchantments.value(curse) == 1
+                  && !restored.grindstone.finalEnchantments.contains(thorns)
+                  && restored.removedEnchantments.contains(thorns),
+              "砂轮方案清除普通附魔，保留诅咒及其先前工作惩罚，再用现有书恢复目标");
+        goal.minimumLevels.insert(thorns, 3);
+        const auto missing = planForGoal({worn, protectionBook, mendingBook}, goal);
+        check(missing.direct.anyTooExpensive && !missing.grindstone.ok,
+              "材料无法重新凑齐目标时不提供砂轮方案");
+        const Unit donor{QString(), {{mending, 1}}, 0, false};
+        const auto equipment = planForGoal({protectionBook, worn, donor}, goal);
+        check(equipment.direct.ok && equipment.baseIndex == 1 && equipment.direct.steps.first().targetIndex == 1
+                  && !equipment.grindstone.ok,
+              "多个物品时保留第一件物品，砂轮路线只使用附魔书");
+        const auto unreachable = planForGoal({protectionBook, mendingBook}, goal);
+        check(!unreachable.direct.ok && !unreachable.direct.anyTooExpensive,
+              "材料达不到目标与过于昂贵分别报告");
+        worn.penalty = penaltyForUses(31);
+        const auto costly = mergeCost(worn, multiBook);
+        check(costly.tooExpensive && costly.total > worn.penalty && costly.resultPenalty == worn.penalty,
+              "极大铁砧次数不会让费用或惩罚溢出为负数");
+        Unit renameBase = armor;
+        renameBase.penalty = penaltyForUses(5);
+        const Unit thornsBook{QString(), {{thorns, 2}}};
+        const auto renamed = planForGoal({renameBase, thornsBook}, Goal{{{thorns, 2}}, Objective::Levels, true}).direct;
+        check(renamed.withinSurvival && renamed.renameStep == -1 && renamed.renameCost == 32
+                  && renamed.totalCost == 71 && renamed.operationCount() == 2,
+              "合并恰好 39 级时安排提前单独改名，按底子的初始惩罚计费");
+    }
+
     // ---------- ZAD1. 那张表 ----------
     {
         check(Anvil::normalizeId(QStringLiteral("  MineCraft:Sharpness  "))

@@ -56,6 +56,10 @@ public:
         bool current = false;
         /// 这是一条**离线账号**（只有名字，盘上没有凭据）。行尾会挂「（离线）」。
         bool offline = false;
+        /// 这是一条**第三方认证账号**（Yggdrasil / authlib-injector）。来源那行写服务器名。
+        bool authlib = false;
+        /// 第三方认证服务器的显示名（服务端给的 serverName）。微软 / 离线账号为空。
+        QString serverName;
         /// 这个账号自己的头像（调用方裁好的方形脸）。空 = 画首字母。
         QImage face = {};
         /// 刷新令牌失效、必须重新登录（微软账号才有）。来源那行改写「需要重新登录」，行尾给「重新登录」。
@@ -161,6 +165,8 @@ public:
     static QString addAccountMenuName() { return QStringLiteral("accountSkinAddMenu"); }
     static QString addMicrosoftActionName() { return QStringLiteral("accountSkinAddMicrosoft"); }
     static QString addOfflineActionName() { return QStringLiteral("accountSkinAddOffline"); }
+    /// 「添加账号」菜单里第三方认证那一项。
+    static QString addAuthlibActionName() { return QStringLiteral("accountSkinAddAuthlib"); }
     static QString offlineRowName() { return QStringLiteral("accountOfflineRow"); }
     static QString statusLabelName() { return QStringLiteral("accountSkinStatus"); }
     static QString statusErrorLabelName() { return QStringLiteral("accountSkinStatusError"); }
@@ -201,6 +207,10 @@ public:
     /// 账号来源，行里名字下面那一行小字，也是「添加账号」菜单里的两项。
     static QString microsoftAccountText() { return tr("微软账号"); }
     static QString offlineAccountText() { return tr("离线账号"); }
+    /// 第三方认证那一项。用「第三方认证」而不是「Exter ned Login」之类：它说的就是
+    /// "这台服务器的账号"，不含"正版 / 破解"的意思。
+    static QString authlibAccountText() { return tr("第三方认证"); }
+    static QString authlibMenuText() { return tr("第三方认证（authlib-injector）"); }
     static QString copyUuidText() { return tr("复制 UUID"); }
     /// 需要重新登录的微软账号：来源那行小字（危险色）与行尾按钮。
     static QString needsReloginText() { return tr("需要重新登录"); }
@@ -211,9 +221,13 @@ public:
         return tr("本地皮肤仅在启动器内显示，游戏内按名称分配默认皮肤。");
     }
     static QString previewNoteSteve() { return tr("游戏内按名称分配默认皮肤。"); }
+    /// 第三方认证账号：预览是内置默认外观（皮肤在认证服务器那边，不在官方服务）。
+    static QString previewNoteThirdParty() {
+        return tr("第三方认证账号的皮肤由认证服务器管理，此处显示默认外观。");
+    }
     static QString switchButtonText() { return tr("切换到所选"); }
     static QString removeButtonText() { return tr("删除所选"); }
-    static QString refreshButtonText() { return tr("刷新外观"); }
+    static QString refreshButtonText() { return tr("刷新档案"); }
     static QString uploadButtonText() { return tr("上传皮肤…"); }
     /// 离线账号那一颗（见 `setOfflineSkinState()`）。用词和图片选择框/Coding plan 里那句
     /// 「更换皮肤…」一致 —— 它换的只是**启动器里**显示的那张，不是游戏里那张脸。
@@ -250,6 +264,11 @@ public:
     static QString offlineIdentityText(const QString &name) {
         return tr("已登录为「%1」（离线登录）").arg(name);
     }
+    /// 第三方认证那一档。服务器名跟着写在括号里：同一个角色名在两台认证服务器上是两个人，
+    /// 只写名字的话用户看不出这一条是谁。
+    static QString authlibIdentityText(const QString &name, const QString &serverName) {
+        return tr("已登录为「%1」（第三方认证：%2）").arg(name, serverName);
+    }
     /// 未登录时页头副题那一句。账号列表空着时整块收起、不再摆占位行，状态只在这里说一次。
     static QString notLoggedInNote() { return tr("未登录"); }
     static QString loginHintNote() {
@@ -271,6 +290,8 @@ public:
 signals:
     /// 用户要加一个账号（开始走微软登录）。
     void loginRequested();
+    /// 用户要加一个第三方认证账号（弹出服务器 / 用户名 / 密码那一张表单）。
+    void authlibLoginRequested();
     /// 用户填了个离线名字要加进来。
     /// @param name 已经 trim 过的名字（合不合法由接收方判，见文件头那两条约定）。
     void offlineAccountRequested(const QString &name);
@@ -355,6 +376,7 @@ private:
     QMenu *m_addAccountMenu = nullptr;
     QAction *m_addMicrosoftAction = nullptr;
     QAction *m_addOfflineAction = nullptr;
+    QAction *m_addAuthlibAction = nullptr;
     QWidget *m_offlineRow = nullptr;
     QWidget *m_statusErrorRow = nullptr;
     ElidedLabel *m_statusErrorLabel = nullptr;

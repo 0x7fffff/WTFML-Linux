@@ -12,12 +12,14 @@ int main(int argc, char *argv[]) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
     QApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     PopupWindowGuard popupGuard(app);  // 防漏：每块顶层浮层一上屏就验无边框 + 半透明
     app.setFont(Theme::textFont(app.font(), Theme::TextRole::Body));
     Q_INIT_RESOURCE(icons);
     QTemporaryDir processSandbox;
     if (!processSandbox.isValid()) return 2;
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(".minecraft"));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath("agent"));
 
     // ---------- 设置沙盒：必须在**第一个 QSettings 对象出现之前**重定向 ----------
@@ -307,12 +309,12 @@ int main(int argc, char *argv[]) {
         // "Forge 那条上画着 NeoForge 的狐狸"，图标这东西没人会去逐条核对，只能靠这条钉住。
         const int iconSize = MainWindowUI::versionTreeIconSize();
         bool iconsWired = loaderTree != nullptr &&
-                          loaderTree->topLevelItemCount() == 8;
+                          loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             QTreeWidgetItem *row = loaderTree->topLevelItem(i);
             const int id = row->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
             if (id < 0 || id == MainWindowUI::modLoaderNoneIndex()) {
-                continue;  // 「预设」「Fabric API」和「不装」各自有自己的图（分开验）
+                continue;  // 「Fabric API」和「不装」各自有自己的图（分开验）
             }
             const QIcon icon = row->icon(MainWindowUI::loaderTreeKeyColumn());
             iconsWired = iconsWired && !icon.isNull() &&
@@ -322,8 +324,8 @@ int main(int argc, char *argv[]) {
         check(iconsWired, "五条加载器上各是自己那个加载器的标志（图标和下标一一对应，没串行）",
               QStringLiteral("size=%1").arg(iconSize));
         const QIcon noneIcon =
-            loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
-                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 2)
+            loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1
+                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 1)
                       ->icon(MainWindowUI::loaderTreeKeyColumn())
                 : QIcon();
         check(!noneIcon.isNull() &&
@@ -1190,12 +1192,12 @@ int main(int argc, char *argv[]) {
     // 那棵树刚搭好时**一个子条目都没有**：版本列表要点开某一条加载器才去拉
     // （拉的过程和结果都由 MainWindow 灌，见 mw_check 那几节）。
     {
-        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
+        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             noChildren = noChildren && loaderTree->topLevelItem(i)->childCount() == 0;
         }
-        check(noChildren, "开局八条（五条加载器 + 隐藏的 Fabric API 行 + 预设行 + 隐藏的不装行）"
-                          "底下都是空的（版本列表要点开那条才去拉）");
+        check(noChildren, "开局七条（五条加载器、Fabric API 和纯原版）"
+                          "底下都是空的，由控制器填入");
     }
     // 两个占位串必须**都非空**：空串会让 QComboBox 在往空模型里插第一批数据时
     // 静默选中第 0 项（qcombobox.cpp:1753-1759）。界面初始值用"一个都没装"那一个。
@@ -1227,12 +1229,12 @@ int main(int argc, char *argv[]) {
                                     : QStringLiteral("<null>"));
         // 六条都点得动：这一组里没有"灰着不让人点"的条目 —— 用户点到哪条
         // 就是改用哪条（本启动器一次只装一个加载器，"不兼容"说的是不能同时装，
-        // 不是这一条点不得）。「预设」那一行点它开的是弹窗（P1），一样要可点。
-        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
+        // 不是这一条点不得）。
+        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             allEnabled = allEnabled && loaderTree->topLevelItem(i)->flags().testFlag(Qt::ItemIsEnabled);
         }
-        check(allEnabled, "八条顶层条目一律可点（没有灰着的那一条）");
+        check(allEnabled, "顶层条目初始化时可用");
     }
 
     std::printf("===== E2. 滚轮防护（行为验证） =====\n");
@@ -1643,7 +1645,7 @@ int main(int argc, char *argv[]) {
             for (auto *child : window.findChildren<QWidget *>()) {
                 if (child->minimumSizeHint().width() > 500)
                     std::printf("LAYOUT-WIDTH %s %s min=%d hint=%d\n", child->metaObject()->className(),
-                        qPrintable(child->objectName()), child->minimumSizeHint().width(), child->sizeHint().width());
+                        qUtf8Printable(child->objectName()), child->minimumSizeHint().width(), child->sizeHint().width());
             }
         }
         // 这一条钉的是上面 ② 那半句事实：最小宽度**没有**跟着长。哪天有人把
@@ -3094,10 +3096,10 @@ int main(int argc, char *argv[]) {
             }
         }
         check(requests.size() == 2 && requests.at(0).first == real.key &&
-                  requests.at(0).second == MainWindowUI::HomeQuickAction::Select &&
+                  requests.at(0).second == MainWindowUI::HomeQuickAction::Edit &&
                   requests.at(1).first == real.key &&
                   requests.at(1).second == MainWindowUI::HomeQuickAction::Launch,
-              "★★ U31b 点卡片只发「设为当前」（Select），点卡上那颗 ▶ 才发「启动」（Launch）",
+              "★★ U31b 点卡片发「开实例设置」（Edit），点卡上那颗 ▶ 才发「启动」（Launch）",
               QStringLiteral("收到 %1 次").arg(requests.size()));
 
         // 「当前」那枚小字只给 `item.current` 那一张：一排里同时摆着"当前"和别的实例时，
@@ -3314,79 +3316,45 @@ int main(int argc, char *argv[]) {
         QApplication::processEvents();
     }
 
-    std::printf("\n===== U40c. 附魔那张表：「和上一行同一件」那一列 =====\n");
-    // ------------------------------------------------------------------
-    // 一本书能带好几条附魔、一件装备本来也可能已经有好几条 —— 表格一行只放得下一条，
-    // 所以第五列勾上 = 并进**上一行**那一件（分组在 controller，`runAnvilPlan()`）。
-    // 这里钉页面：那一列在、第一行没有"上一行"所以灰着、勾完读得回来、删掉第一行之后
-    // 新的第一行也跟着灰回去。
-    // ------------------------------------------------------------------
+    std::printf("\n===== U40c. 附魔助手的材料与目标 =====\n");
     {
         ToolboxPage page;
         page.resize(900, 560);
-        page.show();
-        // 和 controller 一样：附魔那一片搭出来之后再灌表。
         page.showTool(ToolboxPage::Tool::Anvil);
-        page.setEnchantmentChoices(
-            {{QStringLiteral("sharpness"), QStringLiteral("锋利")},
-             {QStringLiteral("unbreaking"), QStringLiteral("耐久")}});
-        QApplication::processEvents();
-        auto *rowsHost = page.findChild<QWidget *>(QStringLiteral("anvilRows"));
-        auto *addRow = page.findChild<QPushButton *>(QStringLiteral("anvilAddRow"));
+        page.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利"), 5},
+                                    {QStringLiteral("mending"), QStringLiteral("经验修补"), 1}});
+        auto *addItem = page.findChild<QPushButton *>(QStringLiteral("anvilAddItem"));
+        auto *addBook = page.findChild<QPushButton *>(QStringLiteral("anvilAddBook"));
         auto *rename = page.findChild<QCheckBox *>(QStringLiteral("anvilRename"));
-        check(rowsHost != nullptr && addRow != nullptr && rename != nullptr,
-              "★★ U40c 附魔那一页：一行行输入区、「加一行」、改名开关都在");
-        if (rename != nullptr) {
-            check(!rename->isChecked() && !page.anvilRename(),
-                  "★ U40c 「顺带改名」默认不勾（改名那 1 级默认不算）");
-            rename->setChecked(true);
-            check(page.anvilRename(),
-                  "★★ U40c 勾上 ⇒ `anvilRename()` 读得回来（controller 拿它决定算不算那 1 级）");
-        }
-        if (rowsHost != nullptr && addRow != nullptr) {
-            // 「同上一件」= 并进上一行那一件：它是「物品」下拉的一项，第一行没有上一行，所以第一行的下拉里没有这一项。
-            const auto kindsAt = [&page](int row) -> QComboBox * {
-                const auto combos = page.findChildren<QComboBox *>();
-                int seen = -1;
-                for (QComboBox *combo : combos) {
-                    if (!combo->isVisibleTo(&page) || combo->findData(QStringLiteral("book")) < 0) continue;
-                    if (++seen == row) return combo;
-                }
-                return nullptr;
-            };
-            QComboBox *first = kindsAt(0);
-            check(first != nullptr && first->findData(QStringLiteral("same")) < 0 && first->count() == 2,
-                  "★★ U40c 一进来那一行：物品下拉只有「附魔书 / 装备」，第一行没有「同上一件」");
-
-            addRow->click();
-            QApplication::processEvents();
-            QComboBox *second = kindsAt(1);
-            check(second != nullptr && second->findData(QStringLiteral("same")) >= 0,
-                  "★ U40c 加一行 ⇒ 新那一行的物品下拉里多出「同上一件」");
-            if (second != nullptr) {
-                second->setCurrentIndex(second->findData(QStringLiteral("same")));
-                const QList<ToolboxPage::AnvilRow> rows = page.anvilRows();
-                check(rows.size() == 2 && rows.at(1).sameAsPrevious && !rows.at(0).sameAsPrevious,
-                      "★★ U40c 选「同上一件」⇒ `anvilRows()` 读得回来（第一行恒 false）",
-                      QStringLiteral("%1 行").arg(rows.size()));
-                // 「已用次数」描述的是那一件东西 ⇒ 并进上一行时这一格归上一行管、灰掉。
-                const auto spins = page.findChildren<QSpinBox *>();
-                QList<QSpinBox *> uses;
-                for (QSpinBox *spin : spins)
-                    if (spin->isVisibleTo(&page) && spin->suffix() == QStringLiteral(" 次")) uses << spin;
-                check(uses.size() == 2 && uses.at(0)->isEnabled() && !uses.at(1)->isEnabled(),
-                      "★★ U40c 并进上一行 ⇒ 这一行自己的「已用次数」灰掉");
+        check(addItem && addBook && rename && !page.anvilRename(), "U40c 可分别添加物品和书，重命名默认关闭");
+        if (addItem && addBook && rename) {
+            addItem->click();
+            addBook->click();
+            const auto cards = page.findChildren<QWidget *>(QStringLiteral("anvilMaterial"));
+            check(cards.size() == 2, "U40c 每件材料有独立输入");
+            if (cards.size() == 2) {
+                auto *uses = cards.first()->findChild<QSpinBox *>(QStringLiteral("anvilPriorUses"));
+                auto *addEnchant = cards.first()->findChild<QPushButton *>(QStringLiteral("anvilAddEnchantment"));
+                uses->setValue(6);
+                addEnchant->click();
+                addEnchant->click();
+                const auto enchants = cards.first()->findChildren<QComboBox *>(QStringLiteral("anvilEnchantment"));
+                enchants.at(0)->setCurrentIndex(1);
+                enchants.at(1)->setCurrentIndex(2);
+                check(page.anvilMaterials().first().uses == 6
+                          && page.anvilMaterials().first().enchantments.size() == 2
+                          && page.anvilMaterials().last().isBook,
+                      "U40c 多个附魔共享材料的铁砧次数，书的状态独立");
+                auto *goal = page.findChild<QWidget *>(QStringLiteral("anvilGoal"));
+                goal->findChild<QComboBox *>(QStringLiteral("anvilEnchantment"))->setCurrentIndex(2);
+                auto *rank = goal->findChild<QSpinBox *>(QStringLiteral("anvilLevel"));
+                check(rank->maximum() == 1 && page.anvilGoal().value(QStringLiteral("mending")) == 1,
+                      "U40c 目标单独选择，等级不超过附魔上限");
             }
-            // 往回设置：第一行传 sameAsPrevious=true 也不能生效（第一行没有上一行）。
-            page.setAnvilRows({{QStringLiteral("sharpness"), 3, true, 0, true},
-                               {QStringLiteral("unbreaking"), 2, false, 1, true}});
-            const QList<ToolboxPage::AnvilRow> restored = page.anvilRows();
-            check(restored.size() == 2 && !restored.at(0).sameAsPrevious && restored.at(1).sameAsPrevious &&
-                      !restored.at(1).isBook == false,
-                  "★ U40c 程序设置整表：第一行的「同上一件」被忽略，后面的行保留");
+            page.findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
+            rename->setChecked(true);
+            check(page.anvilRename() && page.anvilMinimizeOperations(), "U40c 支持铁砧次数优化和同时重命名");
         }
-        page.close();
-        QApplication::processEvents();
     }
 
     std::printf("\n===== U43. 版本树上面的筛选框（「版本树没有过滤/搜索」） =====\n");

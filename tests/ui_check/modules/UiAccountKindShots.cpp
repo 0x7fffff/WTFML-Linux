@@ -96,7 +96,7 @@ int UiAccountKindShots(QApplication &app) {
                         scroll = qobject_cast<QScrollArea *>(w);
                     std::printf("%s pane %d, note %d lines, edit %d, dialog %d, looks bottom %d / window %d, "
                                 "scroll max %d, viewer %dx%d, right gap %d\n",
-                                qPrintable(QFileInfo(file).fileName()), pane ? pane->width() : -1, noteLines,
+                                qUtf8Printable(QFileInfo(file).fileName()), pane ? pane->width() : -1, noteLines,
                                 edit != nullptr && edit->isVisible() ? edit->width() : -1, dialog->width(),
                                 looks ? looks->mapTo(&window, QPoint(0, looks->height())).y() : -1, window.height(),
                                 scroll ? scroll->verticalScrollBar()->maximum() : -1, viewer ? viewer->width() : -1,
@@ -162,7 +162,7 @@ int UiAccountKindShots(QApplication &app) {
                 worst = qMax(worst, qMax(qAbs(atOpen[i].width() - settled[i].width()),
                                          qAbs(atOpen[i].height() - settled[i].height())));
             }
-            std::printf("open-%s: worst key-widget drift %d px\n", qPrintable(pass), worst);
+            std::printf("open-%s: worst key-widget drift %d px\n", qUtf8Printable(pass), worst);
             constexpr int frameW = 360;
             QImage strip(frameW * frames.size() + 6 * (frames.size() - 1),
                          frames.first().height() * frameW / frames.first().width(), QImage::Format_RGB32);
@@ -198,7 +198,7 @@ int UiAccountKindShots(QApplication &app) {
         }
     }
     if (sheet.save(QDir(out).filePath(QStringLiteral("contact.png")))) ++saved;
-    std::printf("account-kind shots: %d saved to %s\n", saved, qPrintable(out));
+    std::printf("account-kind shots: %d saved to %s\n", saved, qUtf8Printable(out));
     std::fflush(stdout);
     return saved == cells.size() + 3 ? 0 : 1;
 }

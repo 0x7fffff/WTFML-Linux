@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "HomeQuickLimit.hpp"
 #include "ListRowDelegate.hpp"
 #include "controllers/HomeQuickController.hpp"
 #include "controllers/MainWindowViewData.hpp"
@@ -6,7 +7,11 @@
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "controllers/ImportController.hpp"
+#include "controllers/LauncherPreferencesController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "SettingsPageParts.hpp"
+#include <QKeyEvent>
+#include <QScopeGuard>
 int MwWorkspaceCheck(QApplication &app) {
         // ---------- 主页「最近 / 收藏」两排：只有一个「当前」 ----------
         //
@@ -82,6 +87,73 @@ int MwWorkspaceCheck(QApplication &app) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixture.path());
         {
+            FakeIconServer releases;
+            releases.headers = QByteArrayLiteral("Connection: close\r\n");
+            const bool listening = releases.start();
+            check(listening, "关于页更新：本地发布接口可用");
+            if (listening) {
+                const QString previousVersion = app.applicationVersion();
+                const auto restoreVersion = qScopeGuard([&] { app.setApplicationVersion(previousVersion); });
+                app.setApplicationVersion(QStringLiteral("0.6.9"));
+                QMainWindow aboutWindow;
+                MainWindowUI about(&aboutWindow);
+                LauncherPreferencesController controller(
+                    &about, nullptr, nullptr, nullptr, nullptr,
+                    {.releaseApiUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest")
+                                               .arg(releases.server.serverPort()))});
+                aboutWindow.show();
+                about.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                about.showSettingsCategory(QStringLiteral("about"));
+                app.processEvents();
+                const auto *runtime = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    QStringLiteral("settingsGroup-about-runtime"));
+                const auto *people = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    QStringLiteral("settingsGroup-about-people"));
+                auto *version = aboutWindow.findChild<QLabel *>(MainWindowUI::aboutVersionLabelName());
+                auto *button = about.aboutCheckUpdateButton();
+                auto *status = aboutWindow.findChild<QLabel *>(QStringLiteral("aboutUpdateStatus"));
+                auto *link = aboutWindow.findChild<QPushButton *>(QStringLiteral("aboutReleaseLink"));
+                check(version && version->isVisible() && version->text() == QStringLiteral("0.6.9") &&
+                          button && button->isVisible() && runtime && runtime->body()->isHidden() &&
+                          people && people->body()->isHidden() && releases.requests == 0,
+                      "关于页首屏显示版本和检查入口，详情折叠，打开时不联网");
+                // 用户协议：正文由 LauncherPreferencesController 读运行时资源后交给界面。
+                const auto *agreementSection = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    MainWindowUI::aboutUserAgreementSectionName());
+                const auto *agreement = aboutWindow.findChild<QLabel *>(
+                    MainWindowUI::aboutUserAgreementLabelName());
+                check(agreementSection != nullptr && !agreementSection->isHidden() && agreement != nullptr &&
+                          agreement->text().contains(QStringLiteral("再分发")),
+                      "关于页的用户协议折叠节显示正文",
+                      agreement != nullptr ? agreement->text().left(24) : QString());
+                if (button && status && link) {
+                    const QString releaseList = MainWindowUI::aboutSourceUrl() + QStringLiteral("/releases");
+                    const auto checkResponse = [&](const QByteArray &body, int httpStatus,
+                                                   const QString &expected, const QString &target) {
+                        releases.body = body;
+                        releases.status = httpStatus;
+                        const int before = releases.requests;
+                        button->click();
+                        check(!button->isEnabled() && status->text().contains(QStringLiteral("正在检查")),
+                              "检查中显示状态并禁用按钮");
+                        button->click();
+                        const bool finished = pumpUntil([&] { return button->isEnabled(); }, 5000);
+                        check(finished && status->text().contains(expected) && link->toolTip() == target &&
+                                  releases.requests == before + 1,
+                              "检查结果和 GitHub 发布链接正确，连续点击只发一次请求",
+                              status->text());
+                    };
+                    checkResponse(R"({"tag_name":"v0.6.10","html_url":"https://example.invalid/"})", 200,
+                                  QStringLiteral("发现新版本 v0.6.10"), releaseList + QStringLiteral("/tag/v0.6.10"));
+                    checkResponse(R"({"tag_name":"v0.6.9"})", 200, QStringLiteral("已是最新"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.8"})", 200, QStringLiteral("高于最新正式版"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.10-rc.1","prerelease":true})", 200,
+                                  QStringLiteral("无法识别"), releaseList);
+                    checkResponse(QByteArrayLiteral("{}"), 500, QStringLiteral("请稍后重试"), releaseList);
+                }
+            }
+        }
+        {
             QSettings parent(QStringLiteral("WTFML-check"), QStringLiteral("mw-module"));
             parent.setValue(QStringLiteral("Sandbox/ParentSentinel"), QStringLiteral("keep-parent"));
             parent.sync();
@@ -133,6 +205,10 @@ int MwWorkspaceCheck(QApplication &app) {
             QSettings settings;
             settings.setValue(QStringLiteral("Launcher/Folders"), QStringList{gameRoot});
             settings.setValue(QStringLiteral("Launcher/CurrentFolder"), gameRoot);
+            // 主页实例带的两项数量出厂默认是 0（隐藏），这一节要测「收藏马上出现在主页」，
+            // 所以显式放开到上限，不靠出厂默认值。
+            settings.setValue(QStringLiteral("Home/FavoriteCount"), kHomeQuickMaxCount);
+            settings.setValue(QStringLiteral("Home/RecentCount"), kHomeQuickMaxCount);
         }
         AppPaths::setMinecraftDir(gameRoot);
         QString accountError;
@@ -283,6 +359,111 @@ int MwWorkspaceCheck(QApplication &app) {
                 check(picker == nullptr || !picker->isVisible(),
                       "opening a full page closes the floating instance popover");
             }
+        }
+        {
+            const QString sourcePath = AppPaths::versionDir(version) + QStringLiteral("/options.txt");
+            const QString targetId = QStringLiteral("workspace-defaults-target");
+            const QString targetPath = AppPaths::versionDir(targetId) + QStringLiteral("/options.txt");
+            const QByteArray source = "fov:0.25\nkey_key.jump:key.keyboard.p\nkey_mod.menu:key.keyboard.q\ncustom:source\n";
+            const QByteArray target = "fov:0.5\nkey_key.jump:key.keyboard.space\nkey_mod.menu:key.keyboard.z\ncustom:target\n";
+            const auto readOptions = [](const QString &path) {
+                QFile file(path);
+                return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+            };
+            const auto press = [host](const QString &name, const QList<int> &answers) {
+                auto *page = host->pageContainer()->findChild<InstanceSettingsDialog *>();
+                auto *button = page ? page->findChild<QPushButton *>(name) : nullptr;
+                if (!button || !button->isVisibleTo(page)) return 0;
+                PromptAnswerer answerer(answers);
+                answerer.start();
+                button->click();
+                return int(answerer.answered.size());
+            };
+            const auto openActions = [&](const QString &id) {
+                QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                                          Q_ARG(QString, id), Q_ARG(QString, QStringLiteral("operationsmenu")));
+                app.processEvents();
+            };
+            QMetaObject::invokeMethod(&window, "openInstallPage", Qt::DirectConnection, Q_ARG(QString, version));
+            auto *installKeys = window.findChild<QCheckBox *>(MainWindowUI::installDefaultKeysName());
+            auto *installOptions = window.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName());
+            check(installKeys && installOptions && !installKeys->isEnabled() && !installOptions->isEnabled(),
+                  "installer starts with both custom groups unavailable");
+            const auto openGameSettings = [&] {
+                window.ui()->openToolboxTab(QStringLiteral("gameSettings"));
+                app.processEvents();
+            };
+            const auto fovSlider = [&]() -> QSlider * {
+                auto *editor = window.findChild<QWidget *>("presetValue_fov");
+                return editor ? editor->findChild<QSlider *>() : nullptr;
+            };
+            openGameSettings();
+            auto *optionGroup = window.findChild<QWidget *>("gameSettingsOptions");
+            if (!installKeys || !installOptions || !optionGroup || !fovSlider()) return 2;
+            auto *slider = fovSlider();
+            slider->setSliderDown(true);
+            slider->setValue(85);
+            slider->setValue(90);
+            check(!installOptions->isEnabled() && !QSettings().contains(QStringLiteral("GameDefaults/Options")),
+                  "dragging previews the option before the slider is released");
+            slider->setSliderDown(false);
+            check(installOptions->isEnabled() && !installKeys->isEnabled() &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap() ==
+                          QVariantMap{{QStringLiteral("fov"), QStringLiteral("0.5")}},
+                  "editing settings activates only the matching install checkbox and saves the edited option");
+            optionGroup->findChild<QPushButton *>("presetOptionsResetAll")->click();
+            check(!installOptions->isEnabled() && !QSettings().contains(QStringLiteral("GameDefaults/Options")),
+                  "restoring options clears their saved overrides and disables the install checkbox");
+
+            writeFileAt(sourcePath, source);
+            openActions(version);
+            const int keysSaved = press(QStringLiteral("instanceSaveDefaultKeys"), {0});
+            const int optionsSaved = press(QStringLiteral("instanceSaveDefaultOptions"), {0});
+            check(keysSaved == 1 && optionsSaved == 1 && readOptions(sourcePath) == source &&
+                      QSettings().value(QStringLiteral("GameDefaults/Keys")).toMap().size() == 1 &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap().size() == 1,
+                  "存为默认分别记录两组原版项目，来源文件原样保留");
+
+            host->dismiss();
+            app.processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            makeInstalledVersion(QDir(AppPaths::versionsDir()), targetId);
+            writeFileAt(targetPath, target);
+            openActions(targetId);
+            check(press(QStringLiteral("instanceUseDefaultKeys"), {1}) == 1 && readOptions(targetPath) == target,
+                  "取消使用默认键位时保留实例文件");
+            check(press(QStringLiteral("instanceUseDefaultKeys"), {0, 0}) == 2 &&
+                      readOptions(targetPath) == QByteArray(target).replace("key.keyboard.space", "key.keyboard.p"),
+                  "使用默认键位只替换原版键位，保留模组键位和选项");
+            check(press(QStringLiteral("instanceUseDefaultOptions"), {0, 0}) == 2 &&
+                      readOptions(targetPath) == QByteArray(target).replace("key.keyboard.space", "key.keyboard.p")
+                                                                   .replace("fov:0.5", "fov:0.25") &&
+                      readOptions(sourcePath) == source,
+                  "使用默认选项保留键位和未知字段");
+            host->dismiss();
+            app.processEvents();
+            openGameSettings();
+            auto *bindingGroup = window.findChild<SettingsParts::ExpandSection *>("gameSettingsBindings");
+            if (!bindingGroup || !fovSlider()) return 2;
+            bindingGroup->setExpanded(true, false);
+            auto *jump = bindingGroup->findChild<QPushButton *>("presetValue_key_key.jump");
+            check(jump && jump->text() == QStringLiteral("P") && fovSlider()->value() == 80,
+                  "settings refresh both groups after capturing values from an instance");
+            if (!jump) return 2;
+            jump->click();
+            QKeyEvent pressKey(QEvent::KeyPress, Qt::Key_R, Qt::NoModifier);
+            QApplication::sendEvent(jump, &pressKey);
+            fovSlider()->setValue(94);
+            check(installKeys->isEnabled() && installOptions->isEnabled() &&
+                      QSettings().value(QStringLiteral("GameDefaults/Keys")).toMap().value("key_key.jump").toString() == "key.keyboard.r" &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap().value("fov").toString() == "0.6" &&
+                      readOptions(sourcePath) == source,
+                  "replacing captured values updates the shared groups without touching the source instance");
+            installKeys->setChecked(true);
+            bindingGroup->findChild<QPushButton *>("presetReset_key_key.jump")->click();
+            check(!installKeys->isEnabled() && !installKeys->isChecked() && installOptions->isEnabled() &&
+                      jump->text() == QStringLiteral("空格"),
+                  "resetting the last key override clears the corresponding installer selection");
         }
         {
             auto *activity = window.findChild<ActivityCenterController *>();

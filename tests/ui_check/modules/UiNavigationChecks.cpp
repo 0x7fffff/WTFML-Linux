@@ -103,18 +103,9 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
             // 下标就是 VersionManager::LoaderKind 的顺序 + 末尾那条「不装」——
             // 下标和枚举之间只有一处翻译（loaderKindFromIndex），这里把它排整齐就少一个
             // "点了 A 装成 B"的机会。
-            // （P1）：树顶多了第六行「预设」—— 它不是加载器，身份是负数的
-            // `installPresetRowRole()`，**插在「不装」前面**（于是「不装」的树上是 5、
-            // 表里的下标仍旧是 4）。下面按"表里的下标 → 树上第几行"翻：
-            // none 之前一对一，none 及其后整体后移一位。
-            // 树上第 1 行是「Fabric API」（紧贴 Fabric，#167），「不装」前面还有一条「预设」。
-            const auto treeRowForLoader = [](int loaderIndex) {
-                return loaderIndex == 0 ? 0
-                       : loaderIndex < MainWindowUI::modLoaderNoneIndex() ? loaderIndex + 1
-                                                                          : loaderIndex + 2;
-            };
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 2,
-                  "树上 = 五条加载器 + 一条「Fabric API」行 + 一条「预设」行",
+            const auto treeRowForLoader = [](int index) { return index == 0 ? 0 : index + 1; };
+            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 1,
+                  "树上有加载器、Fabric API 和纯原版行",
                   loaderTree != nullptr ? QString::number(loaderTree->topLevelItemCount())
                                         : QStringLiteral("<null>"));
             for (int i = 0; i < texts.size() && loaderTree != nullptr &&
@@ -134,42 +125,6 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
                 // 兜底，给错了会让人以为这条是原版）。
                 check(!item->icon(MainWindowUI::loaderTreeKeyColumn()).isNull(),
                       QString("第 %1 条前面挂着标志（%2）").arg(i).arg(texts.value(i)));
-            }
-            // 第 5 条是「不装」：五个加载器占 0..4 是有讲究的（见上）。树上它是第 6 行
-            // （「预设」那一行插在它前面）。
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == 8 &&
-                      loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn()) ==
-                          QStringLiteral("不安装（纯原版）") &&
-                      MainWindowUI::modLoaderNoneIndex() == 5,
-                  "第 5 条是「不装（纯原版）」（0..4 留给五个加载器；树下标的映射没动，"
-                  "只是树上多了一行预设）",
-                  loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
-                      ? loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn())
-                      : QStringLiteral("<缺>"));
-            // 那条「预设」行：字 / 身份 / 小字（「未选择」）三样。
-            {
-                QTreeWidgetItem *presetRow = loaderTree != nullptr
-                                                 ? loaderTree->topLevelItem(
-                                                       MainWindowUI::modLoaderNoneIndex() + 1)
-                                                 : nullptr;
-                check(presetRow != nullptr &&
-                          presetRow->text(MainWindowUI::loaderTreeKeyColumn()) ==
-                              MainWindowUI::installPresetRowText() &&
-                          presetRow->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole)
-                                  .toInt() == MainWindowUI::installPresetRowRole() &&
-                          presetRow->data(MainWindowUI::loaderTreeKeyColumn(),
-                                          MainWindowUI::rowSubTextRole())
-                                  .toString() == MainWindowUI::installPresetSummaryText(0) &&
-                          !presetRow->icon(MainWindowUI::loaderTreeKeyColumn()).isNull(),
-                      "★ 「预设」那一行在「不装」前面：写「预设」、身份是负数、小字「未选择」、"
-                      "前面挂着拼图（P1）",
-                      presetRow != nullptr
-                          ? presetRow->text(MainWindowUI::loaderTreeKeyColumn()) +
-                                QStringLiteral(" / ") +
-                                presetRow->data(MainWindowUI::loaderTreeKeyColumn(),
-                                                MainWindowUI::rowSubTextRole())
-                                    .toString()
-                          : QStringLiteral("<缺>"));
             }
             // 搭出来的这一刻五条全收着：底下那条版本号是点开才出现的（要求
             // "点击以后展开版本"），一上来就摊开会把安装按钮挤下去。
@@ -244,9 +199,32 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               "「← 返回版本列表」跟着安装页在下载页");
         check(downloadPage != nullptr && !isAncestor(homePage, installBtn),
               "「安装」不在主页（它只在下载页的安装页上）");
+        const auto instanceButtonNames = [&]() {
+            QSet<QString> names;
+            if (instancePage != nullptr) {
+                for (const QPushButton *button : instancePage->findChildren<QPushButton *>()) {
+                    // 没名字的（空状态那颗「去下载页装新版本」、隐藏着的新建预设）不点名。
+                    if (!button->objectName().isEmpty()) names.insert(button->objectName());
+                }
+            }
+            return names;
+        };
+        const auto expectedInstanceButtons = [] {
+            return QSet<QString>{QStringLiteral("groupInstanceButton"),     QStringLiteral("instanceFolderPill"),
+                                 QStringLiteral("addFolderButton"),         QStringLiteral("importModpackButton"),
+                                 QStringLiteral("instanceModeClient"),      QStringLiteral("instanceModeServer"),
+                                 QStringLiteral("newClientButton"),
+                                 QStringLiteral("newServerButton"),         QStringLiteral("instanceFilterVanilla"),
+                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterUpdatable"),
+                                 QStringLiteral("instanceFilterRecent"),    QStringLiteral("serverFilter0"),
+                                 QStringLiteral("serverFilter1"),           QStringLiteral("serverFilter2"),
+                                 QStringLiteral("serverFilter3")};
+        };
         check(instancePage != nullptr && isAncestor(instancePage, folderList) &&
                   isAncestor(instancePage, instanceList) &&
-                  instancePage->findChildren<QPushButton *>().size() == 17,
+                  instanceButtonNames() == expectedInstanceButtons(),
+              // 不再数总数（12-03 新建实例 / 隐藏的新建预设两颗进来时，总数 17 就悄悄对不上了，见 873ba766），
+              // 改成按 objectName 点名：有名字的按钮就是下面这张表，多一颗少一颗都要在这里说一声。
               // 13 变 17：服务端模式的四颗筛选 chip（serverFilter0..3）也挂在实例页上，页内一共 17 颗。
               // UI 7b 从 11 变 14：页头那颗文件夹胶囊（instanceFolderPill，点开是文件夹浮层）
               // + 空状态那两颗（「去下载页装新版本」「导入整合包…」）。
@@ -277,9 +255,8 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // 实例行行尾那三颗（齿轮/上箭头/垃圾桶）**不是按钮**：它们是代理画出来的格子，
               // 数不进来（它们的命中在 mw_check 里量）。
               "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 四颗筛选 chip",
-              QString::number(instancePage != nullptr
-                                  ? instancePage->findChildren<QPushButton *>().size()
-                                  : -1));
+              (instanceButtonNames() - expectedInstanceButtons()).values().join(QLatin1Char(',')) + QStringLiteral(" / 缺：") +
+                  (expectedInstanceButtons() - instanceButtonNames()).values().join(QLatin1Char(',')));
         // 「停止游戏…」删干净了没有 —— 按 objectName **反着找**（照上面「移除文件夹…」
         // 那两条的写法）。产品那头 stopGameButtonName() 已经删掉了，所以判据里只能写
         // 字面量，而这条要钉的正是"它找不回来了"。

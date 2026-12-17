@@ -19,8 +19,9 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QRegularExpression>
-#include <QUuid>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QUuid>
 
 #include <algorithm>
 #include <limits>
@@ -34,10 +35,222 @@ namespace {
 constexpr int kListedContextMin = 1024;
 constexpr int kListedContextMax = 10000000;
 constexpr int kListedOutputMax = 1000000;
+/// 列模型最多翻几页、最多收多少个：翻页是为了把分页的网关列全；两道闸是防止坏端点把内存吃光。
+constexpr int kMaxModelListPages = 20;
+constexpr int kMaxListedModels = 5000;
+/// 图片输入实测用的 2×2 像素 PNG（够小、任何网关都收），转成 data URL 直接内联。
+const char *kProbeImageDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf"
+    "7gP9i18U1AAAAABJRU5ErkJggg==";
 
 int listedLimit(const QJsonValue &value, int minimum, int maximum) {
     const qint64 raw = value.toInteger();
     return raw >= minimum && raw <= maximum ? int(raw) : 0;
+}
+
+/// 模态数组里有没有图片：只认明写的条目；空数组 / 不是数组都算「没声明」。
+std::optional<bool> modalitiesHaveImage(const QJsonValue &value) {
+    if (!value.isArray()) return std::nullopt;
+    bool sawAny = false;
+    for (const QJsonValue &item : value.toArray()) {
+        const QString modality = item.toString().toLower();
+        if (modality.isEmpty()) continue;
+        sawAny = true;
+        if (modality.contains(QLatin1String("image")) || modality.contains(QLatin1String("vision"))) {
+            return true;
+        }
+    }
+    return sawAny ? std::optional<bool>(false) : std::nullopt;
+}
+
+/// 模型条目里明写的「收不收图片」。各家字段不一样，但都只认自己声明的那几个：
+/// DeepSeek 的 `input_modalities`、OpenRouter 的 `architecture.input_modalities` / `architecture.modality`、
+/// 网关常见的 `capabilities.vision` 与 `supports_vision`。一个字都没写就返回 `nullopt`。
+std::optional<bool> declaredImageSupport(const QJsonObject &object) {
+    if (const auto direct = modalitiesHaveImage(object.value(QStringLiteral("input_modalities")))) {
+        return direct;
+    }
+    if (const auto modalities = modalitiesHaveImage(object.value(QStringLiteral("modalities")))) {
+        return modalities;
+    }
+    const QJsonObject architecture = object.value(QStringLiteral("architecture")).toObject();
+    if (const auto nested = modalitiesHaveImage(architecture.value(QStringLiteral("input_modalities")))) {
+        return nested;
+    }
+    const QString modality = architecture.value(QStringLiteral("modality")).toString();
+    if (!modality.isEmpty()) {
+        // OpenRouter 的写法是 `text+image->text`：只看箭头左边（输入侧）。
+        const QString input = modality.section(QLatin1String("->"), 0, 0).toLower();
+        if (input.contains(QLatin1String("image"))) return true;
+        if (input.contains(QLatin1String("text"))) return false;
+    }
+    const QJsonValue capabilities = object.value(QStringLiteral("capabilities"));
+    if (capabilities.isArray()) {
+        if (const auto listed = modalitiesHaveImage(capabilities)) return listed;
+    } else if (capabilities.isObject()) {
+        const QJsonObject caps = capabilities.toObject();
+        for (const QString &key : {QStringLiteral("vision"), QStringLiteral("image_input"),
+                                   QStringLiteral("images"), QStringLiteral("image")}) {
+            const QJsonValue value = caps.value(key);
+            if (value.isBool()) return value.toBool();
+        }
+    }
+    for (const QString &key : {QStringLiteral("supports_vision"), QStringLiteral("supports_images"),
+                               QStringLiteral("vision"), QStringLiteral("image_input"),
+                               QStringLiteral("multimodal")}) {
+        const QJsonValue value = object.value(key);
+        if (value.isBool()) return value.toBool();
+    }
+    return std::nullopt;
+}
+
+/// 一页模型列表：解析出来的条目，以及下一页怎么取（没有下一页就是无效 URL）。
+struct ModelPage {
+    QList<Agent::ModelInfo> models;
+    QUrl next;
+    /// 服务端明说还有更多、但没给能跟的游标 / 链接：列表列不全，调用方要如实告诉用户。
+    bool truncated = false;
+};
+
+/// 下一页地址只认同一套 scheme + host + port，且不带 userinfo / 片段：分页链接由服务端给，
+/// 不能让它把请求带到别的主机上去。
+int effectivePort(const QUrl &url) {
+    if (url.port() > 0) return url.port();
+    return url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0 ? 443 : 80;
+}
+
+bool isSameEndpoint(const QUrl &candidate, const QUrl &reference) {
+    if (!candidate.isValid() || candidate.host().isEmpty()) return false;
+    if (!candidate.userInfo().isEmpty() || candidate.hasFragment()) return false;
+    return candidate.scheme().compare(reference.scheme(), Qt::CaseInsensitive) == 0 &&
+           candidate.host().compare(reference.host(), Qt::CaseInsensitive) == 0 &&
+           effectivePort(candidate) == effectivePort(reference);
+}
+
+ModelPage parseModelPage(const QByteArray &body, const QUrl &currentUrl) {
+    ModelPage page;
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (document.isNull()) return page;
+    QJsonArray entries;
+    QJsonObject root;
+    if (document.isArray()) {
+        entries = document.array();
+    } else if (document.isObject()) {
+        root = document.object();
+        // 绝大多数是 `data`；少数网关用 `models` / `items`。只取第一个是数组的那个。
+        for (const QString &key : {QStringLiteral("data"), QStringLiteral("models"),
+                                   QStringLiteral("items")}) {
+            const QJsonValue value = root.value(key);
+            if (value.isArray()) {
+                entries = value.toArray();
+                break;
+            }
+        }
+    }
+    for (const QJsonValue &value : std::as_const(entries)) {
+        Agent::ModelInfo info;
+        QJsonObject object;
+        if (value.isString()) {
+            info.id = value.toString();
+        } else if (value.isObject()) {
+            object = value.toObject();
+            info.id = object.value(QStringLiteral("id")).toString();
+            if (info.id.isEmpty()) info.id = object.value(QStringLiteral("model")).toString();
+            info.name = object.value(QStringLiteral("name")).toString();
+            if (info.name.isEmpty()) {
+                info.name = object.value(QStringLiteral("display_name")).toString();
+            }
+            // 上下文窗口：DeepSeek 用 `context_window`，OpenRouter 用 `context_length`。
+            QJsonValue window = object.value(QStringLiteral("context_window"));
+            if (!window.isDouble()) window = object.value(QStringLiteral("context_length"));
+            info.contextWindow = listedLimit(window, kListedContextMin, kListedContextMax);
+            QJsonValue output = object.value(QStringLiteral("max_output_tokens"));
+            if (!output.isDouble()) output = object.value(QStringLiteral("max_completion_tokens"));
+            const int listedOutput = listedLimit(output, 1, kListedOutputMax);
+            // 输出上限达到或超过上下文就当没给（保存校验要求最大输出严格小于上下文窗口）。
+            info.maxOutput = info.contextWindow > 0 && listedOutput >= info.contextWindow
+                                 ? 0
+                                 : listedOutput;
+            info.supportsImages = declaredImageSupport(object);
+        }
+        if (info.id.isEmpty()) continue;
+        page.models.append(info);
+    }
+    if (root.isEmpty()) return page;
+
+    // 分页：先认 `links.next`（完整或相对地址），再认 `has_more` + 游标。
+    const QJsonValue linksNext = root.value(QStringLiteral("links")).toObject().value(QStringLiteral("next"));
+    const QJsonValue plainNext = root.value(QStringLiteral("next"));
+    bool refusedNext = false;  // 看到了下一页、但不能跟（换了主机）：列表没列全，要如实说。
+    for (const QJsonValue &candidate : {linksNext, plainNext}) {
+        if (!candidate.isString()) continue;
+        const QString text = candidate.toString().trimmed();
+        if (text.isEmpty()) continue;
+        if (text.startsWith(QLatin1String("http"), Qt::CaseInsensitive) || text.startsWith(QLatin1Char('/'))) {
+            const QUrl resolved = currentUrl.resolved(QUrl(text));
+            if (isSameEndpoint(resolved, currentUrl)) {
+                page.next = resolved;
+                return page;
+            }
+            refusedNext = true;  // 跨主机的链接不跟
+            continue;
+        }
+    }
+    const bool hasMore = root.value(QStringLiteral("has_more")).toBool(false);
+    if (!hasMore) {
+        page.truncated = refusedNext;
+        return page;
+    }
+    // 游标分页：参数名跟着服务端给的那个字段走（`last_id` 是 Anthropic 那一套的 `after_id`）。
+    struct CursorField {
+        const char *field;
+        const char *param;
+    };
+    static const CursorField cursorFields[] = {
+        {"next_cursor", "cursor"}, {"cursor", "cursor"}, {"last_id", "after_id"},
+        {"after", "after"},        {"next_id", "after"}, {"next", "after"},
+    };
+    for (const CursorField &field : cursorFields) {
+        const QJsonValue value = root.value(QLatin1String(field.field));
+        if (!value.isString()) continue;
+        const QString cursor = value.toString().trimmed();
+        if (cursor.isEmpty() || cursor.startsWith(QLatin1String("http"), Qt::CaseInsensitive)) continue;
+        QUrl url = currentUrl;
+        QUrlQuery query(url.query());
+        query.addQueryItem(QLatin1String(field.param), cursor);
+        url.setQuery(query);
+        if (isSameEndpoint(url, currentUrl)) page.next = url;
+        break;
+    }
+    if (!page.next.isValid()) page.truncated = true;
+    return page;
+}
+
+/// 请求体里有没有图片内容块（判断「这次被拒是不是因为图片」）。
+bool payloadHasImageParts(const QJsonObject &payload) {
+    for (const QJsonValue &message : payload.value(QStringLiteral("messages")).toArray()) {
+        const QJsonValue content = message.toObject().value(QStringLiteral("content"));
+        if (!content.isArray()) continue;
+        for (const QJsonValue &part : content.toArray()) {
+            if (part.toObject().value(QStringLiteral("type")).toString() ==
+                QLatin1String("image_url")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// 错误体是不是在说「这个模型不收图片」。只认「提到图片 / 视觉 / 多模态」并且「带拒绝措辞」的那种，
+/// 免得把普通的参数错误也算成模型不支持图片。
+bool bodyRejectsImageInput(const QByteArray &body) {
+    const QString text = QString::fromUtf8(body.left(8192)).toLower();
+    if (text.isEmpty()) return false;
+    static const QRegularExpression subject(
+        QStringLiteral(R"((?:image|images|vision|multimodal|multi-modal|图片|图像|视觉|多模态))"));  // i18n-ignore
+    static const QRegularExpression refusal(QStringLiteral(
+        R"((?:not support|unsupported|does not support|doesn't support|do not support|cannot|can't|invalid|unknown|not allowed|not permitted|not enabled|不支持|不接受|不收|无法|不能|非法|无效|未启用))"));  // i18n-ignore
+    return subject.match(text).hasMatch() && refusal.match(text).hasMatch();
 }
 
 int clampTimeout(int seconds) { return qBound(5, seconds, 600); }
@@ -411,67 +624,190 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
     }
     // 没有密钥也照发（只是不带认证头）：不少本机网关的 /models 不校验密钥；
     // 需要密钥的服务会回 401，下面按状态码写清原因。
-    QNetworkRequest networkRequest{QUrl(AgentProviderAdapters::modelsUrl(validationProfile))};
-    networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                               QNetworkRequest::ManualRedirectPolicy);
-    networkRequest.setTransferTimeout(clampTimeout(request.timeoutSec) * 1000);
-    networkRequest.setRawHeader("Accept", "application/json");
-    // 拉模型列表/连接测试同样带 UA：这两条也常被 Cloudflare 按 UA 拦掉。
-    networkRequest.setRawHeader("User-Agent", "WTFML-Agent/1");
+    const QUrl firstUrl(AgentProviderAdapters::modelsUrl(validationProfile));
     const QByteArray authName = AgentProviderAdapters::authHeaderName(validationProfile);
     const QByteArray authValue =
         AgentProviderAdapters::authHeaderValue(validationProfile, request.apiKey);
+    const int timeoutSec = clampTimeout(request.timeoutSec);
+    const QString id = request.requestId;
+
+    // 列模型是一次性的：不走 m_active 那套流式状态机，拿到就解析、解析完就完事。
+    // 分页的网关要把页翻完才能说「列全了」，所以这里用一个跨页的状态把它串起来。
+    struct ListState {
+        QList<Agent::ModelInfo> models;
+        QSet<QString> seen;
+        int pages = 0;
+        bool truncated = false;
+    };
+    const auto state = std::make_shared<ListState>();
+    const QPointer<OpenAiCompatibleClient> self(this);
+    const auto fetchPage = std::make_shared<std::function<void(const QUrl &)>>();
+    *fetchPage = [this, self, id, state, authName, authValue, timeoutSec, fetchPage](const QUrl &url) {
+        if (!self || m_shuttingDown) return;
+        QNetworkRequest networkRequest{url};
+        networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                                    QNetworkRequest::ManualRedirectPolicy);
+        networkRequest.setTransferTimeout(timeoutSec * 1000);
+        networkRequest.setRawHeader("Accept", "application/json");
+        // 拉模型列表/连接测试同样带 UA：这两条也常被 Cloudflare 按 UA 拦掉。
+        networkRequest.setRawHeader("User-Agent", "WTFML-Agent/1");
+        if (!authName.isEmpty() && !authValue.isEmpty()) {
+            networkRequest.setRawHeader(authName, authValue);
+        }
+        QNetworkReply *reply = m_manager->get(networkRequest);
+        connect(reply, &QNetworkReply::finished, this,
+                [this, self, id, state, reply, url, fetchPage] {
+                    const QByteArray body = reply->readAll();
+                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    reply->deleteLater();
+                    if (!self || m_shuttingDown) return;
+                    ++state->pages;
+                    if (status < 200 || status >= 300) {
+                        QString summary;
+                        if (status == 0) {
+                            summary = classifyNetworkError(reply).message;
+                        } else if (status == 401) {
+                            summary = tr("接口返回 401：密钥无效或未填写。");
+                        } else if (status == 403) {
+                            summary = tr("接口返回 403：密钥无权访问。");
+                        } else if (status == 404) {
+                            summary = tr("接口返回 404：该服务不提供模型列表。");
+                        } else if (status >= 300 && status < 400) {
+                            summary = tr("接口返回 %1：地址被重定向，请填写最终地址。").arg(status);
+                        } else {
+                            summary = tr("接口返回 %1。").arg(status);
+                        }
+                        emit modelsListed(id, false, {}, summary);
+                        return;
+                    }
+                    if (body.size() > maxResponseBytes()) {
+                        emit modelsListed(id, false, {}, tr("模型列表响应超过 16 MB 上限。"));
+                        return;
+                    }
+                    const ModelPage page = parseModelPage(body, url);
+                    for (const Agent::ModelInfo &info : page.models) {
+                        if (state->seen.contains(info.id)) continue;
+                        state->seen.insert(info.id);
+                        state->models.append(info);
+                    }
+                    // 还有下一页就接着翻；两道闸（页数 / 条数）到了就照实标「未列全」。
+                    if (page.next.isValid() && state->pages < kMaxModelListPages &&
+                        state->models.size() < kMaxListedModels) {
+                        (*fetchPage)(page.next);
+                        return;
+                    }
+                    if (page.next.isValid() || page.truncated) state->truncated = true;
+                    std::sort(state->models.begin(), state->models.end(),
+                              [](const Agent::ModelInfo &left, const Agent::ModelInfo &right) {
+                                  return left.id.compare(right.id, Qt::CaseInsensitive) < 0;
+                              });
+                    if (state->models.isEmpty()) {
+                        emit modelsListed(id, false, {}, tr("接口未返回任何模型。"));
+                        return;
+                    }
+                    emit modelsListed(id, true, state->models,
+                                      state->truncated
+                                          ? tr("已获取 %1 个模型（接口还有更多，未能全部列出）。")
+                                                .arg(state->models.size())
+                                          : tr("已获取 %1 个模型。").arg(state->models.size()));
+                });
+    };
+    (*fetchPage)(firstUrl);
+}
+
+void OpenAiCompatibleClient::probeImageSupport(const Agent::ModelRequest &request) {
+    if (m_shuttingDown) return;
+    if (m_manager == nullptr) {
+        m_manager = new QNetworkAccessManager(this);
+        m_ownsManager = true;
+    }
+    const AgentProviderProfile wireProfile = [&request] {
+        AgentProviderProfile profile;
+        profile.baseUrl = request.baseUrl;
+        profile.model = request.model;
+        profile.authMode = request.authMode;
+        return profile;
+    }();
+    QString problem;
+    bool localOrLan = false;
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &localOrLan, &problem)) {
+        emit imageSupportProbed(request.requestId, false, false, problem);
+        return;
+    }
+    if (request.model.trimmed().isEmpty()) {
+        emit imageSupportProbed(request.requestId, false, false, tr("请先选择模型。"));
+        return;
+    }
+    // 最小的一次对话：一句「回 OK」加一张 2×2 像素图，不带流式 / 温度 / 工具 / 输出上限，
+    // 尽量只留「收不收图片」这一个变量 —— 这些字段各家认得不一致，带上反而会多出一堆无关的 400。
+    const QJsonObject payload{
+        {QStringLiteral("model"), request.model},
+        {QStringLiteral("stream"), false},
+        {QStringLiteral("messages"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("role"), QStringLiteral("user")},
+             {QStringLiteral("content"),
+              QJsonArray{
+                  QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                              {QStringLiteral("text"), QStringLiteral("Reply with OK.")}},
+                  QJsonObject{{QStringLiteral("type"), QStringLiteral("image_url")},
+                              {QStringLiteral("image_url"),
+                               QJsonObject{{QStringLiteral("url"),
+                                            QString::fromLatin1(kProbeImageDataUrl)}}}}}}}}}};
+    QNetworkRequest networkRequest{QUrl(AgentProviderAdapters::chatCompletionsUrl(wireProfile))};
+    networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                               QNetworkRequest::ManualRedirectPolicy);
+    networkRequest.setTransferTimeout(clampTimeout(request.timeoutSec) * 1000);
+    networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    networkRequest.setRawHeader("Accept", "application/json");
+    networkRequest.setRawHeader("User-Agent", "WTFML-Agent/1");
+    const QByteArray authName = AgentProviderAdapters::authHeaderName(wireProfile);
+    const QByteArray authValue = AgentProviderAdapters::authHeaderValue(wireProfile, request.apiKey);
     if (!authName.isEmpty() && !authValue.isEmpty()) {
         networkRequest.setRawHeader(authName, authValue);
     }
-    QNetworkReply *reply = m_manager->get(networkRequest);
-    // 列模型是一次性的：不走 m_active 那套流式状态机，拿到就解析、解析完就完事。
+    // 实测不是对话：不进 m_active、不报用量、不写会话日志。
+    QNetworkReply *reply = m_manager->post(networkRequest,
+                                           QJsonDocument(payload).toJson(QJsonDocument::Compact));
     connect(reply, &QNetworkReply::finished, this, [this, reply, id = request.requestId] {
         const QByteArray body = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
-        if (status < 200 || status >= 300) {
-            QString summary;
-            if (status == 0) summary = classifyNetworkError(reply).message;
-            else if (status == 401) summary = tr("接口返回 401：密钥无效或未填写。");
-            else if (status == 403) summary = tr("接口返回 403：密钥无权访问。");
-            else if (status == 404) summary = tr("接口返回 404：该服务不提供模型列表。");
-            else if (status >= 300 && status < 400)
-                summary = tr("接口返回 %1：地址被重定向，请填写最终地址。").arg(status);
-            else summary = tr("接口返回 %1。").arg(status);
-            emit modelsListed(id, false, {}, summary);
+        if (m_shuttingDown) return;
+        if (status >= 200 && status < 300) {
+            emit imageSupportProbed(id, true, true, tr("接口接受了图片输入。"));
             return;
         }
-        const QJsonDocument document = QJsonDocument::fromJson(body);
-        QList<Agent::ModelInfo> models;
-        for (const QJsonValue &value : document.object().value(QStringLiteral("data")).toArray()) {
-            const QJsonObject object = value.toObject();
-            const QString modelId = object.value(QStringLiteral("id")).toString();
-            if (modelId.isEmpty()) continue;
-            const bool known = std::any_of(models.cbegin(), models.cend(),
-                                           [&modelId](const Agent::ModelInfo &entry) {
-                                               return entry.id == modelId;
-                                           });
-            if (known) continue;
-            Agent::ModelInfo info;
-            info.id = modelId;
-            // DeepSeek 的 `/models` 带 `context_window` 与 `max_output_tokens`；输出上限达到或超过
-            // 上下文就当没给（保存校验要求最大输出严格小于上下文窗口）。
-            info.contextWindow = listedLimit(object.value(QStringLiteral("context_window")),
-                                             kListedContextMin, kListedContextMax);
-            const int output = listedLimit(object.value(QStringLiteral("max_output_tokens")), 1,
-                                           kListedOutputMax);
-            info.maxOutput = info.contextWindow > 0 && output >= info.contextWindow ? 0 : output;
-            models.append(info);
-        }
-        std::sort(models.begin(), models.end(), [](const Agent::ModelInfo &left, const Agent::ModelInfo &right) {
-            return left.id.compare(right.id, Qt::CaseInsensitive) < 0;
-        });
-        if (models.isEmpty()) {
-            emit modelsListed(id, false, {}, tr("接口未返回任何模型。"));
+        if (status == 0) {
+            emit imageSupportProbed(id, false, false, classifyNetworkError(reply).message);
             return;
         }
-        emit modelsListed(id, true, models, tr("已获取 %1 个模型。").arg(models.size()));
+        if (status == 401 || status == 403) {
+            emit imageSupportProbed(id, false, false, tr("接口返回 %1：密钥无效或无权访问。").arg(status));
+            return;
+        }
+        if (status == 429) {
+            emit imageSupportProbed(id, false, false, tr("接口返回 429：请求被限流。"));
+            return;
+        }
+        if (status >= 500) {
+            emit imageSupportProbed(id, false, false, tr("接口返回 %1：服务暂时不可用。").arg(status));
+            return;
+        }
+        if (status >= 300 && status < 400) {
+            emit imageSupportProbed(id, false, false,
+                                    tr("接口返回 %1：地址被重定向，请填写最终地址。").arg(status));
+            return;
+        }
+        // 4xx：只有错误体明说「不收图片」才算测出结论；其余（参数不认、模型名写错……）一律算没测出来。
+        const QString summary = bodySummary(body);
+        if (bodyRejectsImageInput(body)) {
+            emit imageSupportProbed(id, true, false,
+                                    summary.isEmpty() ? tr("接口拒绝了图片输入。") : summary);
+            return;
+        }
+        emit imageSupportProbed(id, false, false,
+                                summary.isEmpty() ? tr("接口返回 %1。").arg(status) : summary);
     });
 }
 
@@ -692,6 +1028,19 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, QNetworkReply
     }
     if (status >= 300) {
         collectReportedUsage(request->reportedUsage, QJsonDocument::fromJson(body).object());
+        // 带图片的请求被端点按「不收图片」拒掉：先告诉上层（记住这个模型不收图片，下次别再白发），
+        // 再把错误改成一眼能看懂的那句。这一条排在 `stream_options` 降级重试之前：
+        // 去掉用量选项重试也还是会被拒，白白多发一次。
+        if (payloadHasImageParts(request->payload) && bodyRejectsImageInput(body)) {
+            Agent::Error error = classifyHttpStatus(status, body);
+            error.retryable = false;
+            error.message = tr("当前模型不接受图片输入：%1").arg(error.message);
+            const QString profileId = request->profileId;
+            const QString model = request->payload.value(QStringLiteral("model")).toString();
+            failRequest(requestId, error);
+            emit imageInputRejected(profileId, model);
+            return;
+        }
         // 端点拒了 `stream_options`：**不靠解析错误体**判断。兼容端点的拒绝方式五花八门
         // （中文报错、只回一句 `Invalid request`、FastAPI 的 422），识别不到就等于
         // 每条消息都失败。所以：只要请求带了该选项、又是 400/422，就去掉重试一次；

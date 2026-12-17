@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.6.3 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.6.4 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -202,10 +202,12 @@ set(HEADER_FILES
     src/launcher/LibraryRules.hpp
     # 「导出启动脚本」那份 .bat 的正文（纯值进、文本出，验证工程逐条钉住）。
     src/launcher/LaunchScriptExport.hpp
+    src/launcher/LaunchWrapper.hpp
     src/launcher/ProcessPriority.hpp
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
     src/auth/AccountStore.hpp
+    src/auth/AuthlibClient.hpp
     src/auth/SkinApi.hpp
     src/auth/TokenStore.hpp
     src/util/SecretProtector.hpp
@@ -227,6 +229,8 @@ set(HEADER_FILES
     src/agent/AgentLoop.hpp
     src/agent/AgentSkill.hpp
     src/agent/AgentPromptLibrary.hpp
+    src/agent/AgentSkillLibrary.hpp
+    src/agent/AgentSkillToolEngine.hpp
     src/agent/AgentWorkspaceStore.hpp
     src/agent/AgentLaunchHost.hpp
     src/agent/AgentPlayHost.hpp
@@ -320,6 +324,7 @@ set(HEADER_FILES
     src/manage/VersionManagerInternals.hpp
     src/manage/VersionDisplay.hpp
     src/manage/VersionIntegrity.hpp
+    src/manage/MissingFilesContext.hpp
     src/manage/UpdatePolicy.hpp
     src/manage/UpdateRollback.hpp
     src/manage/BackupFiles.hpp
@@ -454,6 +459,8 @@ set(HEADER_FILES
     src/util/NbtTree.hpp
     src/util/ServerPing.hpp
     src/util/ErrorReport.hpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源，见该文件头）。
+    src/util/UserAgreement.hpp
     src/util/DownloadDiagnostics.hpp
     # 几个完整句子接成一段：中文直接相接，英文那一个空格在译文里。
     src/util/SentenceJoin.hpp
@@ -596,10 +603,12 @@ set(SOURCE_FILES
     src/controllers/ServerListController.cpp
     src/launcher/LauncherManager.cpp
     src/launcher/AsciiPathAlias.cpp
+    src/launcher/LaunchWrapper.cpp
     src/launcher/ProcessPathLimit.cpp
     src/launcher/VersionInheritance.cpp
     src/auth/AuthManager.cpp
     src/auth/AccountStore.cpp
+    src/auth/AuthlibClient.cpp
     src/auth/SkinApi.cpp
     src/auth/TokenStore.cpp
     src/util/SecretProtector.cpp
@@ -620,6 +629,8 @@ set(SOURCE_FILES
     src/agent/AgentLoop.cpp
     src/agent/AgentSkill.cpp
     src/agent/AgentPromptLibrary.cpp
+    src/agent/AgentSkillLibrary.cpp
+    src/agent/AgentSkillToolEngine.cpp
     src/agent/AgentWorkspaceStore.cpp
     src/agent/AgentTestLaunch.cpp
     src/agent/AgentTestLaunchToolEngine.cpp
@@ -642,6 +653,9 @@ set(SOURCE_FILES
     src/agent/AgentRepairState.cpp
     src/agent/AgentSessionStateBlock.cpp
     src/agent/AgentArtifactStore.cpp
+    # #389：用户显式附加的图片与文本（存储、预检）。
+    src/agent/AgentAttachmentStore.cpp
+    src/agent/AgentAttachmentPolicy.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
@@ -690,6 +704,7 @@ set(SOURCE_FILES
     src/controllers/AgentControllerSessions.cpp
     src/controllers/AgentControllerInstances.cpp
     src/controllers/AgentControllerSend.cpp
+    src/controllers/AgentControllerAttachments.cpp
     src/controllers/AgentControllerSkills.cpp
     src/controllers/AgentControllerMcp.cpp
     src/controllers/AgentControllerModel.cpp
@@ -727,6 +742,8 @@ set(SOURCE_FILES
     src/manage/VersionManagerExport.cpp
     src/manage/VersionDisplay.cpp
     src/manage/VersionIntegrity.cpp
+    # 「文件缺失」提示转发给智能体时的全量正文（纯函数）。
+    src/manage/MissingFilesContext.cpp
     src/manage/UpdatePolicy.cpp
     src/manage/UpdateRollback.cpp
     src/manage/BackupFiles.cpp
@@ -835,6 +852,8 @@ set(SOURCE_FILES
     src/util/ThemeImage.cpp
     src/util/SystemMemory.cpp
     src/util/StorageAvailability.cpp
+    # 写权限判据与「向 Windows 要一次管理员授权」（见 src/util/Elevation.hpp）。
+    src/util/Elevation.cpp
     # Linux 移植：此源文件使用 Windows 注册表和 Shell，Linux 目标需要替代实现。
     src/util/FileAssociations.cpp
     src/util/SevenZip.cpp
@@ -844,6 +863,8 @@ set(SOURCE_FILES
     src/util/ServerPing.cpp
     src/util/ErrorReport.cpp
     src/util/DownloadDiagnostics.cpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源，见 src/util/UserAgreement.hpp）。
+    src/util/UserAgreement.cpp
     # 本地搜索的拼音兼容：见 src/util/SearchText.hpp。SearchTextData.cpp 是生成文件
     # （数据源 Unicode Unihan kMandarin，Unicode License V3），别手改。
     src/util/SearchText.cpp
@@ -858,6 +879,7 @@ set(SOURCE_FILES
     src/tools/ArmorTrim.cpp
     src/controllers/ArmorTrimPreviewController.cpp
     ui/AccountSkinDialog.cpp
+    ui/AuthlibLoginPrompt.cpp
     ui/GameLogWindow.cpp
     # 运行输出共用模型：上面那一窗和 ServerConsolePage 都直接用它。
     ui/RuntimeOutputModel.cpp
@@ -865,6 +887,7 @@ set(SOURCE_FILES
     ui/AgentMarkdown.cpp
     ui/AgentMessageView.cpp
     ui/AgentComposer.cpp
+    ui/AgentAttachmentStrip.cpp
     # 智能体页按职责拆成五个文件：页头 / 对话流 / 会话抽屉 / 构造分段 / 内部小部件。
     ui/AgentPage.cpp
     ui/AgentPageParts.cpp
@@ -910,7 +933,6 @@ set(SOURCE_FILES
     ui/InstanceFilesSelection.cpp
     ui/InstanceFilesPageFilter.cpp
     ui/InstanceFilesPageScroll.cpp
-    ui/InstanceFilesPageInfoPanel.cpp
     ui/InstanceFilesPageStructures.cpp
     ui/InstanceFilesPageCapabilities.cpp
     ui/InstanceFilesPageDirectoryStats.cpp
@@ -943,6 +965,8 @@ set(SOURCE_FILES
     # 技能提示词与后续诊断知识。提示词正文不在 AgentSkill.cpp 里；改 .md 后
     # 只重编这份资源。验证工程通过 wtfml_core_runtime 带同一份 qrc。
     assets/agent/agent.qrc
+    # 用户协议正文（两份 .txt）。验证工程通过 wtfml_core_runtime 带同一份 qrc。
+    assets/legal/legal.qrc
     ui/VersionTreeDelegate.cpp
     ui/LoadingState.cpp
     ui/ResourceDetailPage.cpp
@@ -1117,6 +1141,11 @@ target_link_libraries(WTFMinecraftLauncher PRIVATE
     Qt6::Gui
     Qt6::Concurrent
 )
+
+if(WIN32)
+    # src/util/Elevation.cpp：ShellExecuteExW(runas) 与 ACL 读写。
+    target_link_libraries(WTFMinecraftLauncher PRIVATE shell32 advapi32)
+endif()
 
 if(WTFML_STRICT_WARNINGS)
     # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。

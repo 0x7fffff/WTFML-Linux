@@ -912,7 +912,7 @@ int UiInstanceOverridesChecks() {
             // ---- 分组那一行（「分组…」按钮 + 它底下那个浮层）----
             const QList<QPair<QString, QString>> groups = {
                 {QStringLiteral("原版"), QStringLiteral("default-vanilla")},
-                {QStringLiteral("可安装mod"), QStringLiteral("default-moddable")},
+                {QStringLiteral("可装模组"), QStringLiteral("default-moddable")},
             };
             dialog.setGroupChoices(groups, QStringLiteral("default-moddable"));
             check(groupRowOf(dialog, 0) != nullptr && groupRowOf(dialog, 1) != nullptr &&
@@ -923,23 +923,23 @@ int UiInstanceOverridesChecks() {
                   "★ U0h 浮层第一项是「未分组」（它不是某一组，是这一列的「没有归属」）",
                   groupRowOf(dialog, 0)->text());
             check(groupRowOf(dialog, 1)->text() == QStringLiteral("原版") &&
-                      groupRowOf(dialog, 2)->text() == QStringLiteral("可安装mod"),
+                      groupRowOf(dialog, 2)->text() == QStringLiteral("可装模组"),
                   "U0h 后面几行按调用方递进来的顺序（名字就是组名，id 才是身份）");
             check(dialog.chosenGroupId() == QStringLiteral("default-moddable"),
                   "U0h chosenGroupId() 读的是**当前那一行的组 id**（不是行上的字）",
                   dialog.chosenGroupId());
             check(!groupRowOf(dialog, 2)->isEnabled() && groupRowOf(dialog, 1)->isEnabled() &&
                       groupRowOf(dialog, 0)->isEnabled(),
-                  "★ U0h 当前那一行（第 2 行 = 可安装mod）灰着、其余两行亮着 —— "
+                  "★ U0h 当前那一行（第 2 行 = 可装模组）灰着、其余两行亮着 —— "
                   "「已经在这一组里了」是灰着的那一行说的",
-                  QStringLiteral("未分组 %1 / 原版 %2 / 可安装mod %3")
+                  QStringLiteral("未分组 %1 / 原版 %2 / 可装模组 %3")
                       .arg(groupRowOf(dialog, 0)->isEnabled())
                       .arg(groupRowOf(dialog, 1)->isEnabled())
                       .arg(groupRowOf(dialog, 2)->isEnabled()));
             check(!groupRowOf(dialog, 2)->toolTip().isEmpty(),
                   "★ U0h 灰着的那一行配了一句为什么（灰着不说话 = 用户以为界面坏了）",
                   groupRowOf(dialog, 2)->toolTip());
-            check(groupButtonOf(dialog)->toolTip().contains(QStringLiteral("可安装mod")),
+            check(groupButtonOf(dialog)->toolTip().contains(QStringLiteral("可装模组")),
                   "★ U0h 按钮上的字是**固定的**（用户给的就是「分组…」），当前值走 tooltip",
                   groupButtonOf(dialog)->toolTip());
             // 点另一行 = 换到那一组，浮层跟着收起来。
@@ -1185,9 +1185,13 @@ int UiInstanceOverridesChecks() {
             // 就是概览，这一节里量几何的那些判据都是在那上面量的。
             dialog.showPage(Dlg::launchCategoryKey());
             dialog.showPage(Dlg::overviewCategoryKey());
+            // 启动包装器那一行在「高级选项」里，和其他行同一个形状 —— 它也是一个
+            // 两项的档位下拉框 + 一格控件，所以一起数进来（少它一条，"以后新加一项会不会
+            // 悄悄漏掉档位"那件事就没有断言盯着）。
             const QStringList fields = {Dlg::javaPathField(),      Dlg::xmxField(),
                                         Dlg::xmsField(),           Dlg::extraJvmArgsField(),
-                                        Dlg::windowModeField(),    Dlg::windowWidthField()};
+                                        Dlg::windowModeField(),    Dlg::windowWidthField(),
+                                        Dlg::launchWrapperField()};
             bool allChoices = true;
             bool allRows = true;
             QStringList wrong;
@@ -1205,16 +1209,16 @@ int UiInstanceOverridesChecks() {
                 }
             }
             check(allChoices,
-                  "★★ U1 六项「跟随全局 / 自定义」各是一个**两项的下拉框**（下标 0「跟随全局」、"
+                  "★★ U1 七项「跟随全局 / 自定义」各是一个**两项的下拉框**（下标 0「跟随全局」、"
                   "下标 1「自定义」，文字就是那两句产品文案）",
-                  wrong.isEmpty() ? QStringLiteral("六项都是")
+                  wrong.isEmpty() ? QStringLiteral("七项都是")
                                   : wrong.join(QStringLiteral(" / ")));
             const QList<QRadioButton *> leftoverRadios = dialog.findChildren<QRadioButton *>();
             check(leftoverRadios.isEmpty(),
                   "★★ U1 这一整页里**一个单选框都不剩**（用户原话「所有单选框换成下拉的」）",
                   QStringLiteral("还剩 %1 颗").arg(leftoverRadios.size()));
             check(allRows,
-                  "★★ U1 那六项「档位那一格」的 objectName 没变（choiceRowName() 照样找得回来）");
+                  "★★ U1 那七项「档位那一格」的 objectName 没变（choiceRowName() 照样找得回来）");
             check(choiceText(dialog, Dlg::javaPathField(), Dlg::choiceCustomIndex()) ==
                       Dlg::customText(),
                   "U1 下拉框里那两句就是约定的产品文案（「跟随全局」那句在别的行要写清当前值）");
@@ -1315,8 +1319,8 @@ int UiInstanceOverridesChecks() {
                 const Dlg::Override fresh = dialog.override();
                 check(!fresh.javaPath.has_value() && !fresh.xmx.has_value() &&
                           !fresh.xms.has_value() && !fresh.autoMemory.has_value() &&
-                          !fresh.extraJvmArgs.has_value(),
-                      "U2 全新对话框五项一项覆盖都没有（默认全跟随）");
+                          !fresh.extraJvmArgs.has_value() && !fresh.launchWrapper.has_value(),
+                      "U2 全新对话框六项一项覆盖都没有（默认全跟随）");
             }
             check(hintOf(dialog, Dlg::javaPathField()) ==
                       Dlg::followHint(QStringLiteral("C:/全局/java.exe")),

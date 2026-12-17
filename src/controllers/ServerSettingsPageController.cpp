@@ -36,6 +36,7 @@
 #include "manage/InstanceIconLookup.hpp"
 #include "presets/PresetModInstaller.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "manage/WorldFiles.hpp"
 #include "server/ServerModel.hpp"
 #include "server/ServerPropertiesForm.hpp"
@@ -93,6 +94,19 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 [this](int section) {
                     mergeEdits(static_cast<int>(m_page->section()), section);
                     using Section = ServerSettingsPage::Section;
+                    if (section == static_cast<int>(Section::Launch)) {
+                        const QString root = AppPaths::javaDir();
+                        using Scan = QFutureWatcher<QMap<int, QStringList>>;
+                        auto *scan = new Scan(this);
+                        connect(scan, &Scan::finished, this, [this, scan, root, id = m_serverId] {
+                            scan->deleteLater();
+                            if (m_page && id == m_serverId && root == AppPaths::javaDir())
+                                m_page->setJavaRuntimeChoices(scan->result());
+                        });
+                        scan->setFuture(QtConcurrent::run([root] {
+                            return GlobalJavaSettings::scanAvailableJavaPaths(root);
+                        }));
+                    }
                     if (section == static_cast<int>(Section::Backups)) {
                         refreshWorlds();
                         refreshWorldEditor();
@@ -156,7 +170,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
                                            MainWindow::tr("请先保存或放弃存档修改。"));
                 return;
             }
-            m_owner.m_serverRun->start(m_serverId);
+            m_owner.activateServerRow(m_serverId);
         });
         connect(m_page, &ServerSettingsPage::stopRequested, this, [this] { m_owner.m_serverRun->stop(m_serverId); });
         connect(m_page, &ServerSettingsPage::openDirectoryRequested, this, [this] {
@@ -164,14 +178,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 QDesktopServices::openUrl(QUrl::fromLocalFile(ServerRegistry::describe(m_serverId).dirPath));
         });
         connect(m_page, &ServerSettingsPage::consoleRequested, this, [this] {
-            if (m_serverId.isEmpty()) return;
-            if (m_page->launchSettingsChanged() || m_page->rawEdited() || !m_page->changedOnly().isEmpty()) {
-                InlineMessage::information(m_owner.m_ui->overlay(), m_page->windowTitle(),
-                                           MainWindow::tr("请先保存或放弃修改。"));
-                return;
-            }
-            const QString id = m_serverId;
-            if (m_owner.m_ui->overlay()->dismiss()) m_owner.openServerConsole(id);
+            if (!m_serverId.isEmpty()) m_owner.openServerConsole(m_serverId);
         });
         connect(m_page, &ServerSettingsPage::launchSaveRequested, this, [this] { saveLaunchSettings(); });
         auto *worldEditor = m_page->worldEditor();
@@ -269,7 +276,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setSection(ServerSettingsPage::Section::Overview);
     refresh();
     const auto info = ServerRegistry::readMeta(serverId);
-    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments});
+    m_page->setJavaRuntimeChoices({});
+    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole});
     m_page->setWorlds({}, {}, {});
     refreshWorlds();
     m_page->setPlayerList(0);
@@ -327,14 +335,29 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
                                                  const QString &serverId) {
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
-    const bool starting = m_owner.m_serverRun->isStarting(serverId) ||
-        (process && process->status() == ServerModel::Status::Starting);
+    const bool stopping = process && process->status() == ServerModel::Status::Stopping;
+    const bool starting = !stopping && (m_owner.m_serverRun->isStarting(serverId) ||
+        (process && process->status() == ServerModel::Status::Starting));
     m_editable = !starting && !running && !m_owner.m_serverRun->fileBusy(serverId);
     // 顶上只写状态本身（"运行中"）；"为什么改不了"由下面那行只读说明讲，不再重复一遍。
     const auto status = starting && !running ? ServerModel::Status::Starting
         : process ? process->status() : ServerModel::Status::Stopped;
     page->setStatusText(ServerModel::statusName(status));
-    page->setRunButtons(running, status == ServerModel::Status::Stopping);
+    QString idleAction;
+    QString idleToolTip;
+    if (starting) {
+        idleAction = ServerModel::statusName(ServerModel::Status::Starting);
+    } else if (!running) {
+        const auto entry = ServerRegistry::describe(serverId);
+        if (!entry.launchJarProblem.isEmpty()) {
+            idleAction = MainWindow::tr("查看详情");
+            idleToolTip = entry.launchJarProblem;
+        } else if (!entry.installed) {
+            idleAction = MainWindowUI::serverRepairText();
+            idleToolTip = entry.note;
+        }
+    }
+    page->setRunButtons(running && !starting, status == ServerModel::Status::Stopping, idleAction, idleToolTip);
     page->setEditable(m_editable, starting || running ? MainWindowUI::serverSettingsRunningNote()
         : !m_editable ? MainWindow::tr("正在处理服务端文件。") : QString());
 }
@@ -375,6 +398,7 @@ void ServerSettingsPageController::refresh() {
         {MainWindow::tr("最大玩家数"), property(QStringLiteral("max-players"))},
         {MainWindow::tr("服务端目录"), QDir::toNativeSeparators(entry.dirPath)}
     };
+    if (!entry.launchJar.isEmpty()) facts.append({MainWindow::tr("启动 JAR"), entry.launchJar});
     page->setOverview(facts);
     refreshForm(properties);
     page->setRawText(raw);
@@ -794,6 +818,7 @@ void ServerSettingsPageController::saveLaunchSettings() {
     }
     if (problem.isEmpty()) {
         info.javaPath = settings.javaPath;
+        info.nativeConsole = settings.nativeConsole;
         info.memoryMb = settings.memoryMb;
         info.jvmArguments = settings.jvmArguments;
         if (ServerRegistry::writeMeta(m_serverId, info, &problem)) {

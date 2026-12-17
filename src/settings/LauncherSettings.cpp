@@ -64,6 +64,9 @@ static constexpr const char kGameWindowHeight[] = "Launcher/WindowHeight";
 // 另一处静默退回默认档"的典型写法。
 static constexpr const char kGameWindowMode[] = "Launcher/WindowMode";
 static constexpr const char kProcessPriority[] = "Launcher/ProcessPriority";
+// 启动包装器（见 .hpp 的 launchWrapper()）。存在这一层是因为它是**全局**那一份，
+// 每个实例的覆盖在 wtfml.meta 里。
+static constexpr const char kLaunchWrapper[] = "Launcher/LaunchWrapper";
 // NOTE: 原先还有一条 `Launcher/TitleText`（条上那行字）。这一项在 UI 问题 #3 里撤掉了：
 // 商标固定，**不再读也不写**。老用户盘上那份值就那么留着（没人读它，界面一律显示 WTFML），
 // 刻意不在 load() 里抹掉它 —— 抹掉是"替用户改盘"，而没有读者时它和不存在没有区别。
@@ -389,6 +392,15 @@ void LauncherSettings::setProcessPriority(ProcessPriority priority) {
     save();
 }
 
+void LauncherSettings::setLaunchWrapper(const QString &command) {
+    const QString trimmed = command.trimmed();
+    if (m_launchWrapper == trimmed) {
+        return;
+    }
+    m_launchWrapper = trimmed;
+    save();
+}
+
 void LauncherSettings::setLanguage(const QString &value) {
     const QString normalized = UiLanguage::normalizedSetting(value);
     if (m_language == normalized) return;
@@ -514,8 +526,11 @@ void LauncherSettings::load() {
     QSettings settings;
     m_lastLaunchedVersion = settings.value(kLastLaunched, m_lastLaunchedVersion).toString();
     m_lastSelectedVersion = settings.value(kLastSelected, m_lastSelectedVersion).toString();
-    m_homeFavoriteCount = qBound(0, settings.value(kHomeFavoriteCount, 3).toInt(), kHomeQuickMaxCount);
-    m_homeRecentCount = qBound(0, settings.value(kHomeRecentCount, 3).toInt(), kHomeQuickMaxCount);
+    // 默认值取当前成员（构造时 = 出厂那一档 0 = 隐藏）：load() 被调第二次而盘上是空的时值留着。
+    m_homeFavoriteCount =
+        qBound(0, settings.value(kHomeFavoriteCount, m_homeFavoriteCount).toInt(), kHomeQuickMaxCount);
+    m_homeRecentCount =
+        qBound(0, settings.value(kHomeRecentCount, m_homeRecentCount).toInt(), kHomeQuickMaxCount);
     m_homeQuickCollapsed = settings.value(kHomeQuickCollapsed, false).toBool();
     // 默认值同样取当前成员：load() 被调第二次而盘上是空的时，值应该留着而不是被抹掉。
     m_folders = settings.value(kFolders, m_folders).toStringList();
@@ -581,6 +596,8 @@ void LauncherSettings::load() {
     }
     m_processPriority = processPriorityFromKey(
         settings.value(kProcessPriority, processPriorityKey(m_processPriority)).toString());
+    // 包装器那一行原样读回来（引号也原样留着）：解释它的是 LaunchWrapper::parse()。
+    m_launchWrapper = settings.value(kLaunchWrapper, m_launchWrapper).toString().trimmed();
     // 主窗口大小同样读回来就收拾（认不出来的值 toInt() 给 0 = 没记过）。
     m_mainWindowSize = clampMainWindowSize(QSize(settings.value(kMainWindowWidth, m_mainWindowSize.width()).toInt(),
                                                  settings.value(kMainWindowHeight, m_mainWindowSize.height()).toInt()));
@@ -665,6 +682,7 @@ QVariantMap LauncherSettings::persistedValues() const {
                   QVariant(clampWindowHeight(m_gameWindowHeight)));
     values.insert(QString::fromLatin1(kGameWindowMode), gameWindowModeToken(m_gameWindowMode));
     values.insert(QString::fromLatin1(kProcessPriority), processPriorityKey(m_processPriority));
+    values.insert(QString::fromLatin1(kLaunchWrapper), m_launchWrapper);
     values.insert(QString::fromLatin1(kMainWindowWidth), QVariant(clampMainWindowSize(m_mainWindowSize).width()));
     values.insert(QString::fromLatin1(kMainWindowHeight), QVariant(clampMainWindowSize(m_mainWindowSize).height()));
     values.insert(QString::fromLatin1(UiLanguage::kSettingsKey), UiLanguage::normalizedSetting(m_language));

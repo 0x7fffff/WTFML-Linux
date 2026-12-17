@@ -108,9 +108,10 @@ int UiIntegrityReportChecks() {
                   && cleanObjects.at(0)->text() == MainWindowUI::integrityReportAllGoodText(),
               "U28.6 另一组干净的也一样");
 
-        // 按钮：两颗。（「补齐…」只在**真有要修的**时候露。）
+        // 按钮：三颗。（「补齐…」与「询问智能体」只在**真有要修的**时候露。）
         QPushButton *copy = buttonBy(MainWindowUI::integrityReportCopyName());
         QPushButton *repair = buttonBy(MainWindowUI::integrityReportRepairName());
+        QPushButton *askAgent = buttonBy(MainWindowUI::integrityReportAskAgentName());
         QPushButton *closeBtn = buttonBy(MainWindowUI::integrityReportCloseName());
         check(copy != nullptr && copy->isVisible()
                   && copy->text() == MainWindowUI::integrityReportCopyText(),
@@ -130,16 +131,23 @@ int UiIntegrityReportChecks() {
                   && closeBtn->property("wtfmlButtonKind").toString()
                          == Theme::buttonKindKey(Theme::ButtonKind::Neutral),
               "U28.7 「只查看」是一般性的那一档（它不是动作，是这一页的出路之一）");
+        check(askAgent != nullptr && askAgent->isVisible()
+                  && askAgent->text() == MainWindowUI::integrityReportAskAgentText(),
+              "★ U28.7 有要修的文件时「询问智能体」露出来",
+              askAgent != nullptr ? askAgent->text() : QStringLiteral("没画"));
 
-        // 两颗动作按钮**只报"点了哪一个"**，真正的活全在 MainWindow 那边。
+        // 三颗动作按钮**只报"点了哪一个"**，真正的活全在 MainWindow 那边。
         int copyClicks = 0;
         int repairClicks = 0;
+        int askAgentClicks = 0;
         QObject::connect(&page, &IntegrityReportPage::actionRequested,
-                         [&copyClicks, &repairClicks](IntegrityReportPage::Action action) {
+                         [&copyClicks, &repairClicks, &askAgentClicks](IntegrityReportPage::Action action) {
                              if (action == IntegrityReportPage::Action::CopyReport) {
                                  ++copyClicks;
                              } else if (action == IntegrityReportPage::Action::Repair) {
                                  ++repairClicks;
+                             } else if (action == IntegrityReportPage::Action::AskAgent) {
+                                 ++askAgentClicks;
                              }
                          });
         if (copy != nullptr) {
@@ -147,6 +155,11 @@ int UiIntegrityReportChecks() {
         }
         check(copyClicks == 1 && repairClicks == 0,
               "U28.8 点「复制报告」只发 CopyReport（不顺手把补文件也点起来）");
+        if (askAgent != nullptr) {
+            askAgent->click();
+        }
+        check(askAgentClicks == 1 && repairClicks == 0,
+              "★ U28.8 点「询问智能体」只发 AskAgent（不把补文件也点起来）");
         if (repair != nullptr) {
             repair->click();
         }
@@ -177,10 +190,13 @@ int UiIntegrityReportChecks() {
             QApplication::processEvents();
             QPushButton *copy2 = buttonBy(MainWindowUI::integrityReportCopyName());
             QPushButton *repair2 = buttonBy(MainWindowUI::integrityReportRepairName());
+            QPushButton *askAgent2 = buttonBy(MainWindowUI::integrityReportAskAgentName());
             check(copy2 != nullptr && copy2->isVisible() && repair2 != nullptr
                       && !repair2->isVisible(),
                   "★ U28.9 全都完好的时候「补齐缺失或损坏文件」**收着**（摆一颗点了什么都不做的"
                   "按钮比不给还糟）");
+            check(askAgent2 != nullptr && !askAgent2->isVisible(),
+                  "★ U28.9 「询问智能体」同样收着（没有要修的文件时带不出任何东西）");
             check(labelBy(MainWindowUI::integrityReportRowName(0)) == nullptr,
                   "U28.9 也没有任何一条问题行");
             bool allGoodFour = true;

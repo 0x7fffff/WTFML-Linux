@@ -251,6 +251,7 @@ ServerCheck::Facts ServerSettingsController::checkFacts(
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     facts.installed = entry.installed;
     facts.installedNote = entry.installed ? QString() : entry.note;
+    facts.jarSelectionRequired = !entry.launchJarProblem.isEmpty();
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
     facts.metaKnown = !info.isEmpty();
     QString launchProblem;

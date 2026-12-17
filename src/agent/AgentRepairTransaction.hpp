@@ -19,6 +19,36 @@
 #include <QString>
 #include <QStringList>
 
+/// 修复事务的磁盘预算：按实测范围自动批，超过自动上限要用户点头，超过硬上限不批。
+///
+/// 以前这里是写死的一条 512 MB 红线，`repair.begin` 的 `diskBudgetMb` 又是空转的参数：
+/// mods 目录稍大的实例一律开不了事务。现在按范围实测大小批预算，三条线各管一件事：
+/// 下限（不传预算时的兜底）、自动上限（超过要用户确认）、硬上限（超过直接拒）。
+namespace AgentRepairBudget {
+
+/// 不传预算时的下限，也是旧版本写死的红线。
+inline constexpr qint64 kDefaultBytes = 512LL * 1024 * 1024;
+/// 自动批预算的上限：批到的预算不超过它就不需要用户点头。
+inline constexpr qint64 kAutoCeilingBytes = 8LL * 1024 * 1024 * 1024;
+/// 硬上限：范围再大也不批（与 `repair.begin` 的 `diskBudgetMb` 上限一致）。
+inline constexpr qint64 kHardCeilingBytes = 32LL * 1024 * 1024 * 1024;
+
+struct Decision {
+    bool ok = false;
+    QString problem;          ///< 拒批原因（ok 时为空）
+    QString errorCode;        ///< `budget_exceeded`；ok 时为空
+    qint64 requiredBytes = 0; ///< 按实测范围算出来的最小预算
+    qint64 grantBytes = 0;    ///< 这次批到的预算
+    QString grantedBy;        ///< auto / model / user
+    bool needsUserConfirm = false; ///< 超过自动上限：要先有一张用户确认卡
+};
+
+/// @param scopeBytes 范围内文件总大小（基线要哈希的那些）。
+/// @param requestedMb 模型显式给的 `diskBudgetMb`；<= 0 = 省略，按实测自动批。
+Decision decide(qint64 scopeBytes, qint64 requestedMb);
+
+}  // namespace AgentRepairBudget
+
 struct AgentRepairFileChange {
     enum class Kind { Added, Modified, Deleted };
     Kind kind = Kind::Modified;
@@ -40,7 +70,7 @@ struct AgentRepairTransactionRecord {
     QJsonObject baseline; ///< 相对路径 -> SHA-256
     QJsonObject settings; ///< key -> {old, new}
     QJsonObject verification;
-    /// 提交时写成的那份启动器 Files 备份（`cache/backups/files/<id>`）。回滚读它；
+    /// 提交时写成的那份启动器 Files 备份（`versions/.wtfml/cache/backups/files/<id>`）。回滚读它；
     /// 没有这个字段的旧事务照旧读 `transactions/<id>/backups`。
     QString backupPath;
     /// 发起这次修复的智能体会话（写进备份清单，玩家在备份页认得出是哪一次）。
@@ -50,12 +80,20 @@ struct AgentRepairTransactionRecord {
     QString symptomKey;
     QStringList actions;
     QString problem;
+    /// 本次事务批到的磁盘预算、实测范围大小与预算来源（auto / model / user）。
+    qint64 budgetBytes = 0;
+    qint64 scopeBytes = 0;
+    QString grantedBy;
     QDateTime createdAt;
     QDateTime updatedAt;
 
     QJsonObject toJson() const;
     static AgentRepairTransactionRecord fromJson(const QJsonObject &object);
     bool active() const;
+    /// 这个事务是否占着实例（挡不挡下一次 `repair.begin`、备份还原与任务中心取消）。
+    /// 准备工作区就失败、基线一个字节都没记下的 `failed` 不算：它锁不住任何东西，
+    /// 旧版本留下的那些就是这种，不该让下一个事务先去回滚它。
+    bool blocksInstance() const;
 };
 
 class AgentRepairTransactionStore {
@@ -93,8 +131,15 @@ public:
     QStringList pruneOldBackupDirs(int olderThanDays = 30) const;
 
     /// 源实例选定范围的基线；`instanceRoot` 是源 `versions/<id>`。
+    /// @param maxBytes 本次事务的预算（范围总大小上限）；超限时回空对象并写 @p problem。
+    /// @param scopeBytes 实际量到的范围总大小（超限那一次也写进去）。
     static QJsonObject captureBaseline(const QString &instanceRoot, const QStringList &scopes,
-                                       QString *problem = nullptr);
+                                       QString *problem = nullptr,
+                                       qint64 maxBytes = AgentRepairBudget::kDefaultBytes,
+                                       qint64 *scopeBytes = nullptr);
+    /// 只 stat 不哈希：量一下范围内文件总大小，给预算判定用。
+    static bool measureScope(const QString &instanceRoot, const QStringList &scopes,
+                             qint64 *scopeBytes, QString *problem = nullptr);
     /// 工作区当前文件与基线比较。
     static QList<AgentRepairFileChange> diff(const QString &workspaceRoot,
                                              const QJsonObject &baseline,

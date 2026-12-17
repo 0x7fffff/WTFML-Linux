@@ -20,7 +20,7 @@
 namespace AgentInstancePaths {
 
 struct Source {
-    QString key;     ///< `instance` / `shared` / `launcher`（日志源）；崩溃报告目录只用前两个
+    QString key;     ///< `instance` / `instance-debug` / `shared` / `launcher`（日志源）；崩溃报告目录只用前两个
     QString path;    ///< 绝对路径（只在本地用）
     QString label;   ///< 相对标签：`versions/<id>/crash-reports` / `crash-reports`
 };
@@ -28,8 +28,8 @@ struct Source {
 /// 崩溃报告目录：实例目录优先，其次是数据根。只回**存在**的目录。
 QList<Source> crashReportDirs(const QString &instanceId);
 
-/// 日志候选（按优先级）：实例 `logs/latest.log` → 数据根 `logs/latest.log` →
-/// 数据根 `logs/wtfml.log`。只回**存在**的文件。
+/// 日志候选（按优先级）：实例 `logs/latest.log` → 实例 `logs/debug.log` →
+/// 数据根 `logs/latest.log` → 启动器目录 `<exe>/WTFML/logs/wtfml.log`。只回**存在**的文件。
 QList<Source> logSources(const QString &instanceId);
 
 struct CrashReportFile {

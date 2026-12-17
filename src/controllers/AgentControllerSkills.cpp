@@ -1,9 +1,10 @@
 /**
  * @file AgentControllerSkills.cpp
- * @brief `AgentController` 的技能切换、Auto-safe 与执行状态投影（见 .hpp）。
+ * @brief `AgentController` 的会话定义、处置入口（新处置/续接）、Auto-safe 与执行状态投影（见 .hpp）。
  *
- * 技能决定系统提示与工具白名单；Auto-safe 除启动游戏之外都能开，打开后隔离副本内的修改与
- * 测试启动不再逐步确认，改动落到原实例之前仍确认一次提交。开关只活在这次对话里：换模式、
+ * 只剩一种会话定义（#317 E3）：常驻 core.md + skill 索引，全部内置工具一个白名单，
+ * `command.diagnose` / `web.*` 按设置决定下发。Auto-safe 由全局权限档决定，打开后隔离副本内的
+ * 修改与测试启动不再逐步确认，改动落到原实例之前仍确认一次提交。它只活在这次会话里：换处置、
  * 换会话、换实例、关窗才关，事务收尾不关。
  */
 
@@ -14,6 +15,7 @@
 #include "AgentControllerInternals.hpp"
 
 #include "agent/AgentContextCompactor.hpp"
+#include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSessionStateBlock.hpp"
@@ -36,6 +38,10 @@ void AgentController::updateLongConversationHint() {
 }
 
 void AgentController::applySkillToLoop() {
+    // #317 E3：只剩一种会话。每次发送前按当前设置刷新一次白名单（`command.diagnose` /
+    // `web.*` 两个按配置下发的例外）；同 id 时 `setSkill()` 只换定义，不重置工作流。
+    const AgentSkill refreshed = AgentSkillRegistry::find(QStringLiteral("general"));
+    if (refreshed.promptAvailable()) m_workflow.setSkill(refreshed);
     if (m_execution != nullptr) {
         m_execution->setSessionId(m_session.meta.id);
         m_execution->ensureIncident();
@@ -46,6 +52,22 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    // #389：附件 → 请求里那一份。读不到（文件被删、解密失败）就留空，请求构造时降级成占位文本。
+    m_attachmentReadNotified = false;
+    config.resolveAttachment = [this](const Agent::Attachment &attachment, QString *payload,
+                                      QString *problem) {
+        const bool ok = attachment.isText()
+                            ? m_attachments.text(m_session.meta.id, attachment, payload, problem)
+                            : m_attachments.dataUrl(m_session.meta.id, attachment, payload, problem);
+        if (!ok && !m_attachmentReadNotified) {
+            m_attachmentReadNotified = true;
+            if (m_page != nullptr) {
+                m_page->showNotice(QCoreApplication::translate(
+                    "AgentController", "有附件读不到，本轮没有发给模型。"));
+            }
+        }
+        return ok;
+    };
     // 已核实内置声明的单次输出硬上限（0 = 未知）。只认当前 baseUrl 精确匹配到的厂商目录条目；
     // length 重发用它当候选上限，用户手调、接口给过或目录没有时按 profile.maxOutput（AgentLoop 内部判断）。
     const AgentCatalogProvider matchedProvider = AgentProviderCatalog::matchBaseUrl(m_profile.baseUrl);
@@ -53,13 +75,23 @@ void AgentController::applySkillToLoop() {
                                    ? 0
                                    : AgentProviderCatalog::findModel(matchedProvider.id, m_profile.model).maxOutput;
     m_loop->setConfig(config);
-    m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
+    const AgentContextCompactor::State compaction =
+        AgentContextCompactor::State::fromJson(m_session.summary);
+    m_loop->setCompaction(compaction);
+    // 压缩过的会话：投影会捡回历史里的 skill 正文，只有没捡回来的才让 `skill.load` 回全文（#317）。
+    // 这里在 `setHistory(m_session.messages)` 之前调，按会话消息算。
+    if (m_execution != nullptr) {
+        m_execution->setCompacted(
+            compaction.valid(),
+            compaction.valid() ? AgentContextCompactor::skillIdsInContext(m_session.messages)
+                               : QStringList{});
+    }
 }
 
 void AgentController::refreshChipBar() {
     if (m_page == nullptr) return;
     refreshReasoningUi();
-    refreshAutoSafeUi();
+    refreshPermissionModeUi();
     refreshExecutionUi();
 }
 
@@ -78,71 +110,113 @@ void AgentController::refreshReasoningUi() {
     m_page->setReasoningLevels(levels, m_profile.reasoningEffort);
 }
 
-void AgentController::chooseSkillForTest(const QString &skillId) {
-    const AgentSkill skill = AgentSkillRegistry::find(skillId);
-    if (skill.id.isEmpty() || !skill.promptAvailable() || m_loop->busy()) return;
-    if (m_workflow.skill().id == skill.id) return;
-    m_workflow.setSkill(skill);
-    // 测试入口：换模式按「玩家换了问题」开始新处置，旧计划与旧证据不带过去。
-    startIncident(AgentRepairState::Reason::kUserNewProblem);
-    if (!m_session.meta.id.isEmpty()) {
-        m_session.meta.skill = skill.id;
-        flushSave(false);
-        refreshSessions();
-    }
+void AgentController::beginCrashIncidentForTest(const QString &crashKey) {
+    if (m_loop != nullptr && m_loop->busy()) return;
+    startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
     refreshChipBar();
 }
 
-void AgentController::onAutoSafeToggled(bool enabled) {
-    if (m_page == nullptr) return;
-    if (!enabled) {
-        disableAutoSafe(QStringLiteral("用户关闭"));  // i18n-ignore
-        return;
-    }
-    enableAutoSafeForCurrentSession();
+void AgentController::setPermissionMode(AgentPermissionMode mode) {
+    AgentSettings::setPermissionMode(mode);
+    const bool changed = m_permissionMode != mode;
+    m_permissionMode = mode;
+    syncAutoSafeForPermissionMode();
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("permission"),
+                            QStringLiteral("mode=%1").arg(AgentSettings::permissionModeKey(mode)));
+    refreshPermissionModeUi();
+    // 已经弹出来的那张卡按新档位重算一次：切到自动审批 / 完全访问后能放行的直接放行，
+    // 用户不用再手动点一遍（原先切档对挂起的卡毫无作用）。
+    resolvePendingApprovalIfAllowed(QStringLiteral("permission-mode"));
+    if (changed) emit permissionModeChanged(mode);
 }
 
-bool AgentController::enableAutoSafeForCurrentSession() {
-    if (m_page == nullptr) return false;
-    // 只有「启动游戏」不用它：那一路是 HUD，本来就没有这颗胶囊（§2.4）。
-    if (m_workflow.skill().id == QStringLiteral("play")) {
-        m_page->setAutoSafeEnabled(false);
-        m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "Auto-safe 在启动游戏模式里不可用。"));  // i18n-ignore
-        return false;
-    }
-    // 用会话已锁定的实例。**锁不到也允许开**：崩溃转发里那个实例可能已经不在当前游戏
-    // 目录（换了目录打开启动器、或者实例被删了），这时还拦着不放就等于"弹了但没反应"。
-    // 没有实例 id 时授权只绑会话，第一次实例工具调用锁定哪台就跟哪台。
-    const QString instanceId = m_session.meta.instanceLock.id;
-    m_autoSafe.enable(instanceId, m_session.meta.id, QDateTime::currentDateTimeUtc());
-    // 事务可能在本开关之前就开了（repair.begin 早于打开 Auto-safe）：按同一个来源马上绑一次，
-    // 状态行立刻能显示事务，第一发写也不用等下一次工具调用才刷新。
-    const QPair<QString, QString> transaction = incidentTransaction();
-    m_autoSafe.bindTransaction(transaction.first, transaction.second);
-    syncAutoSafeContext();
-    AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
-                            QStringLiteral("enabled instance=%1 session=%2 transaction=%3")
-                                .arg(instanceId, m_session.meta.id, transaction.first));
-    m_page->setAutoSafeEnabled(true);
-    refreshAutoSafeUi();
-    m_page->showNotice(QCoreApplication::translate(
-        "AgentController",
-        "Auto-safe 已开启：隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效。"));
+void AgentController::applyStrictEgress(bool strict) {
+    AgentSettings::setStrictEgress(strict);
+    if (m_toolEngine != nullptr) m_toolEngine->setStrictEgress(strict);
+    if (m_launcherTools != nullptr) m_launcherTools->setStrictEgress(strict);
+    if (m_compositeEngine != nullptr) m_compositeEngine->setStrictEgress(strict);
+    if (m_playTools != nullptr) m_playTools->setStrictEgress(strict);
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("permission"),
+                            QStringLiteral("strictEgress=%1").arg(strict ? QStringLiteral("on")
+                                                                         : QStringLiteral("off")));
+    refreshPermissionModeUi();
+    resolvePendingApprovalIfAllowed(QStringLiteral("strict-egress"));
+}
+
+bool AgentController::resolvePendingApprovalIfAllowed(const QString &trigger) {
+    if (m_compositeEngine == nullptr || m_loop == nullptr) return false;
+    // 只有循环真在等这张卡时才动它：读回来的旧会话里那张卡不在飞，动了只会把卡清掉。
+    if (m_loop->state() != AgentLoop::State::AwaitingApproval) return false;
+    if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return false;
+    const QString approvalId =
+        m_session.pendingApproval.value(QStringLiteral("approvalId")).toString();
+    if (approvalId.isEmpty()) return false;
+    if (!m_compositeEngine->pendingApprovalAllowsNow(approvalId)) return false;
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("approval"),
+                            QStringLiteral("auto-resolved approvalId=%1 trigger=%2")
+                                .arg(approvalId, trigger));
+    onApproval(true);
     return true;
+}
+
+void AgentController::refreshPermissionModeUi() {
+    if (m_page == nullptr) return;
+    m_page->setPermissionMode(AgentSettings::permissionModeKey(m_permissionMode));
+    // 严格外发与权限档正交：自动审批 / 完全访问下它仍把读取与平台查询锁成逐次确认，
+    // 页面上必须看得见，否则用户只会以为档位没生效。
+    m_page->setStrictEgressHint(AgentSettings::strictEgress());
+}
+
+void AgentController::syncAutoSafeForPermissionMode() {
+    if (m_compositeEngine != nullptr) m_compositeEngine->setPermissionMode(m_permissionMode);
+    if (m_playTools != nullptr) m_playTools->setPermissionMode(m_permissionMode);
+    const QString sessionId = m_session.meta.id;
+    const QString instanceId = m_session.meta.instanceLock.clientId();
+    if (m_permissionMode == AgentPermissionMode::Ask) {
+        if (m_autoSafe.enabled()) {
+            m_autoSafe.disable(QDateTime::currentDateTimeUtc(),
+                               QStringLiteral("permission-mode-ask"));
+        }
+        syncAutoSafeContext();
+        return;
+    }
+    // auto / full 档下 Auto-safe 常开，负责事务绑定与 audit.json 审计。
+    if (m_autoSafe.enabled()) {
+        if (m_autoSafe.sessionId().isEmpty() && !sessionId.isEmpty()) {
+            m_autoSafe.adoptSession(sessionId);
+        }
+        if (m_autoSafe.instanceId().isEmpty() && !instanceId.isEmpty()) {
+            m_autoSafe.adoptInstance(instanceId);
+        }
+        const bool sessionMismatch = m_autoSafe.sessionId() != sessionId;
+        const bool instanceMismatch = !m_autoSafe.instanceId().isEmpty() &&
+                                      m_autoSafe.instanceId() != instanceId;
+        if (sessionMismatch || instanceMismatch) {
+            m_autoSafe.enable(instanceId, sessionId, QDateTime::currentDateTimeUtc());
+        }
+    } else {
+        m_autoSafe.enable(instanceId, sessionId, QDateTime::currentDateTimeUtc());
+    }
+    const QPair<QString, QString> transaction = incidentTransaction();
+    if (m_autoSafe.transactionId() != transaction.first ||
+        m_autoSafe.workspaceId() != transaction.second) {
+        m_autoSafe.bindTransaction(transaction.first, transaction.second);
+    }
+    syncAutoSafeContext();
 }
 
 void AgentController::syncAutoSafeContext() {
     if (m_compositeEngine == nullptr) return;
-    m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.id);
+    m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.clientId());
 }
 
 QPair<QString, QString> AgentController::incidentTransaction() const {
     if (m_execution == nullptr) return {};
     const QString ws =
         AgentRepairState::transactionWorkspace(m_execution->repairState(), m_transactions,
-                                              lockedInstance().id);
+                                              lockedClientId());
     if (ws.isEmpty()) return {};
     return {m_execution->repairState().transactionId, ws};
 }
@@ -152,7 +226,6 @@ QString AgentController::stateBlockForCompaction() const {
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     input.instanceId = lock.id;
     input.instanceName = lock.name;
-    input.skillId = m_workflow.skill().id;
     const QPair<QString, QString> transaction = incidentTransaction();
     input.transactionId = transaction.first;
     input.workspaceId = transaction.second;
@@ -164,30 +237,21 @@ QString AgentController::stateBlockForCompaction() const {
         input.planFailed = state.plan.failedSteps;
         input.writes = state.writes;
         input.resolvedProjects = state.resolvedProjects;
+        input.loadedSkills = state.loadedSkills;
         input.evidenceIds = m_execution->evidenceIds();
         input.sealedCalls = m_execution->sealedSignatures();
     }
     return AgentSessionStateBlock::render(input);
 }
 
-void AgentController::disableAutoSafe(const QString &reason) {
-    if (!m_autoSafe.enabled()) return;
-    AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
-                            QStringLiteral("disabled reason=%1").arg(reason));
-    m_autoSafe.disable(QDateTime::currentDateTimeUtc(), reason);
-    syncAutoSafeContext();
-    if (m_page != nullptr) m_page->setAutoSafeEnabled(false);
-}
-
-void AgentController::startIncident(const char *reason, bool keepAutoSafe,
-                                    const QString &crashKey) {
+void AgentController::startIncident(const char *reason, const QString &crashKey) {
     m_pendingNewCrashKey.clear();
-    // 上一次处置留在内存里的授权、计划与账本都不带过来：边界上只有这一条路。
-    // 同会话同实例的 new_crash / user_new_problem 以及补建会话保留 Auto-safe，
-    // 但授权里的事务绑定必须清空，等下一个 repair.begin 再绑。
-    if (!keepAutoSafe) {
-        disableAutoSafe(QString::fromLatin1(reason));
-    } else if (m_autoSafe.enabled()) {
+    // 待附的 skill 与 HUD 标记只对「下一条消息」有效，是上一条会话留下的：换处置就作废，
+    // 否则新会话的第一条消息会带上旧会话的 crash-rescue（#317 E3 修）。
+    m_pendingAttachSkills.clear();
+    m_pendingHudMessage = false;
+    // 新处置只清空旧事务绑定，不关闭 Auto-safe：授权常驻状态由全局权限档决定。
+    if (m_autoSafe.enabled()) {
         m_autoSafe.bindTransaction(QString(), QString());
     }
     m_workflow.reset();
@@ -195,7 +259,7 @@ void AgentController::startIncident(const char *reason, bool keepAutoSafe,
     if (m_execution != nullptr) m_execution->beginIncident();
     // 盘上也要有一份新的：没有它，读回来的是上一次处置的证据与事务引用。
     AgentRepairState::State state = AgentRepairState::fresh(
-        m_session.meta.id, lockedInstance().id, m_workflow.skill().id, QString::fromLatin1(reason));
+        m_session.meta.id, lockedClientId(), m_workflow.skill().id, QString::fromLatin1(reason));
     state.crashKey = crashKey;
     // 写入流水与认领记录是「这个会话动过盘上的什么」：换一次事故不撤销那些文件，照旧带着。
     if (m_execution != nullptr) {
@@ -203,17 +267,29 @@ void AgentController::startIncident(const char *reason, bool keepAutoSafe,
     }
     saveRepairState(state);
     loadRepairState();
-    refreshAutoSafeUi();
+    syncAutoSafeForPermissionMode();
+    refreshExecutionUi();
 }
 
 void AgentController::resumeIncident() {
     m_pendingNewCrashKey.clear();
-    // 切回已有会话：内存里属于上一次处置的东西照样清掉，盘上那份按会话归属续上。
-    disableAutoSafe(QStringLiteral("切换会话"));  // i18n-ignore
-    m_workflow.setSkill(usableSkill(m_session.meta.skill));
+    // 同 `startIncident()`：上一条会话排下的待附 skill 与 HUD 标记不能带进这一条。
+    m_pendingAttachSkills.clear();
+    m_pendingHudMessage = false;
+    // 切回已有会话：清内存账本，按当前权限档重绑 Auto-safe 到新会话/实例，不关闭它。
+    const AgentSkill skill = usableSkill(m_session.meta.skill);
+    m_workflow.setSkill(skill);
+    // 只剩一种会话定义之后 `setSkill()` 遇到同 id 只换定义、不重置（#317 E3）。切会话时
+    // 计划、阶段与碰过的工具必须归零：否则 A 会话的计划会覆盖 B 会话里同参数的调用，
+    // A 调过的 `crashSnapshot` 也会让 B 的崩溃完成闸直接放行。按盘上状态续接由
+    // `loadRepairState()` 负责（它会重新同步 crashKey）。
+    m_workflow.reset();
+    // 旧会话里的 `crash-rescue` / `play` 读回来都落到 general；顺手把盘上的值改过来。
+    m_session.meta.skill = skill.id;
     m_taskLedger->onWorkflowReset();
     if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
     loadRepairState();
+    syncAutoSafeForPermissionMode();
 }
 
 void AgentController::onCrashDetectedInSession(const QString &crashKey, bool isNew) {
@@ -221,15 +297,8 @@ void AgentController::onCrashDetectedInSession(const QString &crashKey, bool isN
         m_pendingNewCrashKey = crashKey;
         return;
     }
-    if (m_session.meta.skill == QStringLiteral("crash-rescue")) return;
-    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    if (crash.id.isEmpty() || !crash.promptAvailable()) return;
-    // 不另开处置：工作流与证据保留，只换提示词那一段。
-    m_workflow.adoptSkill(crash);
-    m_session.meta.skill = crash.id;
-    applySkillToLoop();
-    scheduleSave();
-    refreshChipBar();
+    // 首次发现崩溃：执行控制器已经把 crash-rescue / repair-plan 附在那条工具结果上，
+    // 系统提示与工具列表不变；这里只出通知（#317 E3）。
     if (m_page != nullptr) {
         m_page->showNotice(AgentExecutionController::crashNoticeText(false));
     }
@@ -241,12 +310,9 @@ void AgentController::applyPendingNewCrash() {
     if (m_loop == nullptr || m_loop->state() != AgentLoop::State::Completed) return;
     // 本处置仍有活动事务（工作区没提交也没回滚）时不自动开始新处置、不出通知。
     if (!incidentTransaction().first.isEmpty()) return;
-    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    if (!crash.id.isEmpty() && crash.promptAvailable()) {
-        m_workflow.setSkill(crash);
-        m_session.meta.skill = crash.id;
-    }
-    startIncident(AgentRepairState::Reason::kNewCrash, /*keepAutoSafe=*/true, nextKey);
+    startIncident(AgentRepairState::Reason::kNewCrash, nextKey);
+    // 下一条用户消息带上崩溃手册：本回合的上下文已经翻篇（#317 E3）。
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
     flushSave(false);
     refreshChipBar();
@@ -256,12 +322,8 @@ void AgentController::applyPendingNewCrash() {
 }
 
 void AgentController::applyNewIncidentFromTool() {
-    if (m_workflow.skill().id == QStringLiteral("crash-rescue")) {
-        const AgentSkill general = usableSkill(QStringLiteral("general"));
-        m_workflow.setSkill(general);
-        m_session.meta.skill = general.id;
-    }
-    startIncident(AgentRepairState::Reason::kUserNewProblem, /*keepAutoSafe=*/true);
+    // 只剩一种会话：`workflow.startNewIncident` 只重置处置，不切技能（#317 E3）。
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
     applySkillToLoop();
     flushSave(false);
     refreshChipBar();
@@ -271,43 +333,12 @@ void AgentController::applyNewIncidentFromTool() {
     }
 }
 
-void AgentController::refreshAutoSafeUi() {
-    if (m_page == nullptr) return;
-    const bool available = m_workflow.skill().id != QStringLiteral("play");
-    m_page->setAutoSafeVisible(available);
-    if (!available) {
-        disableAutoSafe(QStringLiteral("当前模式不支持"));  // i18n-ignore
-        return;
-    }
-    if (!m_autoSafe.enabled()) {
-        // 开关状态只有授权器这一份：复核失败时它自己关掉，这里把胶囊与状态行同步过来。
-        m_page->setAutoSafeEnabled(false);
-        refreshExecutionUi();
-        return;
-    }
-    m_page->setAutoSafeEnabled(true);
-    const QString tx = m_autoSafe.transactionId();
-    QString line =
-        QCoreApplication::translate("AgentController", "Auto-safe：%1，已启动 %2 次")  // i18n-ignore
-            .arg(tx.isEmpty() ? QCoreApplication::translate("AgentController", "等待事务")
-                              : tx,
-                 QString::number(m_autoSafe.launchesUsed()));
-    // 开着 Auto-safe 时这一行盖住了工作流状态行，急救前缀要跟着带上。
-    if (m_workflow.skill().id == QStringLiteral("crash-rescue")) {
-        line = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(line);
-    }
-    m_page->setWorkflowStatus(line);
-}
-
 void AgentController::refreshExecutionUi() {
     if (m_page == nullptr) return;
-    // 启动游戏模式没有工作流，也就不写「阶段：…」：那一行对玩家没用，只会一直挂着（#10）。
-    if (m_workflow.skill().id == QStringLiteral("play")) {
-        m_page->setWorkflowStatus(QString());
-        return;
-    }
     QString workflow = m_workflow.statusLine();
-    if (!workflow.isEmpty() && m_workflow.skill().id == QStringLiteral("crash-rescue")) {
+    if (!workflow.isEmpty() && m_execution != nullptr &&
+        !m_execution->repairState().crashKey.isEmpty()) {
+        // 「崩溃急救 · 」看处置是不是从崩溃开始，不再看技能 id（#317 E3）。
         workflow = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(workflow);
     }
     m_page->setWorkflowStatus(m_execution != nullptr ? m_execution->statusLine(workflow) : workflow);

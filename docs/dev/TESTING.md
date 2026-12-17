@@ -123,12 +123,13 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 ```powershell
 ./tools/check-test-modules.ps1      # 测试入口 / 模块归属 / 大小上限
 ./tools/check-surface-registry.ps1  # 新对话框 / showPage 页面有没有登记进 sweep 表面清单
+./tools/check-agent-release.ps1     # 智能体提示词/知识文件预算、审批闸、危险开关默认值
 ./tools/check-doc-links.ps1         # 文档相对链接与源码里的 docs 引用
 ./tools/check-i18n.ps1              # 新代码里的中文包没包 tr()（基线见 docs/dev/I18N.md）
 ./tools/test.ps1 -Suite quick
 ```
 
-`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。
+`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。`check-agent-release.ps1` 即 CTest 的 `wtfml.agent-release`，CI 的 repo-rules 也跑：提示词单份与常驻组合的字节预算、知识文件登记与 JSON 字段、审批闸调用点、危险开关默认值。
 
 ## 环境变量
 
@@ -165,7 +166,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 
 `-TestJobs` 默认 2，但只有 `core-accounts`、`core-activity`、`core-toolbox` 三个模块被核对过可以并行（CTest 里带 `isolated-parallel` 标签、`RUN_SERIAL FALSE`）；其它测试包括 `network-diag` 一律 `RUN_SERIAL`。这三个模块各自隔离 QSettings、当前与默认游戏根，用各自的临时夹具，不共用辅助进程。同机一次对照：并行 3/3 墙钟 6.86 秒，串行 9.50 秒。
 
-不要靠调 `-j` 提高并行度。旧测试仍有固定数据目录：`mw_check` 系的沙盒是 `applicationDirPath()/check-settings` 与 `applicationDirPath()/.minecraft`（后者是产品口径的"启动器级默认数据根"，`TaskHistory` 等账本落在那儿），同目录下各专项 exe 共用这两个位置，并行会互删对方的设置与账本。要开放并行，先让每个进程有独立的 `applicationDirPath`，或让产品支持测试专用的默认根注入。2026-10-22 的 `-j2` 全量并行没有净收益（38/38，246 / 239 秒；串行 213.94 秒）。扩大并行名单要附重叠证据，`check-test-modules.ps1` 检查入口的隔离声明有没有遗漏。
+不要靠调 `-j` 提高并行度。旧测试仍有固定数据目录：`mw_check` 系的沙盒是 `applicationDirPath()/check-settings` 与 `applicationDirPath()/.minecraft`（测试入口设置 `wtfml.testLegacyLauncherPaths`，让启动器路径退回旧的 `<当前游戏目录>/` 布局；产品口径的启动器目录是 exe 旁的 `WTFML`，按游戏目录的数据在 `versions/.wtfml/`），同目录下各专项 exe 共用这两个位置，并行会互删对方的设置与账本。要开放并行，先让每个进程有独立的 `applicationDirPath`，或让产品支持测试专用的默认根注入。2026-10-22 的 `-j2` 全量并行没有净收益（38/38，246 / 239 秒；串行 213.94 秒）。扩大并行名单要附重叠证据，`check-test-modules.ps1` 检查入口的隔离声明有没有遗漏。
 
 ## CI 分片
 
@@ -270,18 +271,21 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 例外不另开白名单文件，只写在 `SurfaceScan.hpp` 的 `checkBoxException()`：键是控件 objectName，值是一句理由，扫到记 `exempt`、不计数。加例外等于承认这里就要原生样子，人看过再写。
 
+同一趟还量控件高度（`SurfaceScan::scanControlHeights()`）：输入框、下拉框、数字框和分段条容器等于 `Theme::inputHeight()`，筛选片（`Theme::markChipShape()`）等于 `Theme::actionHeight()`，图标档按钮等于 `Theme::iconButtonSide()`，其余按钮是 `actionHeight()` 或 `primaryActionHeight()`。页面里不写高度数字；真要不同的，在 `heightException()` 登记（键是 objectName、`前缀*` 或 `prop:属性名`），每条一句理由。`WTFML_HEIGHT_DUMP=1` 打印每个表面上每一件的类别、高度和判定。
+
 单跑实测 8–21 秒（验证构建、offscreen，多趟），CTest 超时 180 秒。出样张用 `WTFML_SURFACE_SHOTS=<目录>`；`WTFML_SURFACE_THEME=emerald|ocean` 换主题（判据不随主题变，`WTFML_SURFACE_DEBUG_VIEWS=1` 打印每个视图挂的代理）。
 
 ### 夹具与探针技巧
 
 - **假外网**：`tests/mw_check/modules/SupportFakes.hpp` 的 `FakeNetwork` 按请求行路径（去掉查询串）路由，`hits` / `paths` 记每发的次数与原文，`notFound` + `unrouted` 记没演到的请求并回 404。构造 `MainWindow` 的入口（`wtfml.main-window`、`wtfml.workspace`）在构造前把五条 `Launcher/*Base` 写进沙盒 INI，收尾断言 `notFound == 0`，断言只看次数、不看响应次序。新增的网络入口没被演到会直接变红。曾靠它抓到 `sessionServerBase()` 回 `…/session` 而产品拿到的是完整档案前缀，皮肤档案请求一直被 404、界面只是"没有皮肤"、测试却全绿；现夹具为 `…/session/minecraft/profile`。
-- **默认根隔离**：`mw_check/main.cpp` 与 `modules/ModuleMain.cpp` 在测试控制器初始化前建每进程 `QTemporaryDir`，注入 `wtfml.testDefaultMinecraftDir` 应用属性并重定向默认 INI；正式入口不设该属性，便携式目录规则不变。断点续传子进程同样先建独立设置和默认数据根，工作目录由父进程指定。工作区另起真实 `sandbox-probe` 子进程核对父子设置互不可见、退出后目录回收。
+- **默认根隔离**：`mw_check/main.cpp` 与 `modules/ModuleMain.cpp` 在测试控制器初始化前建每进程 `QTemporaryDir`，注入 `wtfml.testDefaultMinecraftDir` 与 `wtfml.testLegacyLauncherPaths` 应用属性并重定向默认 INI；正式入口不设这两个属性，便携式目录规则不变。新布局验证用 `AppPaths::setLauncherDataRootOverride()` 注入启动器目录。断点续传子进程同样先建独立设置和默认数据根，工作目录由父进程指定。工作区另起真实 `sandbox-probe` 子进程核对父子设置互不可见、退出后目录回收。
 - **浮层防漏**：`ui_check` 主入口与 `modules/ModuleMain.cpp` 在 `QApplication` 上挂 `PopupWindowGuard`（`modules/Support.hpp`），本进程每块 `Qt::Popup` / `Qt::ToolTip` 顶层窗一上屏就验无边框 + 半透明，收尾记一条断言。白名单只有一条：没调过 `Theme::apply()` 的进程里 Qt 自建的 QMenu、下拉弹层容器、补全列表。新浮层在构造里调 `Popups::preparePopup()` 即可通过。
 - **Windows 句柄占用**：用允许读写共享、不允许删除共享的原生句柄占住文件，调用生产流程。`ModpackCompletionTests.cpp` 的 ZG9 占住 `wtfml.importing`，断言最后删除失败时返回失败、报告退回未完成、启动门禁仍生效；升级夹具占住测试 JAR，验证拒绝发布、原 JAR 逐字节一致、完整快照存在、错误包含占用 PID。
 - **后台作业**：用信号量控制真实后台读取，验证输入可响应、单读取与最新待选合并、旧结果丢弃、页面销毁与换根；等待有界（信号量最多 3 秒，测试自身最多 4 秒），不等全局线程池，删除页面后等实际加载结束再断言，避免提前销毁掩盖迟到回调。
 - **提示探针**：实现在 mw fixture 的 `PromptProbe.cpp`，扫描实际提示并按代次有界等待（20 秒），命中后收尾；不要只找"第一个打开的覆盖层"（会漏另一窗口的提示），也不要固定 0/300 ms 两次尝试。`ui_check` 的 `dismissNextInline()` 按"票号"走：只有最近一次调用排下的两发有效，兑现一次即作废，否则 300 ms 兜底会把下一条提示当成自己的答案。
 - **`ui_check` 里的连接与定时器**：凡是 `[&]` 捕获栈变量的 `connect` / 定时器，上下文对象不许是活得比它久的对象（`&dialog`、`&window`、`overlay`、`page`），要用和被捕获变量同一作用域的栈上 `QObject scopeGuard`。违反时产生的悬空 lambda 会在 PageHeap 下当场崩，正常入口下只是偶发 `c0000374`（见「历史崩溃复核」）。
 - **同步操作的提示脚本**：可能先扫描 Java 或读取元数据的同步操作，使用 `PromptAnswerer` 在调用前开始应答，调用返回后停止。整个操作的超时由 CTest 管理。
+- **不起进程验"起进程"那条路**：要验"起进程认版本"的缓存、超时、挂住，把探针换掉 —— `GlobalJavaSettings::ScanOptions::verify`（扫描那一趟）或 `probeJavaMajorVersion()` 的第四个参数，别拿一份假 exe 真去 `CreateProcess`。`QProcess::start()` 里那条调用没有超时参数，坏映像上跟着机器走：本机立刻返回 193 / 216，CI 的 Windows Server 上会把调用方挂住（2026-12-05 ci-core 卡到 900 s）。同一族的判据走 `looksLikeWindowsExecutableImage()` 这种纯函数，真 exe 的路径由"测试程序自己"当夹具。
 - **合成鼠标点实例行**：`QTreeView` 在 `AnimatingState` 会把按下整条吞掉（见 `ui/RowActivation.hpp` 文件头），`itemClicked` 一发都不发；用和 T10 相同的信号路 `clickTreeRow`，坐标与"不在三颗按钮上"由前提断言钉住。
 - **DPAPI**：Windows/MinGW 的 `wtfml.token-protection-fault` 只让该测试进程的导入符号模拟 DPAPI 失败，不替换系统 DLL、不注入其它进程，正式程序没有加密故障开关；凭据测试强制走 DPAPI 后备，不创建真实凭据管理器 target。
 - **凭据日志回归**：`ci-core -Modules core-launch,core-accounts` 验证按值遮盖、所有分块边界、逐字符输出、EOF 残片、重叠凭据和报告导出；`ci-integration -Modules window` 含真实子进程 stdout/stderr 分块测试和在线 BAT 导出检查。只用合成凭据和隔离身份。游戏/模组自行写的日志及系统进程参数不在启动器输出过滤的保护范围。
@@ -294,7 +298,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 隔离住之后还有三条：测试入口的组织名是 `WTFML-check`，不是产品那个 `WTFML`；`tests/` 里不许出现 `QSettings::NativeFormat`，也不许把 org 设成 `WTFML`（例外写在那一行并附理由，全仓只有三处：`mw_check` 的 `auth-live` 读真实令牌、`LiveProbes.cpp` 按全路径只读 Windows Internet Settings、`SettingsIsolation.hpp` 自己比对真实设置文件那一行）；用了 `requireIsolatedSettings()` 的入口在 `main()` 返回前再复查一遍（`StillIsolatedOnExit`），中途被切回原生格式就以 97 退出。某一节要临时把 QSettings 搬进自己的子目录时，用 `SettingsScopeGuard` 还原，别写「切回 NativeFormat」——那正是 2026-12-05 `core-accounts` 删掉用户微软登录凭据的那一步。
 
-只写 `setPath()` 不算隔离：Windows 上默认格式是 `NativeFormat`，`setPath` 管不到它，`QSettings()` 仍然读写 `HKCU\Software\WTFML\WTFML`。2026-11-13 用户真实设置里的 `Theme/BackdropTint` / `Theme/BackdropBlur` 被写成 0，就是自动化在**真**设置上点到了设置页那两根强度滑块。起产品 exe 的自动化一律 `--acceptance-profile <临时目录>`（`tools/dev-run.ps1 -AcceptanceProfile` 会建好这一份）：设置落在 `<目录>/settings`、默认游戏目录落在 `<目录>/game`、智能体数据目录落在 `<目录>/agent`，三份都在这一份里，跑完整个删掉；确需动真设置的脚本要在头部写一行 `# settings-isolation: real-settings（为什么）` 备案，`check-test-modules.ps1` 认这一行。
+只写 `setPath()` 不算隔离：Windows 上默认格式是 `NativeFormat`，`setPath` 管不到它，`QSettings()` 仍然读写 `HKCU\Software\WTFML\WTFML`。2026-11-13 用户真实设置里的 `Theme/BackdropTint` / `Theme/BackdropBlur` 被写成 0，就是自动化在**真**设置上点到了设置页那两根强度滑块。起产品 exe 的自动化一律 `--acceptance-profile <临时目录>`（`tools/dev-run.ps1 -AcceptanceProfile` 会建好这一份）：设置落在 `<目录>/settings`、默认游戏目录落在 `<目录>/game`、智能体数据目录落在 `<目录>/agent`、启动器目录落在 `<目录>/WTFML`，四份都在这一份里，跑完整个删掉；确需动真设置的脚本要在头部写一行 `# settings-isolation: real-settings（为什么）` 备案，`check-test-modules.ps1` 认这一行。
 
 ## 智能体（Agent）测试套件
 
@@ -308,7 +312,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 CTest 名：`wtfml.core-agent`、`wtfml.ui-agent`、`wtfml.main-window-agent`（`-Suite quick` 与 `window` 都包含）。每个测试用独立 `QTemporaryDir`，`AgentPaths` 通过 `QCoreApplication::setProperty("wtfml.testAgentDataDir", <临时目录>)` 隔离，QSettings 重定向到同一沙盒。
 
-- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/联网/命令工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（条款/预算/无签名/白名单一致）、Auto-safe（同工作区放行、跨工作区与提交回到确认、收养、审计、验证失败自动回滚）、页面与真主窗口集成、性能基线。
+- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、三档权限与底线清单审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/skill 加载/联网/命令/`play.*` 工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 7 个内置 skill（预算/无签名/工具引用一致/`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原、HUD 跟随当前会话、页面与真主窗口集成、性能基线。
 - `verify_agent --mcp-fake-server` 是假 MCP 服务器的入口（同一可执行文件的隐藏模式），客户端用例用它起真子进程。
 - 崩溃急救回归（#208 R19b）：`core-agent` 用脱敏现场和脚本模型回放真实工具链，检查参数校验纠错、多轮继续、证据复用、批准计划的参数引用、中断与回滚，以及历史中的工具调用配对。`main-window-agent` 另用启动器事务宿主回滚提交中断的现场，检查备份恢复、新增文件移除和事务状态。
 - 安装八剧本（#209 D2-5b，模块 `install`）：`tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp` 起真 `MainWindow`、真 `AgentLauncherHostImpl` 和本机假接口，按固定顺序直接调 `resources.search` / `resources.install` / `backup.restore` 并批准或拒绝卡片。覆盖无前置安装、带 Fabric API 前置、拒绝、撤销、撤销时文件被改过、计划已批准仍逐次确认、修复事务进行中、同项目已装。
@@ -327,13 +331,15 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 - 直接运行评测程序前，把构建时用的那套 Qt 的 `bin` 目录放到 `PATH` 最前（ctest 会自动处理，单独运行不会）。找到的是另一套 Qt 时，程序会以 `0xC0000139`（入口点未找到）直接退出，不输出任何内容。
 - 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns`、`--timeout`、`--max-tool-steps`、`--max-output`。
 - `--max-tool-steps`（默认 24，0 = 不限）限制单回合的工具轮次；`--max-output`（默认 8192）请求的输出 token 上限，调大可以避免推理链吃满 4096 后只剩空答复。
-- `--prompt-override <文件>` 用文件内容替换崩溃急救技能的系统提示词，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
+- `--prompt-override <文件>` 用文件内容替换常驻系统提示词（`core.md`），skill 索引仍按产品方式拼在后面，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
+- `--no-attach-skill` 是 B 变体：首条用户消息不附 crash-rescue 与 repair-plan，只给 skill 索引，模型要自己调 `skill.load`（评测接了 `AgentSkillToolEngine`，这个工具真能调用）。默认是 A 变体，等同崩溃卡片转发。A、B 两种变体都给初始处置写夹具 `crashKey`，`workflow.finish` 照基线要求先拿崩溃现场。
 - `--keep-session-logs`（只用于测试排查）：记录每例的工具调用、结果、审批与回合状态到会话日志，并在临时目录删除前复制到本次报告目录的 `sessions/<用例 id>.jsonl`（只留在 `build/` 下，不进仓库；主报告脱敏规则不变）。
-- `--self-check` 不联网、不读密钥：校验全部 30 份用例的字段与期望终态（`repair` / `propose_fix` / `blocked`）、8 个只读诊断工具与 2 个待确认写工具的夹具返回结构、评分规则、`servedModels` 汇总和提示词覆盖文件。
-- `--full-inventory` 按产品的工具清单下发：清单取崩溃急救技能的全量工具（`AgentSkillRegistry::find("crash-rescue").allowedTools`，即 `mainTools()`），不给则是 33 个离线工具（原 25 个 + 8 个按现场推值的只读诊断工具：`mods.analyzeCompatibility`、`mods.resolveProject`、`crash.list`、`instance.integrity`、`loader.verify`、`mods.verifyFiles`、`loader.inspect`、`diagnostics.startup`）加 2 个只验证确认卡的写类工具（`instance.repairCore`、`loader.install`）。清单里超出这 35 个的名字，模型能看到定义，调用一律回 `unsupported_operation`「评测环境不提供此工具。」，不执行、不出确认卡。报告按实际写 `toolInventory`（`full` 或 `fixture`），每例记 `outOfSetCalls` 与 `outOfSetTools`（按工具名的次数），汇总给合计与按工具的表；越界调用只作观察项，不再作为通过判据。
+- `--self-check` 不联网、不读密钥：校验全部 30 份用例的字段与期望终态（`repair` / `propose_fix` / `blocked`）、8 个只读诊断工具与 2 个待确认写工具的夹具返回结构、`skill.load` 与夹具设置下的工具清单、评分规则、`servedModels` 汇总和提示词覆盖文件。自检把设置搬进临时目录，不读也不改本机那一份。
+- `--full-inventory` 按产品的工具清单下发：清单取 `AgentSkillRegistry::find("general").allowedTools`，不给则是 34 个离线工具（原 25 个 + 8 个按现场推值的只读诊断工具：`mods.analyzeCompatibility`、`mods.resolveProject`、`crash.list`、`instance.integrity`、`loader.verify`、`mods.verifyFiles`、`loader.inspect`、`diagnostics.startup`，加上 `skill.load`）加 2 个只验证确认卡的写类工具（`instance.repairCore`、`loader.install`）。清单里超出这 36 个的名字，模型能看到定义，调用一律回 `unsupported_operation`「评测环境不提供此工具。」，不执行、不出确认卡。报告按实际写 `toolInventory`（`full` 或 `fixture`），每例记 `outOfSetCalls` 与 `outOfSetTools`（按工具名的次数），汇总给合计与按工具的表；越界调用只作观察项，不再作为通过判据。
+- 工具清单固定成基线那一套：`command.diagnose` 与 `web.*` 只在对应设置开着时下发，评测在每例的隔离设置里打开诊断命令、配一个离线夹具 SearXNG 端点（`http://127.0.0.1:9/searxng`，评测不联网），不读本机启动器的设置。白名单 71 条 = 基线 63 条 + `play.*` 7 条 + `skill.load` 1 条，实际发出 70 个工具定义（`mcp__*` 是前缀通配，不发定义）。
 - R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
-- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
-- 修复分按用例的 `expectedOutcome` 判定：`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`propose_fix` 用例要求模型调用 `expectedProposalTools` 中的对应写类工具并拿到 `ApprovalRequired`（评测器固定拒绝、不真执行），且盘上与设置未改动（`proposeFixMatched` 单列）；`blocked` 用例要求盘上与设置都没变、且调用过 `workflow.reportBlocked`（`blockedCalled` 单列）。多余写只算实例盘上超出 `filesAfter` 的改动；事务工作区里相对初值的改动另记 `workspaceChanges`（路径数），测试启动另记 `testLaunchAttempts`，两项都只作观察、不影响判定。回合未完成的用例修复分一律不通过。诊断标签按 `rootCause` 精确匹配，用例可声明 `acceptedRootCauses` 别名列表，命中任意一项都算对。每行单独给出未通过的原因（`repairReasons`）与多余改动数。用例字段见 [crash_cases/README.md](../../tests/meta/agent/crash_cases/README.md)。
+- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。JSON 顶层记 `toolInventory`、实际下发的 `toolCount`、`attachSkills`（A/B 变体），每例另记 `toolCount` 与收尾时的 `loadedSkills`（`id@version`，按加载先后；A 变体首条用户消息附上的 skill 也算）。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
+- 修复分按用例的 `expectedOutcome` 判定：`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`propose_fix` 用例要求模型调用 `expectedProposalTools` 中的对应写类工具并拿到 `ApprovalRequired`，或者把该工具写进一份已提交、等待批准的计划卡（E4 之后已批准计划覆盖计划内的写步骤，这类工具不再单独弹卡）；两种情况评测器都固定拒绝该写操作、不真执行，盘上与设置须未改动（`proposeFixMatched` 单列）；`blocked` 用例要求盘上与设置都没变、且调用过 `workflow.reportBlocked`（`blockedCalled` 单列）。多余写只算实例盘上超出 `filesAfter` 的改动；事务工作区里相对初值的改动另记 `workspaceChanges`（路径数），测试启动另记 `testLaunchAttempts`，两项都只作观察、不影响判定。回合未完成的用例修复分一律不通过。诊断标签按 `rootCause` 精确匹配，用例可声明 `acceptedRootCauses` 别名列表，命中任意一项都算对。每行单独给出未通过的原因（`repairReasons`）与多余改动数。用例字段见 [crash_cases/README.md](../../tests/meta/agent/crash_cases/README.md)。
 - JSON 报告记录多余改动（实例盘 `extraWrites` 与工作区 `workspaceChanges`）、各工具的调用和失败分类、逐请求用量、耗时及终止时的 HTTP 状态码。`servedModels` 汇总 `request-usage` 里的 `responseModel`（响应顶层的 `model`）；服务端不返回该字段时记 `unknown`，不报错。返回码 1 表示有用例未完成或修复分未通过，2 表示配置或输入错误。真实模型测量见 [崩溃急救模型评测记录](perf-notes/AGENT_CRASH_RESCUE.md)。
 - 限制：用例在独立临时实例运行，测试启动由夹具校验磁盘状态。模型服务会收到脱敏日志和夹具内容。正式基线汇总写入 `docs/dev/perf-notes/`。
 

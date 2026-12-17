@@ -118,6 +118,19 @@ struct ModResolutionFindings {
 /// 从日志文本里抽这三行；没有就回空结构。纯函数：不读盘、不联网。
 ModResolutionFindings modResolutionFindings(const QString &logText);
 
+/// 测试启动/事务验证失败时给模型看的一眼结论（M1）。
+///
+/// `summary` 是一句可直接进结果摘要的原因；`signals` 每项固定形状：
+/// `{kind, headline, exceptionType, missingPaths[], excerpt}`，kind 取
+/// `missing_loader_libraries` / `mod_resolution` / `native_crash` / `exception` / `other`，
+/// 最多 4 条。纯函数：不读盘、不联网，路径已脱敏归一。
+struct LaunchFailureFindings {
+    QString summary;
+    QJsonArray failureSignals;
+};
+
+LaunchFailureFindings launchFailureFindings(const QString &text);
+
 /// 启动诊断 → 允许进模型上下文的 JSON。`report.findings` 的 `detail` 只过 sanitize 后再给。
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,
                     QList<Evidence> *evidence);

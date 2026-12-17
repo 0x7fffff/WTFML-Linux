@@ -19,7 +19,7 @@
  * 【读哪些盘】
  *
  * · `mods/`：数 `.jar` 与 `.jar.disabled`（**只看名字，不解 jar**）；
- * · `<数据目录>/logs/wtfml.log`：只读**末尾 512 KB** —— 这份每次启动重写，但一次
+ * · `<exe 目录>/WTFML/logs/wtfml.log`：只读**末尾 512 KB** —— 这份每次启动重写，但一次
  * 几百个模组的启动也能写出几十 MB，从头读到尾是拿一次翻页换几秒白等；
  * · `<数据目录>/crash-reports/`：只有 `crash-*.txt`，取**最新一份**，只读开头 64 KB。
  *
@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -52,6 +53,7 @@ struct Finding {
     QString title;   ///< 一句话说是什么
     QString detail;  ///< 证据（盘上原文 / 具体数字）
     QString hint;    ///< 怎么办（没得说就空着）
+    QString code;    ///< 稳定发现码（如 startup-profile）；空 = 按序号生成
 };
 
 struct Inputs {
@@ -74,8 +76,12 @@ struct Inputs {
 
     // ---- 盘上路径 ----
     QString modsDir;   ///< 空 = 这个实例没有 mods 目录
-    QString logPath;   ///< `<数据目录>/logs/wtfml.log`
+    QString logPath;   ///< `<exe 目录>/WTFML/logs/wtfml.log`
     QString crashDir;  ///< `<数据目录>/crash-reports`
+    // ---- 加载器 profile 检查（纯函数 VersionIntegrity::checkLoaderProfile 的输入）----
+    QString versionDir;    ///< `versions/<id>`
+    QString librariesDir;  ///< 共享 `libraries/`
+    QJsonObject runtimeVersionJson;  ///< 合并后的运行版版本 json；空 = 不检查
 };
 
 struct Report {

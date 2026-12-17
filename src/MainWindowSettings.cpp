@@ -133,6 +133,7 @@ void MainWindow::applySettingsToUi() {
         m_ui->getDownloadAutoIntoInstanceCheck());
     const QSignalBlocker blockWarnDeps(m_ui->getWarnMissingDependenciesCheck());
     const QSignalBlocker blockPriority(m_ui->getProcessPriorityCombo());
+    const QSignalBlocker blockGc(m_ui->getGarbageCollectorCombo());
     const QSignalBlocker blockWindowWidth(m_ui->getGameWindowWidthSpin());
     const QSignalBlocker blockWindowHeight(m_ui->getGameWindowHeightSpin());
 
@@ -157,7 +158,25 @@ void MainWindow::applySettingsToUi() {
     selectByEnumData(behaviourCombo, m_settings->launcherBehaviour());
 
     // ---------- JVM 参数 ----------
+    QComboBox *gcCombo = m_ui->getGarbageCollectorCombo();
+    gcCombo->clear();
+    gcCombo->addItem(tr("G1GC（默认）"), QStringLiteral("g1"));
+    gcCombo->addItem(tr("ZGC"), QStringLiteral("zgc"));
+    gcCombo->addItem(tr("ShenandoahGC"), QStringLiteral("shenandoah"));
+    gcCombo->addItem(tr("ParallelGC"), QStringLiteral("parallel"));
+    gcCombo->addItem(tr("SerialGC"), QStringLiteral("serial"));
+    gcCombo->addItem(tr("由 JVM 决定"), QStringLiteral("default"));
+    {
+        const int index = gcCombo->findData(m_javaSettings->garbageCollector());
+        gcCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
     m_ui->getExtraJvmArgsEdit()->setPlainText(m_javaSettings->extraJvmArgs());
+    // 启动包装器：**挡信号**再灌。这一格是"失焦即存"，灌值不算用户改的 —— 不挡的话
+    // 打开设置页本身就等于替用户写一次盘（同一条规矩见别的灌值处）。
+    if (QLineEdit *wrapper = m_ui->getLaunchWrapperEdit()) {
+        const QSignalBlocker blockWrapper(wrapper);
+        wrapper->setText(m_settings->launchWrapper());
+    }
 
     // ---------- 外观 ----------
     // NOTE: 条上那行字不归设置管（UI 问题 #3）：它固定是商标 `TitleBar::defaultBrandText()`。
@@ -688,4 +707,12 @@ void MainWindow::onCurseForgeApiKeyEdited() {
 
 void MainWindow::onApplyExtraJvmArgsClicked() {
     m_launcherPreferences->applyExtraJvmArgs();
+}
+
+void MainWindow::onGarbageCollectorChanged() {
+    m_launcherPreferences->garbageCollectorChanged();
+}
+
+void MainWindow::onApplyLaunchWrapper() {
+    m_launcherPreferences->applyLaunchWrapper(m_ui->getLaunchWrapperEdit()->text());
 }

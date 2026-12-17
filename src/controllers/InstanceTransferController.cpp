@@ -356,6 +356,12 @@ bool InstanceTransferController::importWorld(const QString &instanceId,
 void InstanceTransferController::importWorldInBackground(
     const QString &instanceId, const QString &worldDir, const QString &name,
     std::function<void(bool, const QString &)> whenDone) {
+    importWorldInBackground(instanceId, worldDir, name, WorldFiles::ImportOptions{}, std::move(whenDone));
+}
+
+void InstanceTransferController::importWorldInBackground(
+    const QString &instanceId, const QString &worldDir, const QString &name,
+    WorldFiles::ImportOptions options, std::function<void(bool, const QString &)> whenDone) {
     const auto reject = [this, &whenDone](const QString &problem) {
         if (whenDone) whenDone(false, problem);
         InlineMessage::warning(m_overlay, tr("导入世界失败"), problem);
@@ -386,7 +392,7 @@ void InstanceTransferController::importWorldInBackground(
         }
         policy = OperationReport::ConflictPolicy::SkipExisting;
     }
-    const QString dataRoot = AppPaths::minecraftDir();
+    const QString dataRoot = AppPaths::launcherGameDataDir();
     const QString reportId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     // 暂存必须和目标在**同一个卷**上：发布是 `QDir::rename()`（同卷改名），
     // 跨卷会失败 —— 而数据根和 saves 在正常产品里本来就在一起，测试/换根时才可能分开。
@@ -424,7 +430,8 @@ void InstanceTransferController::importWorldInBackground(
     auto *watcher = new QFutureWatcher<WorldFiles::ImportResult>(this);
     connect(watcher, &QFutureWatcher<WorldFiles::ImportResult>::finished, this,
         [this, watcher, timer, instanceId, savesDir, worldDir, name, task, state, progress,
-         dataRoot, reportId, stagingDir, policy, whenDone = std::move(whenDone)] {
+         dataRoot, reportId, policy, archiveEntry = options.archiveLevelEntry,
+         levelSha256 = options.expectedLevelSha256, whenDone = std::move(whenDone)] {
             timer->stop();
             timer->deleteLater();
             const auto result = watcher->result();
@@ -461,6 +468,8 @@ void InstanceTransferController::importWorldInBackground(
                 {QStringLiteral("worldDir"), worldDir},
                 {QStringLiteral("savesDir"), savesDir},
                 {QStringLiteral("name"), name},
+                {QStringLiteral("archiveLevelEntry"), archiveEntry},
+                {QStringLiteral("levelSha256"), QString::fromLatin1(levelSha256.toHex())},
             };
             report.entries.append(OperationReport::Entry{
                 name, result.totalBytes,
@@ -534,7 +543,6 @@ void InstanceTransferController::importWorldInBackground(
     connect(watcher, &QFutureWatcher<WorldFiles::ImportResult>::finished, watcher, [destroyed] {
         QObject::disconnect(destroyed);
     });
-    WorldFiles::ImportOptions options;
     options.conflictPolicy = policy;
     options.stagingDir = stagingDir;
     watcher->setFuture(QtConcurrent::run(

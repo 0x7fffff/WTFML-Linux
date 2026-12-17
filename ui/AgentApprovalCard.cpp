@@ -6,6 +6,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentPanelPaint.hpp"
 #include "AutoHeight.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -131,7 +132,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_summary->setWordWrap(true);
     m_summary->setTextFormat(Qt::PlainText);
     layout->addWidget(m_summary);
-    // play 模式的几行「名称 值」（HUD「安装并启动」）；平时藏着。
+    // play 技能的几行「名称 值」（HUD「安装并启动」）；平时藏着。
     m_playRows = new QWidget(this);
     m_playRows->setObjectName(QStringLiteral("agentApprovalPlayRows"));
     m_playForm = new QFormLayout(m_playRows);
@@ -158,7 +159,6 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_preview);
     m_previewToggle = new QPushButton(tr("展开全文"), this);
     m_previewToggle->setObjectName(QStringLiteral("agentApprovalPreviewToggle"));
-    m_previewToggle->setCursor(Qt::PointingHandCursor);
     m_previewToggle->setFocusPolicy(Qt::StrongFocus);
     m_previewToggle->setAutoDefault(false);
     m_previewToggle->setDefault(false);
@@ -166,10 +166,20 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     Theme::markIconButton(m_previewToggle);
     m_previewToggle->installEventFilter(this);
     m_previewToggle->hide();
+    m_previewChevron = new Popups::ChevronRotator(
+        m_previewToggle,
+        [this](qreal angle) {
+            if (m_previewToggle == nullptr) return;
+            const Theme::Tokens t = Theme::tokens();
+            const QColor ink = Theme::textTone(t.accentInk, t.deep);
+            m_previewToggle->setIcon(QIcon(VersionIcons::chevronRotated(angle, 16, ink)));
+        },
+        m_previewToggle);
     updatePreviewToggleStyle();
     Theme::follow(m_previewToggle, [this] { updatePreviewToggleStyle(); });
     connect(m_previewToggle, &QPushButton::clicked, this, [this] {
         m_previewExpanded = !m_previewExpanded;
+        if (m_previewChevron != nullptr) m_previewChevron->setOpen(m_previewExpanded, true);
         updatePreviewToggleStyle();
         updatePreviewHeight();
         if (!m_previewExpanded) {
@@ -195,6 +205,20 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_egress->setForegroundRole(QPalette::PlaceholderText);
     m_egress->setFont(Theme::textFont(m_egress->font(), Theme::TextRole::Caption));
     layout->addWidget(m_egress);
+    // 为什么还要人工确认：策略回退到逐次确认的原因（严格外发、不在自动审批覆盖范围内等）。
+    m_reason = new QLabel(this);
+    m_reason->setObjectName(QStringLiteral("agentApprovalReason"));
+    m_reason->setWordWrap(true);
+    m_reason->setTextFormat(Qt::PlainText);
+    m_reason->setFont(Theme::textFont(m_reason->font(), Theme::TextRole::Caption));
+    layout->addWidget(m_reason);
+    // 写权限不够时多一行：点「允许」之后还要过一次 Windows 的管理员确认。
+    m_elevation = new QLabel(this);
+    m_elevation->setObjectName(QStringLiteral("agentApprovalElevation"));
+    m_elevation->setWordWrap(true);
+    m_elevation->setTextFormat(Qt::PlainText);
+    m_elevation->setFont(Theme::textFont(m_elevation->font(), Theme::TextRole::Caption));
+    layout->addWidget(m_elevation);
     auto *buttons = new QHBoxLayout;
     // 只有联网工具会让这个按钮出现，所以文案说“来源”而不是“目录”。
     m_sessionAllow = new QPushButton(tr("本会话允许此来源"), this);
@@ -242,6 +266,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_target->setVisible(!playMode);
     m_summary->setVisible(!playMode);
     m_egress->setVisible(!playMode);
+    m_reason->setVisible(!playMode);
     if (playMode) {
         setPlayRows(play);
         m_playRows->show();
@@ -251,6 +276,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
         m_steps->hide();
         updatePreviewHeight();
         m_backup->hide();
+        m_elevation->hide();
         m_sessionAllow->hide();
         return;
     }
@@ -270,6 +296,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     setRows(request.value(QStringLiteral("rows")).toArray(), QStringLiteral("agentApprovalRow_%1"));
     m_playRows->setVisible(m_playForm->rowCount() > 0);
     m_previewExpanded = false;
+    if (m_previewChevron != nullptr) m_previewChevron->setOpen(false, false);
     restyle();
     updatePreviewToggleStyle();
     updatePreviewHeight();
@@ -285,6 +312,23 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString egressReason = egress.value(QStringLiteral("reason")).toString();
     m_egress->setText(tr("外发：%1").arg(egressReason));
     m_egress->setVisible(leavesHost && !egressReason.isEmpty());
+    // 策略回退到逐次确认的原因（切了自动审批 / 完全访问仍弹卡时一眼能看出为什么）。
+    // 外发行已经显示了同一句话时不再重复画一遍。
+    const QString blockedReason = request.value(QStringLiteral("autoSafeReason")).toString();
+    const bool duplicateEgress = leavesHost && !egressReason.isEmpty() && blockedReason == egressReason;
+    m_reason->setText(blockedReason);
+    m_reason->setVisible(!blockedReason.isEmpty() && !duplicateEgress);
+    const QString elevation = request.value(QStringLiteral("elevation"))
+                                  .toObject()
+                                  .value(QStringLiteral("text"))
+                                  .toString();
+    m_elevation->setText(elevation);
+    m_elevation->setVisible(!elevation.isEmpty());
+    if (!elevation.isEmpty()) {
+        const Theme::Tokens tokens = Theme::tokens();
+        m_elevation->setStyleSheet(
+            QStringLiteral("color: %1;").arg(Theme::textTone(tokens.warnInk, tokens.warn).name()));
+    }
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }
@@ -418,17 +462,16 @@ void AgentApprovalCard::updatePreviewToggleStyle() {
     const Theme::Tokens t = Theme::tokens();
     const QColor ink = Theme::textTone(t.accentInk, t.deep);
     m_previewToggle->setText(m_previewExpanded ? tr("收起") : tr("展开全文"));
-    m_previewToggle->setIcon(m_previewExpanded ? VersionIcons::chevronUp(16, ink)
-                                               : VersionIcons::chevron(true, 16, ink));
+    const qreal angle = m_previewChevron != nullptr ? m_previewChevron->angle() : (m_previewExpanded ? 180.0 : 0.0);
+    m_previewToggle->setIcon(QIcon(VersionIcons::chevronRotated(angle, 16, ink)));
     m_previewToggle->setIconSize(QSize(16, 16));
     m_previewToggle->setStyleSheet(QStringLiteral(
         "QPushButton { border: none; border-radius: 6px; padding: 3px 6px; background: transparent;"
         " color: %1; text-align: left; }"
         "QPushButton:hover { background: %2; }"
-        "QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border: 2px solid %3; padding: 1px 4px; }")
-                                       .arg(ink.name(QColor::HexArgb),
-                                            t.hover.name(QColor::HexArgb),
-                                            Theme::focusRingColor(palette()).name(QColor::HexArgb)));
+        "")
+                                       .arg(ink.name(QColor::HexArgb), t.hover.name(QColor::HexArgb)));
+    m_previewToggle->setProperty("wtfmlRingRadius", 6);  // 键盘焦点环由 Theme 的 FocusRingPainter 画（1.5px）
 }
 
 void AgentApprovalCard::updatePreviewHeight() {

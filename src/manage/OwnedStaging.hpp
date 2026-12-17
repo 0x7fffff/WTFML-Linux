@@ -1,6 +1,7 @@
 #pragma once
 
 #include "manage/RestoreJournal.hpp"
+#include "util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -11,7 +12,7 @@
 
 namespace OwnedStaging {
 inline QString directory(const QString &root) {
-    return QDir(root).filePath(QStringLiteral("cache/staging-records"));
+    return AppPaths::launcherCacheDirFor(root) + QStringLiteral("/staging-records");
 }
 inline QString marker(const QString &path) {
     return QDir(path).filePath(QStringLiteral(".wtfml-staging-owner.json"));

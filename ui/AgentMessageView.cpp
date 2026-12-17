@@ -7,13 +7,16 @@
 
 #include "AgentMarkdown.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 
 #include <QEvent>
 #include <QFont>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QTextDocument>
 
 #include <cmath>
@@ -21,6 +24,43 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+namespace {
+
+constexpr int kChipEdge = 40;
+constexpr int kChipNameChars = 18;
+
+QPixmap roundedChip(const QImage &image) {
+    QPixmap pixmap(kChipEdge, kChipEdge);
+    pixmap.fill(Qt::transparent);
+    if (image.isNull()) return pixmap;
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(0, 0, kChipEdge, kChipEdge), 8, 8);
+    painter.setClipPath(path);
+    const QImage scaled = image.scaled(kChipEdge, kChipEdge, Qt::KeepAspectRatioByExpanding,
+                                       Qt::SmoothTransformation);
+    painter.drawImage(QPoint((kChipEdge - scaled.width()) / 2, (kChipEdge - scaled.height()) / 2), scaled);
+    return pixmap;
+}
+
+QPixmap documentChip() {
+    const Theme::Tokens tokens = Theme::tokens();
+    QPixmap pixmap(kChipEdge, kChipEdge);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(0, 0, kChipEdge, kChipEdge), 8, 8);
+    painter.fillPath(path, tokens.subtle);
+    painter.drawPixmap(QPoint((kChipEdge - 20) / 2, (kChipEdge - 20) / 2),
+                       VersionIcons::line(QStringLiteral("document"), 20, tokens.secondary, 1.6));
+    return pixmap;
+}
+
+}  // namespace
 
 AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *parent)
     : QWidget(parent), m_message(message) {
@@ -62,7 +102,6 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_reasoning->hide();
     // 点思考正文就折叠 / 展开（和 pi 那个手感一样）：光标变手形，悬停提示写清点一下会怎样。
     // 拖选文字不算点击 —— 按下与松开隔得太远就不动那一位（见 eventFilter）。
-    m_reasoning->setCursor(Qt::PointingHandCursor);
     m_reasoning->setToolTip(tr("折叠或展开思考过程"));
     m_reasoning->installEventFilter(this);
     layout->addWidget(m_reasoning);
@@ -78,6 +117,15 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     m_body->setOpenExternalLinks(false);
     layout->addWidget(m_body);
+
+    // #389：附件小卡摆在正文下面；没有附件时整排收着。
+    m_attachmentRow = new QWidget(m_bubble);
+    m_attachmentRow->setObjectName(QStringLiteral("agentMessageAttachments"));
+    auto *attachmentLayout = new QHBoxLayout(m_attachmentRow);
+    attachmentLayout->setContentsMargins(0, 2, 0, 0);
+    attachmentLayout->setSpacing(8);
+    m_attachmentRow->hide();
+    layout->addWidget(m_attachmentRow);
 
     auto *footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -139,6 +187,46 @@ bool AgentMessageView::eventFilter(QObject *watched, QEvent *event) {
     return QWidget::eventFilter(watched, event);
 }
 
+void AgentMessageView::refreshAttachments() {
+    if (m_attachmentRow == nullptr) return;
+    auto *row = qobject_cast<QHBoxLayout *>(m_attachmentRow->layout());
+    if (row == nullptr) return;
+    while (QLayoutItem *item = row->takeAt(0)) {
+        if (QWidget *widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    for (const AgentView::AttachmentChip &chip : m_message.attachments) {
+        auto *tile = new QWidget(m_attachmentRow);
+        tile->setObjectName(QStringLiteral("agentMessageAttachmentChip"));
+        auto *tileLayout = new QVBoxLayout(tile);
+        tileLayout->setContentsMargins(0, 0, 0, 0);
+        tileLayout->setSpacing(2);
+        auto *preview = new QLabel(tile);
+        preview->setObjectName(QStringLiteral("agentMessageAttachmentThumb"));
+        preview->setFixedSize(kChipEdge, kChipEdge);
+        preview->setPixmap(chip.thumb.isNull() ? documentChip() : roundedChip(chip.thumb));
+        auto *name = new QLabel(tile);
+        name->setObjectName(QStringLiteral("agentMessageAttachmentName"));
+        name->setFont(Theme::textFont(name->font(), Theme::TextRole::Caption));
+        name->setForegroundRole(QPalette::PlaceholderText);
+        name->setText(QFontMetrics(name->font()).elidedText(chip.name, Qt::ElideMiddle,
+                                                            QFontMetrics(name->font()).horizontalAdvance(
+                                                                QString(kChipNameChars, QLatin1Char('W')))));
+        const QString tip = chip.detail.isEmpty() ? chip.name
+                                                  : QStringLiteral("%1\n%2").arg(chip.name, chip.detail);
+        tile->setToolTip(tip);
+        tile->setAccessibleName(chip.name);
+        tileLayout->addWidget(preview, 0, Qt::AlignLeft);
+        tileLayout->addWidget(name, 0, Qt::AlignLeft);
+        row->addWidget(tile);
+    }
+    row->addStretch(1);
+    m_attachmentRow->setVisible(!m_message.attachments.isEmpty());
+}
+
 void AgentMessageView::refresh() {
     if (m_message.system) {
         // 本地说明行（例如「早先的对话已压缩为摘要」）：居中淡字，没有角色、状态和重试。
@@ -147,6 +235,7 @@ void AgentMessageView::refresh() {
         m_reasoning->hide();
         m_status->hide();
         m_retry->hide();
+        if (m_attachmentRow != nullptr) m_attachmentRow->hide();
         m_body->setTextFormat(Qt::PlainText);
         m_body->setAlignment(Qt::AlignCenter);
         m_body->setForegroundRole(QPalette::PlaceholderText);
@@ -169,12 +258,17 @@ void AgentMessageView::refresh() {
         m_bodyMarkdown = m_message.content;
         m_body->setText(AgentMarkdown::toHtml(m_message.content));
     }
+    refreshAttachments();
     if (user) {
         QTextDocument doc;
         doc.setDefaultFont(m_body->font());
         doc.setDocumentMargin(0);
         doc.setHtml(m_body->text());
-        m_bubble->setFixedWidth(qMin(520, int(std::ceil(doc.idealWidth())) + 32 + 4));
+        const int bodyWidth = int(std::ceil(doc.idealWidth())) + 32 + 4;
+        const int chipWidth = m_attachmentRow != nullptr && m_attachmentRow->isVisible()
+                                  ? m_attachmentRow->sizeHint().width() + 32 + 4
+                                  : 0;
+        m_bubble->setFixedWidth(qMin(520, qMax(bodyWidth, chipWidth)));
     }
     const bool hasReasoning = !m_message.reasoning.trimmed().isEmpty();
     m_reasoningToggle->setVisible(hasReasoning);

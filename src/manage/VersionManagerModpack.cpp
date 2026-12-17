@@ -1154,7 +1154,7 @@ void VersionManager::adoptInstallerVersion(const QString &version) {
         isForge ? LoaderMeta::forgeInstallerUrl(m_loaderInstall.gameVersion, version)
                 : LoaderMeta::neoforgeInstallerUrl(version);
     // 盘上那个 jar 就叫上游那个名字（forge-1.20.1-47.4.10-installer.jar /
-    // neoforge-21.1.215-installer.jar），用户去 cache/installers/ 里看一眼能对上。OptiFine
+    // neoforge-21.1.215-installer.jar），用户去 versions/.wtfml/cache/installers/ 里看一眼能对上。OptiFine
     // 那条路不走这里（它的地址最后两段是 type/patch，不是文件名），由它自己填。
     m_loaderInstall.installerFileName =
         QFileInfo(QUrl(m_loaderInstall.installerUrl).path()).fileName();

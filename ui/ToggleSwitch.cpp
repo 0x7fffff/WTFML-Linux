@@ -10,7 +10,6 @@
 ToggleSwitch::ToggleSwitch(QWidget *parent) : QAbstractButton(parent) {
     setCheckable(true);
     // 光标停在上面要看得出来（这一格是可以点的一件事，不是一行文字）。
-    setCursor(Qt::PointingHandCursor);
     // 能用 Tab 走到，空格切换（QAbstractButton 自带）。只给 Tab 焦点：鼠标点它不抢输入框的焦点。
     // 焦点环不用 Fusion 的虚线矩形（它按 sizeHint 铺，比药丸形的控件还大一圈）：
     // paintEvent 里按「键盘焦点」自己画一圈药丸形的环。
@@ -51,10 +50,10 @@ void ToggleSwitch::paintEvent(QPaintEvent *event) {
     if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
         painter.setRenderHint(QPainter::Antialiasing, true);
         QPen ring(Theme::focusRingColor(palette()));
-        ring.setWidthF(2.0);
+        ring.setWidthF(Theme::focusRingWidth());
         painter.setPen(ring);
         painter.setBrush(Qt::NoBrush);
-        const QRectF track = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const QRectF track = QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset());
         painter.drawRoundedRect(track, track.height() / 2.0, track.height() / 2.0);
     }
 }
@@ -62,7 +61,8 @@ void ToggleSwitch::paintEvent(QPaintEvent *event) {
 void ToggleSwitch::paintSwitch(QPainter *painter, const QRect &area, const QColor &accent, bool on,
                                bool hoveredIn, bool down, bool enabled) {
     // 关 = fill-press 实心轨道（不描边）+ ink-2 圆点 12；开 = 强调色实心 + on-accent 圆点 14；
-    // 悬停圆点放大 1.12（关着时轨道压深一点）；按下圆点拉长到 17 宽；禁用整枚 .45。
+    // 悬停只换色（开着轨道换悬停色、关着轨道压深一点），圆点大小不变（和 QCheckBox 开关一致）；
+    // 按下圆点拉长到 17 宽；禁用整枚 .45。
     const QRectF box(area.x() + 0.75, area.y() + 0.75, area.width() - 1.5, area.height() - 1.5);
     const Theme::Tokens t = Theme::tokens();
     const bool hovered = hoveredIn && enabled;
@@ -82,8 +82,7 @@ void ToggleSwitch::paintSwitch(QPainter *painter, const QRect &area, const QColo
     }
     painter->drawRoundedRect(box, radius, radius);
 
-    qreal knob = on ? 14.0 : 12.0;
-    if (hovered) knob *= 1.12;
+    const qreal knob = on ? 14.0 : 12.0;
     const qreal knobWidth = down ? qMax(knob, 17.0) : knob;
     const qreal inset = (area.height() - knob) / 2.0;
     const qreal x = on ? area.x() + area.width() - inset - knobWidth : area.x() + inset;

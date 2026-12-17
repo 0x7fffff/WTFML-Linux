@@ -49,7 +49,9 @@ QString stripInstancePrefix(const QString &root, const QString &relativePath) {
     QString value = QDir::fromNativeSeparators(relativePath).trimmed();
     while (value.startsWith(QStringLiteral("./"))) value.remove(0, 2);
     const QString prefix = QStringLiteral("versions/") + rootName;
-    // 「versions」前缀必须包含完整实例名。Linux 实例名区分大小写。
+    // 「versions」前缀必须包含完整实例名。Windows 上大小写不同但同一个目录
+    // （`versions/ATM10/...` 对 root `atm10`）不剥就会拼出双层路径，报 not_found，
+    // 所以那边忽略大小写；Linux 的实例名区分大小写，照原样比。
 #ifdef Q_OS_WIN
     constexpr auto caseSensitivity = Qt::CaseInsensitive;
 #else
@@ -172,7 +174,7 @@ QList<AgentFileNameEntry> AgentFileTools::listNames(const QString &root,
 }
 
 AgentFileReadResult AgentFileTools::read(const QString &root, const QString &relativePath,
-                                         int maxBytes) const {
+                                         int maxBytes, qint64 offset, int tailBytes) const {
     AgentFileReadResult result;
     AgentWinPath::Info info;
     QString problem;
@@ -188,14 +190,37 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
                                  QCoreApplication::translate("AgentFileTools", "目标是目录，不能按文件读取。"));
         return result;
     }
+    if (offset > 0 && tailBytes > 0) {
+        result.errorCode = QStringLiteral("invalid_arguments");
+        result.error = makeError(Agent::ErrorKind::ToolError,
+                                 QCoreApplication::translate("AgentFileTools", "offset 与 tailBytes 不能同时使用。"));
+        return result;
+    }
     QFile file(info.finalPath);
     if (!file.open(QIODevice::ReadOnly)) {
         result.errorCode = QStringLiteral("permission_denied");
         result.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "无法读取文件。"));
         return result;
     }
-    const int limit = qBound(1024, maxBytes <= 0 ? maxInlineBytes() : maxBytes, maxReadBytes());
-    result.raw = file.read(qMin<qint64>(limit, info.size));
+    const int limit = qBound(1, maxBytes <= 0 ? maxInlineBytes() : maxBytes, maxReadBytes());
+    qint64 start = 0;
+    if (tailBytes > 0) {
+        start = qMax<qint64>(0, info.size - qint64(tailBytes));
+    } else {
+        start = qMax<qint64>(0, offset);
+    }
+    if (start < info.size && !file.seek(start)) {
+        result.errorCode = QStringLiteral("permission_denied");
+        result.error = makeError(Agent::ErrorKind::ToolError,
+                                 QCoreApplication::translate("AgentFileTools", "无法定位文件读取位置。"));
+        return result;
+    }
+    const qint64 remaining = qMax<qint64>(0, info.size - start);
+    result.raw = start >= info.size ? QByteArray() : file.read(qMin<qint64>(limit, remaining));
+    result.offset = start;
+    result.bytesRead = result.raw.size();
+    const qint64 next = start + result.raw.size();
+    result.nextOffset = next < info.size ? next : -1;
     result.truncated = info.size > result.raw.size();
     result.size = info.size;
     result.sha256 = sha256(result.raw);
