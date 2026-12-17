@@ -42,6 +42,7 @@ public:
         case VersionIcons::Action::Settings: return VersionIcons::gear(side, ink);
         case VersionIcons::Action::Edit: return VersionIcons::pen(side, ink);
         case VersionIcons::Action::Folder: return VersionIcons::folderMark(side, ink);
+        case VersionIcons::Action::Remove: return VersionIcons::removeMark(side, ink);
         case VersionIcons::Action::Details: return VersionIcons::infoMark(side, ink);
         case VersionIcons::Action::Delete:
         case VersionIcons::Action::QuietDelete: return VersionIcons::trash(side, ink);
@@ -786,6 +787,22 @@ QPixmap VersionIcons::folderMark(int size, const QColor &color) {
     });
 }
 
+QPixmap VersionIcons::removeMark(int size, const QColor &color) {
+    if (size <= 0) return {};
+    return cached(QStringLiteral("removeMark-line/%1/%2").arg(size).arg(color.name()), [size, color]() {
+        QPixmap image(size, size);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size / 24.0, size / 24.0);
+        painter.setPen(QPen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(5, 5), QPointF(19, 19));
+        painter.drawLine(QPointF(19, 5), QPointF(5, 19));
+        return image;
+    });
+}
+
 QPixmap VersionIcons::trash(int size, const QColor &color) {
     if (size <= 0) return {};
     return cached(QStringLiteral("trash-line/%1/%2").arg(size).arg(color.name()), [size, color]() {
@@ -1159,7 +1176,7 @@ const QHash<QString, QString> &linePaths() {
 
 namespace VersionIcons {
 
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke) {
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke, bool fill) {
     const auto it = linePaths().constFind(name);
     if (it == linePaths().constEnd()) return;
     static QHash<QString, QPainterPath> cache;
@@ -1171,18 +1188,18 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.scale(box.width() / 24.0, box.height() / 24.0);
     // 线宽按 24 网格给（设计稿 1.6），和 SVG 一样随图标大小缩放。
     painter.setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.setBrush(fill || name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawPath(*cached);
     painter.restore();
 }
 
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke) {
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke, bool fill) {
     const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.0;
     QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
-    paintLine(p, name, QRectF(0, 0, size, size), color, stroke);
+    paintLine(p, name, QRectF(0, 0, size, size), color, stroke, fill);
     return pixmap;
 }
 

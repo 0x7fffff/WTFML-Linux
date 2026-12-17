@@ -411,47 +411,39 @@ public:
     /// （58，见上面那一段），16 px 一直装得下；
     /// `gearGlyphRect()` 里那道"按行高收一收"留着当兜底 —— 行高哪天再变矮，它自己缩。
     static int instanceGroupGearSize() { return 16; }
-    // ---------- 实例行行尾那一排按钮 ----------
+    // ---------- 实例行行尾那一排快捷操作 ----------
     //
-    // 每一条实例行自己带入口：悬停时右侧显示上箭头和垃圾桶，分别对应置顶和删除实例，
-    // 删除前弹窗提示；点空白区域、左边图标或版本名进入实例设置。**一行三颗，右起**：
+    // 每一条实例行自己带入口：悬停时右侧显示文件夹 / 收藏星标 / 删除垃圾桶 / 启动胶囊。
+    // 点空白区域、左边图标或版本名进入实例设置。**右起**：启动胶囊在最右、垃圾桶紧挨着它、
+    // 星标再往左、文件夹最靠里。实例行不响应右键和菜单键（不再有「更多」菜单）。
     //
-    // [垃圾桶] [上箭头] [齿轮] ← 齿轮在**最右边**（这一行的锚）
-    // 悬停 悬停 常显
+    // 收藏星标按下面一对角色切换：还能收藏时画空心星标，已在收藏组里时画实心星标；
+    // 删除图标固定用危险色，点下去还要过一次确认框。没有收藏组（置顶组）时星标藏起来。
     //
-    // 为什么垃圾桶摆最里面（离手最近的那颗是齿轮）：齿轮和上箭头点错了都无害（一个是开设置、
-    // 一个是移进置顶组，都能再点回来），垃圾桶是不可逆的那个。它点下去还要过一次确认框，
-    // 但"少制造一次误点"和"多弹一个框"比，前者更值。
-    //
-    // 为什么齿轮**在最右边**（不是挨着组行那颗齿轮对齐成一列）：实例行是这一页的主要内容，
-    // 一行里的东西一律贴着右边缘站；组行最右边那颗是展开箭头，两边本来就不在同一列上，
-    // 硬对齐反而会留出一截"什么都没有的右边缘" —— 而这一栏宽度是左右两栏里分出来的，一格都紧。
-    // / 实例行行尾那三颗按钮的边长（齿轮 / 上箭头 / 垃圾桶共用）。
+    // / 实例行行尾那个图标按钮的边长（兼容旧调用点）。
     static int instanceRowActionSize() { return 16; }
     /// 相邻两颗之间留多少。
     static int instanceRowActionGap() { return 6; }
     /// 命中格比**画出来**的字形每边大多少 —— 和 `gearRect()` / `clearRect()` 那个 3 同款
     /// （字形本身 12~16 px，"点得到的那一圈"得比它大一点）。
     static int instanceRowActionMargin() { return 3; }
-    /// 这一行的实例**还能置顶**（= 还没在置顶组里）⇒ 悬停时画得出那颗上箭头。
+    /// 这一行的实例**还能收藏**（= 还没在收藏组里）⇒ 悬停时画得出那颗空心星标。
     ///
     /// 语义和 `rowRefreshRole()` 一样是"这一行**有**这么一个按钮"，**不是**"这会儿要画"
-    /// （那一刻归悬停态管，见 InstanceGroupDelegate::paint()）。
+    /// （那一刻归悬停态管，见 ListRowDelegate::paint()）。
     ///
     /// NOTE: 号码 **`Qt::UserRole + 12`**。加新角色前先看 rowSubTextRole() 上面那段：
     /// 撞号的表现是"屏幕上多出一笔"。
     static int rowPinRole() { return Qt::UserRole + 12; }
 
-    /// 这一行的实例**已经在置顶组里** ⇒ 悬停时**同一格**画得出那颗下箭头，
-    /// 点它 = 取消置顶（挪出置顶组，落到「未分组」）。
+    /// 这一行的实例**已经在收藏组里** ⇒ 悬停时同一格画得出实心星标，
+    /// 点它 = 取消收藏。
     ///
-    /// 那一格是**一对反义词共用一格**：不在里面 → ↑「置顶」，在里面 → ↓
-    /// 「取消置顶」。一个实例**永远只可能是其中一边**（`groupId` 要么等于置顶组、要么
-    /// 不等于），所以这一格没有"两颗都画"或者"一颗都不画"的中间态 ——
-    /// 只留一格是因为那一排右边紧贴着就是垃圾桶，一行里塞不下第四颗。
+    /// 那一格是**一对反义词共用一格**：不在里面 → 空心星标「收藏」，在里面 → 实心星标
+    /// 「取消收藏」。一个实例**永远只可能是其中一边**，所以没有"两颗都画"的中间态。
     ///
     /// NOTE: 它和 rowPinRole() 是**两格相反的角色**，不是"同一个含义的两个写法"：
-    /// `rowPinRole()` = 还挪得动（画 ↑），`rowUnpinRole()` = 已经在里面（画 ↓）。
+    /// `rowPinRole()` = 还可以收藏，`rowUnpinRole()` = 已经在收藏组里。
     /// **两者互斥**（fillInstanceTree 里一个判 `!=`、一个判 `==`，同一个
     /// `pinnedGroupId`）。拆成两格而不是"一格 + 另一个方向位"的理由：代理和
     /// eventFilter 两边各自读一个字就能决定画什么、按下去调谁，不用再对着
@@ -524,22 +516,16 @@ public:
     static int toggleSwitchHeight() { return 22; }
     /// 开关里那个圆钮四周留的白。
     static int toggleSwitchKnobMargin() { return 4; }
-    /// 行尾那三颗按钮各自弹的那句话（和 rowRefreshTipText() 一个规矩：**只在这一格上**才
-    /// 说话，整条行不弹；谁弹的、按哪一格判，见 InstanceGroupDelegate::rowActionTip()）。
-    /// 齿轮那句和那一页自己的页眉（`InstanceSettingsDialog::titleText()`）是**两回事**：
-    /// 这里是提示，那里是标题。这个齿轮点下去直接把那一页开出来、不先问什么，
-    /// 所以提示不带省略号（Qt 的规矩：点下去还要问点什么的才带）。
-    static QString rowInstanceSettingsTipText() { return QCoreApplication::translate("MainWindowUI", "实例设置"); }
+    /// 实例行悬停快捷操作（ListRowDelegate 的 Instance 布局）各自弹的那句话（和
+    /// rowRefreshTipText() 一个规矩：**只在这一格上**才说话，整条行不弹；谁弹的、按哪一格判，
+    /// 见 InstanceGroupDelegate::rowActionTip()）。
     static QString rowPinTipText() { return QCoreApplication::translate("MainWindowUI", "收藏", "verb"); }
-    /// 同一格反过来那一颗（下箭头）弹的话。它是 `rowPinTipText()` 的反义词，
+    /// 同一格反过来那一颗（实心星标）弹的话。它是 `rowPinTipText()` 的反义词，
     /// 只说「取消收藏」这一个意思。
     static QString rowUnpinTipText() { return QCoreApplication::translate("MainWindowUI", "取消收藏"); }
     static QString rowDeleteInstanceTipText() { return QCoreApplication::translate("MainWindowUI", "删除实例"); }
-    /// 实例行悬停快捷操作（ListRowDelegate 那三格）的提示与「更多」菜单的出处。
     static QString rowOpenFolderTipText() { return QCoreApplication::translate("MainWindowUI", "打开实例文件夹"); }
-    static QString rowMoreTipText() { return QCoreApplication::translate("MainWindowUI", "更多操作"); }
     static QString rowLaunchTipText() { return QCoreApplication::translate("MainWindowUI", "启动实例"); }
-    static QString instanceRowMenuName() { return QStringLiteral("instanceRowMenu"); }
     /// 悬停在那两个**行里的按钮**上时弹的那句话（刷新 / 取消）。谁把它弹出来的、
     /// 按哪一格判，见 VersionTreeDelegate::rowActionTip()（那儿是**几何的唯一出处**，
     /// 这儿只是文案）。
@@ -1006,6 +992,10 @@ public:
     /// 注意它不是"正在用的那一份"（那一份是**选中**哪一行说了算，两者大多数时候
     /// 是同一个，但用户加了别的目录之后就不是了）—— 这一份认的是位置，不是状态。
     static QString folderAssistantTitle() { return QCoreApplication::translate("MainWindowUI", "当前文件夹"); }
+    /// 官方启动器（%APPDATA%\.minecraft）在列表**上面那行**的默认显示名（没起过 customname 时）。
+    static QString folderOfficialLauncherTitle() {
+        return QCoreApplication::translate("MainWindowUI", "官方启动器文件夹");
+    }
     // 实例页右栏那一排只剩「分组设置…」一颗，摆在「实例列表」那个框**外面**的右上角。
     // 其余入口：
     //
@@ -1040,10 +1030,8 @@ public:
     // 想按实例归组走组行行尾那颗齿轮（GroupActionAddSelected）；这里没有
     // "这个实例归到哪个组"那排归属单选钮。
     static QString groupInstanceText() { return QCoreApplication::translate("MainWindowUI", "分组设置…"); }
-    /// NOTE: `instanceSettingsText()` 不是这一页的出处。这一页相关的那句话有**两个**
-    /// 出处，各管一件事，别再合成一个：`rowInstanceSettingsTipText()`（实例行行尾那颗
-    /// 齿轮的悬停提示）和 `InstanceSettingsDialog::titleText()`（覆盖层页眉上那行
-    /// 「实例设置」）。
+    /// NOTE: `instanceSettingsText()` 不是这一页的出处。覆盖层页眉上那行「实例设置」
+    /// 的唯一出处是 `InstanceSettingsDialog::titleText()`。
     /// NOTE: 带省略号 —— 按 Qt 的规矩，点了之后还要弹框问点什么的，文案结尾就带省略号
     /// （这个字传出去的信息是"点下去不等于事情就开始了"）。
     static QString importModpackText() { return QCoreApplication::translate("MainWindowUI", "导入整合包…"); }
@@ -1080,18 +1068,17 @@ public:
 
     // ---------- 实例列表那张树的搜索与筛选 ----------
     //
-    // 一页两件东西：一个搜索框 + 四颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
-    // —— "哪几个串参与搜索、四档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
+    // 一页两件东西：一个搜索框 + 三颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
+    // —— "哪几个串参与搜索、三档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
     // （纯函数，verify 里逐格念），这一层只摆控件、只读自己的 `isChecked()`。
     //
-    // 四颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，可更新 /
-    // 最近运行各自独立，四颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
+    // 三颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，最近运行
+    // 独立，三颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
     // 把「原版」摘掉）—— 控件这一层**没有** `setAutoExclusive`（那样会把"再点一下取消"
     // 也一起禁掉，而"点一颗自己就能取消"正是这里要的手感）。
     enum class InstanceFilterButton {
         Vanilla,    ///< 「原版」：没检测到模组加载器
         Modded,     ///< 「模组」：检测到模组加载器
-        Updatable,  ///< 「可更新」
         Recent,     ///< 「最近运行」
     };
     /// 那一排筛选 chip 的外框（验证工程按它量"整排有没有超出去"）。
@@ -1127,8 +1114,6 @@ public:
             return QStringLiteral("instanceFilterVanilla");
         case InstanceFilterButton::Modded:
             return QStringLiteral("instanceFilterModded");
-        case InstanceFilterButton::Updatable:
-            return QStringLiteral("instanceFilterUpdatable");
         case InstanceFilterButton::Recent:
             return QStringLiteral("instanceFilterRecent");
         }
@@ -1141,23 +1126,19 @@ public:
             return QCoreApplication::translate("MainWindowUI", "原版");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "模组", "instance filter");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "可更新");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "最近运行");
         }
         return QString();
     }
-    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"可更新"和"最近运行"这两档，用户没法
-    /// 从两个字里猜出它们认的是什么）。
+    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"最近运行"这一档，用户没法
+    /// 从四个字里猜出它认的是什么）。
     static QString instanceFilterTipText(InstanceFilterButton button) {
         switch (button) {
         case InstanceFilterButton::Vanilla:
             return QCoreApplication::translate("MainWindowUI", "仅显示原版实例。");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "仅显示包含模组加载器的实例。");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "仅显示已检查更新且有可更新版本的实例。");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "仅显示最近启动过的实例（最多 20 个）。");
         }
@@ -2572,7 +2553,7 @@ public:
         /// 这和 PanelRow::key 那条 NOTE 是同一个道理。
         QString path;
         /// 上面那行字：用户起的 customname；没起过时由 MainWindow 给默认显示名
-        /// （自带那份是「当前文件夹」，别的目录是目录名）。
+        /// （自带那份是「当前文件夹」，官方启动器目录是「官方启动器文件夹」，别的目录是目录名）。
         QString title;
         /// 下面那行字：完整路径（系统分隔符）。目录不在盘上时后面还缀一句。
         QString subtitle;
@@ -4012,12 +3993,12 @@ private:
     QString serverFolderText;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
-    /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
+    /// 实例页那一行搜索与筛选：一个搜索框 + 三颗 chip，摆进正文面里
     /// 树的上方。**外框是自己一个控件**（不是裸布局）：验证工程要按 objectName 找回来量
     /// "整排有没有超出正文面"（和下载页页头那条同一套做法）。
     QWidget *instanceFilterRow = nullptr;
     QLineEdit *instanceSearchEdit = nullptr;
-    /// 四颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
+    /// 三颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
     QList<QPushButton *> instanceFilterButtons;
     /// "没有符合筛选条件的实例"那一行（默认收着）。
     QLabel *instanceNoMatchLabel = nullptr;

@@ -841,6 +841,35 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 check(folderListView->count() == 4,
                       "P2 刷新不该让列表少一行多一行", QString::number(folderListView->count()));
 
+                // ---- 「重命名」：先收起游戏目录列表，弹窗提示里写明要改的是哪一份目录 ----
+                {
+                    auto *folderPill =
+                        w9.findChild<QPushButton *>(MainWindowUI::instanceFolderPillName());
+                    auto *folderPopup =
+                        w9.findChild<QWidget *>(MainWindowUI::instanceFolderPopupName());
+                    if (folderPill != nullptr && folderPopup != nullptr &&
+                        !folderPopup->isVisible()) {
+                        folderPill->click();
+                        QApplication::processEvents();
+                    }
+                    check(folderPopup != nullptr && folderPopup->isVisible(),
+                          "P2 重命名前：游戏目录列表浮层是展开的（这条才有得收）");
+                    answerNextPrompt(0);
+                    QWidget *renameMenu = openMenuOf(gearOf(otherTitle));
+                    clickAction(renameMenu, MainWindowUI::FolderActionRename);
+                    check(g_modalTitle == QStringLiteral("重命名游戏目录") &&
+                              g_modalText.contains(QDir::toNativeSeparators(otherRoot)),
+                          "P2 重命名弹窗的提示里写着当前要重命名的完整目录路径",
+                          g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                    check(folderPopup != nullptr && !folderPopup->isVisible(),
+                          "P2 点「重命名」先收起游戏目录列表（不把它留在弹窗下面）");
+                    check(currentPrompt() == nullptr,
+                          "P2 重命名弹窗确认后就收起（没有留下等答案的框）");
+                    check(folderListView->count() == 4,
+                          "P2 没改名字就确认，列表还是一行不少",
+                          QString::number(folderListView->count()));
+                }
+
                 // ---- 自带那一份：菜单弹得出来，但「移除」「删除」是灰的 ----
                 QWidget *ownMenu = openMenuOf(gearOf(MainWindowUI::folderAssistantTitle()));
                 check(ownMenu != nullptr, "P2 自带那一行的齿轮也弹得出菜单");
@@ -1034,6 +1063,53 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 LauncherSettings seed;
                 FolderManager folders(&seed);
                 check(folders.removeFolder(otherRoot), "P2b 收尾：把那一份从列表里拿掉");
+            }
+        }
+
+        // ---- issue #403：官方启动器目录默认名称 ----
+        {
+            const bool hadAppData = qEnvironmentVariableIsSet("APPDATA");
+            const QString savedAppData = qEnvironmentVariable("APPDATA");
+            const QString fakeAppData = root.filePath(QStringLiteral("official-appdata"));
+            const QString fakeOfficial = fakeAppData + QStringLiteral("/.minecraft");
+            QDir().mkpath(fakeOfficial);
+            qputenv("APPDATA", fakeAppData.toUtf8());
+            const QString official = FolderManager::officialLauncherFolder();
+            check(official.compare(QDir::cleanPath(fakeOfficial), Qt::CaseInsensitive) == 0,
+                  "P2c 临时 APPDATA 下算出来的官方启动器目录就是那一份", official);
+            {
+                LauncherSettings seed;
+                FolderManager folders(&seed);
+                check(folders.addFolder(official), "P2c 把官方启动器目录加进列表");
+            }
+            {
+                MainWindow wOfficial;
+                wOfficial.show();
+                QApplication::processEvents();
+                const int row = folderRowIndexOf(&wOfficial,
+                                                 MainWindowUI::folderOfficialLauncherTitle());
+                check(row >= 0, "P2c 没起过名字的官方启动器目录默认显示为「官方启动器文件夹」",
+                      QString::number(row));
+                check(folderRowIndexOf(&wOfficial, QStringLiteral(".minecraft")) < 0,
+                      "P2c 它不会按目录名显示成 .minecraft（同一个目录只占一行）");
+                QLabel *subtitle =
+                    row >= 0
+                        ? wOfficial.findChild<QLabel *>(MainWindowUI::folderRowSubtitleName(row))
+                        : nullptr;
+                check(subtitle != nullptr &&
+                          subtitle->text() == QDir::toNativeSeparators(official),
+                      "P2c 下面那行还是它的真实路径",
+                      subtitle != nullptr ? subtitle->text() : QString());
+            }
+            {
+                LauncherSettings seed;
+                FolderManager folders(&seed);
+                check(folders.removeFolder(official), "P2c 收尾：把官方启动器目录从列表里拿掉");
+            }
+            if (hadAppData) {
+                qputenv("APPDATA", savedAppData.toUtf8());
+            } else {
+                qunsetenv("APPDATA");
             }
         }
 

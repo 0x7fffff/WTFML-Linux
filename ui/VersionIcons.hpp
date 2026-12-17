@@ -186,7 +186,7 @@ QPixmap refresh(int size, const QColor &color);
 QPixmap eye(int size, const QColor &color, bool crossed);
 /// Theme-aware action icons resolve their colour when painted, not when the widget is created.
 /// `QuietDelete`：行尾那颗低调的垃圾桶 —— 平时次要墨色，悬停（QIcon::Active）才换危险色。
-enum class Action { Refresh, Settings, Edit, Folder, Details, Delete, QuietDelete };
+enum class Action { Refresh, Settings, Edit, Folder, Remove, Details, Delete, QuietDelete };
 QIcon actionIcon(Action action);
 
 /// 那个**电源**符号（⏻）：左面板每一行右边第一颗按钮，「关闭这个实例」。
@@ -219,6 +219,13 @@ QPixmap folderMark(int size, const QColor &color);
 /// @param size 边长（像素）。
 /// @param color 垃圾桶的颜色。
 QPixmap trash(int size, const QColor &color);
+
+/// 一个**细线叉**：同一个菜单里「移除」那一行。
+/// 和刷新 / 重命名 / 打开同一支 24 格线稿笔（1.7 随尺寸缩放），笔画比树上那个
+/// 粗线条 cross 细一档。
+/// @param size 边长（像素）。
+/// @param color 叉的颜色。
+QPixmap removeMark(int size, const QColor &color);
 
 /// 一个**信息圈**（ⓘ）：实例设置「文件管理」那四页里，行尾那颗「详情」按钮
 /// （行尾**三格里的第一格**，即 `[详情][开关][删除]`）。
@@ -268,8 +275,10 @@ int isoBlockKindFor(const QString &name);
 /// 设计稿那套线性图标（24 网格、圆头圆角）：home / manage / download / settings / agent /
 /// toolbox / fold / unfold / min / max / restore / close / play / swap / gear / chevR / chevD /
 /// chevU / plus / user / list。路径照抄设计稿 shell.js 的 SVG 数据；名字不认识时什么都不画。
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke = 1.6);
+/// @param fill 闭合路径是否填实（「收藏」已收藏的实心星标用；play 本身就填）。
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke = 1.6,
+               bool fill = false);
 /// 同上，画成一张 `size` 见方的透明图（按钮 setIcon 用）。
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke = 1.6);
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke = 1.6, bool fill = false);
 
 }  // namespace VersionIcons

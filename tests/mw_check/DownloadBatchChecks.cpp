@@ -360,12 +360,40 @@ int runDownloadBatchChecks(QApplication &app) {
             // 上整份读过的话，这一句之后 skipped 就已经是 1 了。
             expect(downloads.stats().skipped == 0 && downloads.isBusy(),
                    "existing-file decision is deferred off the UI thread");
+            expect(downloads.isVerifyingFilesOnly(),
+                   "existing file with no network work is reported as verification-only stage");
             downloads.endBatch();
             expect(wait([&] { return !downloads.isBusy(); }), "background verification settles the batch");
             expect(downloads.stats().skipped == 1 && downloads.stats().total == 0 && requests == before,
                    "already-valid 32 MiB file is skipped after background verification");
+            expect(!downloads.isVerifyingFilesOnly(),
+                   "verification-only stage ends when no background check remains");
             printf("MEASURE precheck-existing bytes=33554432 schedule_call_us=%lld full_sha1_us=%lld\n",
                    static_cast<long long>(scheduleUs), static_cast<long long>(hashUs));
+        }
+
+        // 甲2：多份已有文件一起核验（#404）。全部只进后台问盘、不进网络队列，
+        // 核验期间 isVerifyingFilesOnly() 为真，结束后才落。
+        {
+            const int before = requests;
+            DownloadManager downloads; downloads.setSegmentedDownloadEnabled(false);
+            downloads.beginBatch();
+            expect(downloads.enableCheckpoint(fixture.filePath("precheck-many.receipt"), {}),
+                   "multi-existing batch records its receipt");
+            bool wrote = true;
+            for (int i = 0; i < 6; ++i)
+                wrote = wrote && write(root + QStringLiteral("/many-%1.bin").arg(i), payload);
+            expect(wrote, "multi-existing fixture files written");
+            for (int i = 0; i < 6; ++i)
+                downloads.downloadFile(url, root + QStringLiteral("/many-%1.bin").arg(i),
+                                       sha1, payload.size());
+            expect(downloads.stats().skipped == 0 && downloads.isVerifyingFilesOnly(),
+                   "multiple existing files enter background verification-only stage");
+            downloads.endBatch();
+            expect(wait([&] { return !downloads.isBusy(); }), "multi-file verification settles the batch");
+            expect(downloads.stats().skipped == 6 && downloads.stats().total == 0
+                       && requests == before && !downloads.isVerifyingFilesOnly(),
+                   "all matching existing files are skipped without network and leave verification stage");
         }
 
         // 乙：盘上那份存在但是坏的 —— 后台这次要**顺手把原件指纹算出来**，那份指纹

@@ -5,7 +5,7 @@
  * 【为什么单独一层】
  *
  * 和 `LaunchHistory` / `TaskHistory` 同一个理由：「这一条算不算匹配」是个能逐格念的
- * 判断 —— 搜索词怎么分词、哪几个串参与比对、四档筛子之间是"与"还是"或" —— 收在一个
+ * 判断 —— 搜索词怎么分词、哪几个串参与比对、三档筛子之间是"与"还是"或" —— 收在一个
  * 不碰 widget 的地方，验证工程才不用真去开一棵树。
  *
  * 【"搜什么"就写在这儿】
@@ -14,10 +14,10 @@
  * 按用户那几个开关拼出来的，可能只显示其中一段），所以这一层不挑，`textsFor()` 把七个
  * 全交上去、命中任意一个即算匹配。少交一个的症状是"明明屏幕上写着那几个字，搜不出来"。
  *
- * 【四档筛子是"与"关系】
+ * 【三档筛子是"与"关系】
  *
- * 类型（原版 / 模组）是一对**互斥**的档，可更新 / 最近运行各自独立 —— 但它们一起加在
- * 搜索词上时全是**与**：词命中 **且** 类型对 **且**（勾了可更新就得真有更新）……
+ * 类型（原版 / 模组）是一对**互斥**的档，最近运行独立 —— 但它们一起加在
+ * 搜索词上时全是**与**：词命中 **且** 类型对 **且**（勾了最近运行就得真有记录）……
  * 只有"一个都没勾"才是"全都要"（`isActive()` 为假，调用方连筛都不用筛）。
  */
 
@@ -47,27 +47,25 @@ enum class Kind {
 
 /// 一条实例参与筛选的那几样**事实**。
 ///
-/// 由调用方现算（它才知道这一份实例有没有更新、账本上有没有它）—— 这一层只做判断，
+/// 由调用方现算（它才知道这一份实例的加载器、账本上有没有它）—— 这一层只做判断，
 /// 不去问任何一个管理器。
 struct Facts {
     /// 参与搜索比对的那些串（`textsFor()` 是它的出处）。空串不必放进来。
     QStringList texts;
     bool hasLoader = false;   ///< 检测到模组加载器
-    bool updatable = false;   ///< 这个实例**查过更新**、而且真有几条能更
     bool recent = false;      ///< 启动账本上留有它的记录
 };
 
-/// 此刻的搜索词 + 四颗筛选按钮。
+/// 此刻的搜索词 + 三颗筛选按钮。
 struct Query {
     QString text;                        ///< 搜索框里那一行（原样，分词见 searchTokens）
     Kind kind = Kind::Any;               ///< 「原版」/「模组」
-    bool updatableOnly = false;          ///< 「可更新」
     bool recentOnly = false;             ///< 「最近运行」
 
-    /// 现在到底在不在筛。**假的时候调用方一条都不该滤掉**（全空的搜索词 + 四颗都没勾
+    /// 现在到底在不在筛。**假的时候调用方一条都不该滤掉**（全空的搜索词 + 三颗都没勾
     /// 的结果恒等于"原样"，但那是巧合，不是判据 —— 判据就是这一句）。
     bool isActive() const {
-        return !text.trimmed().isEmpty() || kind != Kind::Any || updatableOnly || recentOnly;
+        return !text.trimmed().isEmpty() || kind != Kind::Any || recentOnly;
     }
 };
 
@@ -101,9 +99,6 @@ inline bool matches(const Query &query, const Facts &facts) {
         break;
     case Kind::Any:
         break;
-    }
-    if (query.updatableOnly && !facts.updatable) {
-        return false;
     }
     if (query.recentOnly && !facts.recent) {
         return false;

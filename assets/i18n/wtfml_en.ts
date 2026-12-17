@@ -10917,8 +10917,14 @@ Removing the current game directory switches to "%1".</translation>
             <translation>Rename game directory</translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
-            <translation>Current display name: "%1". Only changes the name in the launcher list. Leave blank to restore the default name.</translation>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
+            <translation>Game directory: %1
+Current display name: "%2"
+
+Only changes the display name in the launcher list; the folder on disk is left untouched. Leave blank to restore the default name.</translation>
         </message>
         <message>
             <source>游戏目录恢复默认名称：%1</source>
@@ -20596,6 +20602,10 @@ The rollback point is kept so you can retry.</translation>
             <translation>Downloaded %1 / %2 files</translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation>Verifying download list</translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation>, %1 failed</translation>
         </message>
@@ -23063,6 +23073,10 @@ Exit details: %4
             <translation>Current folder</translation>
         </message>
         <message>
+            <source>官方启动器文件夹</source>
+            <translation>Official launcher folder</translation>
+        </message>
+        <message>
             <source>分组设置…</source>
             <translation>Group settings…</translation>
         </message>
@@ -23085,10 +23099,6 @@ Exit details: %4
         <message>
             <source>原版</source>
             <translation>Vanilla</translation>
-        </message>
-        <message>
-            <source>可更新</source>
-            <translation>Updatable</translation>
         </message>
         <message>
             <source>最近运行</source>
@@ -23243,10 +23253,6 @@ Exit details: %4
             <source>模组</source>
             <comment>instance filter</comment>
             <translation>Modded</translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
-            <translation>Show checked instances with available updates only.</translation>
         </message>
         <message>
             <source>启动</source>

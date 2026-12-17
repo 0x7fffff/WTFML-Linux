@@ -7,7 +7,6 @@
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
 #include "OverlayHost.hpp"
-#include "Popups.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "TaskCenterPanel.hpp"
@@ -29,7 +28,6 @@
 #include <memory>
 #include <QTimer>
 #include <QDesktopServices>
-#include <QMenu>
 #include <QUrl>
 #include "ItemViewContextMenu.hpp"
 #include "ListRowDelegate.hpp"
@@ -361,7 +359,8 @@ void ConnectionsController::setup() {
     // （和加载器树上那个「取消」小叉、下载页那几个刷新圈完全同一个路数）。
     m_owner->m_ui->getInstanceList()->viewport()->installEventFilter(m_owner);
     // 实例行悬停快捷操作（ListRowDelegate::actionTriggered，由 eventFilter 在按下时发出）：
-    // 文件夹 = 打开实例目录；启动 = 选中它并启动；更多 = 实例设置 / 收藏 / 删除（原行尾三颗）。
+    // 文件夹 = 打开实例目录；收藏星标 = 收藏 / 取消收藏；垃圾桶 = 确认后删除；启动 = 选中它并启动。
+    // 实例设置通过单击整行进入，行尾不再有「更多」菜单。
     if (auto *rowDelegate = qobject_cast<ListRowDelegate *>(m_owner->m_ui->getInstanceList()->itemDelegate())) {
         connect(rowDelegate, &ListRowDelegate::actionTriggered, m_owner,
                 [this](const QModelIndex &index, ListRowDelegate::Action action) {
@@ -380,29 +379,23 @@ void ConnectionsController::setup() {
                 }
                 return;
             }
-            QTreeWidget *tree = m_owner->m_ui->getInstanceList();
-            auto *menu = new QMenu(tree);
-            menu->setObjectName(MainWindowUI::instanceRowMenuName());
-            menu->setAttribute(Qt::WA_DeleteOnClose);
-            menu->addAction(MainWindowUI::rowInstanceSettingsTipText(), m_owner,
-                            [this, id] { m_owner->openInstanceSettings(id); });
-            const bool canPin = index.data(MainWindowUI::rowPinRole()).toBool();
-            const bool canUnpin = index.data(MainWindowUI::rowUnpinRole()).toBool();
-            if (canPin || canUnpin) {
-                menu->addAction(canUnpin ? MainWindowUI::rowUnpinTipText() : MainWindowUI::rowPinTipText(), m_owner,
-                                [this, id, canUnpin] { canUnpin ? m_owner->unpinInstance(id) : m_owner->pinInstance(id); });
+            if (action == ListRowDelegate::Action::Favorite) {
+                const bool canPin = index.data(MainWindowUI::rowPinRole()).toBool();
+                const bool canUnpin = index.data(MainWindowUI::rowUnpinRole()).toBool();
+                if (canUnpin) {
+                    m_owner->unpinInstance(id);
+                } else if (canPin) {
+                    m_owner->pinInstance(id);
+                }
+                return;
             }
-            menu->addSeparator();
-            menu->addAction(MainWindowUI::rowDeleteInstanceTipText(), m_owner,
-                            [this, id] { m_owner->confirmDeleteInstance(id); });
-            const QRect more = ListRowDelegate::actionRect(tree->visualRect(index), ListRowDelegate::Action::More);
-            const QRect moreGlobal(tree->viewport()->mapToGlobal(more.topLeft()), more.size());
-            Popups::suppressAnchorReplay(menu, moreGlobal, tree->viewport());
-            menu->popup(tree->viewport()->mapToGlobal(more.bottomLeft()));
+            if (action == ListRowDelegate::Action::Delete) {
+                m_owner->confirmDeleteInstance(id);
+            }
         });
     }
-    // 菜单键 / Shift+F10（鼠标右键同走这里）：实例行弹「更多」那份菜单，组行弹齿轮那份菜单，
-    // 都落在当前行附近（落点见 ItemViewContextMenu）。
+    // 组行的菜单键 / Shift+F10 与鼠标右键：弹那颗齿轮那份菜单，落在当前行附近（落点见
+    // ItemViewContextMenu）。实例行的右键菜单已按 #412 删除，右键没有任何反应。
     {
         QTreeWidget *instanceTree = m_owner->m_ui->getInstanceList();
         instanceTree->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -413,10 +406,6 @@ void ConnectionsController::setup() {
             if (item == nullptr) return;
             if (item->data(0, MainWindowUI::rowGroupGearRole()).toBool()) {
                 m_owner->openGroupMenuFor(item);
-                return;
-            }
-            if (auto *rowDelegate = qobject_cast<ListRowDelegate *>(instanceTree->itemDelegate())) {
-                emit rowDelegate->actionTriggered(instanceTree->indexFromItem(item), ListRowDelegate::Action::More);
             }
         });
     }
@@ -440,7 +429,7 @@ void ConnectionsController::setup() {
     if (QLineEdit *search = m_owner->m_ui->getInstanceSearchEdit()) {
         connect(search, &QLineEdit::textChanged, m_owner, [this] { m_owner->rebuildInstanceTree(); });
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         const auto which = static_cast<MainWindowUI::InstanceFilterButton>(i);
         QPushButton *button = m_owner->m_ui->getInstanceFilterButton(which);
         if (button == nullptr) {
@@ -448,7 +437,7 @@ void ConnectionsController::setup() {
         }
         connect(button, &QPushButton::clicked, m_owner, [this, which] {
             // 原版 / 模组**互斥**：点一颗就把另一颗摘掉（用户点的是"我要看哪一类"，
-            // 不是"再加一条条件"）。另外两颗（可更新 / 最近运行）各管各的、不动别人。
+            // 不是"再加一条条件"）。另外一颗（最近运行）各管各的、不动别人。
             const bool pair = which == MainWindowUI::InstanceFilterButton::Vanilla
                               || which == MainWindowUI::InstanceFilterButton::Modded;
             if (pair) {
