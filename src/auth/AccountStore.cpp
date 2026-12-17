@@ -779,12 +779,20 @@ bool AccountStore::activate(const QString &uuid, QString *errorOut) {
         if (!TokenStore::writeJson(TokenStore::minecraftKey(), minecraft, errorOut)) {
             return false;
         }
+#ifdef Q_OS_LINUX
+        // Linux 切回在线账号要同时清掉离线账号那一格（`makeOnlineCurrent` 会清），
+        // 否则 activeUuid() 还是原来那个离线账号。
+        if (selectOnlineSlot(uuid, errorOut)) return true;
+        TokenStore::clear(TokenStore::minecraftKey());
+        return false;
+#else
         QString fileName;
         if (!SettingsSyncRetry::write([&](QSettings &s) { s.setValue(TokenStore::currentUuidKey(), uuid); },
                                       &fileName)) {
             qWarning() << QCoreApplication::translate("AccountStore", "保存当前账号设置失败：") << fileName;
         }
         return true;
+#endif
     }
 
     // 顺序要紧：**先**写微软那份（刷新令牌的来路），再写 Minecraft 那份。反过来的话，

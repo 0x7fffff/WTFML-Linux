@@ -1707,6 +1707,16 @@ int UiUiRefreshCheck(QApplication &app) {
                         expect(false, "authlib prompt geometry widgets exist");
                         return;
                     }
+#ifdef Q_OS_LINUX
+                    // 离屏平台上提示卡片刚 show / 刚切到确认步时内容还没过完第一趟布局
+                    // （控件都还在 0,0），量到的间距是负的。等它摆到密码框下面再量。
+                    for (int settle = 0; settle < 40; ++settle) {
+                        app.processEvents();
+                        if (hint->geometry().top() > prompt.passwordEdit()->geometry().bottom()) break;
+                        QThread::msleep(10);
+                    }
+                    app.processEvents();
+#endif
                     const int spacing = content->layout() ? content->layout()->spacing() : 8;
                     const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
                     // Linux 的 CJK 回退字体行高比 14px 的拉丁字体大一档（21px），QLabel 与卡片
