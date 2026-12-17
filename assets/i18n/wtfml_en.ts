@@ -23087,10 +23087,6 @@ Exit details: %4
             <translation>Vanilla</translation>
         </message>
         <message>
-            <source>可更新</source>
-            <translation>Updatable</translation>
-        </message>
-        <message>
             <source>最近运行</source>
             <translation>Recent</translation>
         </message>
@@ -23243,10 +23239,6 @@ Exit details: %4
             <source>模组</source>
             <comment>instance filter</comment>
             <translation>Modded</translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
-            <translation>Show checked instances with available updates only.</translation>
         </message>
         <message>
             <source>启动</source>

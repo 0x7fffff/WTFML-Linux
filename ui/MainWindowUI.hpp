@@ -1080,18 +1080,17 @@ public:
 
     // ---------- 实例列表那张树的搜索与筛选 ----------
     //
-    // 一页两件东西：一个搜索框 + 四颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
-    // —— "哪几个串参与搜索、四档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
+    // 一页两件东西：一个搜索框 + 三颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
+    // —— "哪几个串参与搜索、三档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
     // （纯函数，verify 里逐格念），这一层只摆控件、只读自己的 `isChecked()`。
     //
-    // 四颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，可更新 /
-    // 最近运行各自独立，四颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
+    // 三颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，最近运行
+    // 独立，三颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
     // 把「原版」摘掉）—— 控件这一层**没有** `setAutoExclusive`（那样会把"再点一下取消"
     // 也一起禁掉，而"点一颗自己就能取消"正是这里要的手感）。
     enum class InstanceFilterButton {
         Vanilla,    ///< 「原版」：没检测到模组加载器
         Modded,     ///< 「模组」：检测到模组加载器
-        Updatable,  ///< 「可更新」
         Recent,     ///< 「最近运行」
     };
     /// 那一排筛选 chip 的外框（验证工程按它量"整排有没有超出去"）。
@@ -1127,8 +1126,6 @@ public:
             return QStringLiteral("instanceFilterVanilla");
         case InstanceFilterButton::Modded:
             return QStringLiteral("instanceFilterModded");
-        case InstanceFilterButton::Updatable:
-            return QStringLiteral("instanceFilterUpdatable");
         case InstanceFilterButton::Recent:
             return QStringLiteral("instanceFilterRecent");
         }
@@ -1141,23 +1138,19 @@ public:
             return QCoreApplication::translate("MainWindowUI", "原版");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "模组", "instance filter");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "可更新");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "最近运行");
         }
         return QString();
     }
-    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"可更新"和"最近运行"这两档，用户没法
-    /// 从两个字里猜出它们认的是什么）。
+    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"最近运行"这一档，用户没法
+    /// 从四个字里猜出它认的是什么）。
     static QString instanceFilterTipText(InstanceFilterButton button) {
         switch (button) {
         case InstanceFilterButton::Vanilla:
             return QCoreApplication::translate("MainWindowUI", "仅显示原版实例。");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "仅显示包含模组加载器的实例。");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "仅显示已检查更新且有可更新版本的实例。");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "仅显示最近启动过的实例（最多 20 个）。");
         }
@@ -4012,12 +4005,12 @@ private:
     QString serverFolderText;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
-    /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
+    /// 实例页那一行搜索与筛选：一个搜索框 + 三颗 chip，摆进正文面里
     /// 树的上方。**外框是自己一个控件**（不是裸布局）：验证工程要按 objectName 找回来量
     /// "整排有没有超出正文面"（和下载页页头那条同一套做法）。
     QWidget *instanceFilterRow = nullptr;
     QLineEdit *instanceSearchEdit = nullptr;
-    /// 四颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
+    /// 三颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
     QList<QPushButton *> instanceFilterButtons;
     /// "没有符合筛选条件的实例"那一行（默认收着）。
     QLabel *instanceNoMatchLabel = nullptr;

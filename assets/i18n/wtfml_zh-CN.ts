@@ -22687,10 +22687,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可更新</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>最近运行</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22842,10 +22838,6 @@ Minecraft 版本：%3
         <message>
             <source>模组</source>
             <comment>instance filter</comment>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
