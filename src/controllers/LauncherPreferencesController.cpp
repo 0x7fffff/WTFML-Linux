@@ -271,8 +271,11 @@ void LauncherPreferencesController::gameWindowSizeChanged() {
 }
 
 void LauncherPreferencesController::gameWindowModeChanged() {
-    m_settings->setGameWindowMode(
-        GameWindowMode(m_ui->getGameWindowModeCombo()->currentData().toInt()));
+    QComboBox *combo = m_ui->getGameWindowModeCombo();
+    if (combo == nullptr || combo->currentIndex() < 0) return;
+    const int value = combo->currentData().toInt();
+    if (value < int(GameWindowMode::Windowed) || value > int(GameWindowMode::Fullscreen)) return;
+    m_settings->setGameWindowMode(static_cast<GameWindowMode>(value));
     updateGameWindowSizeEnabled();
 }
 

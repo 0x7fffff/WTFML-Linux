@@ -22190,6 +22190,22 @@ Exit details: %4
             <translation>Game window</translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation>Applies to the game window only, not the launcher window; takes effect on the next game launch.</translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation>Type pixel values directly; the game may use its own saved window size.</translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation>Width (pixels)</translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation>Height (pixels)</translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation>Window mode</translation>
         </message>
