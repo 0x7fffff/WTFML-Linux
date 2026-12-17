@@ -440,7 +440,7 @@ void ConnectionsController::setup() {
     if (QLineEdit *search = m_owner->m_ui->getInstanceSearchEdit()) {
         connect(search, &QLineEdit::textChanged, m_owner, [this] { m_owner->rebuildInstanceTree(); });
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         const auto which = static_cast<MainWindowUI::InstanceFilterButton>(i);
         QPushButton *button = m_owner->m_ui->getInstanceFilterButton(which);
         if (button == nullptr) {
@@ -448,7 +448,7 @@ void ConnectionsController::setup() {
         }
         connect(button, &QPushButton::clicked, m_owner, [this, which] {
             // 原版 / 模组**互斥**：点一颗就把另一颗摘掉（用户点的是"我要看哪一类"，
-            // 不是"再加一条条件"）。另外两颗（可更新 / 最近运行）各管各的、不动别人。
+            // 不是"再加一条条件"）。另外一颗（最近运行）各管各的、不动别人。
             const bool pair = which == MainWindowUI::InstanceFilterButton::Vanilla
                               || which == MainWindowUI::InstanceFilterButton::Modded;
             if (pair) {

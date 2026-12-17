@@ -90,8 +90,9 @@ void FolderController::rename(const QString &path) {
     const QString shown = m_host.title ? m_host.title(path) : QFileInfo(path).fileName();
     const QString input = InlineMessage::getText(
         m_ui->overlay(), tr("重命名游戏目录"),
-        tr("当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。")
-            .arg(shown), custom, &ok);
+        tr("游戏目录：%1\n当前显示名称：「%2」\n\n仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。")
+            .arg(QDir::toNativeSeparators(path), shown),
+        custom, &ok);
     if (!ok) return;
     const QString name = input.trimmed();
     if (name == custom) return;

@@ -757,6 +757,14 @@ public:
         const auto dispatch = [this, deferContext, onAction](int action) {
             const QString path = m_path;
             close();
+            if (action == MainWindowUI::FolderActionRename) {
+                // 重命名弹窗是主窗口内容区里的模态提示：先把文件夹浮层收起，免得列表压在
+                // 弹框底下（#403）。只收 Qt::Popup 那一层，主窗口本身不动。
+                QWidget *const popup = deferContext != nullptr ? deferContext->window() : nullptr;
+                if (popup != nullptr && popup != this && popup->windowType() == Qt::Popup) {
+                    popup->hide();
+                }
+            }
             if (!onAction) {
                 return;
             }
@@ -798,6 +806,8 @@ public:
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Edit));
             else if (a == MainWindowUI::FolderActionOpen)
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Folder));
+            else if (a == MainWindowUI::FolderActionRemove)
+                button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Remove));
             else if (a == MainWindowUI::FolderActionDelete)
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Delete));
             button->setIconSize(QSize(iconSize, iconSize));
@@ -1529,8 +1539,8 @@ QString MainWindowUI::folderActionTooltip(int action) {
 }
 
 QPixmap MainWindowUI::folderActionIcon(int action, int size, const QColor &color) {
-    // 刷新和 X 用的是树上早就有的那两个字形（同一个"转一圈回来"、同一个"×"），
-    // 另外三个是本轮新画的（见 VersionIcons 里那三个函数的说明）。
+    // 刷新、重命名、打开、移除、删除各有一个细线字形；菜单里这些按钮还会换成
+    // Theme-aware 的 actionIcon（Normal / Disabled 现算主题色）。
     switch (action) {
     case FolderActionRefresh:
         return VersionIcons::refresh(size, color);
@@ -1539,7 +1549,7 @@ QPixmap MainWindowUI::folderActionIcon(int action, int size, const QColor &color
     case FolderActionOpen:
         return VersionIcons::folderMark(size, color);
     case FolderActionRemove:
-        return VersionIcons::cross(size, color);
+        return VersionIcons::removeMark(size, color);
     case FolderActionDelete:
         return VersionIcons::trash(size, color);
     }
