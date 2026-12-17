@@ -8,7 +8,7 @@
  * 界面；`launchIdentityKey()` / `confirmLaunchWhileRunning()` / `launchArguments()` 是按下
  * 那颗按钮之前的判据；`onStartButtonClicked()` 是唯一入口（真正起进程在
  * `GameSessionController`）；`appendLaunchRecord()` + `updateHomeRecent()` +
- * `openHomeInstancePicker()`（实例切换弹层的数据）是主页上"最近玩的"那一条，`applyLauncherBehaviourAfterLaunch()`
+ * `openHomeInstancePicker()`（实例切换弹层的数据）是主页上的实例入口，`applyLauncherBehaviourAfterLaunch()`
  * 是窗口行为（最小化 / 退出）。分出来之后，"点了启动到底会发生什么"不必在整扇窗里翻。
  *
  * 【判据不在这一层】
@@ -165,7 +165,7 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
     const QString folderPath = m_folderManager->currentFolder();
     const QString title = folderTitle(folderPath);
 
-    // 最近启动的名次（记录新的在前）：弹层「最近」那一段按它排。
+    // 最近启动的名次（记录新的在前）：HUD 列表和其他选择器按它排；主页弹层直接列出全部实例。
     QHash<QString, int> recentRank;
     for (const LaunchHistory::Record &record : m_launchHistory->records()) {
         if (record.isValid() && record.result != LaunchHistory::Result::StartFailed
