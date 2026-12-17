@@ -10917,8 +10917,14 @@ Removing the current game directory switches to "%1".</translation>
             <translation>Rename game directory</translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
-            <translation>Current display name: "%1". Only changes the name in the launcher list. Leave blank to restore the default name.</translation>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
+            <translation>Game directory: %1
+Current display name: "%2"
+
+Only changes the display name in the launcher list; the folder on disk is left untouched. Leave blank to restore the default name.</translation>
         </message>
         <message>
             <source>游戏目录恢复默认名称：%1</source>
@@ -23061,6 +23067,10 @@ Exit details: %4
         <message>
             <source>当前文件夹</source>
             <translation>Current folder</translation>
+        </message>
+        <message>
+            <source>官方启动器文件夹</source>
+            <translation>Official launcher folder</translation>
         </message>
         <message>
             <source>分组设置…</source>

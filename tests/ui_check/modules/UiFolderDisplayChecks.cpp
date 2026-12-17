@@ -39,7 +39,8 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                   QString("%1x%2").arg(penImage.width()).arg(penImage.height()));
             check(VersionIcons::pen(0, color).isNull() &&
                       VersionIcons::folderMark(0, color).isNull() &&
-                      VersionIcons::trash(0, color).isNull(),
+                      VersionIcons::trash(0, color).isNull() &&
+                      VersionIcons::removeMark(0, color).isNull(),
                   "边长给 0 时给回空图（不崩，和 refresh / cross 同一个取法）");
             check(inkOf(penImage) > 0 && inkOf(folderImage) > 0 && inkOf(trashImage) > 0,
                   "三支笔都真画了东西（不是三张白图）",
@@ -47,6 +48,17 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                       .arg(inkOf(penImage))
                       .arg(inkOf(folderImage))
                       .arg(inkOf(trashImage)));
+            // #403：「移除」的 X 原来直接用树上的粗线条 cross（16 px 下约 2.3 px 宽），
+            // 改成和刷新 / 重命名 / 打开同一支细线笔（24 格 1.7，16 px 下约 1.1 px）。
+            const QImage removeIcon =
+                MainWindowUI::folderActionIcon(MainWindowUI::FolderActionRemove, side, color)
+                    .toImage();
+            const QImage oldCross = VersionIcons::cross(side, color).toImage();
+            check(!removeIcon.isNull() && removeIcon.size() == QSize(side, side),
+                  "「移除」的细线叉画得出来，尺寸跟着调用方给的来");
+            check(inkOf(removeIcon) > 0 && inkOf(removeIcon) < inkOf(oldCross),
+                  "★ 「移除」的叉比旧 cross 细一档（同尺寸下墨点明显更少）",
+                  QString("细线叉 %1 / 旧 cross %2").arg(inkOf(removeIcon)).arg(inkOf(oldCross)));
             // 两两不同、也不和已有的齿轮/刷新圈/叉撞脸：把别的形状复制一份过来是最可能的
             // 错法，而那种错法"有笔画、尺寸也对"，上面那两条一条都盖不住。
             const QList<QImage> newOnes = {penImage, folderImage, trashImage};
@@ -322,6 +334,18 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                 check(!entry->icon().isNull() &&
                           entry->iconSize().width() == MainWindowUI::folderMenuIconSize(),
                       QStringLiteral("第 %1 项前面带着图标").arg(a));
+                if (a == MainWindowUI::FolderActionRemove) {
+                    const int iconSide = MainWindowUI::folderMenuIconSize();
+                    const QImage shown = entry->icon()
+                                             .pixmap(iconSide, iconSide, QIcon::Normal)
+                                             .toImage();
+                    const QImage expected =
+                        VersionIcons::actionIcon(VersionIcons::Action::Remove)
+                            .pixmap(iconSide, iconSide, QIcon::Normal)
+                            .toImage();
+                    check(!shown.isNull() && shown == expected,
+                          "★ 「移除」那一项的图标走主题色 actionIcon（和刷新 / 重命名 / 打开同一条路）");
+                }
                 check(entry->styleSheet().contains(QStringLiteral("text-align: left")),
                       QStringLiteral("第 %1 项是从左边起排的（像菜单，不是一排居中按钮）").arg(a));
                 // 字要**粗**（要求「这个字能不能用加粗的」，问的就是这五项）。
