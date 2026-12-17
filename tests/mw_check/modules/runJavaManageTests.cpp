@@ -454,7 +454,8 @@ void runJavaManageTests() {
             // 同一主版本有两份运行时，登记、选用和移除应当相互独立。
             const QString externalRoot = root.path() + QStringLiteral("/tools/jdk-25");
             QDir().mkpath(externalRoot + QStringLiteral("/bin"));
-            QFile externalExe(externalRoot + QStringLiteral("/bin/java.exe"));
+            // 可执行文件名按平台取：Linux 是 `bin/java`，Windows 是 `bin/java.exe`。
+            QFile externalExe(externalRoot + javaPath);
             if (externalExe.open(QIODevice::WriteOnly)) {
                 externalExe.write("fake");
                 externalExe.close();
@@ -466,7 +467,7 @@ void runJavaManageTests() {
                 externalRelease.write("JAVA_VERSION=\"25.0.1\"\n");
                 externalRelease.close();
             }
-            const QString externalJava = externalRoot + QStringLiteral("/bin/java.exe");
+            const QString externalJava = externalRoot + javaPath;
             auto *controller = w.findChild<JavaSettingsController *>();
             const int i25 = majors.indexOf(25);
             check(controller != nullptr && i25 >= 0 && rowLabel.at(i25) != nullptr,
@@ -508,7 +509,7 @@ void runJavaManageTests() {
                     }
                 });
                 dismissWarning.start();
-                controller->addJava(root.path() + QStringLiteral("/nope/bin/java.exe"));
+                controller->addJava(root.path() + QStringLiteral("/nope") + javaPath);
                 const bool sawWarning = pumpUntil([&] { return warned; }, 3000);
                 dismissWarning.stop();
                 GlobalJavaSettings afterBadPick;

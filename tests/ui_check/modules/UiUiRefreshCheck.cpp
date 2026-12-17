@@ -1709,13 +1709,13 @@ int UiUiRefreshCheck(QApplication &app) {
                     }
 #ifdef Q_OS_LINUX
                     // 离屏平台上提示卡片刚 show / 刚切到确认步时内容还没过完第一趟布局
-                    // （控件都还在 0,0），量到的间距是负的。等它摆到密码框下面再量。
-                    for (int settle = 0; settle < 40; ++settle) {
-                        app.processEvents();
-                        if (hint->geometry().top() > prompt.passwordEdit()->geometry().bottom()) break;
-                        QThread::msleep(10);
+                    // （控件都还在 0,0，量到的间距是负的）：从里到外把这条链上的布局手动
+                    // 激活一遍，再让事件循环走两拍。
+                    for (QWidget *owner = content; owner != nullptr && owner != ui.overlay();
+                         owner = owner->parentWidget()) {
+                        if (owner->layout() != nullptr) owner->layout()->activate();
                     }
-                    app.processEvents();
+                    for (int pass = 0; pass < 4; ++pass) app.processEvents();
 #endif
                     const int spacing = content->layout() ? content->layout()->spacing() : 8;
                     const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
