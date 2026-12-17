@@ -104,12 +104,10 @@ struct Record {
     bool isValid() const { return !instanceId.isEmpty() && startedAt.isValid(); }
 };
 
-/// 账本落在哪儿：`<当前游戏目录>/versions/.wtfml/wtfml.history`。
+/// 账本落在哪儿：`<exe 所在目录>/WTFML/wtfml.history`（旧夹具 `<当前游戏目录>/wtfml.history`）。
 ///
-/// **跟当前游戏文件夹走**（不是 `AppPaths::defaultMinecraftDir()`）：这张卡说的是
-/// "这个文件夹里的哪一份实例上次玩过"，而实例本身就在 `versions/` 底下 —— 和
-/// `wtfml.folders`（分组）同一档，换了游戏文件夹就该看见另一个文件夹的历史。
-/// （任务账本反过来，它是启动器级的，理由见 `Tasks::defaultHistoryPath()`。）
+/// **启动器级账本，跨游戏文件夹共用**：最近游玩和累计游玩时长不会因为切到另一份游戏
+/// 文件夹而消失；和 `wtfml.folders`（分组与收藏）同一档。
 QString historyPath();
 
 /// 留几条。★ 只留最近 20 条（主页只用得上第一条，剩下的留给以后的"活动历史"）。

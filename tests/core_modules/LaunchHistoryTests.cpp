@@ -38,9 +38,23 @@ void runLaunchHistoryTests() {
     };
 
     // ---------- ZR1. 这本账落在哪儿、留几条 ----------
+    {
+        const QString launcherRoot = temp.path() + QStringLiteral("/launcher");
+        const QString gameA = temp.path() + QStringLiteral("/game-a");
+        const QString gameB = temp.path() + QStringLiteral("/game-b");
+        AppPaths::setLauncherDataRootOverride(launcherRoot);
+        AppPaths::setMinecraftDir(gameA);
+        const QString pathA = LaunchHistory::historyPath();
+        AppPaths::setMinecraftDir(gameB);
+        const QString pathB = LaunchHistory::historyPath();
+        AppPaths::setLauncherDataRootOverride(QString());
+        AppPaths::setMinecraftDir(temp.path());
+        check(pathA == launcherRoot + QStringLiteral("/wtfml.history") && pathB == pathA,
+              "★★ ZR1 产品布局下账本落在 exe 旁的 WTFML（`wtfml.history`），换游戏文件夹仍是同一本账",
+              pathA + QStringLiteral(" / ") + pathB);
+    }
     check(LaunchHistory::historyPath() == temp.path() + QStringLiteral("/wtfml.history"),
-          "★★ ZR1 账本跟着**当前游戏文件夹**走（`<当前游戏文件夹>/wtfml.history`）—— 这张卡说的是"
-          "「这个文件夹里的哪一份实例上次玩过」，换了文件夹就该看见另一本账",
+          "★★ ZR1 旧夹具布局下账本仍落在当前游戏文件夹（产品布局见上一条）",
           LaunchHistory::historyPath());
     check(LaunchHistory::historyLimit() == 20, "ZR1 二十条封顶",
           QString::number(LaunchHistory::historyLimit()));

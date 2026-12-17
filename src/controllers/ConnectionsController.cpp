@@ -250,8 +250,8 @@ void ConnectionsController::setup() {
         m_owner->m_javaSettingsController->resetDiscovery();
         m_owner->m_versionManager->clearVersionJsonCache();
         // 版本列表、实例列表、按钮文字、底栏全都对着新根目录重来一遍。
-        // 分组**不需要**在这里重置或重读：InstanceGroupStore 每个访问器都会比一下
-        // "这次问的是哪一份 .minecraft"，不一样就自己重读（见它的文件头）。
+        // 分组与收藏是启动器级账本（`<exe>/WTFML/wtfml.folders`），换游戏文件夹时路径
+        // 不变、数据保持，不需要在这里重置或重读（见 InstanceGroupStore 的文件头）。
         m_owner->refreshInstalledVersions();
         // 换游戏文件夹也算"点击左边栏、右边栏跟着变"（用户 ：「除了切换页面，
         // 点击左边栏导致右边栏发生变化的时候也要加动画」）。

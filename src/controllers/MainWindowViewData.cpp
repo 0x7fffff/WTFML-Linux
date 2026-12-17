@@ -160,8 +160,8 @@ QString instanceIdOf(const QTreeWidgetItem *item) {
  * （悬停画 ↑ 置顶）、在里面 ⇒ `rowUnpinRole()`（悬停画 ↓ 取消置顶）。两个角色都由
  * fillInstanceTree 写，代理/eventFilter 两边读。
  * @param pinnedInstanceIds 此刻**正在置顶**的那些实例 id（`InstanceGroupStore::isPinned()`）。
- * 它和 @p pinnedGroupId 是**两件事**：前者是"哪些实例置着顶"、后者只是"这一份
- * .minecraft 里有没有置顶组"。有置顶组但一个实例都没置顶时前者是空的、后者非空。
+ * 它和 @p pinnedGroupId 是**两件事**：前者是"哪些实例置着顶"、后者只是"当前分组账本里
+ * 有没有置顶组"。有置顶组但一个实例都没置顶时前者是空的、后者非空。
  *
  * NOTE: 【那两个角色为什么按**实例**给，而不是按"这一行画在哪一组"给】
  * "这一行的组 id 就是置顶组"和"这个实例置着顶"**不等值**：置着顶的那个实例在**两个
@@ -235,7 +235,7 @@ void fillInstanceTree(QTreeWidget *tree, const QList<InstanceGroupBucket> &bucke
             // - `rowPinRole()` = 还没置顶 ⇒ 悬停画 ↑「置顶」；
             // - `rowUnpinRole()` = 已经置顶了 ⇒ 悬停画 ↓「取消置顶」（置顶组里的实例悬停时
             // 右侧显示下箭头，即取消置顶）；
-            // - 两个都假 = **这一份 .minecraft 里没有置顶组**（pinnedGroupId 是空串：
+            // - 两个都假 = **当前分组账本里没有置顶组**（pinnedGroupId 是空串：
             // 那一格点下去没有去处，见 InstanceGroupStore::pinnedGroupId() 那三条出口）
             // ⇒ 这一格空着、也不弹话。
             // 两个判据互斥（同一个 pinned，一正一反），所以这一格永远只有一个方向。
@@ -787,7 +787,7 @@ QPixmap instanceCoverMark(const VersionDisplayParts &part, int size) {
     return cover.isNull() ? VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(part.id), size) : cover;
 }
 
-/// 这一份 .minecraft 里**现在真的还在**的那些组 id。默认组被用户删掉之后它就不在里面了，
+/// 当前分组账本里**现在真的还在**的那些组 id。默认组被用户删掉之后它就不在里面了，
 /// 于是一整组实例自动落到「未分组」—— 这正是「组被删掉后版本放到未分组里」那条规矩。
 QSet<QString> knownGroupIdsOf(const InstanceGroupStore *groups) {
     QSet<QString> known;
@@ -807,7 +807,7 @@ QSet<QString> knownGroupIdsOf(const InstanceGroupStore *groups) {
 /// 愚人节版按 **id** 判，不看 type（那份 type 全是 snapshot，按 type 判会把它塞进快照版，
 /// 正是 VersionCategory.hpp 文件头说的那个错法）。
 ///
-/// @param known 这一份 .minecraft 里**现在真的还在**的那些组 id。默认组被用户删掉之后
+/// @param known 当前分组账本里**现在真的还在**的那些组 id。默认组被用户删掉之后
 /// 它就不在 known 里了，于是一整组实例自动落到「未分组」—— 这正是「组被删掉后版本
 /// 放到未分组里」那条规矩，为它写任何清理代码都是多余的。
 QString defaultGroupIdFor(const VersionDisplayParts &part, const VersionManager *versions,

@@ -76,7 +76,7 @@
 
 **Where is my data stored?**
 
-Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history and download recovery records in `WTFML/` next to the exe; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `WTFML/` next to the exe; per-game presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
 
 **Where is the log?**
 

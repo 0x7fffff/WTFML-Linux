@@ -7,9 +7,10 @@
  * - 游戏目录 `<exe 所在目录>/.minecraft`（可切换，见 setMinecraftDir()）：只放游戏本体
  *   需要的东西（versions / libraries / assets / servers / crash-reports / …）和跟着某个实例
  *   走的启动器元数据（`versions/<id>/wtfml.meta`、`icon.png`、导入标记、`.wtfml/pack-source`）；
- * - 启动器目录 `<exe 所在目录>/WTFML`：日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录
- *   和按游戏目录区分的启动器数据（后者放在该游戏目录的 `versions/.wtfml/` 下，随游戏目录
- *   一起搬走，版本扫描会忽略它）。
+ * - 启动器目录 `<exe 所在目录>/WTFML`：日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录、
+ *   跨游戏文件夹共用的启动器账本（实例分组与收藏、最近游玩、更新忽略/固定），以及按游戏
+ *   目录区分的启动器数据（后者放在该游戏目录的 `versions/.wtfml/` 下，随游戏目录一起搬走，
+ *   版本扫描会忽略它）。
  *
  * - "切换 .minecraft 文件夹"的落点就是本文件（setMinecraftDir() 一处切换），见 FolderManager；
  * - `--gameDir` 与 ensureInitialOptions 取的是**同一个表达式** AppPaths::versionDir(versionId)，
@@ -153,7 +154,7 @@ inline QString launcherDataDir() {
     return defaultLauncherDataDir();
 }
 
-/// 日志 / Java / 皮肤这几样的根：产品是 `<exe>/WTFML`；旧夹具里跟着当前游戏目录。
+/// 日志 / Java / 皮肤 / 跨游戏目录账本这几样的根：产品是 `<exe>/WTFML`；旧夹具里跟着当前游戏目录。
 inline QString launcherRuntimeDir() {
     const QString override = launcherDataRootOverride();
     if (!override.isEmpty()) return override;
@@ -312,26 +313,27 @@ inline QString versionIconPath(const QString &versionId) {
     return versionDir(versionId) + QStringLiteral("/icon.png");
 }
 
-/// 实例分组：`<当前游戏目录>/versions/.wtfml/wtfml.folders`（可选文件，没分过组就不存在；
+/// 实例分组与收藏：`<exe 所在目录>/WTFML/wtfml.folders`（可选文件，没分过组就不存在；
 /// 旧夹具仍是 `<当前游戏目录>/wtfml.folders`）。
 ///
-/// NOTE: 跟着当前游戏文件夹走：它记的是"这一份 .minecraft 里的实例怎么摆"，换一份
-/// .minecraft 就是另一套分组。挂在 `versions/.wtfml` 下，随游戏目录一起搬走，
-/// `installedVersions()` 不会把这个点开头的目录当成实例。
+/// NOTE: 启动器级账本，跨游戏文件夹共用：换游戏文件夹后分组与收藏保持，不会因为数据按目录
+/// 各存一份而消失。挂在 `<exe>/WTFML` 下，不随游戏文件夹切换，也不写进游戏目录。
 /// NOTE: 和 wtfml.meta 一样**不叫 .json**：它是给启动器读写的配置文件，扩展名跟别的
 /// json 混在一起，早晚有人拿它当"某个版本的元数据"去读。
 inline QString instanceGroupFilePath() {
-    return launcherGameDataDir() + QStringLiteral("/wtfml.folders");
+    return launcherRuntimeDir() + QStringLiteral("/wtfml.folders");
 }
 
-/// 上一次启动账本：`<当前游戏目录>/versions/.wtfml/wtfml.history`。
+/// 上一次启动账本：`<exe 所在目录>/WTFML/wtfml.history`（旧夹具 `<当前游戏目录>/wtfml.history`）。
+/// 启动器级账本，跨游戏文件夹共用，最近游玩不会因为换游戏文件夹而丢失。
 inline QString launchHistoryFilePath() {
-    return launcherGameDataDir() + QStringLiteral("/wtfml.history");
+    return launcherRuntimeDir() + QStringLiteral("/wtfml.history");
 }
 
-/// 忽略/固定更新的账本：`<当前游戏目录>/versions/.wtfml/wtfml.updates`。
+/// 忽略/固定更新的账本：`<exe 所在目录>/WTFML/wtfml.updates`（旧夹具 `<当前游戏目录>/wtfml.updates`）。
+/// 启动器级账本，跨游戏文件夹共用。
 inline QString updatePolicyFilePath() {
-    return launcherGameDataDir() + QStringLiteral("/wtfml.updates");
+    return launcherRuntimeDir() + QStringLiteral("/wtfml.updates");
 }
 
 /// 实例预设根：`<当前游戏目录>/versions/.wtfml/presets`。
