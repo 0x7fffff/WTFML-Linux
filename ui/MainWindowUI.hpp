@@ -1702,7 +1702,7 @@ public:
         QString searchKeywords = {};
         /// 是不是当前实例（弹层里那一行带底色）。
         bool current = false;
-        /// 最近启动的名次（0 = 最近一次）；-1 = 没启动过。弹层「最近」那一段按它排、取前 5。
+        /// 最近启动的名次（0 = 最近一次）；-1 = 没启动过。HUD 列表按它排；主页弹层不再分段。
         int recentRank = -1;
     };
     using HomePickerFolderHandler = std::function<void(const QString &path)>;

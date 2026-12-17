@@ -1153,6 +1153,7 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("pause"), QStringLiteral("M9 6v12M15 6v12")},
         {QStringLiteral("okc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.2l2.7 2.7L16 9.6")},
         {QStringLiteral("xc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6")},
+        {QStringLiteral("cancelc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12h7")},
         {QStringLiteral("dots"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h.01M12 12h.01M16 12h.01")},
         {QStringLiteral("up"), QStringLiteral("M7 14.5l5-5 5 5")},
         {QStringLiteral("down"), QStringLiteral("M7 9.5l5 5 5-5")},

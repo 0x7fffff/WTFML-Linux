@@ -2381,7 +2381,7 @@ private:
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
     quint64 m_pendingInstalledRefreshToken = 0;
-    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 最近 / 全部）。只负责切当前实例，
+    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只负责切当前实例，
     /// 管理动作在弹层底部那颗「管理全部实例」后面。
     void openHomeInstancePicker();
     QList<MainWindowUI::HomePickerInstance> currentFolderInstancePickerRows(const QString &currentId) const;
