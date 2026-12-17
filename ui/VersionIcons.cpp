@@ -1175,7 +1175,7 @@ const QHash<QString, QString> &linePaths() {
 
 namespace VersionIcons {
 
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke) {
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke, bool fill) {
     const auto it = linePaths().constFind(name);
     if (it == linePaths().constEnd()) return;
     static QHash<QString, QPainterPath> cache;
@@ -1187,18 +1187,18 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.scale(box.width() / 24.0, box.height() / 24.0);
     // 线宽按 24 网格给（设计稿 1.6），和 SVG 一样随图标大小缩放。
     painter.setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.setBrush(fill || name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawPath(*cached);
     painter.restore();
 }
 
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke) {
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke, bool fill) {
     const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.0;
     QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
-    paintLine(p, name, QRectF(0, 0, size, size), color, stroke);
+    paintLine(p, name, QRectF(0, 0, size, size), color, stroke, fill);
     return pixmap;
 }
 
