@@ -121,7 +121,6 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
     case Tool::Brewing:
         page.setBrewingPotions({demoText("迅捷", "Swiftness"), demoText("力量", "Strength"), demoText("治疗", "Healing")});
         page.setBrewingForms({demoText("普通", "Normal"), demoText("喷溅型", "Splash"), demoText("滞留型", "Lingering")});
-        page.setBrewingVersions({QString(), QStringLiteral("1.21"), QStringLiteral("1.20")});
         page.setBrewingResult(demoText(
             "产出：迅捷药水 × 1 瓶（酿造 1 次）\n效果：迅捷 I · 3:00\n"
             "步骤（共 2 步）：\n1. 水瓶 + 下界疣 → 粗制的药水\n2. 粗制的药水 + 糖 → 迅捷药水\n"
@@ -159,7 +158,6 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
                            demoText("护腿", "Leggings"), demoText("靴子", "Boots")});
         page.setTrimPatterns({demoText("海岸", "Coast"), demoText("哨兵", "Sentry"), demoText("尖塔", "Spire")});
         page.setTrimMaterials({demoText("紫水晶", "Amethyst"), demoText("金", "Gold"), demoText("红石", "Redstone")});
-        page.setTrimVersions({QString(), QStringLiteral("1.21")});
         page.setTrimResult(demoText("要准备：海岸锻造模板 × 2、紫水晶 × 4",
                                     "Required: Coast Armor Trim Smithing Template × 2, Amethyst Shard × 4"));
         break;

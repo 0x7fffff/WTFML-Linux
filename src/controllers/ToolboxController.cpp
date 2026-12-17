@@ -302,8 +302,6 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
             brewForms.append(Brewing::formName(Brewing::Form(index)));
         }
         m_page->setBrewingForms(brewForms);
-        // 版本表和旗帜 / 纹饰共用一份（`GameVersion` 是唯一出处）。
-        m_page->setBrewingVersions(GameVersion::versions());
         break;
     }
     case Tool::Banner: {
@@ -335,8 +333,6 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
         m_page->setTrimParts(trimParts);
         m_page->setTrimPatterns(ArmorTrim::patternNames());
         m_page->setTrimMaterials(ArmorTrim::trimMaterialNames());
-        // 纹饰与旗帜 / 酿造同一套版本表（`GameVersion` 是唯一出处）。
-        m_page->setTrimVersions(GameVersion::versions());
         break;
     }
     case Tool::Download:
@@ -881,16 +877,14 @@ void ToolboxController::refreshBrewing(int potionIndex, bool extended, bool leve
         form = Brewing::Form(formIndex);
     }
     const Brewing::Plan plan = Brewing::plan(potionIndex, extended, level2, form, bottles);
-    // 目标版本里还没有这一瓶时，先摆一句人话，路线照旧列在下面 —— 与旗帜那一页同一套
-    // 判据（`GameVersion::availableIn()`），不悄悄把选中的药水换掉。
+    // 去掉「目标版本」那一格之后（#409）：选中某一瓶才把它的版本要求摆出来 ——
+    // 绝大多数药水各版本都有（`since` 为空），只有 1.21 加的那四瓶需要点名。
     QString prefix;
-    const QString version = m_page->brewingVersion();
-    if (potionIndex >= 0 && potionIndex < Brewing::potionCount()
-        && !Brewing::available(potionIndex, version)) {
-        prefix = tr("目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。\n\n")
-                     .arg(version,
-                          Brewing::potionAt(potionIndex).name,
-                          Brewing::potionSince(potionIndex));
+    if (potionIndex >= 0 && potionIndex < Brewing::potionCount()) {
+        const QString since = Brewing::potionSince(potionIndex);
+        if (!since.isEmpty()) {
+            prefix = tr("需要 %1 及之后版本。\n\n").arg(since);
+        }
     }
     m_page->setBrewingResult(prefix + plan.detailText());
 }
@@ -934,8 +928,6 @@ void ToolboxController::refreshTrim() {
         return;
     }
     QStringList notes;
-    QStringList unsupported;
-    const QString version = m_page->trimVersion();
     QString error;
     // 每件选了什么都写在上面那三排下拉框里；结果区只留提示，不列材料账（UI 问题 #18）。
     int equippedCount = 0;
@@ -952,19 +944,6 @@ void ToolboxController::refreshTrim() {
         ++equippedCount;
         if (selection.pattern < 0) {
             continue;
-        }
-        const auto pattern = ArmorTrim::patternAt(selection.pattern);
-        const auto material = ArmorTrim::trimMaterialAt(selection.material);
-        // 目标版本边界：判据在 `ArmorTrim` 里（与旗帜 / 酿造同一套 `GameVersion`）。
-        // 已经选好的搭配**不改** —— 只在结果最上面提一句，让人自己换或换目标版本。
-        if (!pattern.name.isEmpty() && !ArmorTrim::patternAvailable(selection.pattern, version)) {
-            const QString name = tr("%1纹饰").arg(pattern.name);
-            if (!unsupported.contains(name)) unsupported.append(name);
-        }
-        if (!material.name.isEmpty() &&
-            !ArmorTrim::trimMaterialAvailable(selection.material, version)) {
-            const QString name = tr("%1纹饰材料").arg(material.name);
-            if (!unsupported.contains(name)) unsupported.append(name);
         }
         // 提示（这枚模板从哪来 / 哪个版本才有 / 模板可以复制）只从判据层拿：
         // 每件各算一条单件计划，只取它那几条 notes，材料账仍按四列合起来算。
@@ -990,24 +969,16 @@ void ToolboxController::refreshTrim() {
         m_trimPreview->refresh();
         return;
     }
-    if (notes.isEmpty() && unsupported.isEmpty()) {
+    if (notes.isEmpty()) {
         m_page->setTrimResult(tr("尚未选择纹饰"));
         m_trimPreview->refresh();
         return;
     }
-    QString text;
-    if (!unsupported.isEmpty()) {
-        text = tr("目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。")
-                   .arg(version, unsupported.join(QCoreApplication::translate("ToolboxController", "、")));
+    QString text = tr("提示：\n");
+    for (const QString &note : notes) {
+        text += tr("• %1\n").arg(note);
     }
-    if (!notes.isEmpty()) {
-        if (!text.isEmpty()) text += QStringLiteral("\n\n");
-        text += tr("提示：\n");
-        for (const QString &note : notes) {
-            text += tr("• %1\n").arg(note);
-        }
-        text.chop(1);
-    }
+    text.chop(1);
     m_page->setTrimResult(text);
     m_trimPreview->refresh();
 }

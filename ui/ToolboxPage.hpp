@@ -105,8 +105,6 @@ public:
     static QString brewingFormComboName() { return QStringLiteral("toolboxBrewingForm"); }
     /// 要几瓶（1–64；一次酿造最多 3 瓶）。
     static QString brewingBottlesSpinName() { return QStringLiteral("toolboxBrewingBottles"); }
-    /// 目标版本（空串 = 不限版本；判据在 `GameVersion`）。
-    static QString brewingVersionComboName() { return QStringLiteral("toolboxBrewingVersion"); }
     static QString brewingResultName() { return QStringLiteral("toolboxBrewingResult"); }
     static QString bannerBaseComboName() { return QStringLiteral("toolboxBannerBase"); }
     static QString bannerPatternComboName() { return QStringLiteral("toolboxBannerPattern"); }
@@ -123,8 +121,6 @@ public:
     static QString trimPatternComboName() { return QStringLiteral("toolboxTrimPattern"); }
     static QString trimMaterialComboName() { return QStringLiteral("toolboxTrimMaterial"); }
     static QString trimPiecesSpinName() { return QStringLiteral("toolboxTrimPieces"); }
-    /// 「目标版本」下拉框（纹饰与旗帜 / 酿造同一套版本表）。
-    static QString trimVersionComboName() { return QStringLiteral("toolboxTrimVersion"); }
     /// 「整套（四件）」那个勾（「单件 / 整套预览」）。
     static QString trimWholeSetName() { return QStringLiteral("toolboxTrimWholeSet"); }
     static QString trimResultName() { return QStringLiteral("toolboxTrimResult"); }
@@ -308,8 +304,6 @@ public:
     void setBrewingPotions(const QStringList &names);
     /// 形态下拉框的那几项（`普通` / `喷溅型` / `滞留型`）。
     void setBrewingForms(const QStringList &names);
-    /// 目标版本下拉框的那几项（空串那一项显示成「不限版本」；程序摆值不发信号）。
-    void setBrewingVersions(const QStringList &versions);
     /// 结果那一整段（`Brewing::Plan::detailText()` 拼好的）。
     void setBrewingResult(const QString &text);
     int brewingPotionIndex() const;
@@ -318,8 +312,6 @@ public:
     int brewingFormIndex() const;
     /// 要几瓶（1–64）。
     int brewingBottles() const;
-    /// 目标版本（空串 = 不限版本）。
-    QString brewingVersion() const;
 
     // ================= 七、旗帜设计 =================
 
@@ -347,10 +339,6 @@ public:
     void setTrimParts(const QStringList &names);
     void setTrimPatterns(const QStringList &names);
     void setTrimMaterials(const QStringList &names);
-    /// 目标版本下拉框的那几项（空串那一项显示成「不限版本」；程序摆值不发信号）。
-    void setTrimVersions(const QStringList &versions);
-    /// 目标版本（空串 = 不限版本）。
-    QString trimVersion() const;
     /// 结果那一整段（controller 按四列合出来的材料账 + `ArmorTrim::plan()` 给的提示；
     /// 怎么算的不在这一层）。
     void setTrimResult(const QString &text);
