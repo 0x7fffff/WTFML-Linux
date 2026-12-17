@@ -17,7 +17,7 @@ int UiBottomBarGeometryChecks(MainWindowUI &ui, QFrame * &bar) {
 
         check(avatar != nullptr && account != nullptr && status != nullptr && progress != nullptr &&
                   runState != nullptr && runDetail != nullptr && mark != nullptr,
-              "七块控件都在（头像/用户名/进度文字/进度条/状态正文/状态副行/状态方块）");
+              "七块控件都在（头像/用户名/进度文字/进度条/状态正文/状态副行/运行图标）");
         if (avatar != nullptr && account != nullptr && status != nullptr && progress != nullptr &&
             runState != nullptr && runDetail != nullptr && mark != nullptr) {
             // 中间那格：**那一枚环就是任务中心图标**，没有任务时也亮着；那句占位话

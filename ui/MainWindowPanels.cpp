@@ -448,7 +448,7 @@ public:
     QSize minimumSizeHint() const override { return layout() ? layout()->totalMinimumSize() : QPushButton::minimumSizeHint(); }
 };
 
-/// 轨底「运行状态」那颗按钮。展开轨里是整格（状态方块 + 两行字，装在 `runStateText` 里）；
+/// 轨底「运行状态」那颗按钮。展开轨里是整格（运行图标 + 两行字，装在 `runStateText` 里）；
 /// 图标轨里（宽度 < 80，判据和工具箱那颗一致）文字收起，只画一枚运行图标和进程数徽标。
 /// 两种样子只看**此刻的宽度**，所以轨在 64 和 208 之间做宽度动画时，交接是连续的、没有切换那一帧。
 /// 这一格常驻（issue #85）：进程起停时轨上不增减元素、几何不变；空闲时图标轨画弱化的同一枚图标、不带数字。
@@ -1207,9 +1207,9 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     runStateRow->addWidget(runStateTextBox, 1);
     // 右侧不挂朝上的小箭头（体验反馈 8）：点得开由悬停底色、手型指针和悬停提示说明。
 
-    // 没有实例在跑时这几样藏着。**藏的是字和那颗方块，不是格子** —— 格子（上面那颗
+    // 没有实例在跑时这几样藏着。**藏的是字和那枚运行图标，不是格子** —— 格子（上面那颗
     // 按钮）永远占着那 170 px（宽度是 bottomBarRunStateColumnWidth()）。
-    // NOTE: 方块和那两行一起 hide() 是初值：产品里 MainWindow 每次重画底栏都会摆一个状态
+    // NOTE: 运行图标和那两行一起 hide() 是初值：产品里 MainWindow 每次重画底栏都会摆一个状态
     // （三个状态各有一句话，见 updateBottomBar()），所以这之后它一直是亮的。
     runStateMarkLabel->hide();
     runStateLabel->hide();
@@ -2279,7 +2279,7 @@ void MainWindowUI::setRunPanelAvailable(bool available) {
         return;
     }
     m_runPanelAvailable = available;
-    // 点不动的那一格仍收鼠标：悬停要能显示「未运行」（图标轨里这一格没有字，靠它说明状态）。
+    // 点不动的那一格仍收鼠标：悬停要能显示「无任务」（图标轨里这一格没有字，靠它说明状态）。
     // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉悬停 / 按下底色。
     // 不用 setEnabled：那会让里面的字跟着变灰；焦点策略也不随状态变。
     runStateButton->setProperty("wtfmlIdle", !available);

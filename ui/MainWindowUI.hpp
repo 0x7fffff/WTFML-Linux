@@ -1928,9 +1928,9 @@ public:
     /// NOTE: 判据里**"正在启动"也算有** —— 那一段里会话已经在 `runningGames()` 里了
     /// （见 MainWindow::updateBottomBar() 里三态那段注释），所以黄灯那一档点得开。
     ///
-    /// NOTE: "点不开"不是 `setEnabled(false)`：那一格里「未运行」是给人看的状态，按钮一
+    /// NOTE: "点不开"不是 `setEnabled(false)`：那一格里「无任务」是给人看的状态，按钮一
     /// 灰，装在它里面的字会跟着进 Disabled 调色板一起变暗。做法是 toggleBottomBarPanel() 里
-    /// 把住、指针不变手型、悬停 / 按下不换底色；悬停提示写「未运行」。
+    /// 把住、指针不变手型、悬停 / 按下不换底色；悬停提示写「无任务」。
     void setRunPanelAvailable(bool available);
     bool runPanelAvailable() const { return m_runPanelAvailable; }
     /// 轨底运行状态那一格里的进程数（客户端、服务端合计，0 = 空闲）。**由 MainWindow 每次重画底栏时给。**
@@ -2258,7 +2258,7 @@ public:
     static int taskCenterPanelBarHeight() { return 4; }
     /// 步骤之间空多少（像素）。
     static int taskCenterPanelStepSpacing() { return 14; }
-    /// 那一颗"还没看过的一次失败"的红点边长（像素）。比底栏那颗状态方块小一号：
+    /// 那一颗"还没看过的一次失败"的红点边长（像素）。比底栏那枚运行图标小一号：
     /// 它挨着的是一行正文，不是整格的角标。
     static int taskCenterPanelFailureDotSize() { return 8; }
 
@@ -2622,7 +2622,7 @@ public:
     /// 这块调色板的底色算不算"深"那一档。
     ///
     /// NOTE: 判据**只此一处** —— 红的深浅两档（下面的 `folderDangerColor()`、安装页那行
-    /// 红字）、底栏那颗方块的三态都拿它分档。阈值一散开写成好几份
+    /// 红字）、底栏那枚运行图标的三态都拿它分档。阈值一散开写成好几份
     /// （`lightness() < 128` 那种），第三个要分档的地方必然漏掉。
     /// 取的是**窗口底色的明度**，不是某个"主题叫什么"的标志位：将来是哪套主题谁也
     /// 不知道，明度是量得出来的、也是真决定了"看不看得见"的那个量。
@@ -3300,11 +3300,11 @@ public:
     static QString noInstalledVersionPlaceholder() { return QCoreApplication::translate("MainWindowUI", "暂无已安装版本"); }
     static QString chooseVersionPlaceholder() { return QCoreApplication::translate("MainWindowUI", "请选择一个版本"); }
 
-    // ---------- 底栏左下角那颗状态方块 ----------
-    // / 那一格最左边那颗小方块的状态。
+    // ---------- 底栏左下角那枚运行图标 ----------
+    // / 那一格最左边那枚图标的状态。
     // /
     // / 那两行字一直用调色板的默认正文色（**别给哪一档状态把字也染上色**），
-    // / 状态只由那颗方块的颜色表示：
+    // / 状态只由那枚图标的颜色表示：
     // / - 灰 = 没实例、也没欠着什么事（`Idle`）；
     // / - 黄 = 正在启动（进程起来了、游戏还没出话）；
     // / - 绿 = 有实例在跑，而且没有没处理的异常退出；
@@ -3904,11 +3904,11 @@ public:
     /// 那根条右边那一格里的百分比（「42%」）。测不出百分比时它是**藏着的**（和条一起）。
     QLabel *getTaskPercentLabel() const { return taskPercentLabel; }
     QLabel *getStatusLabel() const { return statusLabel; }
-    // 底栏左侧：第一行是状态正文（它左边还有一颗三态的小方块），第二行是实例名
+    // 底栏左侧：第一行是状态正文（它左边还有一枚运行图标），第二行是实例名
     // （只在需要区分时显示）
     QLabel *getRunStateLabel() const { return runStateLabel; }
     QLabel *getRunStateDetailLabel() const { return runStateDetailLabel; }
-    // 那颗三态的小方块。**图的颜色由 MainWindow 按状态来要**（runStateMarkPixmap），
+    // 那枚运行图标。**图的颜色由 MainWindow 按状态要**（runStateMarkPixmap），
     // 这里只是个装图的格子 —— 它自己不知道现在是哪个状态。
     QLabel *getRunStateMarkLabel() const { return runStateMarkLabel; }
 

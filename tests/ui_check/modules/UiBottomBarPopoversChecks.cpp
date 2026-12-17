@@ -654,7 +654,7 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 check(!ui.runPanelAvailable() &&
                           runBtn->toolTip() == MainWindowUI::runStateNotRunningText(),
                       "I4 被告知「没有实例在跑」之后：这一格点不开、"
-                      "悬停提示换成「未运行」",
+                      "悬停提示换成「无任务」",
                       describe());
 
                 runBtn->click();
