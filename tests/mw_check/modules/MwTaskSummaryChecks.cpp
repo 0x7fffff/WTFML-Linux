@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
+#include <QCryptographicHash>
 int MwTaskSummaryChecks(MainWindow &window) {
     // ------------------------------------------------------------------
     // 底栏中间那格不归谁所有 —— 每一件活（下载 / 安装 / 导入 / 启动）都是账本里的一行，
@@ -390,6 +391,67 @@ int MwTaskSummaryChecks(MainWindow &window) {
             check(abVm == nullptr || !abVm->canCancelDownload(),
                   "AB5 放掉之后下载器不忙了（这一节不在环境里留一批永远下不完的活）",
                   abVm == nullptr ? QStringLiteral("<没拿到 vm>") : QStringLiteral("还忙着"));
+        }
+    }
+    // ---- AB6. 核验阶段（#404）：网络已到 100%、只剩已有文件核对时文案固定 ----
+    {
+        auto *activity = window.findChild<ActivityCenterController *>();
+        Tasks::TaskManager *ledger = activity != nullptr ? activity->tasks() : nullptr;
+        auto *vm = window.findChild<VersionManager *>();
+        DownloadManager *downloads = vm != nullptr ? vm->downloads() : nullptr;
+        QTemporaryDir dir;
+        bool wrote = false;
+        QString bodySha;
+        const QString existing = dir.filePath(QStringLiteral("ab6-existing.bin"));
+        const QByteArray body("ab6-existing-file-body");
+        if (dir.isValid()) {
+            QFile file(existing);
+            wrote = file.open(QIODevice::WriteOnly) && file.write(body) == body.size();
+            file.close();
+            bodySha = QString::fromLatin1(QCryptographicHash::hash(body, QCryptographicHash::Sha1).toHex());
+        }
+        check(ledger != nullptr && downloads != nullptr && dir.isValid() && wrote,
+              "AB6 前置：任务账本、下载器、临时目录和已有文件夹具都在");
+        if (ledger != nullptr && downloads != nullptr && dir.isValid() && wrote) {
+            (void)QMetaObject::invokeMethod(&window, "setDownloadUiBusy", Qt::DirectConnection,
+                                            Q_ARG(bool, true));
+            QApplication::processEvents();
+            // 不带 checkpoint 的 SizeAndSha1 已有文件也会走后台问盘；没有网络作业 ⇒ 核验阶段。
+            downloads->downloadFile(QStringLiteral("http://127.0.0.1:1/ab6-unused"), existing,
+                                    bodySha, body.size(), VerifyMode::SizeAndSha1);
+            Tasks::TaskId running = Tasks::invalidTaskId();
+            for (const Tasks::TaskSnapshot &task : ledger->all())
+                if (Tasks::isActiveState(task.state) && task.title == QStringLiteral("下载游戏文件"))
+                    running = task.id;
+            const bool verifying = downloads->isVerifyingFilesOnly();
+            (void)QMetaObject::invokeMethod(&window, "onVersionDownloadStats",
+                                            Qt::DirectConnection, Q_ARG(int, 1), Q_ARG(int, 1),
+                                            Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("objects/first.jar")));
+            const QString first = running != Tasks::invalidTaskId()
+                ? ledger->snapshot(running).detail : QString();
+            (void)QMetaObject::invokeMethod(&window, "onVersionDownloadStats",
+                                            Qt::DirectConnection, Q_ARG(int, 1), Q_ARG(int, 1),
+                                            Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("objects/second.jar")));
+            const QString second = running != Tasks::invalidTaskId()
+                ? ledger->snapshot(running).detail : QString();
+            check(verifying && running != Tasks::invalidTaskId()
+                      && first == QStringLiteral("核验下载列表中")
+                      && second == QStringLiteral("核验下载列表中"),
+                  "★ AB6 网络已到 100%、只剩已有文件核对：任务中心文本固定为「核验下载列表中」，不随文件名滚动",
+                  QStringLiteral("verifying=%1 first=%2 second=%3").arg(verifying).arg(first, second));
+            downloads->cancelBatch();
+            QElapsedTimer settle; settle.start();
+            while (downloads->isBusy() && settle.elapsed() < 2000) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+            }
+            (void)QMetaObject::invokeMethod(&window, "setDownloadUiBusy", Qt::DirectConnection,
+                                            Q_ARG(bool, false));
+            QApplication::processEvents();
+            downloads->beginBatch();
+            downloads->endBatch();
+            QApplication::processEvents();
+            ledger->clearFinished();
+            QApplication::processEvents();
         }
     }
     // ---- AB7. 主页启动卡片（#65）的数据就是这一项启动任务：阶段名、件数、失败原因 ----

@@ -1,7 +1,7 @@
 #include "Support.hpp"
 
 void runInstanceFilterTests() {
-    section("ZS. 实例页的搜索与筛选：搜哪些串 / 四档筛子怎么算");
+    section("ZS. 实例页的搜索与筛选：搜哪些串 / 三档筛子怎么算");
 
     // 造一条长得像真机上那些的实例：目录名把加载器版本揉进去了，显示名另有一套拼法。
     const auto makeParts = [](const QString &id, const QString &custom, const QString &real,
@@ -127,7 +127,6 @@ void runInstanceFilterTests() {
     InstanceFilter::Facts packFacts;
     packFacts.texts = texts;
     packFacts.hasLoader = true;
-    packFacts.updatable = true;
     const auto hit = [&packFacts](const QString &text) {
         InstanceFilter::Query query;
         query.text = text;
@@ -141,9 +140,9 @@ void runInstanceFilterTests() {
           "ZS3 有一个词一个地方都命不中 ⇒ 整条不算（词与词是「与」）");
     check(!hit(QStringLiteral("fabric")), "ZS3 压根没有那一串 ⇒ 不算");
 
-    // ---------- ZS4. 四档筛子 ----------
+    // ---------- ZS4. 三档筛子 ----------
     {
-        InstanceFilter::Facts plain;  // 没加载器、没更新、没记录
+        InstanceFilter::Facts plain;  // 没加载器、没记录
         plain.texts = QStringList{QStringLiteral("原版 1.20.1")};
         InstanceFilter::Facts modded = packFacts;  // 有加载器
 
@@ -158,11 +157,6 @@ void runInstanceFilterTests() {
                   && !InstanceFilter::matches(moddedQuery, plain),
               "ZS4 「模组」= 检测到了模组加载器（两档互斥，同一个实例不会被两边都算上）");
 
-        InstanceFilter::Query updatable;
-        updatable.updatableOnly = true;
-        check(InstanceFilter::matches(updatable, modded) && !InstanceFilter::matches(updatable, plain),
-              "ZS4 「可更新」只认查过更新、且真有几条的那一份");
-
         InstanceFilter::Query recent;
         recent.recentOnly = true;
         InstanceFilter::Facts played = plain;
@@ -170,11 +164,11 @@ void runInstanceFilterTests() {
         check(InstanceFilter::matches(recent, played) && !InstanceFilter::matches(recent, plain),
               "ZS4 「最近运行」只认账本上还留着记录的");
 
-        // 四档叠着用是**与**：筛子过不了的时候，搜索词再准也没用。
+        // 三档叠着用是**与**：筛子过不了的时候，搜索词再准也没用。
         InstanceFilter::Query combined = vanilla;
-        combined.updatableOnly = true;
+        combined.recentOnly = true;
         check(!InstanceFilter::matches(combined, plain),
-              "ZS4 两档叠着是「与」（原版 + 可更新：一条「原版、没查过更新」的实例过不了）");
+              "ZS4 两档叠着是「与」（原版 + 最近运行：一条「原版、没运行记录」的实例过不了）");
         combined.text = QStringLiteral("原版");
         check(!InstanceFilter::matches(combined, plain), "ZS4 搜索词命中也不算数（叠着的两档没过）");
     }
@@ -183,7 +177,7 @@ void runInstanceFilterTests() {
     {
         const InstanceFilter::Query empty;
         check(!empty.isActive(),
-              "★ ZS5 一个字都没填、四颗都没勾 ⇒ **不在筛**（这条路上一条都不许滤掉）");
+              "★ ZS5 一个字都没填、三颗都没勾 ⇒ **不在筛**（这条路上一条都不许滤掉）");
         InstanceFilter::Query typed;
         typed.text = QStringLiteral("   ");
         check(!typed.isActive(), "ZS5 只打了几个空格一样是「没在筛」（按去掉空白之后算）");

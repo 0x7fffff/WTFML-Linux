@@ -1,10 +1,10 @@
 #include "Support.hpp"
 int MwInstanceFiltersChecks() {
     // ------------------------------------------------------------------
-    // 判据：「搜索实例名、版本号、加载器；筛选原版/模组实例、可更新、
-    // 最近运行；搜索不改变分组归属；清空搜索恢复原展开状态」。
+    // 判据：「搜索实例名、版本号、加载器；筛选原版/模组实例、最近运行；
+    // 搜索不改变分组归属；清空搜索恢复原展开状态」。
     //
-    // 这一节验的是**接线**：搜索框里敲几个字、四颗 chip 点一下，树上剩下的到底是哪几个
+    // 这一节验的是**接线**：搜索框里敲几个字、三颗 chip 点一下，树上剩下的到底是哪几个
     // 实例、组头长什么样。判据层那一半（怎么分词、哪六个串参与比对、"与/或"关系）在
     // verify 的 ZS 段逐格念过了，不在这儿重复。
     //
@@ -58,19 +58,17 @@ int MwInstanceFiltersChecks() {
         };
         QPushButton *chipVanilla = chip(MainWindowUI::InstanceFilterButton::Vanilla);
         QPushButton *chipModded = chip(MainWindowUI::InstanceFilterButton::Modded);
-        QPushButton *chipUpdatable = chip(MainWindowUI::InstanceFilterButton::Updatable);
         QPushButton *chipRecent = chip(MainWindowUI::InstanceFilterButton::Recent);
         auto *folderLabel = byObjectName<QLabel>(&w, MainWindowUI::instanceFolderLabelName());
         check(tree != nullptr && search != nullptr && noMatch != nullptr &&
-                  chipVanilla != nullptr && chipModded != nullptr && chipUpdatable != nullptr &&
-                  chipRecent != nullptr,
-              "T37.0 前提：搜索框、四颗 chip、还有那句「没有符合筛选条件的实例」都摆在这一页上");
+                  chipVanilla != nullptr && chipModded != nullptr && chipRecent != nullptr,
+              "T37.0 前提：搜索框、三颗 chip、还有那句「没有符合筛选条件的实例」都摆在这一页上");
         // 上面任何一格是空的，下面就没什么可驱动的了：树那几样（实例条目、组头）本来
-        // 就吃得下空指针，搜索框和那四颗 chip 吃不下 —— 所以整段套在这一个条件里，
+        // 就吃得下空指针，搜索框和三颗 chip 吃不下 —— 所以整段套在这一个条件里，
         // 红了就是上面那一条，不会在这里崩掉（**不是 return**：这一节后面还有别的节）。
         const bool wired = tree != nullptr && search != nullptr && noMatch != nullptr &&
                            chipVanilla != nullptr && chipModded != nullptr &&
-                           chipUpdatable != nullptr && chipRecent != nullptr;
+                           chipRecent != nullptr;
         if (wired) {
 
         // ---------- 读树的三只眼睛 ----------
@@ -192,36 +190,7 @@ int MwInstanceFiltersChecks() {
               "T37.5 同一颗再点一下 = 取消（两颗都灭 ⇒ 回到不筛）",
               QString::number(instanceItemsOf(tree).size()));
 
-        // ---------- ⑦ 「可更新」认的是那一趟检查的结果 ----------
-        chipUpdatable->click();
-        QApplication::processEvents();
-        check(instanceItemsOf(tree).isEmpty() && noMatchShown(),
-              "★ T37.6 一个实例都**没查过更新**（`m_instanceOutdatedPaths` 里一个键都没有）"
-              "⇒ 这一档一条都筛不出来，还老实说一句「没有符合筛选条件的实例」",
-              QStringLiteral("%1 条").arg(instanceItemsOf(tree).size()));
-        chipUpdatable->click();  // 取消
-        QApplication::processEvents();
-        w.seedOutdatedPathsForTest(QStringLiteral("1.18.2"),
-                                   QStringList{QStringLiteral("C:/tf/假模组.jar.disabled")});
-        chipUpdatable->click();
-        QApplication::processEvents();
-        check(shownIds() == QStringList{QStringLiteral("1.18.2")},
-              "★ T37.6 摆上「1.18.2 查出来有一条能更多」⇒ 这一档只剩它"
-              "（键在不在 = 查过没有；没查过的不许算进「有更新」）",
-              shownIds().join(QLatin1Char('|')));
-        typeText(QStringLiteral("26.3"));
-        check(instanceItemsOf(tree).isEmpty(),
-              "★ T37.6 搜索词和 chip 之间也是「与」（26.3 命中了搜索词，但它没有查出来可更新的"
-              "东西）");
-        typeText(QString());
-        check(shownIds() == QStringList{QStringLiteral("1.18.2")},
-              "T37.6 清掉搜索词：chip 那一档照旧只剩 1.18.2",
-              shownIds().join(QLatin1Char('|')));
-        chipUpdatable->click();
-        QApplication::processEvents();
-        check(instanceItemsOf(tree).size() == 3, "T37.6 取消「可更新」⇒ 三条都回来");
-
-        // ---------- ⑧ 「最近运行」认的是启动账本 ----------
+        // ---------- ⑦ 「最近运行」认的是启动账本 ----------
         w.seedLaunchRecordForTest(QStringLiteral("26.3"), QDateTime::currentMSecsSinceEpoch());
         chipRecent->click();
         QApplication::processEvents();

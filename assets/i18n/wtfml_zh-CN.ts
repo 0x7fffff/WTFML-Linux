@@ -10863,7 +10863,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20257,6 +20260,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22663,6 +22670,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>官方启动器文件夹</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>分组设置…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22684,10 +22695,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>原版</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22842,10 +22849,6 @@ Minecraft 版本：%3
         <message>
             <source>模组</source>
             <comment>instance filter</comment>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

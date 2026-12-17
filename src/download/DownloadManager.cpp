@@ -43,6 +43,9 @@ namespace {
 /// 「借文件」那条线同时跑几个。见构造函里 m_reusePool 的说明。
 constexpr int kMaxReuseWorkers = 4;
 
+/// 「盘上那份到底对不对」那条线同时跑几个（#404）。见构造函里 m_precheckPool 的说明。
+constexpr int kMaxPrecheckWorkers = 4;
+
 /// 把这个请求的 HTTP/1.1 通道数抬到我们自己的按主机上限。
 ///
 /// Qt 默认每个主机只开 6 条 HTTP/1.1 连接，第 7 条起进 Qt 内部那个会超时的队列 ——
@@ -454,11 +457,12 @@ DownloadManager::DownloadManager(QObject *parent, NetworkManagerFactory networkF
     m_reusePool->setMaxThreadCount(kMaxReuseWorkers);
     m_reuseCancel = QSharedPointer<std::atomic_bool>::create(false);
 
-    // 「这一份盘上到底对不对」那条线的线程池。**1 条**：这个活的每一件都是整份读文件，
-    // 几条并排在机械盘上只会互相抢磁头，反而更慢。它不改变"总读盘量"，只把这段从
-    // 界面线程搬走（见 PrecheckJob 的说明）。
+    // 「这一份盘上到底对不对」那条线的线程池。**4 条**（#404）：这个活的每一件都是整份
+    // 读文件，大量已有文件（补全 / 重装）会在这里堆几千条；单条线程让网络早就下完 100%
+    // 而文件名还在核验阶段滚动。4 条与借文件池同一档：SSD 上够吃满读带宽，机械盘上也不至于
+    // 把磁头抢到互相拖死；单份文件的哈希不拆段，总读盘量不变。
     m_precheckPool = new QThreadPool(this);
-    m_precheckPool->setMaxThreadCount(1);
+    m_precheckPool->setMaxThreadCount(kMaxPrecheckWorkers);
     m_precheckCancel = QSharedPointer<std::atomic_bool>::create(false);
 }
 
@@ -869,6 +873,15 @@ bool DownloadManager::isBusy() const {
     return m_batchPaused || m_batchOpen || pendingDownloads > 0 || !m_pendingJobs.isEmpty()
            || !m_segmentJobs.isEmpty() || m_reuseActive > 0 || !m_reuseQueue.isEmpty()
            || m_precheckActive > 0 || !m_precheckQueue.isEmpty();
+}
+
+bool DownloadManager::isVerifyingFilesOnly() const {
+    if (m_batchPaused) return false;
+    const bool localWork = m_precheckActive > 0 || !m_precheckQueue.isEmpty()
+                           || m_reuseActive > 0 || !m_reuseQueue.isEmpty();
+    const bool networkWork = pendingDownloads > 0 || !m_pendingJobs.isEmpty()
+                             || !m_segmentJobs.isEmpty();
+    return localWork && !networkWork;
 }
 
 DownloadStats DownloadManager::stats() const {
