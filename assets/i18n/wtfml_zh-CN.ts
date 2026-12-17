@@ -23628,6 +23628,26 @@ Minecraft 版本：%3
             <source>选择导入实例</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>选择目标游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请选择要在其中创建新实例的游戏目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下一步</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用的游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>McpClient</name>

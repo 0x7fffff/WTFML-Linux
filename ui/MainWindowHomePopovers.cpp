@@ -231,17 +231,23 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false, bool groupRecent = true)
+                       bool confirmSelection = false, bool groupRecent = true,
+                       const QString &searchPlaceholder = QString(),
+                       const QString &emptyText = QString(),
+                       const QString &listName = QString(),
+                       bool instanceTags = true)
         : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection),
-          m_groupRecent(groupRecent) {
+          m_groupRecent(groupRecent), m_instanceTags(instanceTags) {
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
         m_search = makeSearchEdit(this, QStringLiteral("homePickerSearch"),
-                                  QCoreApplication::translate("MainWindowUI", "搜索实例"));
+                                  searchPlaceholder.isEmpty()
+                                      ? QCoreApplication::translate("MainWindowUI", "搜索实例")
+                                      : searchPlaceholder);
         box->addWidget(m_search);
         m_list = new QListWidget(this);
-        m_list->setObjectName(QStringLiteral("homePickerInstanceList"));
+        m_list->setObjectName(listName.isEmpty() ? QStringLiteral("homePickerInstanceList") : listName);
         m_list->setFrameShape(QFrame::NoFrame);
         m_list->setMouseTracking(true);
         m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -252,8 +258,10 @@ public:
                                              "QListWidget::item { background: transparent; border: none; }"));
         m_list->viewport()->setAutoFillBackground(false);
         box->addWidget(m_list, 1);
-        m_empty = popLabel(QCoreApplication::translate("MainWindowUI", "无符合条"
-                                                                       "件的实例"), 13, QFont::Normal, this);
+        m_empty = popLabel(emptyText.isEmpty()
+                               ? QCoreApplication::translate("MainWindowUI", "无符合条件的实例")
+                               : emptyText,
+                           13, QFont::Normal, this);
         m_empty->setObjectName(QStringLiteral("homePickerEmpty"));
         m_empty->setAlignment(Qt::AlignCenter);
         m_empty->setMinimumHeight(64);
@@ -325,10 +333,12 @@ private:
         QString haystack = instance.title + QLatin1Char(' ') + instance.subtitle + QLatin1Char(' ') + instance.id
                            + QLatin1Char(' ') + instance.loaderKey + QLatin1Char(' ') + instance.folderPath
                            + QLatin1Char(' ') + instance.searchKeywords;
-        if (instance.loaderKey.isEmpty()) haystack += QStringLiteral(" 原版 纯净 vanilla 无加载器");  // i18n-ignore
-        else haystack += QStringLiteral(" 模组 modded");  // i18n-ignore
-        if (instance.favorite) haystack += QStringLiteral(" 收藏 置顶 favorite starred");  // i18n-ignore
-        if (instance.recent) haystack += QStringLiteral(" 最近 上次游玩 recent played");  // i18n-ignore
+        if (m_instanceTags) {
+            if (instance.loaderKey.isEmpty()) haystack += QStringLiteral(" 原版 纯净 vanilla 无加载器");  // i18n-ignore
+            else haystack += QStringLiteral(" 模组 modded");  // i18n-ignore
+            if (instance.favorite) haystack += QStringLiteral(" 收藏 置顶 favorite starred");  // i18n-ignore
+            if (instance.recent) haystack += QStringLiteral(" 最近 上次游玩 recent played");  // i18n-ignore
+        }
         return SearchText::matchesAll({haystack}, terms);
     }
     void addHead(const QString &text) {
@@ -356,6 +366,7 @@ private:
     bool m_confirmSelection;
     QString m_selectedId;
     bool m_groupRecent;
+    bool m_instanceTags;
     int m_fullListHeight = 0;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
@@ -711,6 +722,47 @@ QString MainWindowUI::chooseWorldImportInstance(const QList<HomePickerInstance> 
                           QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
     box.setObjectName(QStringLiteral("worldImportInstancePicker"));
     return execInstancePicker(overlay(), box, instances, false);
+}
+
+QString MainWindowUI::chooseModpackTargetFolder(const QList<HomePickerFolder> &folders,
+                                                bool *otherFolder) {
+    InlineMessageBox box(MessageKind::Question,
+                         QCoreApplication::translate("MainWindowUI", "选择目标游戏目录"),
+                         QCoreApplication::translate("MainWindowUI", "请选择要在其中创建新实例的游戏目录。"),
+                         {QCoreApplication::translate("MainWindowUI", "下一步"),
+                          QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
+                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
+    box.setObjectName(modpackTargetFolderPickerName());
+    QList<HomePickerInstance> rows;
+    rows.reserve(folders.size());
+    const QIcon folderIcon(
+        VersionIcons::line(QStringLiteral("folder"), 24, Theme::tokens().secondary, 1.8));
+    for (const HomePickerFolder &folder : folders) {
+        HomePickerInstance row;
+        row.id = folder.path;
+        row.folderPath = folder.path;
+        row.title = folder.title;
+        row.subtitle = folder.subtitle;
+        row.icon = folderIcon;
+        row.current = folder.current;
+        rows.append(row);
+    }
+    auto *content = new InstancePickerList(
+        rows, &box, true, false,
+        QCoreApplication::translate("MainWindowUI", "搜索游戏目录"),
+        QCoreApplication::translate("MainWindowUI", "没有可用的游戏目录"),
+        QStringLiteral("modpackTargetFolderList"), /*instanceTags=*/false);
+    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
+    box.setContent(content);
+    auto *confirm = box.buttonAt(0);
+    content->onSelectionChanged = [content, confirm]() {
+        confirm->setEnabled(!content->selectedId().isEmpty());
+    };
+    content->onSelectionChanged();
+    content->onActivate = [confirm](const QString &, const QString &) { confirm->click(); };
+    if (overlay() != nullptr) overlay()->execPrompt(&box);
+    *otherFolder = box.clickedIndex() == 1;
+    return box.clickedIndex() == 0 ? content->selectedId() : QString();
 }
 
 void MainWindowUI::openHomeInstancePicker(const QList<HomePickerFolder> &folders,

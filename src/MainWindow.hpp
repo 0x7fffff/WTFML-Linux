@@ -1271,8 +1271,8 @@ private slots:
     //
     // 落点规则：实例设置开着时拖入 .jar/.zip 之类，先认是整合包还是资源包等；
     // 模组且正好在模组设置那一页就直接塞进去，不是对应页就问一句「将在此实例中安装
-    // 资源包/…，是否继续」；整合包则让用户选择安装的文件夹及实例名（预填文件名）并离开
-    // 实例设置（相当于点了返回）。主窗口上（没有哪一页开着）拖入模组等时，选择要安装到的
+    // 资源包/…，是否继续」；整合包则在启动器页面里选择目标游戏目录及实例名（预填文件名）
+    // 并离开实例设置（相当于点了返回）。主窗口上（没有哪一页开着）拖入模组等时，选择要安装到的
     // 目标实例。
     //
     // 切成三条：**认类型**在 `DroppedResource`（纯判断）、**复制进目录**在
@@ -1304,12 +1304,9 @@ private slots:
     bool installLocalResourceFile(const QString &versionId, ResourceCatalog::Kind kind,
                                   const QString &path, QString *problemOut);
 
-    /// 拖进来一个整合包：**先问游戏文件夹**、再问实例名（预填 @p namePrefill），
-    /// 然后走既有的导入流程（`importModpackFromFile`）。
-    ///
-    /// 问游戏文件夹那一问（让用户选择安装的文件夹及实例名）——
-    /// 手法和「复制实例」那一处**逐字相同**（原生目录选择框 + 问名字），理由见那一处
-    /// 那段：`ui/` 不碰 `AppPaths`，"该默认到哪儿"只有这一层知道。
+    /// 拖进来一个整合包：先在启动器的目标游戏目录页面里选目录（可选已配置目录或
+    /// 「其他文件夹…」），再问实例名（预填 @p namePrefill），然后走既有的导入流程
+    /// （`importModpackFromFile`）。
     void importDroppedModpack(const QString &zipPath, const QString &namePrefill);
     /// 下载页那几类资源里挑中的那个版本下完了（见 downloadResourceFiles）。
     /// label 是「Sodium 0.6.13」这种"下的是什么"，界面上只写日志 + 弹窗，**不碰任何实例的
