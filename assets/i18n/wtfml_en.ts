@@ -1021,6 +1021,14 @@ The current account's sign-in credentials were kept.</translation>
 Move the game folder to a folder on a local NTFS disk, or close the launcher and open it with Run as administrator.</translation>
         </message>
         <message>
+            <source>目录写不进去</source>
+            <translation>Folder isn't writable</translation>
+        </message>
+        <message>
+            <source>「%1」现在写不进去。请检查这个目录的属主与读写权限，或换一个可写的游戏目录。</source>
+            <translation>Can't write to "%1" right now. Check the folder's owner and permissions, or pick a game folder you can write to.</translation>
+        </message>
+        <message>
             <source>「%1」现在只有读权限：启动器建不了目录，也写不进文件。
 点「授予」后 Windows 会弹一次管理员确认，授权写进这个文件夹的权限，之后一直有效。</source>
             <translation>This folder is read-only for now (%1), so the launcher can't create folders or save files there.
@@ -4538,14 +4546,6 @@ Location: %4
         <message>
             <source>%1。已撤销本次安装。</source>
             <translation>%1. The installation was rolled back.</translation>
-        </message>
-        <message>
-            <source>无法替换旧模组 %1，已撤销本次安装。</source>
-            <translation>Could not replace mod %1. The installation was reverted.</translation>
-        </message>
-        <message>
-            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
-            <translation>Could not replace mod %1 or fully restore the workspace. Roll back the repair transaction.</translation>
         </message>
     </context>
     <context>
