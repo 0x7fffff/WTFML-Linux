@@ -388,26 +388,6 @@ public:
                                       QDateTime::currentMSecsSinceEpoch());
     }
 
-    /**
-     * @brief **给验证工程摆现场用**：把某一趟「检查更新」的结果直接摆出来。
-     *
-     * 产品那一侧只在一个地方写这份名单（`finishUpdateCheck()` 里那一句 insert），而走到
-     * 那里要先跑一整趟反查 + 版本列表（真网络）。实例页的筛选**只读这一份名单**（键在
-     * 不在 = 查过没有，见 m_instanceOutdatedPaths 那段），所以摆它 == 摆现场。
-     *
-     * NOTE: 只摆**名单**那一位（`m_instanceOutdatedPaths`）—— 和它一起写的
-     * `m_instanceUpdateTargets`（"换成哪一版"）是给"点更新"那条路用的，实例页的
-     * 筛子不读它，所以这里不去编一份假的。摆完顺手重灌一次树，那颗 chip 当场生效。
-     * NOTE: 产品代码里**不要**调它。
-     *
-     * @param versionId 实例 id。
-     * @param paths 查出来可更新的那些路径（**绝对路径**，禁用着的那条带 `.disabled`）；
-     * 给空表 = "查过了、一条都没有"（和"没查过"是两句话）。
-     */
-    void seedOutdatedPathsForTest(const QString &versionId, const QStringList &paths) {
-        m_instanceOutdatedPaths.insert(versionId, paths);
-        rebuildInstanceTree();
-    }
 private slots:
     void onStartButtonClicked();
     // 登录这几态（AuthManager 的信号）。登录是异步的：点完按钮到用户在验证页输完代码之间
@@ -1849,7 +1829,7 @@ private:
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
-    /// 开「Java 管理」那一页（设置页「启动」栏那颗按钮），打开后在后台重扫一遍盘。
+    /// 开「Java 管理」那一页（设置页「游戏」栏那颗按钮），打开后在后台重扫一遍盘。
     void openJavaManage();
     /// 把 m_localJavaVersions 里的四个主版本灌进那一页。
     void pushJavaRowsToPage();
@@ -1994,6 +1974,9 @@ private:
     // / 「显示游戏日志」开关。关掉**不关已经开着的那些窗**（用户可能正在读崩溃信息）；
     // / 打开之后从下一行输出开始就会开窗（这是刻意的，见 showGameLogLine 的说明）。
     void onShowGameLogChanged();
+    void onGameLogWindowModeChanged();
+    void onServerConsoleStyleChanged();
+    void onServerConsoleBehaviorChanged();
     /// 设置页「每日一言」那个开关：立刻落盘，开着就按当前日期取一句（关着不发任何请求）。
     void onDailyQuoteChanged();
     // ---------- 「启动提醒」那两条（设置页里同一组） ----------
@@ -2267,7 +2250,7 @@ private:
     void releaseFileOperationBusy(const QString &versionId);
 
     // ------------------------------------------------------------------
-    // 启动前那两条提醒（设置页「启动 → 启动前」）
+    // 启动前那两条提醒（设置页「游戏 → 启动前」）
     // NOTE: 设置页那一栏叫「提示」（启动 / 游戏 / 提示 / 个性化 / 下载），组标题是
     // 「启动前提醒」，同栏里还有第三条（实例的 Java 对不上时问一句）。
     // ------------------------------------------------------------------
@@ -2401,7 +2384,7 @@ private:
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
     quint64 m_pendingInstalledRefreshToken = 0;
-    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 最近 / 全部）。只负责切当前实例，
+    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只负责切当前实例，
     /// 管理动作在弹层底部那颗「管理全部实例」后面。
     void openHomeInstancePicker();
     QList<MainWindowUI::HomePickerInstance> currentFolderInstancePickerRows(const QString &currentId) const;
@@ -2599,11 +2582,11 @@ private:
     static int countServerMods(const QString &dirPath);
     /// `<目录>/world` 那棵树的字节数（没有那个目录 / 读不出来 = 0）。
     static qint64 serverWorldBytes(const QString &dirPath);
-    /// 此刻的搜索/筛选条件（读界面上那个搜索框和四颗 chip）。
+    /// 此刻的搜索/筛选条件（读界面上那个搜索框和三颗 chip）。
     InstanceFilter::Query instanceFilterQuery() const;
     /// 一个实例参与筛选的那几样**事实**：可搜索的串（`InstanceFilter::textsFor()`）、
-    /// 有没有加载器、有没有更新、账本上有没有它。**后两样只有这一层知道** ——
-    /// `m_instanceOutdatedPaths` 和账本（`m_launchHistory->records()`）都住在这儿。
+    /// 有没有加载器、账本上有没有它。**加载器和账本那两样由这一层现算** ——
+    /// `instanceLoaderName()` 和账本（`m_launchHistory->records()`）都住在这儿。
     InstanceFilter::Facts instanceFilterFacts(const VersionDisplayParts &part) const;
     // 重灌实例页左边那张「游戏文件夹」列表（每一行：上面写 customname、下面写路径、
     // 行尾一颗齿轮），并把选中项停在 FolderManager 的当前目录上（界面那边挡了信号：

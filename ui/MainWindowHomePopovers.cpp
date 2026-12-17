@@ -230,6 +230,8 @@ public:
 
 class InstancePickerList final : public QWidget {
 public:
+    /// @param groupRecent 是否把最近启动的实例单独列在「最近」段（通用选择器用）；
+    ///                    主页「当前实例」弹层传 false，直接列出全部实例。
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
                        bool confirmSelection = false, bool groupRecent = true,
                        const QString &searchPlaceholder = QString(),
@@ -383,7 +385,8 @@ public:
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(6, 6, 6, 6);
         box->setSpacing(0);
-        m_content = new InstancePickerList(instances, this);
+        // #417：主页「当前实例」弹层直接列出全部实例，不做「收藏 / 最近」分段，避免与主页快速入口重复。
+        m_content = new InstancePickerList(instances, this, /*confirmSelection=*/false, /*groupRecent=*/false);
         box->addWidget(m_content, 1);
         m_content->onActivate = [this, onPick = std::move(onPick)](const QString &folder, const QString &id) {
             close();

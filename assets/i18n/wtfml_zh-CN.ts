@@ -10863,7 +10863,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11166,7 +11169,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 启动」中调低内存分配。</source>
+            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 游戏」中调低内存分配。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11206,7 +11209,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>游戏进程退出前未生成日志。请在「设置 → 启动」中确认 Java 路径及内存分配。</source>
+            <source>游戏进程退出前未生成日志。请在「设置 → 游戏」中确认 Java 路径及内存分配。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17686,7 +17689,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「重复启动时确认」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17700,7 +17703,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「同一实例已运行时提醒」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18218,7 +18221,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 启动 → Java 管理」中指定 Java。</source>
+            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 游戏 → Java 管理」中指定 Java。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18358,6 +18361,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已保存垃圾回收器：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志：不显示日志窗口。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志：显示日志窗口，游戏正常退出后自动关闭。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志：显示日志窗口，保持开启。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -20257,6 +20272,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -21625,6 +21644,38 @@ Minecraft 版本：%3
             <source>由 JVM 决定</source>
             <translation type="unfinished"></translation>
         </message>
+    <message>
+        <source>不显示日志窗口</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>显示日志窗口，游戏正常退出后自动关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>显示日志窗口，保持开启</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>使用系统原生控制台</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>使用启动器内置控制台</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>启动服务端后自动开启，停止后自动关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>自行开启和关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>自动开启，手动关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -22155,6 +22206,10 @@ Minecraft 版本：%3
             <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>服务端控制台</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>
@@ -22663,6 +22718,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>官方启动器文件夹</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>分组设置…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22684,10 +22743,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>原版</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22756,10 +22811,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>固定此版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>启动</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22842,10 +22893,6 @@ Minecraft 版本：%3
         <message>
             <source>模组</source>
             <comment>instance filter</comment>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23208,11 +23255,15 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
+            <source>任务中心</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>另有 %1 项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个任务需要处理</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23469,10 +23520,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>游戏日志窗口</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>重复启动时确认</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23545,7 +23592,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未运行</source>
+            <source>无任务</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23646,6 +23693,26 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>没有可用的游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动游戏时启动游戏日志窗口</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>日志窗口独立性</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>决定日志窗口关闭相关</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制台样式</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制台行为</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -33555,14 +33622,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>当前筛选下无日志。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无匹配的日志。请更换关键词，或清空搜索框。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>在此控制台中搜索…（不区分大小写）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33589,6 +33648,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>%1 · 服务端控制台</source>
             <translation>%1 · 服务端控制台</translation>
+        </message>
+        <message>
+            <source>此窗口显示本次运行的服务端日志。关闭窗口后，服务端会继续运行。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -33716,7 +33779,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     <context>
         <name>ServerInstallController</name>
         <message>
-            <source>未找到可运行服务端安装器的 Java。请在「设置 → 启动 → Java 管理」中选择兼容版本。</source>
+            <source>未找到可运行服务端安装器的 Java。请在「设置 → 游戏 → Java 管理」中选择兼容版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -30,9 +30,11 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
         check(progressSelfDrawn != nullptr,
               "★★ E4 底栏那一格用的是**自绘的进度条**（TaskProgressBar），不是原生 QProgressBar");
         if (progressSelfDrawn != nullptr) {
-            // 设计稿轨底任务卡：28 见方的进度环（面板行 / 详情页仍是细条）。
-            check(progressSelfDrawn->isRing() && progressSelfDrawn->size() == QSize(28, 28),
-                  "★ E4 任务卡上那一格是 28×28 的进度环",
+            // 轨底任务卡：和导航项 / 运行状态 / 工具箱同宽的进度环（面板行 / 详情页仍是细条）。
+            check(progressSelfDrawn->isRing() &&
+                      progressSelfDrawn->size() == QSize(MainWindowUI::bottomBarRailIconSize(),
+                                                         MainWindowUI::bottomBarRailIconSize()),
+                  "★ E4 任务卡上那一格是 20×20 的进度环（和其它轨底图标同宽）",
                   QStringLiteral("%1x%2 环=%3").arg(progressSelfDrawn->width())
                       .arg(progressSelfDrawn->height()).arg(progressSelfDrawn->isRing()));
         }
@@ -75,12 +77,13 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                   MainWindowUI::taskSummaryNoTaskText() + QStringLiteral(" / ") +
                       MainWindowUI::taskSummaryTip());
 
-            // ---- ② 一项都没有：占位话 + **不显示空进度条** ----
+            // ---- ② 一项都没有：占位话「任务中心」+ 环留着当图标 ----
             ui.setBottomBarTaskSummary(Summary());
             QApplication::processEvents();
             check(status->text() == MainWindowUI::taskSummaryNoTaskText(),
-                  "E4 一项任务都没有：摆那句低强调度的占位话", status->text());
-            check(!progress->isVisible(), "E4 一项任务都没有：那根进度条**不出现**（不留一根空的）");
+                  "E4 一项任务都没有：摆那句「任务中心」", status->text());
+            check(progress->isVisible() && progress->minimum() == 0 && progress->maximum() == 100,
+                  "E4 一项任务都没有：那枚环留着当任务中心图标，停在不转的空环上");
             check(!extra->isVisible(), "E4 一项任务都没有：右边那句「另有 N 项」也不占地方");
             // 要求是"不显示空进度条" —— 那一行右边那个数**跟着一起收**，不是把它
             // 清成空串还占着地方（占着地方 = 那一行的高度还在，底下那根条却没了）。
@@ -193,6 +196,31 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                 host->resize(1280, 800);
                 QApplication::processEvents();
             }
+
+            // ---- ⑦ 只剩需要处理的任务：写「N 个任务需要处理」，环不转 ----
+            Summary attention;
+            attention.attentionCount = 2;
+            ui.setBottomBarTaskSummary(attention);
+            QApplication::processEvents();
+            check(status->text() == MainWindowUI::taskSummaryAttentionText(2) &&
+                      status->text() == QStringLiteral("2 个任务需要处理") &&
+                      progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 &&
+                      percent != nullptr && !percent->isVisible(),
+                  "★ E4 没有活动任务、只剩待处理事项：写「2 个任务需要处理」，环停在 0 不空转",
+                  status->text());
+            Summary failedAttention;
+            failedAttention.hasTask = true;
+            failedAttention.state = TaskCenter::State::Failed;
+            failedAttention.title = QStringLiteral("启动 Lets go c...");
+            failedAttention.attentionCount = 1;
+            failedAttention.unreadFailure = true;
+            ui.setBottomBarTaskSummary(failedAttention);
+            QApplication::processEvents();
+            check(status->text() == MainWindowUI::taskSummaryAttentionText(1) &&
+                      progress->minimum() == 0 && progress->maximum() == 100,
+                  "★ E4 失败任务占着摘要时也写计数，不让旧失败把环转个不停",
+                  status->text());
 
             // 收尾：还回开局那一份（后面的节还可能量这一格）
             ui.setBottomBarTaskSummary(Summary());

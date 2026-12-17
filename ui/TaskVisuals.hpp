@@ -114,7 +114,7 @@ inline Glyph stateGlyph(TaskCenter::State state, const QPalette &palette) {
     case TaskCenter::State::Paused:
         return {QStringLiteral("pause"), palette.color(QPalette::PlaceholderText)};
     case TaskCenter::State::Cancelled:
-        return {QStringLiteral("stop"), palette.color(QPalette::PlaceholderText)};
+        return {QStringLiteral("cancelc"), palette.color(QPalette::PlaceholderText)};
     case TaskCenter::State::Queued:
         break;
     }

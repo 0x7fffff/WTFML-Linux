@@ -15,6 +15,7 @@
 
 InstanceGroupDelegate::InstanceGroupDelegate(QObject *parent) : ListRowDelegate(parent) {
     setCenteredMeta(true);
+    setActionLayout(ActionLayout::Instance);
     // 选中带只有卡片那一圈：告诉样式别涂左边那截分支区（见 Theme.cpp 里 PE_PanelItemViewRow 那段）。
     if (auto *view = qobject_cast<QWidget *>(parent)) view->setProperty("wtfmlCardSelection", true);
 }
@@ -86,11 +87,21 @@ QString InstanceGroupDelegate::rowActionTip(const QModelIndex &index, const QRec
     if (index.data(MainWindowUI::rowGroupGearRole()).toBool() && gearRect(row).contains(pos)) {
         return MainWindowUI::rowGroupGearTipText();
     }
-    // 实例行那一半：悬停快捷操作三格（几何同 ListRowDelegate::actionRect）。
+    // 实例行那一半：悬停快捷操作四格（几何同 ListRowDelegate::actionRect 的 Instance 布局）。
     if (!index.data(MainWindowUI::groupIdRole()).isValid()) {
-        if (actionRect(row, Action::Folder).contains(pos)) return MainWindowUI::rowOpenFolderTipText();
-        if (actionRect(row, Action::More).contains(pos)) return MainWindowUI::rowMoreTipText();
-        if (actionRect(row, Action::Launch).contains(pos)) return MainWindowUI::rowLaunchTipText();
+        const auto instanceRect = [&](Action action) {
+            return actionRect(row, action, ActionLayout::Instance);
+        };
+        if (instanceRect(Action::Folder).contains(pos)) return MainWindowUI::rowOpenFolderTipText();
+        const bool favoriteAvailable = index.data(MainWindowUI::rowPinRole()).toBool() ||
+                                       index.data(MainWindowUI::rowUnpinRole()).toBool();
+        if (favoriteAvailable && instanceRect(Action::Favorite).contains(pos)) {
+            return index.data(MainWindowUI::rowUnpinRole()).toBool()
+                       ? MainWindowUI::rowUnpinTipText()
+                       : MainWindowUI::rowPinTipText();
+        }
+        if (instanceRect(Action::Delete).contains(pos)) return MainWindowUI::rowDeleteInstanceTipText();
+        if (instanceRect(Action::Launch).contains(pos)) return MainWindowUI::rowLaunchTipText();
     }
     return QString();
 }

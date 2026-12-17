@@ -1232,7 +1232,7 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
             qWarning() << "Java executable not found on PATH and no path is configured.";
             emit processError(sessionId,
                               tr("未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → "
-                                 "启动 → Java 管理」中指定 Java。"));
+                                 "游戏 → Java 管理」中指定 Java。"));
             discardSession(sessionId, /*abandoned=*/true);
             return 0;
         }

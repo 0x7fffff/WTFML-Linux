@@ -1,17 +1,23 @@
 /**
  * @file ListRowDelegate.hpp
  * @brief 设计稿「列表行」（components.html .row）：40 封面 + 两行字 + 行尾元信息；
- *        悬停时行尾换成快捷操作（文件夹 / 更多 / 启动胶囊），选中 = 强调色淡底（不画指示条）。
+ *        悬停时行尾换成快捷操作，选中 = 强调色淡底（不画指示条）。
  *
  * 数据：DisplayRole = 标题，DecorationRole = 封面（QIcon / QPixmap），SubtitleRole = 第二行，
  * MetaRole = 行尾那句（如「2 小时前」）。行高 60（设计稿令牌），用 install() 挂到视图上。
  * CoverRole 可以单独指定封面。管理页可启用中部元信息列，MetaIconRole 提供可选小图标。
- * 服务端行借同一个代理：LaunchTextRole / LaunchKindRole 把第三格换成「启动 / 停止 / 修复 / 停止中…」，
- * ActionTipRole 给三格各一句悬停说明（文件夹、更多、第三格）。
+ *
+ * 两套行尾快捷操作：
+ * - Compact（服务端等）：文件夹 / 更多 / 启动胶囊；ActionTipRole 给三格各一句悬停说明。
+ * - Instance（管理页实例行）：文件夹 / 收藏星标 / 删除垃圾桶 / 启动胶囊。收藏按钮按
+ *   rowPinRole() / rowUnpinRole() 区分未收藏与已收藏（实心星标），删除图标用危险色。
+ * 服务端行借同一个代理：LaunchTextRole / LaunchKindRole 把第三格换成「启动 / 停止 / 修复 /
+ * 停止中…」。
  */
 #pragma once
 
 #include <QPersistentModelIndex>
+#include <QList>
 #include <QSet>
 #include <QStyledItemDelegate>
 
@@ -29,7 +35,8 @@ public:
         LaunchKindRole,  ///< LaunchKind（int）；空 = Start
         ActionTipRole,   ///< QStringList{文件夹, 更多, 第三格} 的悬停说明
     };
-    enum class Action { Folder, More, Launch };
+    enum class Action { Folder, More, Favorite, Delete, Launch };
+    enum class ActionLayout { Compact, Instance };
     enum class LaunchKind { Start = 0, Stop, Repair, Busy };
 
     static bool launchEnabled(const QModelIndex &index) {
@@ -43,11 +50,22 @@ public:
     void setInlineRowActions(bool enabled) { m_inlineRowActions = enabled; }
     bool inlineRowActions() const { return m_inlineRowActions; }
     void setCenteredMeta(bool enabled) { m_centeredMeta = enabled; }
+    void setActionLayout(ActionLayout layout) { m_actionLayout = layout; }
+    ActionLayout actionLayout() const { return m_actionLayout; }
 
     static constexpr int rowHeight() { return 60; }
     static constexpr int coverSize() { return 40; }
     /// 悬停那一行里某颗快捷操作占的矩形（@p row 是条目矩形）。画和点都认它。
+    /// 两参数那一条按 Compact 布局算（服务端等），实例行用三参数或 actionRectFor()。
     static QRect actionRect(const QRect &row, Action action);
+    static QRect actionRect(const QRect &row, Action action, ActionLayout layout);
+    QRect actionRectFor(const QRect &row, Action action) const {
+        return actionRect(row, action, m_actionLayout);
+    }
+    static QList<Action> actionsFor(ActionLayout layout);
+    QList<Action> rowActions() const { return actionsFor(m_actionLayout); }
+    /// 这一行上 @p action 此刻能不能点/画（收藏按钮在没有收藏组时藏起来）。
+    bool isActionVisible(const QModelIndex &index, Action action) const;
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     /// 上一次画的时候这一行的标题收了省略号（悬停提示据此给全名）。
@@ -68,6 +86,7 @@ protected:
 private:
     bool m_inlineRowActions = true;
     bool m_centeredMeta = false;
+    ActionLayout m_actionLayout = ActionLayout::Compact;
     mutable QSet<QPersistentModelIndex> m_elidedTitles;
     mutable QSet<QPersistentModelIndex> m_elidedSubs;
 };

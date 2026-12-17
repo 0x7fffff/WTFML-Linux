@@ -520,7 +520,7 @@ public:
      * 它之后、"按版本"的那份（wtfml.meta 的 jvmArgs）再排在最后，所以同一条选项
      * 后写的胜出。
      *
-     * NOTE: 界面入口在设置页「启动」栏里的「JVM 参数」那一行（ui/MainWindowUI.cpp 的 extraJvmArgsEdit
+     * NOTE: 界面入口在设置页「游戏」栏里的「JVM 参数」那一行（ui/MainWindowUI.cpp 的 extraJvmArgsEdit
      * ＋旁边那个「应用」按钮），经 MainWindow::onApplyExtraJvmArgsClicked() 落盘。
      * 它**不跟 textChanged 存**，必须点「应用」才进配置 —— 免得半条参数进了命令行。
      */

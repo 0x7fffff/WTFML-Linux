@@ -369,6 +369,10 @@ public:
     /// 对得上，用户看的正是那一格。
     static QString levelName(LogLevel level);
 
+    /// 日志筛选片的样式：圆角矩形、按级别上色，客户端和服务端共用这一份。
+    static QString filterButtonStyleSheet(LogLevel level, const QPalette &palette);
+    static void applyFilterButtonStyle(QToolButton *button, LogLevel level, const QPalette &palette);
+
     /// 这一档的文字染什么底色。**Info 故意返回无效颜色**（= 不染，用窗口自己的底色）。
     ///
     /// 深浅色两套底：浅色那组是照着"白纸"

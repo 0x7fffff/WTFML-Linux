@@ -2204,12 +2204,12 @@ QString chipStyleSheet(const QPalette &palette) {
              tokens().disabled.name(QColor::HexArgb));
 }
 
-QString chipBoxQss() {
+QString chipBoxQss(int radius) {
     // 高度写进 QSS：图标按钮那条 `min-height: 0` 复位会把 C++ 的 setFixedHeight 下限冲掉。
     // 内容盒 = actionHeight − 上下 1px 边 − 上下 2px padding。
     return QStringLiteral("border: 1px solid transparent; border-radius: %1px; padding: 2px 14px;"
                           " min-height: %2px; max-height: %2px;")
-        .arg(actionHeight() / 2)
+        .arg(qMax(0, radius))
         .arg(actionHeight() - 6);
 }
 
