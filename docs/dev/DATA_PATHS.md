@@ -7,8 +7,8 @@
 | 根 | 默认位置 | 说明 |
 | --- | --- | --- |
 | 游戏目录 | `<exe 所在目录>/.minecraft`，可在「游戏文件夹」列表里切换 | 只放游戏本体需要的东西和跟着某个实例走的启动器元数据 |
-| 启动器目录 | `<exe 所在目录>/WTFML` | 跨游戏目录共用：日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录 |
-| 启动器按游戏目录数据根 | `<当前游戏目录>/versions/.wtfml` | 跟随当前游戏目录保存的启动器配置、预设、缓存、备份和事务记录；点开头的目录，版本扫描忽略它 |
+| 启动器目录 | `<exe 所在目录>/WTFML` | 跨游戏目录共用：日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录、实例分组与收藏、最近游玩、更新忽略/固定 |
+| 启动器按游戏目录数据根 | `<当前游戏目录>/versions/.wtfml` | 跟随当前游戏目录保存的预设、缓存、备份和事务记录；点开头的目录，版本扫描忽略它 |
 
 路径统一由 `src/util/AppPaths.hpp` 计算，调用方不要自己拼。`%LOCALAPPDATA%\WTFML` 是启动器级本地数据目录，与游戏目录无关。
 
@@ -23,6 +23,9 @@
 | `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
 | `wtfml.tasks` | 任务中心任务历史账本（最近 50 条已完成任务） |
 | `wtfml.download-recovery` | 直链下载暂停/恢复执行记录（DPAPI 密文，最多 64 条） |
+| `wtfml.folders` | 实例分组与收藏（组、归属、展开/置顶/愚人节迁移标记）；跨游戏文件夹共用 |
+| `wtfml.history` | 最近游玩记录与累计游玩时长；跨游戏文件夹共用 |
+| `wtfml.updates` | 忽略/固定模组更新的记录；跨游戏文件夹共用 |
 | `download-batches/<uuid>.receipt` | 可恢复下载批次记录（最多 64 份，DPAPI 密文） |
 
 ## 3. 游戏目录
@@ -60,9 +63,6 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `wtfml.folders` | 实例分组（组、归属、展开/置顶/愚人节迁移标记） |
-| `wtfml.history` | 最近游玩记录与累计游玩时长 |
-| `wtfml.updates` | 忽略/固定模组更新的记录 |
 | `presets/` | 本地预设库：`index.json`、`<预设 id>/manifest.json`、`<预设 id>/files/`、`drafts/`、`backups/<实例 id>/`、`.preset-summaries.json` |
 | `cache/agent-workspaces/<工作区 id>/` | 智能体测试启动/修复事务的隔离实例副本；登记与日志在 `%LOCALAPPDATA%\WTFML\agent\workspaces` |
 | `cache/ascii/<实例 id 哈希>/` | Java 8 的 ASCII 路径别名（`game`、`natives` 为目录联接，`jars/` 为硬链接，必须与游戏目录同卷） |
@@ -90,7 +90,7 @@
 | `cache/update-rollback/<实例 id>/` | 实例资源更新的回滚点与原件 |
 | `cache/world-backups/<格子名>/<时间戳>/level.dat` | 世界设置保存前自动保留的 `level.dat`（每个世界保留最近 20 代） |
 
-旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）不再写入，也不会自动搬走。
+旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。
 
 ## 5. `%LOCALAPPDATA%\WTFML`
 

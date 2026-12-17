@@ -8,6 +8,7 @@
 
 #include "agent/AgentPaths.hpp"
 #include "download/DownloadCache.hpp"
+#include "manage/InstanceGroupStore.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
@@ -134,20 +135,42 @@ void runAgentPathLayoutTests() {
               AppPaths::launcherLogPath());
         check(AppPaths::launcherGameDataDir() == perGame &&
                   AppPaths::launcherCacheDir() == perGame + QStringLiteral("/cache") &&
-                  AppPaths::instanceGroupFilePath() == perGame + QStringLiteral("/wtfml.folders") &&
-                  AppPaths::launchHistoryFilePath() == perGame + QStringLiteral("/wtfml.history") &&
-                  AppPaths::updatePolicyFilePath() == perGame + QStringLiteral("/wtfml.updates") &&
                   AppPaths::presetsDir() == perGame + QStringLiteral("/presets") &&
                   AppPaths::backupDir() == perGame + QStringLiteral("/cache/backups") &&
                   AppPaths::asciiAliasRootDir() == perGame + QStringLiteral("/cache/ascii") &&
                   AppPaths::installerCacheDir() == perGame + QStringLiteral("/cache/installers") &&
                   AppPaths::agentWorkspacesDir() ==
                       perGame + QStringLiteral("/cache/agent-workspaces") &&
+                  AppPaths::instanceGroupFilePath() == launcherDir + QStringLiteral("/wtfml.folders") &&
+                  AppPaths::launchHistoryFilePath() == launcherDir + QStringLiteral("/wtfml.history") &&
+                  AppPaths::updatePolicyFilePath() == launcherDir + QStringLiteral("/wtfml.updates") &&
                   AppPaths::launcherLogDir().startsWith(launcherDir) &&
                   !AppPaths::launcherLogDir().startsWith(gameDir) &&
                   !AppPaths::javaDir().startsWith(gameDir),
-              "产品布局：按游戏目录的启动器数据落在 versions/.wtfml，日志与 Java 不落进游戏目录",
+              "产品布局：按游戏目录的启动器数据落在 versions/.wtfml；分组收藏、最近游玩与更新账本落在 exe 旁的 WTFML",
               AppPaths::launcherGameDataDir());
+        {
+            const QString otherGame = layoutRoot + QStringLiteral("/game-other");
+            InstanceGroupStore store;
+            InstanceGroupStore::Group group;
+            group.id = QStringLiteral("g-shared");
+            group.name = QStringLiteral("共享分组");
+            QString groupError;
+            check(store.replaceGroups({group}, &groupError),
+                  "产品布局：分组与收藏账本写入成功", groupError);
+            AppPaths::setMinecraftDir(otherGame);
+            check(AppPaths::instanceGroupFilePath() == launcherDir + QStringLiteral("/wtfml.folders") &&
+                      AppPaths::launchHistoryFilePath() == launcherDir + QStringLiteral("/wtfml.history") &&
+                      AppPaths::updatePolicyFilePath() == launcherDir + QStringLiteral("/wtfml.updates") &&
+                      AppPaths::presetsDir() == otherGame + QStringLiteral("/versions/.wtfml/presets") &&
+                      AppPaths::backupDir() == otherGame + QStringLiteral("/versions/.wtfml/cache/backups") &&
+                      store.groups().size() == 1 &&
+                      store.groups().first().name == QStringLiteral("共享分组") &&
+                      QFileInfo::exists(launcherDir + QStringLiteral("/wtfml.folders")),
+                  "产品布局：切换游戏文件夹后跨目录账本留在 WTFML，分组与收藏保持同一份",
+                  AppPaths::instanceGroupFilePath());
+            AppPaths::setMinecraftDir(gameDir);
+        }
         check(AppPaths::localDataRoot() == localRoot &&
                   DownloadCache::root() == localRoot + QStringLiteral("/cache/range-downloads"),
               "产品布局：本地数据根与断点续传仍在 %LOCALAPPDATA%/WTFML");

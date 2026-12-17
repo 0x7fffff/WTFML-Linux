@@ -1,7 +1,7 @@
 /**
  * @file UpdatePolicy.hpp
  * @brief 「忽略此版本」「固定此版本」—— 更新中心里那两档"别再提示我"的
- * 判据，以及它们在盘上存的那一份（`<当前游戏目录>/versions/.wtfml/wtfml.updates`）。
+ * 判据，以及它们在盘上存的那一份（`<exe 所在目录>/WTFML/wtfml.updates`，跨游戏文件夹共用）。
  *
  * 【两档不是一回事，所以是两条记录、不是一条】
  *
@@ -107,8 +107,8 @@ Entry entryOf(const Store &store, const QString &instanceId, const QString &key)
 /// 空键会把好几条不相干的记录混成一条，而且它还删不掉）。
 QString storeKey(const QString &instanceDir, const QString &absolutePath);
 
-/// 账本落在哪儿：`<数据目录>/wtfml.updates`（和 `wtfml.folders` / `wtfml.history` 同一族：
-/// 挂在数据根目录下、可以整个拷走）。
+/// 账本落在哪儿：`<exe 所在目录>/WTFML/wtfml.updates`（旧夹具 `<当前游戏目录>/wtfml.updates`；
+/// 和 `wtfml.folders` / `wtfml.history` 同一族：启动器级账本，跨游戏文件夹共用）。
 ///
 /// NOTE: 和那两位一样**不叫 .json** —— 它是启动器自己的配置，混在别的 json 里早晚有人拿它
 /// 当某个版本的元数据去读（`AppPaths::instanceGroupFilePath()` 那段同一个理由）。
