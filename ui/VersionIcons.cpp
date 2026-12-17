@@ -1158,7 +1158,7 @@ const QHash<QString, QString> &linePaths() {
 
 namespace VersionIcons {
 
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke) {
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke, bool fill) {
     const auto it = linePaths().constFind(name);
     if (it == linePaths().constEnd()) return;
     static QHash<QString, QPainterPath> cache;
@@ -1175,13 +1175,13 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.restore();
 }
 
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke) {
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke, bool fill) {
     const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.0;
     QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
-    paintLine(p, name, QRectF(0, 0, size, size), color, stroke);
+    paintLine(p, name, QRectF(0, 0, size, size), color, stroke, fill);
     return pixmap;
 }
 
