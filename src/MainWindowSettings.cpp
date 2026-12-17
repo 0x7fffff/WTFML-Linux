@@ -125,6 +125,9 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockProxyMode(m_ui->getDownloadProxyCombo());
     const QSignalBlocker blockProxyManual(m_ui->getDownloadProxyManualEdit());
     const QSignalBlocker blockShowLog(m_ui->getShowGameLogCheck());
+    const QSignalBlocker blockLogMode(m_ui->getGameLogWindowModeCombo());
+    const QSignalBlocker blockConsoleStyle(m_ui->getServerConsoleStyleCombo());
+    const QSignalBlocker blockConsoleBehavior(m_ui->getServerConsoleBehaviorCombo());
     const QSignalBlocker blockDailyQuote(m_ui->getDailyQuoteCheck());
     const QSignalBlocker blockWarnDuplicate(m_ui->getWarnDuplicateLaunchCheck());
     const QSignalBlocker blockWarnWorldLoss(m_ui->getWarnWorldLossCheck());
@@ -213,6 +216,30 @@ void MainWindow::applySettingsToUi() {
 
     // ---------- 启动选项 ----------
     m_ui->getShowGameLogCheck()->setChecked(m_settings->showGameLog());
+    {
+        QComboBox *logModeCombo = m_ui->getGameLogWindowModeCombo();
+        logModeCombo->clear();
+        logModeCombo->addItem(tr("不显示日志窗口"), int(GameLogWindowMode::Hidden));
+        logModeCombo->addItem(tr("显示日志窗口，游戏正常退出后自动关闭"),
+                              int(GameLogWindowMode::AutoCloseOnExit));
+        logModeCombo->addItem(tr("显示日志窗口，保持开启"), int(GameLogWindowMode::KeepOpen));
+        selectByEnumData(logModeCombo, m_settings->gameLogWindowMode());
+
+        QComboBox *styleCombo = m_ui->getServerConsoleStyleCombo();
+        styleCombo->clear();
+        styleCombo->addItem(tr("使用系统原生控制台"), int(ServerConsoleStyle::SystemNative));
+        styleCombo->addItem(tr("使用启动器内置控制台"), int(ServerConsoleStyle::LauncherBuiltin));
+        selectByEnumData(styleCombo, m_settings->serverConsoleStyle());
+
+        QComboBox *behaviorCombo = m_ui->getServerConsoleBehaviorCombo();
+        behaviorCombo->clear();
+        behaviorCombo->addItem(tr("启动服务端后自动开启，停止后自动关闭"),
+                               int(ServerConsoleBehavior::AutoOpenAndClose));
+        behaviorCombo->addItem(tr("自行开启和关闭"), int(ServerConsoleBehavior::Manual));
+        behaviorCombo->addItem(tr("自动开启，手动关闭"),
+                               int(ServerConsoleBehavior::AutoOpenManualClose));
+        selectByEnumData(behaviorCombo, m_settings->serverConsoleBehavior());
+    }
     m_ui->getDailyQuoteCheck()->setChecked(m_settings->dailyQuote());
     // 两条启动提醒（上面那两个 blocker 已经挡上了）。这里**不能**顺手把值抄成
     // "界面 = 盘上"以外的任何默认：默认开这件事只有 LauncherSettings 一处出处。
@@ -565,6 +592,18 @@ void MainWindow::onWarnMissingDependenciesChanged() {
 
 void MainWindow::onShowGameLogChanged() {
     m_launcherPreferences->showGameLogChanged();
+}
+
+void MainWindow::onGameLogWindowModeChanged() {
+    m_launcherPreferences->gameLogWindowModeChanged();
+}
+
+void MainWindow::onServerConsoleStyleChanged() {
+    m_launcherPreferences->serverConsoleStyleChanged();
+}
+
+void MainWindow::onServerConsoleBehaviorChanged() {
+    m_launcherPreferences->serverConsoleBehaviorChanged();
 }
 
 void MainWindow::onDailyQuoteChanged() {

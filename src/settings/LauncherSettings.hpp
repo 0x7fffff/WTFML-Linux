@@ -46,6 +46,26 @@ enum class StartupView {
     Hud,  ///< HUD 小窗
 };
 
+/** 游戏日志窗口的独立性：不显示 / 正常退出后自动关闭 / 保持开启。 */
+enum class GameLogWindowMode {
+    Hidden,          ///< 不显示日志窗口（默认，和旧开关关闭一致）
+    AutoCloseOnExit, ///< 显示日志窗口，游戏正常退出后自动关闭
+    KeepOpen,        ///< 显示日志窗口，保持开启
+};
+
+/** 服务端控制台的样式：系统原生控制台或启动器内置控制台。 */
+enum class ServerConsoleStyle {
+    SystemNative,    ///< 使用系统原生控制台
+    LauncherBuiltin, ///< 使用启动器内置控制台（默认）
+};
+
+/** 服务端控制台的开关行为。 */
+enum class ServerConsoleBehavior {
+    AutoOpenAndClose,    ///< 启动服务端后自动开启，停止后自动关闭
+    Manual,              ///< 自行开启和关闭（默认，保持原有行为）
+    AutoOpenManualClose, ///< 自动开启，手动关闭
+};
+
 /**
  * @brief 下载走哪个源。
  *
@@ -318,14 +338,25 @@ public:
     QString minecraftServicesBaseOverride() const { return m_minecraftServicesBaseOverride; }
 
     // ------------------------------------------------------------------
-    // 「启动选项」那三项（设置页「游戏」栏里那一组）
+    // 「启动选项」那几项（设置页「游戏」栏里那一组）
     // ------------------------------------------------------------------
 
     /// 启动游戏时要不要给它开一个日志窗。默认关（见 ui/GameLogWindow 的说明）。
-    bool showGameLog() const { return m_showGameLog; }
+    bool showGameLog() const { return m_gameLogWindowMode != GameLogWindowMode::Hidden; }
 
-    /// 设置「显示游戏日志」并立刻落盘。
+    /// 设置「启动游戏时启动游戏日志窗口」并立刻落盘。打开时若当前档位是「不显示」，
+    /// 切到「显示日志窗口，游戏正常退出后自动关闭」；关闭时切到「不显示」。
     void setShowGameLog(bool show);
+
+    /// 日志窗口独立性档位。
+    GameLogWindowMode gameLogWindowMode() const { return m_gameLogWindowMode; }
+    void setGameLogWindowMode(GameLogWindowMode mode);
+
+    /// 服务端控制台样式与行为（设置页「游戏 → 服务端控制台」）。
+    ServerConsoleStyle serverConsoleStyle() const { return m_serverConsoleStyle; }
+    void setServerConsoleStyle(ServerConsoleStyle style);
+    ServerConsoleBehavior serverConsoleBehavior() const { return m_serverConsoleBehavior; }
+    void setServerConsoleBehavior(ServerConsoleBehavior behavior);
 
     /// 主页「每日一言」那一行：默认开。关掉 = 不发任何请求、主页不显示也不占位。
     /// 说明文字在设置页「个性化 → 外观」那一组里（见 MainWindowSettingsPage）。
@@ -462,6 +493,13 @@ public:
     /// @return 认不出来的值一律当 Normal。
     static ProcessPriority processPriorityFromKey(const QString &key);
 
+    static QString gameLogWindowModeKey(GameLogWindowMode mode);
+    static GameLogWindowMode gameLogWindowModeFromKey(const QString &key);
+    static QString serverConsoleStyleKey(ServerConsoleStyle style);
+    static ServerConsoleStyle serverConsoleStyleFromKey(const QString &key);
+    static QString serverConsoleBehaviorKey(ServerConsoleBehavior behavior);
+    static ServerConsoleBehavior serverConsoleBehaviorFromKey(const QString &key);
+
 private:
     /**
      * @brief 当前全部可持久化项，**按写进 QSettings 的形态**摆成一份表。
@@ -505,7 +543,9 @@ private:
     bool m_downloadAutoIntoInstance = true;
     /// 点下载模组 / 光影包时要不要先查前置（见上面那一节）。默认勾上。
     bool m_warnMissingDependencies = true;
-    bool m_showGameLog = false;
+    GameLogWindowMode m_gameLogWindowMode = GameLogWindowMode::Hidden;
+    ServerConsoleStyle m_serverConsoleStyle = ServerConsoleStyle::LauncherBuiltin;
+    ServerConsoleBehavior m_serverConsoleBehavior = ServerConsoleBehavior::Manual;
     bool m_dailyQuote = true;
     QDate m_lastOpenedDate;
     /// 默认**小窗**：启动器发的是"照下面那两个数开一个普通窗口" ——

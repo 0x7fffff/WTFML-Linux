@@ -23,6 +23,7 @@
 #include "server/ServerRestart.hpp"
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "settings/LauncherSettings.hpp"
 #include "util/SecretRedactor.hpp"
 #include "agent/AgentInstanceLock.hpp"
 #include "util/AppPaths.hpp"
@@ -146,7 +147,9 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     } else {
         m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
-    if (info.nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
+    const bool nativeConsole = info.nativeConsole ||
+        m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative;
+    if (nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
         const QString consoleJava = QFileInfo(java).dir().filePath(QStringLiteral("java.exe"));
         if (QFileInfo(consoleJava).isExecutable()) {
             java = consoleJava;
@@ -189,7 +192,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_startedAt.insert(serverId, startedAt);
     QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
-    process->start(serverId, entry.dirPath, java, arguments, gracefulMs, info.nativeConsole);
+    process->start(serverId, entry.dirPath, java, arguments, gracefulMs, nativeConsole);
 }
 
 void ServerRunController::stop(const QString &serverId) {

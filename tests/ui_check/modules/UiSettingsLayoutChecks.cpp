@@ -25,9 +25,9 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         const QStringList categoryTexts = MainWindowUI::settingsCategoryTexts();
         check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("look"), QStringLiteral("download"),
                                            QStringLiteral("about")}) &&
-                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("个性化"), QStringLiteral("下载"),
+                  categoryTexts == QStringList({QStringLiteral("游戏"), QStringLiteral("个性化"), QStringLiteral("下载"),
                                                 QStringLiteral("关于")}),
-              "一级分类是 启动 / 个性化 / 下载 / 关于");
+              "一级分类是 游戏 / 个性化 / 下载 / 关于");
         if (settingsTabs != nullptr && categoryStack != nullptr) {
             check(settingsTabs->count() == categoryKeys.size() &&
                       categoryStack->count() == categoryKeys.size(),
