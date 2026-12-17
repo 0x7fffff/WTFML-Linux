@@ -34,7 +34,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 已驻留内存计入系统读数，超出上限或无法读取时保守处理");
     check(MemoryBudget::lowMemory(2048, 0) && MemoryBudget::packHeapLimitMb(0, 1024) == 0,
           "MB2 可用量读到零时给出内存警告");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     check(SystemMemory::processResidentMb(QCoreApplication::applicationPid()) >= 0 &&
               SystemMemory::processResidentMb(0) == -1,
           "MB2 系统可以读取当前进程的物理内存占用");
