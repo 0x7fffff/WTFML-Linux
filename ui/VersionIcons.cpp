@@ -1170,7 +1170,7 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.scale(box.width() / 24.0, box.height() / 24.0);
     // 线宽按 24 网格给（设计稿 1.6），和 SVG 一样随图标大小缩放。
     painter.setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.setBrush(fill || name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawPath(*cached);
     painter.restore();
 }
