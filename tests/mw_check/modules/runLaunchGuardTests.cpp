@@ -151,7 +151,13 @@ void runLaunchGuardTests() {
         int holder = 0;
         const auto stopLaunchedSessions = [&]() -> bool {
             for (const LauncherManager::GameSession &game : manager->runningGames()) {
-                if (game.sessionId != holder) manager->stopGame(game.sessionId);
+                if (game.sessionId == holder) continue;
+                // 先喂一行输出：停掉之后这次启动按「异常退出」归档（不是 StartFailed），
+                // 主页「最近」卡片才会留下来给后面的禁用 / 恢复断言看。
+                QMetaObject::invokeMethod(&w, "onProcessOutput", Qt::DirectConnection,
+                                          Q_ARG(int, game.sessionId),
+                                          Q_ARG(QString, QStringLiteral("fake game output")));
+                manager->stopGame(game.sessionId);
             }
             return pumpUntil([&] {
                 return manager->runningGames().size() <= 1 && activeLaunchCount() == 0;
