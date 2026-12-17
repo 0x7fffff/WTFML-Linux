@@ -7273,7 +7273,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此%1来源：%2；复制需%3。</source>
+            <source>%1来自%2；复制需%3。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -8975,7 +8975,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 块%2 = %3 个%4（每块 %5 个）</source>
+            <source>%1 块%2 = %3 个%4 = 64×%5 + %6（每块 %7 个）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9273,7 +9273,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>烈焰粉（燃料） × %1（1 个烈焰粉可酿造 20 次）</source>
+            <source>烈焰粉 × %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36234,7 +36234,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。
+            <source>需要 %1 及之后版本。
 
 </source>
             <translation type="unfinished"></translation>
@@ -36251,10 +36251,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>尚未选择纹饰</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36731,7 +36727,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未搭建</source>
+            <source>无</source>
             <translation type="unfinished"></translation>
         </message>
         <message numerus="yes">

@@ -156,6 +156,14 @@ void runLaunchGuardTests() {
                   QStringLiteral("会话 %1 · 在跑 %2 份")
                       .arg(holder)
                       .arg(manager->runningGames().size()));
+            {
+                QFile optionsFile(instanceDir.filePath(QStringLiteral("options.txt")));
+                const QByteArray initial = optionsFile.open(QIODevice::ReadOnly)
+                    ? optionsFile.readAll() : QByteArray{};
+                check(initial.contains("lang:") && initial.contains("onboardAccessibility:false"),
+                      "AJ1 首次启动写入 options.txt 时带语言与无障碍导览关闭（#405）",
+                      QString::fromUtf8(initial));
+            }
             // NOTE: 这里**不**调 repaintBottomBar()：这一节量的是启动前那两问，底栏画成
             // 什么样跟它们无关（真会话在跑那件事走的是 LauncherManager，不看界面）。
         }

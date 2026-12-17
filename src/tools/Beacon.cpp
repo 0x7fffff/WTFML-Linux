@@ -123,11 +123,15 @@ QString materialText(int index, int blocks) {
         return QCoreApplication::translate("Beacon", "无效的信标底座方块（%1）。").arg(index);
     }
     if (blocks <= 0) return QString();
-    return QCoreApplication::translate("Beacon", "%1 块%2 = %3 个%4（每块 %5 个）")
+    const int units = unitsForBlocks(index, blocks);
+    // 折算成锭/宝石之后，再按 64 个一组换算成「几组 + 几个」，方便清点（见 #408）。
+    return QCoreApplication::translate("Beacon", "%1 块%2 = %3 个%4 = 64×%5 + %6（每块 %7 个）")
         .arg(blocks)
         .arg(blockName(index))
-        .arg(unitsForBlocks(index, blocks))
+        .arg(units)
         .arg(unitName(index))
+        .arg(units / 64)
+        .arg(units % 64)
         .arg(unitsPerBlock());
 }
 

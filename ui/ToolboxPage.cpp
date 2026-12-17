@@ -528,6 +528,44 @@ private:
     int m_threshold;
 };
 
+/// 酿造药水下拉框排成两列（#409）：弹层宽度跟随下拉框本身，所以格子宽按
+/// 「现有宽度正好容纳两列」算；太窄放不下一列最宽项时退回一列。窗口宽度变化时重算。
+void updateBrewingPotionGrid(QComboBox *combo) {
+    if (combo == nullptr) return;
+    auto *view = qobject_cast<QListView *>(combo->view());
+    if (view == nullptr) return;
+    const QFontMetrics metrics = view->fontMetrics();
+    int widest = 0;
+    for (int i = 0; i < combo->count(); ++i) {
+        widest = qMax(widest, metrics.horizontalAdvance(combo->itemText(i)));
+    }
+    // 弹层视口比下拉框本体略窄；留出几像素余量，两列宽度才不会被挤回一列。
+    const int usable = qMax(0, combo->width() - 10);
+    const int cellWidth = qMax(widest + 32, usable / 2);
+    const int cellHeight = qMax(24, metrics.height() + 12);
+    const QSize wanted(cellWidth, cellHeight);
+    if (view->gridSize() != wanted) view->setGridSize(wanted);
+}
+
+class BrewingPotionGridUpdater final : public QObject {
+public:
+    explicit BrewingPotionGridUpdater(QComboBox *combo) : QObject(combo), m_combo(combo) {
+        combo->installEventFilter(this);
+        updateBrewingPotionGrid(combo);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_combo && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+            updateBrewingPotionGrid(m_combo);
+        }
+        return false;
+    }
+
+private:
+    QComboBox *m_combo;
+};
+
 /// 输入区：左边一列标签定宽，后面是控件；一行放一对或两对（标签, 控件）。
 struct FormGrid {
     QGridLayout *grid = new QGridLayout;
@@ -2606,7 +2644,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     m_beaconFrom->setRange(0, 4);
     m_beaconFrom->setValue(0);
     m_beaconFrom->setSuffix(QCoreApplication::translate("ToolboxPage", " 级"));
-    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "未搭建"));  // 0 = 还没搭
+    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "无"));  // 0 = 还没搭
     m_beaconLevel = new QSpinBox(panel);
     m_beaconLevel->setObjectName(beaconLevelSpinName());
     m_beaconLevel->setRange(1, 4);
@@ -2836,10 +2874,18 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     layout->setSpacing(8);
 
 
-    // 输入区拆成三行：做什么（药水 / 形态）、做多少（瓶数 / 目标版本）、加料（两个开关）。
+    // 输入区拆成三行：做什么（药水 / 形态）、做多少（瓶数）、加料（两个开关）。
     FormGrid form(panel);
     m_brewingPotion = new QComboBox(panel);
     m_brewingPotion->setObjectName(brewingPotionComboName());
+    // 19 种药水排成两列（#409）：弹层左到右、满两列换行，不用一路滑到底。
+    auto *potionView = new QListView(m_brewingPotion);
+    potionView->setFlow(QListView::LeftToRight);
+    potionView->setWrapping(true);
+    potionView->setUniformItemSizes(true);
+    potionView->setResizeMode(QListView::Adjust);
+    m_brewingPotion->setView(potionView);
+    new BrewingPotionGridUpdater(m_brewingPotion);
     m_brewingForm = new QComboBox(panel);
     m_brewingForm->setObjectName(brewingFormComboName());
     form.add(QCoreApplication::translate("ToolboxPage", "目标药水"), m_brewingPotion, QCoreApplication::translate("ToolboxPage", "形态"), m_brewingForm);
@@ -2854,12 +2900,9 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     };
     setBottlesSuffix(m_brewingBottles->maximum());
     QObject::connect(m_brewingBottles, &QSpinBox::valueChanged, m_brewingBottles, setBottlesSuffix);
-    auto *version = new QComboBox(panel);
-    version->setObjectName(brewingVersionComboName());
     QWidget *brewingBottlesField = makeNumberField(panel, m_brewingBottles, true, 72);
     setBottlesSuffix(m_brewingBottles->value());
-    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), brewingBottlesField,
-             QCoreApplication::translate("ToolboxPage", "目标版本"), version);
+    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), brewingBottlesField);
 
     m_brewingExtended = new QCheckBox(QCoreApplication::translate("ToolboxPage", "延时（红石）"), panel);
     m_brewingExtended->setObjectName(brewingExtendedName());
@@ -2886,7 +2929,6 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     connect(m_brewingForm, &QComboBox::currentIndexChanged, this,
             [emitNow](int) { emitNow(); });
     connect(m_brewingBottles, &QSpinBox::valueChanged, this, [emitNow](int) { emitNow(); });
-    connect(version, &QComboBox::currentIndexChanged, this, [emitNow](int) { emitNow(); });
     return panel;
 }
 
@@ -2898,6 +2940,7 @@ void ToolboxPage::setBrewingPotions(const QStringList &names) {
     const QSignalBlocker blocker(m_brewingPotion);
     m_brewingPotion->clear();
     m_brewingPotion->addItems(names);
+    updateBrewingPotionGrid(m_brewingPotion);
 }
 
 void ToolboxPage::setBrewingForms(const QStringList &names) {
@@ -2907,23 +2950,6 @@ void ToolboxPage::setBrewingForms(const QStringList &names) {
     const QSignalBlocker blocker(m_brewingForm);
     m_brewingForm->clear();
     m_brewingForm->addItems(names);
-}
-
-void ToolboxPage::setBrewingVersions(const QStringList &versions) {
-    auto *combo = findChild<QComboBox *>(brewingVersionComboName());
-    if (combo == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    for (const auto &version : versions) {
-        combo->addItem(version.isEmpty() ? QCoreApplication::translate("ToolboxPage", "不限版本") : version, version);
-    }
-}
-
-QString ToolboxPage::brewingVersion() const {
-    const auto *combo = findChild<QComboBox *>(brewingVersionComboName());
-    return combo != nullptr ? combo->currentData().toString() : QString();
 }
 
 void ToolboxPage::setBrewingResult(const QString &text) {
@@ -3429,7 +3455,7 @@ QWidget *ToolboxPage::buildTrimPanel() {
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(6);
     // 精修：和其余八页同一个表头（标题 + 一句说明）。
-    // 左：输入（版本 + 四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
+    // 左：输入（四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
     auto *body = new QHBoxLayout; body->setSpacing(16);
     auto *left = new QVBoxLayout; left->setSpacing(14);
     auto *form = new QGridLayout; form->setHorizontalSpacing(8); form->setVerticalSpacing(10);
@@ -3458,15 +3484,8 @@ QWidget *ToolboxPage::buildTrimPanel() {
             });
         }
     }
-    // 「目标版本」在盔甲格子上方：它管的是下面八格纹饰的可用性（只在结果里提一句，
-    // 不悄悄改动已经选好的搭配 —— 与旗帜 / 酿造同一套判据）。
-    FormGrid versionForm(panel);
-    versionForm.grid->setColumnMinimumWidth(0, kFormLabelWidth - 24);
-    auto *trimVersion = new QComboBox(panel);
-    trimVersion->setObjectName(trimVersionComboName());
-    trimVersion->setMinimumWidth(160);
-    versionForm.addRow(tr("目标版本"), {trimVersion});
-    left->addLayout(versionForm.grid);
+    // 纹饰与旗帜 / 酿造同一套判据层；不再单列「目标版本」下拉框（#410）：某枚模板或
+    // 材料需要较新版本时，由判据层在结果里给一句提示。
     left->addLayout(form);
     ResultBox result = makeResultBox(panel, tr("准备清单"), trimResultName());
     m_trimResult = result.headline;
@@ -3534,7 +3553,6 @@ QWidget *ToolboxPage::buildTrimPanel() {
         connect(combo,&QComboBox::currentIndexChanged,this,[oldChanged](int){oldChanged();});
     connect(m_trimPieces,&QSpinBox::valueChanged,this,[oldChanged](int){oldChanged();});
     connect(m_trimWholeSet,&QCheckBox::toggled,this,[oldChanged](bool){oldChanged();});
-    connect(trimVersion,&QComboBox::currentIndexChanged,this,[oldChanged](int){oldChanged();});
     return panel;
 }
 
@@ -3663,23 +3681,6 @@ void ToolboxPage::setTrimMaterials(const QStringList &names) {
     const QSignalBlocker blocker(m_trimMaterial);
     m_trimMaterial->clear();
     m_trimMaterial->addItems(names);
-}
-
-void ToolboxPage::setTrimVersions(const QStringList &versions) {
-    auto *combo = findChild<QComboBox *>(trimVersionComboName());
-    if (combo == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    for (const auto &version : versions) {
-        combo->addItem(version.isEmpty() ? tr("不限版本") : version, version);
-    }
-}
-
-QString ToolboxPage::trimVersion() const {
-    const auto *combo = findChild<QComboBox *>(trimVersionComboName());
-    return combo != nullptr ? combo->currentData().toString() : QString();
 }
 
 void ToolboxPage::setTrimResult(const QString &text) {

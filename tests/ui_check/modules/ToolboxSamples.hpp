@@ -102,12 +102,12 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
         page.setBeaconResult(demoText(
             "4 级信标：范围 50 格，底座共 164 块。\n• 第 4 层：9 × 9 = 81 块（最上面那层固定 3 × 3）\n"
             "• 效果：速度、急迫、抗性提升、跳跃提升、力量、再生\n• 信标放在金字塔正中间，上方留出天空（可用玻璃）\n\n"
-            "164 块铁块 = 1476 个铁锭（每块 9 个）\n每颗信标另需 3 块黑曜石 + 1 颗下界之星 + 5 块玻璃（合成表：底下 3 块黑曜石、"
+            "164 块铁块 = 1476 个铁锭 = 64×23 + 4（每块 9 个）\n每颗信标另需 3 块黑曜石 + 1 颗下界之星 + 5 块玻璃（合成表：底下 3 块黑曜石、"
             "中间一颗下界之星、四周 5 块玻璃）。",
             "Tier 4 Beacon: 50-block range, 164 base blocks total.\n• Layer 4: 9 × 9 = 81 blocks (top layer is always 3 × 3)\n"
             "• Effects: Speed, Haste, Resistance, Jump Boost, Strength, Regeneration\n"
             "• Place the beacon at the center of the pyramid with sky access above (glass is allowed)\n\n"
-            "164 Blocks of Iron = 1,476 Iron Ingots (9 per block)\nEach beacon also requires 3 Obsidian + 1 Nether Star + 5 Glass."));
+            "164 Blocks of Iron = 1,476 Iron Ingots = 64×23 + 4 (9 per block)\nEach beacon also requires 3 Obsidian + 1 Nether Star + 5 Glass."));
         page.setBeamLayers({0, 1, 2, 1, 0});
         page.setBeamResult({QColor(255, 255, 255), QColor(255, 140, 0), QColor(0, 0, 255), QColor(255, 140, 0), QColor(255, 255, 255)},
                            demoText("第 1 层 / 白色玻璃 → 白\n第 2 层 / 橙色玻璃 → 橙\n第 3 层 / 蓝色玻璃 → 蓝\n"
@@ -121,14 +121,13 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
     case Tool::Brewing:
         page.setBrewingPotions({demoText("迅捷", "Swiftness"), demoText("力量", "Strength"), demoText("治疗", "Healing")});
         page.setBrewingForms({demoText("普通", "Normal"), demoText("喷溅型", "Splash"), demoText("滞留型", "Lingering")});
-        page.setBrewingVersions({QString(), QStringLiteral("1.21"), QStringLiteral("1.20")});
         page.setBrewingResult(demoText(
             "产出：迅捷药水 × 1 瓶（酿造 1 次）\n效果：迅捷 I · 3:00\n"
             "步骤（共 2 步）：\n1. 水瓶 + 下界疣 → 粗制的药水\n2. 粗制的药水 + 糖 → 迅捷药水\n"
-            "材料：水瓶 × 1、下界疣 × 1、糖 × 1、烈焰粉（燃料） × 1（1 个烈焰粉可酿造 20 次）",
+            "材料：水瓶 × 1、下界疣 × 1、糖 × 1、烈焰粉 × 1",
             "Output: Potion of Swiftness × 1 (1 brew)\nEffect: Speed I · 3:00\n"
             "Steps (2 total):\n1. Water Bottle + Nether Wart → Awkward Potion\n2. Awkward Potion + Sugar → Potion of Swiftness\n"
-            "Ingredients: Water Bottle × 1, Nether Wart × 1, Sugar × 1, Blaze Powder (fuel) × 1 (1 Blaze Powder fuels 20 brews)"));
+            "Ingredients: Water Bottle × 1, Nether Wart × 1, Sugar × 1, Blaze Powder × 1"));
         break;
     case Tool::Banner:
         page.setBannerColors({demoText("白色", "White"), demoText("橙色", "Orange"),
@@ -159,7 +158,6 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
                            demoText("护腿", "Leggings"), demoText("靴子", "Boots")});
         page.setTrimPatterns({demoText("海岸", "Coast"), demoText("哨兵", "Sentry"), demoText("尖塔", "Spire")});
         page.setTrimMaterials({demoText("紫水晶", "Amethyst"), demoText("金", "Gold"), demoText("红石", "Redstone")});
-        page.setTrimVersions({QString(), QStringLiteral("1.21")});
         page.setTrimResult(demoText("要准备：海岸锻造模板 × 2、紫水晶 × 4",
                                     "Required: Coast Armor Trim Smithing Template × 2, Amethyst Shard × 4"));
         break;

@@ -319,7 +319,7 @@ Plan plan(int potionIndex, bool extended, bool level2, Form form, int bottles) {
                                 .arg(name)
                                 .arg(ingredientCounts.value(name) * result.operations);
     }
-    result.materials << QCoreApplication::translate("Brewing", "烈焰粉（燃料） × %1（1 个烈焰粉可酿造 20 次）")
+    result.materials << QCoreApplication::translate("Brewing", "烈焰粉 × %1")
                             .arg(blazePowderFor(result.operations));
 
     result.ok = true;

@@ -46,6 +46,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
+#include <QLocale>
 #include <QSet>
 #include <QSaveFile>
 #include <atomic>
@@ -507,6 +508,17 @@ QString InstanceDialogController::applyGameDefaults(const QString &instanceId, c
         return tr("无法读取实例的游戏选项文件。");
     }
     auto options = Presets::parseOptions(*original);
+    // 刚装出来的实例还没有 options.txt（`original` 为空）：先补上语言（跟随系统）与无障碍
+    // 导览开关，再落自定义键位/选项 —— 否则首次启动会弹无障碍导览、语言也不生效（#405）。
+    // 已有 options.txt 的实例不动这两行：玩家自己选过的语言不被覆盖。
+    if (original->isEmpty()) {
+        QString lang = QLocale::system().name().toLower();
+        if (lang.isEmpty() || lang == QLatin1String("c") || !lang.contains(QLatin1Char('_'))) {
+            lang = QStringLiteral("en_us");
+        }
+        options.setValue(QStringLiteral("lang"), lang);
+        options.setValue(QStringLiteral("onboardAccessibility"), QStringLiteral("false"));
+    }
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         const QString value = it.value().toString();
         if (!PresetOptionCatalog::find(it.key()) || !it.value().isValid() ||
