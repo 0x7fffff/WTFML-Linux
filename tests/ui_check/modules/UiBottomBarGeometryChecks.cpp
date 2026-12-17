@@ -17,23 +17,22 @@ int UiBottomBarGeometryChecks(MainWindowUI &ui, QFrame * &bar) {
 
         check(avatar != nullptr && account != nullptr && status != nullptr && progress != nullptr &&
                   runState != nullptr && runDetail != nullptr && mark != nullptr,
-              "七块控件都在（头像/用户名/进度文字/进度条/状态正文/状态副行/状态方块）");
+              "七块控件都在（头像/用户名/进度文字/进度条/状态正文/状态副行/运行图标）");
         if (avatar != nullptr && account != nullptr && status != nullptr && progress != nullptr &&
             runState != nullptr && runDetail != nullptr && mark != nullptr) {
-            // 中间那格：**没有任务时那根进度条不出现**（"如果正在下载"那条要求），但那一格
-            // 自己（连同那句占位话）是**亮着的** —— 它是"平时也写一句「暂无后台任务」、
-            // 点一下展开任务中心"的按钮，不整格藏起来。
-            check(!progress->isVisible() && status->isVisible(),
-                  "一开始没有任务：进度条藏着，但那格（和占位话）是亮着的",
-                  QStringLiteral("进度条 %1 / 那句话 %2")
+            // 中间那格：**那一枚环就是任务中心图标**，没有任务时也亮着；那句占位话
+            // 在展开轨里写「任务中心」，点一下展开任务中心。
+            check(progress->isVisible() && status->isVisible(),
+                  "一开始没有任务：进度环留着（任务中心图标），那句占位话也亮着",
+                  QStringLiteral("进度环 %1 / 那句话 %2")
                       .arg(progress->isVisible() ? QStringLiteral("亮") : QStringLiteral("藏"))
                       .arg(status->isVisible() ? QStringLiteral("亮") : QStringLiteral("藏")));
-            // 左下角：没有实例在跑时什么都不显示，不留一句"未运行"占地方
+            // 左下角：没有实例在跑时那两行先藏着（MainWindow 每次重画底栏会摆状态）。
             check(!runState->isVisible() && !runDetail->isVisible(),
                   "一开始运行状态那两行也是藏着的");
-            // 那颗方块也一样：界面自己不知道状态（颜色是 MainWindow 按状态给的），
+            // 那颗运行图标也一样：界面自己不知道状态（颜色是 MainWindow 按状态给的），
             // 所以初值跟那两行一起藏着 —— 不然会先亮一个"没有含义的颜色"再被改掉。
-            check(!mark->isVisible(), "一开始那颗状态方块也是藏着的");
+            check(!mark->isVisible(), "一开始那颗运行图标也是藏着的");
 
             // 两格的左右顺序：运行状态 → 任务摘要（进度）→ 工具箱。
             // 右边那一格（头像 + 用户名）整个在主页右上那张账号卡片里 —— `accountButton`
@@ -95,69 +94,73 @@ int UiBottomBarGeometryChecks(MainWindowUI &ui, QFrame * &bar) {
             check(runDetail->mapTo(bar, QPoint(0, 0)).y() > runState->mapTo(bar, QPoint(0, 0)).y(),
                   "实例名那行在状态正文下面");
 
-            // ---- 那颗状态方块摆在哪 ----
-            // 它是**第一行的一部分**（方块 + 文字的一个横排），不是"整格最左边的一个点"：
-            // 后者在显示第二行时会停在两行的中间，看着不属于任何一行。
+            // ---- 那枚运行图标摆在哪 ----
+            // 它和导航项 / 工具箱同一套 20 见方 + 14 图文间距，第一行文字在它右边；
+            // 第二行住同一个文字列，所以两行文字自然左对齐。
             check(mark->width() == mark->height() &&
                       mark->width() == MainWindowUI::runStateMarkSize(),
-                  "那颗方块是正方形（边长走唯一出处 runStateMarkSize()）",
+                  "运行图标是正方形（边长走唯一出处 runStateMarkSize()）",
                   QStringLiteral("%1x%2 / 该是 %3")
                       .arg(mark->width()).arg(mark->height())
                       .arg(MainWindowUI::runStateMarkSize()));
             const int markLeft = mark->mapTo(bar, QPoint(0, 0)).x();
             const int runLeft = runState->mapTo(bar, QPoint(0, 0)).x();
-            check(markLeft < runLeft, "方块在第一行文字左边",
-                  QStringLiteral("方块 %1 / 文字 %2").arg(markLeft).arg(runLeft));
+            check(markLeft < runLeft, "运行图标在第一行文字左边",
+                  QStringLiteral("图标 %1 / 文字 %2").arg(markLeft).arg(runLeft));
             // 它左边只有这一格自己的左内边距（和导航项的图标对齐），没有别的空档。
             QPushButton *const runBtn = ui.getRunStateButton();
             const int runBtnLeft = runBtn->mapTo(bar, QPoint(0, 0)).x() +
                                    (runBtn->layout() != nullptr ? runBtn->layout()->contentsMargins().left() : 0);
-            check(markLeft == runBtnLeft, "方块是这一格里的第一个东西（左边只有那一格的内边距）",
-                  QStringLiteral("方块 x=%1 / 那一格的左边 x=%2").arg(markLeft).arg(runBtnLeft));
-            // 和第一行**同一行**：竖直方向的两条中线对得上（方块比字矮一号，居中对齐）。
+            check(markLeft == runBtnLeft, "运行图标是这一格里的第一个东西（左边只有那一格的内边距）",
+                  QStringLiteral("图标 x=%1 / 那一格的左边 x=%2").arg(markLeft).arg(runBtnLeft));
+            // 和第一行**同一行**：竖直方向的两条中线对得上。
             const int markMid = mark->mapTo(bar, mark->rect().center()).y();
             const int runMid = runState->mapTo(bar, runState->rect().center()).y();
-            check(qAbs(markMid - runMid) <= 2, "方块和第一行文字竖直居中对齐（差在 2 px 内）",
-                  QStringLiteral("方块中线 %1 / 文字中线 %2").arg(markMid).arg(runMid));
+            check(qAbs(markMid - runMid) <= 2, "运行图标和第一行文字竖直居中对齐（差在 2 px 内）",
+                  QStringLiteral("图标中线 %1 / 文字中线 %2").arg(markMid).arg(runMid));
             check(markMid < runDetail->mapTo(bar, runDetail->rect().center()).y(),
-                  "方块**不是**摆在两行中间的那个位置（它在第一行上）",
-                  QStringLiteral("方块中线 %1 / 第二行中线 %2")
+                  "运行图标**不是**摆在两行中间的那个位置（它在第一行上）",
+                  QStringLiteral("图标中线 %1 / 第二行中线 %2")
                       .arg(markMid)
                       .arg(runDetail->mapTo(bar, runDetail->rect().center()).y()));
-            // 第二行缩进的距离 = 方块那一行**实际**占掉的宽度（量出来的，不是引常量重算一遍）：
-            // 这样"方块改宽了但第二行没跟着缩"会被抓住。
+            // 第二行按图标那一段**实际**宽度缩进，两行文字的左边对齐。
             const int markBand = runLeft - markLeft;
-            check(runDetail->contentsMargins().left() == markBand,
-                  "第二行按方块那一段**实际**宽度缩进，两行文字的左边对齐",
-                  QStringLiteral("缩进 %1 px / 方块那段 %2 px")
+            check(runDetail->mapTo(bar, QPoint(0, 0)).x() == runLeft &&
+                      runDetail->contentsMargins().left() == markBand,
+                  "第二行按图标那一段实际宽度缩进，两行文字的左边对齐",
+                  QStringLiteral("第一行 x=%1 / 第二行 x=%2 / 缩进 %3 px / 图标段 %4 px")
+                      .arg(runLeft)
+                      .arg(runDetail->mapTo(bar, QPoint(0, 0)).x())
                       .arg(runDetail->contentsMargins().left())
                       .arg(markBand));
-            // 这一格的宽度预算要**对得上**：方块那段 + 文字宽 = 整格（右侧不再挂箭头）。
-            // 加方块的时候最容易漏掉的就是"文字的上限没跟着减"，那一步会让方块把整格撑出去。
-            check(MainWindowUI::bottomBarRunStateMarkWidth() +
-                      MainWindowUI::bottomBarRunStateTextWidth() ==
+            // 这一格的宽度预算要**对得上**：左边内边距 + 图标段 + 文字宽 + 右边内边距 = 整格。
+            check(MainWindowUI::bottomBarRailRowInset() +
+                      MainWindowUI::bottomBarRunStateMarkWidth() +
+                      MainWindowUI::bottomBarRunStateTextWidth() +
+                      MainWindowUI::bottomBarRailRowRightPadding() ==
                   MainWindowUI::bottomBarRunStateColumnWidth(),
-                  "那一格的宽度预算加得起来（方块段 + 文字上限 = 整格）",
-                  QStringLiteral("%1 + %2 vs %3")
+                  "那一格的宽度预算加得起来（内边距 + 图标段 + 文字上限 + 内边距 = 整格）",
+                  QStringLiteral("%1 + %2 + %3 + %4 vs %5")
+                      .arg(MainWindowUI::bottomBarRailRowInset())
                       .arg(MainWindowUI::bottomBarRunStateMarkWidth())
                       .arg(MainWindowUI::bottomBarRunStateTextWidth())
+                      .arg(MainWindowUI::bottomBarRailRowRightPadding())
                       .arg(MainWindowUI::bottomBarRunStateColumnWidth()));
-            // 两行**留给字**的宽度必须一样。第一行那颗方块是布局里
-            // 单独的控件（占的是上限**之外**的位置），第二行的缩进走 contentsMargins
-            // （从上限**里面**扣）⇒ 两个 QLabel 自己的上限本来就该差一段，扣掉各自
-            // "不属于字"的那一段之后才是同一个数。两行封同一个数的话，第二行实际只有
-            // 120 px、右边比第一行短一截 —— 那条断言量的是"方块那一段到底多宽"，
-            // 量不出"第二行少写了 16 px"，会一直是绿的。
+            // 两行**留给字**的宽度必须一样：第一行图标另占一格，第二行用 contentsMargins
+            // 缩进同样多，所以第二行控件本身的上限要多出图标那一段。
             const int row1TextBand = runState->maximumWidth() - runState->contentsMargins().left();
             const int row2TextBand = runDetail->maximumWidth() - runDetail->contentsMargins().left();
             check(row1TextBand == row2TextBand &&
-                      row1TextBand == MainWindowUI::bottomBarRunStateTextWidth(),
+                      runState->maximumWidth() == MainWindowUI::bottomBarRunStateTextWidth() &&
+                      runDetail->maximumWidth() ==
+                          MainWindowUI::bottomBarRunStateTextWidth() +
+                              MainWindowUI::bottomBarRunStateMarkWidth(),
                   "两行留给字的宽度一样（都是 bottomBarRunStateTextWidth()）",
-                  QStringLiteral("第一行 %1 px / 第二行 %2 px（上限 %3 - 左缩进 %4）")
+                  QStringLiteral("第一行 %1 px / 第二行 %2 px（上限 %3 / %4）")
                       .arg(row1TextBand)
                       .arg(row2TextBand)
-                      .arg(runDetail->maximumWidth())
-                      .arg(runDetail->contentsMargins().left()));
+                      .arg(runState->maximumWidth())
+                      .arg(runDetail->maximumWidth()));
             // 图标轨（<1024）里任务卡只剩那枚环：没有任务时环也得在，否则整颗按钮缩成白框。
             host->resize(900, 800);
             QApplication::processEvents();
@@ -168,9 +171,7 @@ int UiBottomBarGeometryChecks(MainWindowUI &ui, QFrame * &bar) {
             host->resize(1280, 800);
             QApplication::processEvents();
 
-            // 收尾：那根进度条藏回去（上面 show() 过），并**把那一格还成开局那一份**
-            // ——不能再 `status->hide()` 了：它开局就是亮的（见本节开头那条）。
-            progress->hide();
+            // 收尾：**把那一格还成开局那一份**（环留着，它是任务中心图标）。
             ui.setBottomBarTaskSummary(MainWindowUI::BottomBarTaskSummary());
             runState->hide();
             runDetail->hide();

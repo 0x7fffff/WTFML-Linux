@@ -119,7 +119,7 @@ public:
     void beginSession(int sessionId, const QString &displayName, Tasks::TaskId launchTask,
                       const GameSessionFacts &facts);
 
-    /// 现在还有没有"启动进度在走"的会话（底栏左下角那颗方块的三态判据之一）。
+    /// 现在还有没有"启动进度在走"的会话（底栏左下角那枚运行图标的三态判据之一）。
     QSet<QString> startingVersionIds() const;
     bool hasLaunchingSessions() const { return !m_launchingSessions.isEmpty(); }
 

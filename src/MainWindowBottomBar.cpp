@@ -7,13 +7,13 @@
  * 这一片的主语是"底栏这会儿该露什么"：`enterSyncWait()` / `leaveSyncWait()`（调用方在工作线程
  * 或嵌套事件循环里等待时，把「在等什么」写到底栏）、
  * `setDownloadUiBusy()`（全局忙态，挡住会打架的操作）、`updateBottomBar()` /
- * `updateBottomBarRunState()`（那一行与左下角那颗方块）、`updateDownloadProgressUi()` /
+ * `updateBottomBarRunState()`（那一行与左下角那枚运行图标）、`updateDownloadProgressUi()` /
  * `onVersionDownloadStats()`（三根进度条）。分出来之后，"底栏为什么是这种颜色 / 这句话"
  * 只在一个文件里翻。
  *
  * 【唯一出处】
  *
- * 左下角那颗方块的三态与"正在启动优先"的规矩在 `RunStateMark`；任务那一段的摘要只有
+ * 左下角那枚运行图标的三态与"正在启动优先"的规矩在 `RunStateMark`；任务那一段的摘要只有
  * `Tasks::collapsedSummary()`；取色只用底栏的调色板。
  *
  * 【判据不在这一层】
@@ -244,8 +244,8 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
     return entries;
 }
 
-/// 底栏左下那一格（运行状态）整个重画一遍 —— 方块的颜色、第一行、第二行。
-/// 只显示两种状态：「未运行」（灰）与「%1 个进程运行中」（绿，客户端与服务端合计）；
+/// 底栏左下那一格（运行状态）整个重画一遍 —— 运行图标的颜色、第一行、第二行。
+/// 只显示两种状态：「无任务」（灰）与「%1 个进程运行中」（绿，客户端与服务端合计）；
 /// 启动与崩溃提示交由任务中心处理。
 void MainWindow::updateBottomBarRunState() {
     // 与底栏使用同一份进程事实；队列刷新避免删除正在发 clicked 的行内按钮。
