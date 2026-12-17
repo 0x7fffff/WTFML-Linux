@@ -100,14 +100,14 @@ int main(int argc, char *argv[]) {
                     std::fputs("game stderr after launcher closes\n", stderr);
                     std::fflush(stdout);
                     std::fflush(stderr);
-                    Sleep(30 * 1000);
+                    QThread::msleep(30 * 1000);
                     return 0;
                 }
-                Sleep(10);
+                QThread::msleep(10);
             }
             return 2;
         }
-        Sleep(4 * 60 * 1000);
+        QThread::msleep(4 * 60 * 1000);
         return 0;
     }
 
@@ -136,12 +136,19 @@ int main(int argc, char *argv[]) {
         std::setvbuf(stderr, nullptr, _IONBF, 0);
         const std::string mode = launchedAsServerJava ? "startup-wait" : argv[2];
         if (mode == "native-console-check") {
+#ifdef Q_OS_WIN
             DWORD consoleMode = 0;
             const bool attached = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &consoleMode)
                 && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &consoleMode)
                 && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &consoleMode);
             std::fputs("Native console check\n", stdout);
             return attached ? 0 : 23;
+#else
+            // Linux 没有原生命令行窗口：把子进程的 stdin/stdout/stderr 接回终端是
+            // ServerProcess 那一层的事，这里如实回答「没有附着控制台」。
+            std::fputs("Native console check\n", stdout);
+            return 23;
+#endif
         }
         std::fprintf(stdout, "[12:00:00] [Server thread/INFO]: Starting minecraft server\n");
         std::fprintf(stdout, "[12:00:01] [Server thread/INFO]: Preparing level \"world\"\n");
