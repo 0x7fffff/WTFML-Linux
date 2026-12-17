@@ -42,6 +42,7 @@ public:
         case VersionIcons::Action::Settings: return VersionIcons::gear(side, ink);
         case VersionIcons::Action::Edit: return VersionIcons::pen(side, ink);
         case VersionIcons::Action::Folder: return VersionIcons::folderMark(side, ink);
+        case VersionIcons::Action::Remove: return VersionIcons::removeMark(side, ink);
         case VersionIcons::Action::Details: return VersionIcons::infoMark(side, ink);
         case VersionIcons::Action::Delete:
         case VersionIcons::Action::QuietDelete: return VersionIcons::trash(side, ink);
@@ -782,6 +783,22 @@ QPixmap VersionIcons::folderMark(int size, const QColor &color) {
         folder.lineTo(19,20); folder.lineTo(3,20); folder.closeSubpath();
         painter.drawPath(folder);
         painter.drawLine(QPointF(3,11), QPointF(20.8,11));
+        return image;
+    });
+}
+
+QPixmap VersionIcons::removeMark(int size, const QColor &color) {
+    if (size <= 0) return {};
+    return cached(QStringLiteral("removeMark-line/%1/%2").arg(size).arg(color.name()), [size, color]() {
+        QPixmap image(size, size);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size / 24.0, size / 24.0);
+        painter.setPen(QPen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(5, 5), QPointF(19, 19));
+        painter.drawLine(QPointF(19, 5), QPointF(5, 19));
         return image;
     });
 }

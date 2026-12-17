@@ -1006,6 +1006,10 @@ public:
     /// 注意它不是"正在用的那一份"（那一份是**选中**哪一行说了算，两者大多数时候
     /// 是同一个，但用户加了别的目录之后就不是了）—— 这一份认的是位置，不是状态。
     static QString folderAssistantTitle() { return QCoreApplication::translate("MainWindowUI", "当前文件夹"); }
+    /// 官方启动器（%APPDATA%\.minecraft）在列表**上面那行**的默认显示名（没起过 customname 时）。
+    static QString folderOfficialLauncherTitle() {
+        return QCoreApplication::translate("MainWindowUI", "官方启动器文件夹");
+    }
     // 实例页右栏那一排只剩「分组设置…」一颗，摆在「实例列表」那个框**外面**的右上角。
     // 其余入口：
     //
@@ -2572,7 +2576,7 @@ public:
         /// 这和 PanelRow::key 那条 NOTE 是同一个道理。
         QString path;
         /// 上面那行字：用户起的 customname；没起过时由 MainWindow 给默认显示名
-        /// （自带那份是「当前文件夹」，别的目录是目录名）。
+        /// （自带那份是「当前文件夹」，官方启动器目录是「官方启动器文件夹」，别的目录是目录名）。
         QString title;
         /// 下面那行字：完整路径（系统分隔符）。目录不在盘上时后面还缀一句。
         QString subtitle;
