@@ -24034,6 +24034,26 @@ You can still remove online players with "Kick…"; output appears in the consol
             <source>选择导入实例</source>
             <translation>Choose an instance for this world</translation>
         </message>
+        <message>
+            <source>选择目标游戏目录</source>
+            <translation>Select target game directory</translation>
+        </message>
+        <message>
+            <source>请选择要在其中创建新实例的游戏目录。</source>
+            <translation>Choose the game directory where the new instance will be created.</translation>
+        </message>
+        <message>
+            <source>下一步</source>
+            <translation>Next</translation>
+        </message>
+        <message>
+            <source>搜索游戏目录</source>
+            <translation>Search game directories…</translation>
+        </message>
+        <message>
+            <source>没有可用的游戏目录</source>
+            <translation>No game directories available</translation>
+        </message>
     </context>
     <context>
         <name>McpClient</name>
