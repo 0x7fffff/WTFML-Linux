@@ -1772,6 +1772,12 @@ public:
     void setLaunchCardActionHandler(const LaunchCardActionHandler &handler) { m_launchCardHandler = handler; }
     static int launchCardSuccessHoldMs() { return 1500; }
     static QString bottomBarName() { return QStringLiteral("bottomBar"); }
+    /// 导航轨底部三颗入口（任务中心 / 运行状态 / 工具箱）共用的图标格与图文间距。
+    /// 工具箱那颗由 `RailNavButton` 画，另外两颗的布局也读到这三个数，图文左缘才对得齐。
+    static int bottomBarRailIconSize() { return 20; }
+    static int bottomBarRailIconGap() { return 14; }
+    static int bottomBarRailRowInset() { return 14; }
+    static int bottomBarRailRowRightPadding() { return 8; }
     static QString avatarLabelName() { return QStringLiteral("avatarLabel"); }
     /// 底栏头像那一块的边长（像素）。**唯一出处**：主窗口拿它去裁头像
     /// （SkinModel::headAvatar() 出来必须是这个尺寸，否则图会被 QLabel 缩放）、
@@ -1806,21 +1812,11 @@ public:
     ///
     /// 宽度 184：这一格挂在导航轨底部，和导航项同宽（轨 208 - 两边各 12）。
     static int bottomBarRunStateColumnWidth() { return 184; }  // = TitleBar::navItemWidth()：铺满导航轨底
-    /// 左边那两行字**各自留给字**的宽度上限 = 那一格的宽度减掉**最左边那颗状态方块占掉的
-    /// 一段**，再减掉右边那个箭头和它左边的间距。封这个顶，布局就永远不会被长名字撑开。
-    ///
-    /// NOTE: 方块那一段（`bottomBarRunStateMarkWidth()`）**必须一起减掉**：
-    /// 方块和第一行文字在同一行里，不减的话那一行的需要宽度变成
-    /// 16 + 152 = 168 > 152，方块要么被压掉、要么把这一格撑出 170 之外。
-    ///
-    /// 这个数说的是"**留给字的**宽度"，两行都是它 —— 但两行**控件本身的**上限不是同一个：
-    /// 第一行那个方块是布局里单独的控件（占的是这个上限**之外**的位置，所以这 136 全是给
-    /// 字的），第二行的缩进是 `contentsMargins`（那 16 px 从上限**里面**扣）。所以第二行
-    /// 那个 QLabel 的上限要写 `bottomBarRunStateTextWidth() + bottomBarRunStateMarkWidth()`，
-    /// 两行留给字的宽度才真的都是 136（两行都写这个数时，第二行实际只有 120，
-    /// 右边短一截）。
+    /// 左边那两行字**各自留给字**的宽度上限：整格减掉左边内边距、图标格、图文间距和
+    /// 右边内边距。两行装在同一个文字列里，所以两行自然对齐，不需要各自再缩进。
     static int bottomBarRunStateTextWidth() {
-        return bottomBarRunStateColumnWidth() - bottomBarRunStateMarkWidth();
+        return bottomBarRunStateColumnWidth() - bottomBarRailRowInset()
+               - bottomBarRunStateMarkWidth() - bottomBarRailRowRightPadding();
     }
     /// 底栏**右边那颗按钮（头像 + 用户名）的固定宽度**（像素）。右边那颗和左边的
     /// 一样**要钉死**：进度条那一边彻底不再受"用户名多长"的影响（只给用户名封顶时，
@@ -2117,12 +2113,15 @@ public:
 
     /// 底栏中间那格的**全部内容**。`MainWindow` 每次重画底栏都摆一份进来。
     struct BottomBarTaskSummary {
-        /// false = 一项都没有 ⇒ 画一句低强调度的占位话（「无任务时不显示空进度条」）。
+        /// false = 没有活动 / 近期任务 ⇒ 画「任务中心」；`attentionCount > 0` 时改画
+        /// 「N 个任务需要处理」。进度环一直留着，当任务中心图标。
         bool hasTask = false;
         /// 保留完整状态，取消/中断不能被“非失败”误画成成功。
         TaskCenter::State state = TaskCenter::State::Queued;
-        /// 用户**还没看过**的一次失败 ⇒ 标题前面挂一颗红点。
+        /// 用户**还没看过**的一次失败 ⇒ 标题前面挂一颗红点。只在本趟会话里为真。
         bool unreadFailure = false;
+        /// 需要处理的任务数（等待用户 + 未确认的失败 / 中断），和任务中心筛选同一个口径。
+        int attentionCount = 0;
         /// -1 = **测不出百分比** ⇒ 进度条画不确定态（不编一个数出来）。
         int percent = -1;
         /// 除了正显示的这一项之外，还有几项在跑 —— 右边那句「另有 2 项」的数就是它。
@@ -2146,7 +2145,18 @@ public:
     void setBottomBarTaskSummary(const BottomBarTaskSummary &summary);
 
     /// 一项任务都没有时那一格写什么。
-    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "暂无后台任务"); }
+    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "任务中心"); }
+    /// 有需要处理的任务、又没有活动任务可显示时那一格写什么。
+    static QString taskSummaryAttentionText(int count) {
+        return QCoreApplication::translate("MainWindowUI", "%1 个任务需要处理").arg(count);
+    }
+    /// 这一份摘要是不是该改写成「N 个任务需要处理」：正在跑 / 排队 / 等用户的任务优先
+    /// 显示自己的标题和进度；只有失败 / 中断或根本没有活动任务时，才把那一格让给计数。
+    static bool taskSummaryShowsAttentionCount(const BottomBarTaskSummary &summary) {
+        if (summary.attentionCount <= 0) return false;
+        return !summary.hasTask || summary.state == TaskCenter::State::Failed
+               || summary.state == TaskCenter::State::Interrupted;
+    }
     /// 还有几项没显示出来：「另有 N 项」。**N ≥ 1 才该被调到**（0 项是"没有"，不是"另有"）。
     static QString taskSummaryMoreText(int count) {
         return QCoreApplication::translate("MainWindowUI", "另有 %1 项").arg(count);
@@ -2184,21 +2194,30 @@ public:
     }
     /// 有活跃或近期任务时，悬停在进度环或摘要卡片上的提示（任务名、步骤、百分比）。
     static QString taskSummaryToolTip(const BottomBarTaskSummary &summary) {
+        const bool attention = taskSummaryShowsAttentionCount(summary);
         if (!summary.hasTask) {
+            if (summary.attentionCount > 0) {
+                return taskSummaryAttentionText(summary.attentionCount) + QLatin1Char('\n')
+                       + taskSummaryTip();
+            }
             return taskSummaryTip();
         }
         const QString displayTask = !summary.taskTitle.isEmpty() ? summary.taskTitle : summary.title;
-        if (displayTask.isEmpty()) {
+        if (displayTask.isEmpty() && !attention) {
             return taskSummaryTip();
         }
         QStringList lines;
-        lines << taskSummaryText(displayTask, summary.state);
+        lines << (attention ? taskSummaryAttentionText(summary.attentionCount)
+                            : taskSummaryText(displayTask, summary.state));
+        if (attention && !displayTask.isEmpty()) {
+            lines << displayTask;
+        }
         if (!summary.currentStep.isEmpty()) {
             lines << summary.currentStep;
         } else if (!summary.title.isEmpty() && summary.title != displayTask) {
             lines << summary.title;
         }
-        if (summary.percent >= 0) {
+        if (!attention && summary.percent >= 0) {
             lines << QCoreApplication::translate("MainWindowUI", "进度：%1%").arg(summary.percent);
         }
         if (summary.extraCount > 0) {
@@ -3303,16 +3322,14 @@ public:
         Error,       ///< 红：有实例异常退出（账上那一项还没处理）
     };
 
-    /// 那颗方块的边长（像素）。取 10 而不是别的图标那个 16：它挨着的是一行正文，
-    /// 16 就长得跟字一样高、看着像又一个图标，而不是"这一格的状态点"。
-    static int runStateMarkSize() { return 10; }
-    /// 方块与第一行文字之间的间距（像素）。
-    static int runStateMarkSpacing() { return 6; }
-    /// 方块（加上右边那点间距）占掉的宽度。**两行文字都要减掉它**（第一行是因为方块跟它
-    /// 同一行，第二行是因为它要缩进同样多才跟第一行对得齐）—— 见
-    /// bottomBarRunStateTextWidth() 那条注释。
+    /// 运行状态图标的边长（像素）：与导航项和工具箱同一档，收起 / 展开共用同一枚
+    /// play 图标。
+    static int runStateMarkSize() { return bottomBarRailIconSize(); }
+    /// 图标与第一行文字之间的间距（像素），与导航项一致。
+    static int runStateMarkSpacing() { return bottomBarRailIconGap(); }
+    /// 图标（加上右边那点间距）占掉的宽度，给宽度预算用。
     static int bottomBarRunStateMarkWidth() { return runStateMarkSize() + runStateMarkSpacing(); }
-    /// 那颗方块的 objectName（给验证工程按名字找控件用）。
+    /// 那颗运行状态图标的 objectName（给验证工程按名字找控件用）。
     static QString runStateMarkName() { return QStringLiteral("runStateMark"); }
     /// 各档各自的颜色。深浅两套的判据走 paletteIsDark()：红的那一档**直接调
     /// folderDangerColor()** —— 同一个界面上两种红各调各的，迟早有一处会看着是脏的。
@@ -3322,7 +3339,7 @@ public:
     /// （`QPalette::Disabled` 的 `WindowText`）—— 深浅两套各自有一个现成的灰，
     /// 不用我们再挑一个数，它也会跟着主题走。
     static QColor runStateMarkColor(RunStateMark state, const QPalette &palette);
-    /// 那颗方块画出来的样子。MainWindow 按状态要一张图，取色的规则因此只有一处。
+    /// 那枚 play 图标画出来的样子。MainWindow 按状态要一张图，取色的规则因此只有一处。
     static QPixmap runStateMarkPixmap(RunStateMark state, const QPalette &palette);
 
     // ---------- 底栏左下角"实例运行中"那行的正文 ----------
@@ -3343,7 +3360,7 @@ public:
     /// NOTE: 这句话**不写死「实例」**：服务端也住在同一台机器上，说「暂无运行实例」会让
     /// 起了服务端的人以为那句在说"什么也没在跑"。字宽也只到 `bottomBarRunStateTextWidth()`
     /// 那一档（再长就被截成省略号）。
-    static QString runStateNotRunningText() { return QCoreApplication::translate("MainWindowUI", "未运行"); }
+    static QString runStateNotRunningText() { return QCoreApplication::translate("MainWindowUI", "无任务"); }
     /// 有实例异常退出、而且账上那一项还没处理掉时那一行写什么。
     static QString runStateErrorText() { return QCoreApplication::translate("MainWindowUI", "异常退出"); }
     /// 正在启动时那一行：`<实例名>启动中...`。

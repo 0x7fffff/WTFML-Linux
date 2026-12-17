@@ -261,9 +261,8 @@ int MwTaskSummaryChecks(MainWindow &window) {
             (void)QMetaObject::invokeMethod(&window, "setDownloadUiBusy", Qt::DirectConnection,
                                             Q_ARG(bool, false));
             QApplication::processEvents();
-            check(abStatus->text() ==
-                      QStringLiteral("下载游戏文件") + MainWindowUI::taskSummaryFailedSuffix(),
-                  "AB3 没有终态信号就置闲：那一件按**失败**收尾，那句话缀「（失败）」",
+            check(abStatus->text() == MainWindowUI::taskSummaryAttentionText(1),
+                  "AB3 没有终态信号就置闲：那一件按**失败**收尾，文字写成待处理计数",
                   abStatus->text());
             check(abDot->isVisible(),
                   "AB3 还没看过的失败 ⇒ 那一格前面挂上红点（唯一撤掉它的动作是打开任务中心）");
@@ -271,8 +270,7 @@ int MwTaskSummaryChecks(MainWindow &window) {
             // ---- ④ 多画几遍底栏：还是同一句话（那一格是账本的投影，「忘了还」不存在） ----
             repaintBottomBar(&window);
             repaintBottomBar(&window);
-            check(abStatus->text() ==
-                      QStringLiteral("下载游戏文件") + MainWindowUI::taskSummaryFailedSuffix(),
+            check(abStatus->text() == MainWindowUI::taskSummaryAttentionText(1),
                   "AB4 反复重画底栏，那句话一个字都不变（不再有借 / 还这回事）",
                   abStatus->text());
 
@@ -287,7 +285,7 @@ int MwTaskSummaryChecks(MainWindow &window) {
                   "★ AB5 收起 + 未读失败：环的右上角挂红点角标，标题那颗不露");
             check(abBadge != nullptr && abBar->rect().contains(abBadge->geometry()) &&
                       !abBadge->pixmap().isNull() && abRail->width() == TitleBar::collapsedRailWidth(),
-                  "AB5 角标落在环那 28×28 之内（裁不掉）、画的是那颗点，图标轨宽度不变",
+                  "AB5 角标落在环那一格之内（裁不掉）、画的是那颗点，图标轨宽度不变",
                   QStringLiteral("轨宽 %1").arg(abRail->width()));
             abRail->setCollapsed(false);
             QApplication::processEvents();
@@ -373,8 +371,10 @@ int MwTaskSummaryChecks(MainWindow &window) {
             // 清完账本上没有已完成的了 ⇒ 那一格回到占位话。这一条同时是**给后面几节留一块
             // 干净的底栏**：不清的话，那件失败的任务会在接下来 8 秒里一直占着中间那格
             // （`taskSummaryRecentWindowMs()`），后面哪一节读它都会读到这一句。
-            check(abStatus->text() == MainWindowUI::taskSummaryNoTaskText() && !abBar->isVisible(),
-                  "AB4 清掉已完成之后那一格回到占位话（底栏留干净）", abStatus->text());
+            check(abStatus->text() == MainWindowUI::taskSummaryNoTaskText() && abBar->isVisible() &&
+                      abBar->minimum() == 0 && abBar->maximum() == 100,
+                  "AB4 清掉已完成之后那一格回到「任务中心」占位话，环留着停住（底栏留干净）",
+                  abStatus->text());
 
             // ---- ⑤b 放掉 AB1b 那一批吊着的下载 ----
             // 留着的下巴：`isBusy()` 会一直是真的（后面的节谁再问下载器忙不忙都会读到"忙"），

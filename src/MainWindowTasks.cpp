@@ -100,6 +100,7 @@ void MainWindow::updateBottomBarTaskSummary() {
     // 红点看的是"**有没有没看过的失败**"，和正显示的是哪一项无关（正在下载而上一件
     // 事失败了，两个信号都该看得见）—— 这条也是账本层算的。
     summary.unreadFailure = resolved.hasFailure;
+    summary.attentionCount = resolved.attentionCount;
 
     m_ui->setBottomBarTaskSummary(summary);
 

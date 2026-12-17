@@ -2769,19 +2769,20 @@ int main(int argc, char *argv[]) {
         }
 
         if (progress != nullptr && status != nullptr) {
-            // "中间的进度条如果正在下载"——现在没在下载也没在启动 ⇒ 那根条藏着。
-            // 但那一**格**自己（和那句「暂无后台任务」）是亮的： 任务中心那一次
-            // 改的（原来整格藏起来）—— 它现在是"点一下展开任务中心"那颗按钮。
-            check(!progress->isVisible() && status->isVisible() &&
+            // 中间那一格没有活动任务时写占位话「任务中心」，那枚环留着当任务中心图标
+            // （停在 0，不进入不确定态）。
+            check(progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 && status->isVisible() &&
                       status->text() == MainWindowUI::taskSummaryNoTaskText(),
-                  "没有下载也没有启动时：那根条藏着、那一格写着占位话", status->text());
+                  "没有下载也没有启动时：环站着当图标、那一格写着「任务中心」", status->text());
             // 刷新（版本清单到达）不算"在下载"：它既不该把进度条放出来，也不该在那格写出别的话。
             QMetaObject::invokeMethod(
                 &window, "onVersionsFetched", Qt::DirectConnection,
                 Q_ARG(QStringList, QStringList({QStringLiteral("1.20.1")})));
             check(waitInstalledScan(), "后台扫盘回来了");
             QApplication::processEvents();
-            check(!progress->isVisible() &&
+            check(progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 &&
                       status->text() == MainWindowUI::taskSummaryNoTaskText(),
                   "刷新版本清单之后那一格还是占位话（刷新≠下载）", status->text());
         }
@@ -3261,7 +3262,7 @@ int main(int argc, char *argv[]) {
                               MainWindowUI::bottomBarRunStateMarkWidth() &&
                       acRunDetail->maximumWidth() - acRunDetail->contentsMargins().left() ==
                           acRun->maximumWidth(),
-                  "AC1 两行**留给字的**宽度封的是同一个数（第二行那格多一个缩进段）",
+                  "AC1 两行**留给字的**宽度封的是同一个数（第二行那格多一个图标缩进段）",
                   QStringLiteral("max=%1/%2 · 留给字 %3/%4")
                       .arg(acRun->maximumWidth())
                       .arg(acRunDetail->maximumWidth())

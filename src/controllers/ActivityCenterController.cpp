@@ -61,21 +61,12 @@ ActivityCenterController::ActivityCenterController(QObject *parent)
 void ActivityCenterController::loadHistory() {
     m_transferSpeeds.clear();
     m_tasks.loadHistory();
-    // 账本从盘上读回来了，"还没看过的失败"那一份却还停在空表上（它是内存
-    // 里的，新进程一开始就是空的）。症状：上一次会话里失败、用户还没来得及点「确定」
-    // 的任务，重启之后**底栏那颗红点不见了** —— 而面板「需要处理」里照样列着它
-    // （那一栏看的是落盘的 `attentionAcknowledged`）。两处说的不是一回事，用户就会漏掉
-    // 那件真的失败过的事。
-    //
-    // 「需要处理」认详情确认，底栏红点还认列表里已经看过的失败。
-    QSet<Tasks::TaskId> unread;
-    for (const Tasks::TaskSnapshot &task : m_tasks.all()) {
-        if (task.state == Tasks::TaskState::Failed && !task.failureSeen && !task.attentionAcknowledged) {
-            unread.insert(task.id);
-        }
-    }
-    if (unread != m_unreadFailures) {
-        m_unreadFailures = unread;
+    // 红点是**这一趟会话里**还没看过的失败，不跨重启。旧失败照样以落盘的
+    // `attentionAcknowledged` 留在任务中心「需要处理」里，但再把它塞回
+    // `m_unreadFailures` 会让底栏重新选中一件早已结束的任务、进度环空转，也等于
+    // 每次启动都拿上一次的错误再提醒一遍。
+    if (!m_unreadFailures.isEmpty()) {
+        m_unreadFailures.clear();
         emit activityChanged();
     }
 }

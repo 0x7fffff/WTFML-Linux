@@ -78,8 +78,9 @@ void runTaskLedgerTests() {
         // 空账本 ⇒ 一条都没有，红点也不该有。
         {
             const Tasks::TaskSummary s = Tasks::collapsedSummary({}, {}, now, windowMs);
-            check(s.id == Tasks::invalidTaskId() && !s.hasFailure && s.extraCount == 0,
-                  "AL3 一项都没有 ⇒ 无效号、没有红点、「另有 0 项」那句话也不该有",
+            check(s.id == Tasks::invalidTaskId() && !s.hasFailure && s.extraCount == 0 &&
+                      s.attentionCount == 0,
+                  "AL3 一项都没有 ⇒ 无效号、没有红点、没有待处理计数、「另有 0 项」也不该有",
                   QString::number(s.id));
         }
 
@@ -153,12 +154,18 @@ void runTaskLedgerTests() {
             const QSet<Tasks::TaskId> unread{2};
             const Tasks::TaskSummary s = Tasks::collapsedSummary(tasks, unread, now, windowMs);
             check(s.hasFailure, "AL3 有未读的失败 ⇒ 红点亮着");
+            check(s.attentionCount == 1, "AL3 未确认的失败计入待处理数量",
+                  QString::number(s.attentionCount));
             check(s.id == 2, "AL3 未读的失败比正在跑的下载更该被看见（它排在下载前面）",
                   QString::number(s.id));
             const Tasks::TaskSummary read = Tasks::collapsedSummary(tasks, {}, now, windowMs);
-            check(!read.hasFailure && read.id == 1,
-                  "AL3 看过了之后：红点灭掉、这一格回到那件正在跑的下载",
+            check(!read.hasFailure && read.id == 1 && read.attentionCount == 1,
+                  "AL3 看过了之后：红点灭掉、这一格回到那件正在跑的下载（待处理仍在）",
                   QString::number(read.id));
+            tasks[1].attentionAcknowledged = true;
+            check(Tasks::collapsedSummary(tasks, unread, now, windowMs).attentionCount == 0,
+                  "AL3 详情确认之后待处理数量清零");
+            tasks[1].attentionAcknowledged = false;
             tasks[0].batchTransfer = true;
             tasks[0].doneUnits = 12;
             tasks[0].totalUnits = 48;

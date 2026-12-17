@@ -23613,12 +23613,16 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Logs</translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
-            <translation>No background tasks</translation>
+            <source>任务中心</source>
+            <translation>Task center</translation>
         </message>
         <message>
             <source>另有 %1 项</source>
             <translation>%1 more</translation>
+        </message>
+        <message>
+            <source>%1 个任务需要处理</source>
+            <translation>Needs attention: %1</translation>
         </message>
         <message>
             <source>（已完成）</source>
@@ -23951,8 +23955,8 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Server running</translation>
         </message>
         <message>
-            <source>未运行</source>
-            <translation>Not running</translation>
+            <source>无任务</source>
+            <translation>No tasks</translation>
         </message>
         <message>
             <source>异常退出</source>
