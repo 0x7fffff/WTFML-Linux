@@ -528,6 +528,44 @@ private:
     int m_threshold;
 };
 
+/// 酿造药水下拉框排成两列（#409）：弹层宽度跟随下拉框本身，所以格子宽按
+/// 「现有宽度正好容纳两列」算；太窄放不下一列最宽项时退回一列。窗口宽度变化时重算。
+void updateBrewingPotionGrid(QComboBox *combo) {
+    if (combo == nullptr) return;
+    auto *view = qobject_cast<QListView *>(combo->view());
+    if (view == nullptr) return;
+    const QFontMetrics metrics = view->fontMetrics();
+    int widest = 0;
+    for (int i = 0; i < combo->count(); ++i) {
+        widest = qMax(widest, metrics.horizontalAdvance(combo->itemText(i)));
+    }
+    // 弹层视口比下拉框本体略窄；留出几像素余量，两列宽度才不会被挤回一列。
+    const int usable = qMax(0, combo->width() - 10);
+    const int cellWidth = qMax(widest + 32, usable / 2);
+    const int cellHeight = qMax(24, metrics.height() + 12);
+    const QSize wanted(cellWidth, cellHeight);
+    if (view->gridSize() != wanted) view->setGridSize(wanted);
+}
+
+class BrewingPotionGridUpdater final : public QObject {
+public:
+    explicit BrewingPotionGridUpdater(QComboBox *combo) : QObject(combo), m_combo(combo) {
+        combo->installEventFilter(this);
+        updateBrewingPotionGrid(combo);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_combo && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+            updateBrewingPotionGrid(m_combo);
+        }
+        return false;
+    }
+
+private:
+    QComboBox *m_combo;
+};
+
 /// 输入区：左边一列标签定宽，后面是控件；一行放一对或两对（标签, 控件）。
 struct FormGrid {
     QGridLayout *grid = new QGridLayout;
@@ -2847,6 +2885,7 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     potionView->setUniformItemSizes(true);
     potionView->setResizeMode(QListView::Adjust);
     m_brewingPotion->setView(potionView);
+    new BrewingPotionGridUpdater(m_brewingPotion);
     m_brewingForm = new QComboBox(panel);
     m_brewingForm->setObjectName(brewingFormComboName());
     form.add(QCoreApplication::translate("ToolboxPage", "目标药水"), m_brewingPotion, QCoreApplication::translate("ToolboxPage", "形态"), m_brewingForm);
@@ -2901,14 +2940,7 @@ void ToolboxPage::setBrewingPotions(const QStringList &names) {
     const QSignalBlocker blocker(m_brewingPotion);
     m_brewingPotion->clear();
     m_brewingPotion->addItems(names);
-    // 两列排布：格宽按最宽那项量（文字宽 + 内边距余量），满两列换行。
-    if (auto *view = qobject_cast<QListView *>(m_brewingPotion->view())) {
-        int widest = 0;
-        for (const QString &name : names) {
-            widest = qMax(widest, view->fontMetrics().horizontalAdvance(name));
-        }
-        view->setGridSize(QSize(widest + 40, qMax(24, view->fontMetrics().height() + 12)));
-    }
+    updateBrewingPotionGrid(m_brewingPotion);
 }
 
 void ToolboxPage::setBrewingForms(const QStringList &names) {
@@ -3423,7 +3455,7 @@ QWidget *ToolboxPage::buildTrimPanel() {
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(6);
     // 精修：和其余八页同一个表头（标题 + 一句说明）。
-    // 左：输入（版本 + 四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
+    // 左：输入（四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
     auto *body = new QHBoxLayout; body->setSpacing(16);
     auto *left = new QVBoxLayout; left->setSpacing(14);
     auto *form = new QGridLayout; form->setHorizontalSpacing(8); form->setVerticalSpacing(10);

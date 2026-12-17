@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QListView>
 int UiBeaconBrewingChecks() {
     // ------------------------------------------------------------------
     // 这两件和原来那五件同一个形状：控件只收输入、发信号，算的过程在 controller 那边
@@ -33,12 +34,15 @@ int UiBeaconBrewingChecks() {
             check(beaconFrom->minimum() == 0 && beaconFrom->maximum() == 4
                       && beaconLevel->minimum() == 1 && beaconLevel->maximum() == 4
                       && beaconFrom->value() == 0 && beaconLevel->value() == 4,
-                  "★★ U39 两格转盘的取值范围：已有 0–4（0 = 还没搭）、目标 1–4；默认 0 → 4",
+                  "★★ U39 两格转盘的取值范围：已有 0–4（0 = 无）、目标 1–4；默认 0 → 4",
                   QStringLiteral("%1–%2 / %3–%4")
                       .arg(beaconFrom->minimum())
                       .arg(beaconFrom->maximum())
                       .arg(beaconLevel->minimum())
                       .arg(beaconLevel->maximum()));
+            check(beaconFrom->specialValueText() == QStringLiteral("无"),
+                  "★ U39 已有等级 0 档的文案是「无」（#407 由未搭建改来）",
+                  beaconFrom->specialValueText());
 
             int beaconSignals = 0;
             int lastFrom = -1;
@@ -105,6 +109,19 @@ int UiBeaconBrewingChecks() {
                   QStringLiteral("%1 种药水 / %2 种形态")
                       .arg(brewingPotion->count())
                       .arg(brewingForm->count()));
+            brewingPotion->resize(500, 36);
+            QResizeEvent resizeEvent(brewingPotion->size(), QSize());
+            QCoreApplication::sendEvent(brewingPotion, &resizeEvent);
+            auto *potionView = qobject_cast<QListView *>(brewingPotion->view());
+            const int cellWidth = potionView != nullptr ? potionView->gridSize().width() : 0;
+            check(potionView != nullptr && potionView->flow() == QListView::LeftToRight
+                      && potionView->isWrapping()
+                      && cellWidth > 0 && cellWidth * 2 <= brewingPotion->width()
+                      && cellWidth * 3 > brewingPotion->width(),
+                  "★★ U39 药水下拉框按两列排布（#409：弹层满两列换行）",
+                  QStringLiteral("格宽 %1 / 下拉宽 %2")
+                      .arg(cellWidth)
+                      .arg(brewingPotion->width()));
 
             int brewSignals = 0;
             int lastPotion = -1;

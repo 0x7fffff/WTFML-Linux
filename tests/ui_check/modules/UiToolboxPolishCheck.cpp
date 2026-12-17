@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QListView>
 #include <QTextEdit>
 int UiToolboxPolishCheck(QApplication &app) {
 
@@ -32,6 +33,30 @@ int UiToolboxPolishCheck(QApplication &app) {
                "revisiting a tool keeps the built page instead of rebuilding");
         for (const auto tool : {ToolboxPage::Tool::Beacon, ToolboxPage::Tool::Brewing, ToolboxPage::Tool::Trim, ToolboxPage::Tool::Server})
             page.showTool(tool);
+        {
+            auto *beaconFrom = page.findChild<QSpinBox *>(ToolboxPage::beaconFromSpinName());
+            expect(beaconFrom != nullptr && beaconFrom->specialValueText() == QStringLiteral("无"),
+                   "beacon current level 0 reads 无 (#407)");
+            expect(page.findChild<QComboBox *>(QStringLiteral("toolboxBrewingVersion")) == nullptr
+                       && page.findChild<QComboBox *>(QStringLiteral("toolboxTrimVersion")) == nullptr,
+                   "brewing and trim panels no longer have target version combos");
+            auto *potion = page.findChild<QComboBox *>(ToolboxPage::brewingPotionComboName());
+            if (potion != nullptr) {
+                page.setBrewingPotions({QStringLiteral("迅捷药水"), QStringLiteral("盘丝药水")});
+                potion->resize(500, 36);
+                QResizeEvent resizeEvent(potion->size(), QSize());
+                QCoreApplication::sendEvent(potion, &resizeEvent);
+                auto *view = qobject_cast<QListView *>(potion->view());
+                const int cellWidth = view != nullptr ? view->gridSize().width() : 0;
+                expect(view != nullptr && view->flow() == QListView::LeftToRight
+                           && view->isWrapping() && cellWidth > 0
+                           && cellWidth * 2 <= potion->width()
+                           && cellWidth * 3 > potion->width(),
+                       "brewing potion popup lays out two columns (#409)");
+            } else {
+                expect(false, "brewing potion combo exists");
+            }
+        }
         const QStringList names{QStringLiteral("coordResult"), ToolboxPage::beaconResultName(),
                                 ToolboxPage::brewingResultName(), ToolboxPage::trimResultName()};
         for (const auto &name : names) {
