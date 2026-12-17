@@ -942,6 +942,12 @@ void ConnectionsController::setup() {
     // showGameLogLine 的说明），所以槽里只落盘，不去碰任何正在跑的东西。
     connect(m_owner->m_ui->getShowGameLogCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onShowGameLogChanged);
+    connect(m_owner->m_ui->getGameLogWindowModeCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onGameLogWindowModeChanged);
+    connect(m_owner->m_ui->getServerConsoleStyleCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onServerConsoleStyleChanged);
+    connect(m_owner->m_ui->getServerConsoleBehaviorCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onServerConsoleBehaviorChanged);
     // 「每日一言」（设置 → 个性化 → 外观）：关掉立刻不显示也不请求，打开立刻取。
     connect(m_owner->m_ui->getDailyQuoteCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onDailyQuoteChanged);

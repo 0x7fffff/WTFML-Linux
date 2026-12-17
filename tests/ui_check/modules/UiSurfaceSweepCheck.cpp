@@ -696,7 +696,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         page.setRuntime(21, QStringLiteral("C:/Program Files/Java/jdk-21/bin/java.exe"));
         page.setSelection(false, QStringLiteral("C:/Program Files/Java/jdk-21/bin/java.exe"));
         overlayDialog(QStringLiteral("java-manage"), QStringLiteral("Java 管理"),
-                      QStringLiteral("设置 → 启动 → 「Java 管理…」"), QStringLiteral("ui/JavaManageDialog.cpp"),
+                      QStringLiteral("设置 → 游戏 → 「Java 管理…」"), QStringLiteral("ui/JavaManageDialog.cpp"),
                       QString(), &page, page.titleText());
     }
     {

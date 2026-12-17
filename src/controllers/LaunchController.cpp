@@ -181,7 +181,7 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
                     MessageKind::Question, tr("已有相同的游戏进程正在运行"),
                     tr("「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。")
                         .arg(displayName),
-                    tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。"),
+                    tr("可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「重复启动时确认」）。"),
                     [this] { m_owner->m_settings->setWarnDuplicateLaunch(false); },
                     m_owner->m_ui->getWarnDuplicateLaunchCheck())) {
                 return false;
@@ -198,7 +198,7 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
                 MessageKind::Warning, tr("进入单人世界可能会丢失进度"),
                 tr("「%1」仍在运行。\n\n同时打开同一存档会使后保存的进度覆盖先前的修改，并可能损坏存档。")
                     .arg(displayName),
-                tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。"),
+                tr("可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「同一实例已运行时提醒」）。"),
                 [this] { m_owner->m_settings->setWarnWorldLoss(false); },
                 m_owner->m_ui->getWarnWorldLossCheck())) {
             return false;

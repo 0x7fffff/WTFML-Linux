@@ -2889,7 +2889,7 @@ public:
     }
     /// 同上的显示文字（页签上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
     static QStringList settingsCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "个性化"),
+        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "个性化"),
                 QCoreApplication::translate("MainWindowUI", "下载"), QCoreApplication::translate("MainWindowUI", "关于")};
     }
     /// 页头里那一排分段页签（SettingsParts::SlidingTabs），第 N 个页签 = 堆叠页第 N 页。
@@ -3067,9 +3067,25 @@ public:
     /// 「宽 × 高」中间那个乘号。它也要有名字：验证工程量这三格的几何时得能取到它。
     static QString gameWindowSizeTimesLabelName() { return QStringLiteral("gameWindowSizeTimes"); }
     /// 「启动选项」那一组里那几个勾选框/数字框的文案。
-    /// 「显示游戏日志」这个串不能改写成别的说法。
-    static QString showGameLogCheckText() { return QCoreApplication::translate("MainWindowUI", "游戏日志窗口"); }
-    static QString showGameLogRowText() { return QCoreApplication::translate("MainWindowUI", "游戏日志窗口"); }
+    static QString showGameLogCheckText() { return QCoreApplication::translate("MainWindowUI", "启动游戏时启动游戏日志窗口"); }
+    static QString showGameLogRowText() { return QCoreApplication::translate("MainWindowUI", "启动游戏时启动游戏日志窗口"); }
+
+    // ---------- 「日志窗口独立性」与「服务端控制台」 ----------
+    static QString gameLogWindowModeComboName() { return QStringLiteral("gameLogWindowModeCombo"); }
+    static QString gameLogWindowModeRowText() {
+        return QCoreApplication::translate("MainWindowUI", "日志窗口独立性");
+    }
+    static QString gameLogWindowModeHelpText() {
+        return QCoreApplication::translate("MainWindowUI", "决定日志窗口关闭相关");
+    }
+    static QString serverConsoleStyleComboName() { return QStringLiteral("serverConsoleStyleCombo"); }
+    static QString serverConsoleStyleRowText() {
+        return QCoreApplication::translate("MainWindowUI", "控制台样式");
+    }
+    static QString serverConsoleBehaviorComboName() { return QStringLiteral("serverConsoleBehaviorCombo"); }
+    static QString serverConsoleBehaviorRowText() {
+        return QCoreApplication::translate("MainWindowUI", "控制台行为");
+    }
 
     // ---------- 「启动提醒」那一组 ----------
     // 两个勾选框各管一条启动前的确认，默认都是勾上的（理由见 LauncherSettings 那一节）。
@@ -3749,6 +3765,9 @@ public:
     QComboBox *getGarbageCollectorCombo() const { return garbageCollectorCombo; }
     QPlainTextEdit *getExtraJvmArgsEdit() const { return extraJvmArgsEdit; }
     QComboBox *getDownloadSourceCombo() const { return downloadSourceCombo; }
+    QComboBox *getGameLogWindowModeCombo() const { return gameLogWindowModeCombo; }
+    QComboBox *getServerConsoleStyleCombo() const { return serverConsoleStyleCombo; }
+    QComboBox *getServerConsoleBehaviorCombo() const { return serverConsoleBehaviorCombo; }
     QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
     QPushButton *getFirstRunTestButton() const { return firstRunTestButton; }
     QComboBox *getDownloadConcurrencyCombo() const { return downloadConcurrencyCombo; }
@@ -3910,7 +3929,7 @@ private:
     void setupDownloadResourcePages();
     /// 设置页的外壳（页头页签 + 堆叠页），内容仍归 `setupSettingsPage()`。
     QWidget *setupSettingsTab();
-    /// 搭设置页：页头一排页签（启动/游戏/个性化/下载/关于）、下面一份堆叠页，两边下标
+    /// 搭设置页：页头一排页签（游戏/个性化/下载/关于）、下面一份堆叠页，两边下标
     /// 一一对应（见头文件上面「设置页：页头那一排分段页签」那段）。每一页里才是那张 grid，
     /// 行是上下结构，见 addSettingsPanel()。
     void setupSettingsPage(QWidget *page);
@@ -4131,6 +4150,10 @@ private:
     QComboBox *garbageCollectorCombo = nullptr;
     QPlainTextEdit *extraJvmArgsEdit = nullptr;
     QComboBox *downloadSourceCombo = nullptr;
+    /// 「日志窗口独立性」与「服务端控制台」下拉框（项由 MainWindow 灌）。
+    QComboBox *gameLogWindowModeCombo = nullptr;
+    QComboBox *serverConsoleStyleCombo = nullptr;
+    QComboBox *serverConsoleBehaviorCombo = nullptr;
     /// 「同时最多下几个」那个下拉框。项由 MainWindow 灌。
     QComboBox *downloadConcurrencyCombo = nullptr;
     /// 「下载速度上限」那个下拉框。项由 MainWindow 灌（0 = 不限）。

@@ -29,7 +29,7 @@
 
 ## 垃圾回收器与 JVM 参数
 
-设置 → 启动 → 高级 → JVM 参数里有两级：
+设置 → 游戏 → 高级 → JVM 参数里有两级：
 
 - 「垃圾回收器」存 `Java/GcMode`，可选 G1GC（默认）、ZGC、ShenandoahGC、ParallelGC、SerialGC 和由 JVM 决定。
   `LauncherManager::generateJvmArguments()` 在 `-Xms` / `-Xmx` 之后、额外参数之前写入对应选项；

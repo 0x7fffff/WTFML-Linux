@@ -641,7 +641,8 @@ MainWindow::MainWindow(QWidget *parent)
         ServerConsoleController::Host{
             [this](const QString &text) { appendLog(text); },
             [this](const QString &id) { m_serverRun->stop(id); },
-            [this](const QString &id) { m_serverRun->forceKill(id); }},
+            [this](const QString &id) { m_serverRun->forceKill(id); },
+            [this]() { return m_settings->serverConsoleBehavior(); }},
         this);
     m_folderController = new FolderController(
         m_folderManager, m_launcherManager, m_ui, this,

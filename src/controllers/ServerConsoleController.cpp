@@ -25,15 +25,36 @@ ServerConsoleController::ServerConsoleController(ServerWorkspaceController *work
     : QObject(parent), m_workspace(workspace), m_ui(ui), m_host(std::move(host)) {}
 
 void ServerConsoleController::open(const QString &serverId) {
+    openInternal(serverId, false);
+}
+
+void ServerConsoleController::onServerStateChanged(const QString &serverId,
+                                                   ServerModel::Status status) {
+    if (serverId.isEmpty()) return;
+    const ServerConsoleBehavior behavior = m_host.consoleBehavior
+        ? m_host.consoleBehavior() : ServerConsoleBehavior::Manual;
+    if (behavior == ServerConsoleBehavior::Manual) return;
+    if (status == ServerModel::Status::Starting) {
+        const auto *process = m_workspace->process(serverId);
+        if (process && !process->usesNativeConsole()) openInternal(serverId, true);
+        return;
+    }
+    if (behavior == ServerConsoleBehavior::AutoOpenAndClose &&
+        (status == ServerModel::Status::Stopped || status == ServerModel::Status::Crashed)) {
+        if (auto page = m_windows.take(serverId)) page->close();
+    }
+}
+
+void ServerConsoleController::openInternal(const QString &serverId, bool automatic) {
     if (serverId.isEmpty()) return;
     const auto *process = m_workspace->process(serverId);
     if (process && !process->workingDirectory().isEmpty() && QDir(process->workingDirectory()) != QDir(AppPaths::serverDir(serverId))) {
-        InlineMessage::information(m_ui->overlay(), ServerConsolePage::consoleTitle(),
+        if (!automatic) InlineMessage::information(m_ui->overlay(), ServerConsolePage::consoleTitle(),
                                    tr("控制台属于另一处游戏目录。请切回该目录后打开。"));
         return;
     }
     if (process && process->isRunning() && process->usesNativeConsole()) {
-        InlineMessage::information(m_ui->overlay(), ServerConsolePage::consoleTitle(),
+        if (!automatic) InlineMessage::information(m_ui->overlay(), ServerConsolePage::consoleTitle(),
                                    tr("此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。"));
         return;
     }

@@ -449,11 +449,28 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     showGameLogCheck = new QCheckBox(showGameLogCheckText(), form);
     showGameLogCheck->setObjectName(showGameLogCheckName());
     addSwitch(runGroup, showGameLogCheck, showGameLogRowText(), QCoreApplication::translate("MainWindowSettingsPage", "关闭后仍写入日志文件。"));
+    gameLogWindowModeCombo = new QComboBox(form);
+    gameLogWindowModeCombo->setObjectName(gameLogWindowModeComboName());
+    WheelGuard::install(gameLogWindowModeCombo);
+    addRow(runGroup, gameLogWindowModeRowText(), gameLogWindowModeCombo, Placement::Column,
+           gameLogWindowModeHelpText());
     processPriorityCombo = new QComboBox(form);
     processPriorityCombo->setObjectName(processPriorityComboName());
     WheelGuard::install(processPriorityCombo);
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "进程优先级"), processPriorityCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "提高进程优先级可能影响其他程序。"));
+
+    // ---------- 服务端控制台 ----------
+    SettingsGroup *serverConsoleGroup =
+        addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "服务端控制台"));
+    serverConsoleStyleCombo = new QComboBox(form);
+    serverConsoleStyleCombo->setObjectName(serverConsoleStyleComboName());
+    WheelGuard::install(serverConsoleStyleCombo);
+    addRow(serverConsoleGroup, serverConsoleStyleRowText(), serverConsoleStyleCombo, Placement::Column);
+    serverConsoleBehaviorCombo = new QComboBox(form);
+    serverConsoleBehaviorCombo->setObjectName(serverConsoleBehaviorComboName());
+    WheelGuard::install(serverConsoleBehaviorCombo);
+    addRow(serverConsoleGroup, serverConsoleBehaviorRowText(), serverConsoleBehaviorCombo, Placement::Column);
 
     // ---------- 启动前 ----------
     SettingsGroup *beforeLaunch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
