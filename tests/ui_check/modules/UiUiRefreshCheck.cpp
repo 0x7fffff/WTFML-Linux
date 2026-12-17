@@ -872,6 +872,20 @@ int UiUiRefreshCheck(QApplication &app) {
         expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("launch") &&
                    launchButton->text() == QStringLiteral("启动游戏"),
                "the home button stays in launch action");
+        {
+            auto *favorite = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+            auto *recent = home->findChild<QWidget *>(QStringLiteral("homeQuickRecentSection"));
+            auto *favoritePlay = favorite ? favorite->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            auto *recentPlay = recent ? recent->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            ui.setHomeLaunchBlocked(true);
+            expect(ui.homeLaunchBlocked() && launchButton && !launchButton->isEnabled() &&
+                       favoritePlay && !favoritePlay->isEnabled() && recentPlay && !recentPlay->isEnabled(),
+                   "a running launch task disables the current launch button and both quick-play buttons");
+            ui.setHomeLaunchBlocked(false);
+            expect(!ui.homeLaunchBlocked() && launchButton && launchButton->isEnabled() &&
+                       favoritePlay && favoritePlay->isEnabled() && recentPlay && recentPlay->isEnabled(),
+                   "finishing the launch task restores the launch button and quick-play buttons");
+        }
         // 实例切换是浮在页上的毛玻璃弹层：开着时启动区一像素都不动，也不起换页那层幕布。
         ui.openHomeInstancePicker({}, {instance}, {}, {});
         settle();
@@ -960,8 +974,19 @@ int UiUiRefreshCheck(QApplication &app) {
                            third->toolTip().contains(QStringLiteral("NeoForge 1.21.11-pre1")),
                        "short and long quick cards share equal widths and keep their full labels in tooltips");
             }
+            ui.setHomeLaunchBlocked(true);
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
             ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
+            settle();
+            auto *blockedSection = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+            auto *blockedPlay = blockedSection
+                ? blockedSection->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            auto *blockedLaunch = home->findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
+            expect(blockedPlay && !blockedPlay->isEnabled() && blockedLaunch && !blockedLaunch->isEnabled(),
+                   "rebuilt quick cards keep their play buttons disabled while a launch task runs");
+            ui.setHomeLaunchBlocked(false);
+            expect(blockedPlay->isEnabled() && blockedLaunch->isEnabled(),
+                   "finishing the launch task restores rebuilt quick cards and the current launch button");
             settle();
         }
         // 实例带收起 / 展开：点箭头卡片排隐藏、页签留着，再点恢复；收起时点页签先展开再切过去。

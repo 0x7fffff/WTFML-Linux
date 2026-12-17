@@ -20478,7 +20478,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
+            <source>启动任务正在进行中，请稍候。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21804,7 +21804,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
+            <source>再次启动同一实例时询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

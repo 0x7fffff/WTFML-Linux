@@ -20830,8 +20830,8 @@ This game directory and other instances won't be affected.</translation>
             <translation>Launching</translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
-            <translation>Launch is in progress (verifying account and Java runtime).</translation>
+            <source>启动任务正在进行中，请稍候。</source>
+            <translation>A launch task is in progress. Wait for it to finish.</translation>
         </message>
         <message>
             <source>实例未找到</source>
@@ -22204,8 +22204,8 @@ Exit details: %4
             <translation>When off, incompatible Java versions may still cause launch failures.</translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
-            <translation>Ask when relaunching the same instance within 10 seconds.</translation>
+            <source>再次启动同一实例时询问。</source>
+            <translation>Ask when launching the same instance again.</translation>
         </message>
         <message>
             <source>同时运行可能损坏存档。</source>

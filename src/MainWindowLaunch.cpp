@@ -108,6 +108,13 @@ void MainWindow::onStartButtonClicked() {
     m_launchController->onStartButtonClicked();
 }
 
+void MainWindow::syncLaunchAvailability() {
+    if (m_ui == nullptr || m_launchController == nullptr) {
+        return;
+    }
+    m_ui->setHomeLaunchBlocked(m_launchController->launchInProgress());
+}
+
 void MainWindow::appendLaunchRecord(const QString &versionId, const QuickPlay::Target &quickPlay,
                                     qint64 startedAtMs) {
     m_launchController->appendLaunchRecord(versionId, quickPlay, startedAtMs);

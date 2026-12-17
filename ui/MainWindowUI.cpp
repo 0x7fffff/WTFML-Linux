@@ -2528,6 +2528,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             auto *play = new HeroButton(HeroButton::Shape::Play, card);
             play->setObjectName(QStringLiteral("homeQuickPlay"));
             play->setProperty("wtfmlHeroPlay", true);
+            play->setEnabled(!m_homeLaunchBlocked);
             play->setFixedSize(30, 30);
             QSizePolicy playPolicy = play->sizePolicy();
             playPolicy.setRetainSizeWhenHidden(true);
@@ -2704,6 +2705,17 @@ void MainWindowUI::setHomeLaunchRunning(bool running) {
     syncHomeLaunchButton();
 }
 
+void MainWindowUI::setHomeLaunchBlocked(bool blocked) {
+    if (m_homeLaunchBlocked == blocked) return;
+    m_homeLaunchBlocked = blocked;
+    syncHomeLaunchButton();
+    if (homeQuickSection != nullptr) {
+        for (QPushButton *play : homeQuickSection->findChildren<QPushButton *>(QStringLiteral("homeQuickPlay"))) {
+            play->setEnabled(!blocked);
+        }
+    }
+}
+
 void MainWindowUI::syncHomeLaunchButton() {
     QPushButton *launch = homeQuickCurrentSection == nullptr
                               ? nullptr
@@ -2731,6 +2743,7 @@ void MainWindowUI::syncHomeLaunchButton() {
     launch->setProperty("wtfmlLaunchMode", mode);
     launch->setText(text);
     launch->setAccessibleName(text);
+    launch->setEnabled(!m_homeLaunchBlocked || mode != QStringLiteral("launch"));
     const int side = icon == QStringLiteral("play") ? 18 : 20;
     const QColor ink = Theme::tokens().onPrimary;
     launch->setIcon(QIcon(icon == QStringLiteral("power") ? VersionIcons::power(side, ink)

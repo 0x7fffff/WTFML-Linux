@@ -24,7 +24,6 @@
 #include "util/MemoryBudget.hpp"
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDateTime>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -125,6 +124,22 @@ QString LaunchController::launchIdentityKey() const {
                           m_owner->m_authManager->playerUuid());
 }
 
+bool LaunchController::launchInProgress() const {
+    if (m_startInProgress) {
+        return true;
+    }
+    if (m_owner == nullptr || m_owner->m_activityCenter == nullptr) {
+        return false;
+    }
+    const QList<Tasks::TaskSnapshot> active = m_owner->m_activityCenter->tasks()->active();
+    for (const Tasks::TaskSnapshot &task : active) {
+        if (task.kind == Tasks::TaskKind::Launch && Tasks::isActiveState(task.state)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
     const QString identity = launchIdentityKey();
 
@@ -163,29 +178,20 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
         return true;
     };
 
-    // ① 「重复启动」：同一个身份、同一个实例，而且**我上一次点启动就在十秒之内**。
+    // ① 「重复启动」：同一个身份、同一个实例，**已经有一份在跑**就再问一句。
     //
-    // NOTE: 要判"确实有那么一份在跑"（sameIdentityRunning）而不是只看时间戳。只看时间戳的话
-    // 上一次启动失败（登录缺失 / 版本不完整那些早退路径都在这两问**后面**）时，
-    // 用户十秒内再点一下就会被问"已经有一个相同的运行中游戏进程了" —— 而那句话是假的，
-    // 界面上一个游戏进程都没有。
+    // NOTE: 判据只看"确实有那么一份在跑"（sameIdentityRunning）。上一次启动失败
+    // （登录缺失 / 版本不完整那些早退路径都在这两问**后面**）时不能报一句
+    // "已经有一个相同的运行中游戏进程了" —— 界面上一个游戏进程都没有。
     if (m_owner->m_settings->warnDuplicateLaunch() && sameIdentityRunning) {
-        const qint64 last = m_owner->m_lastLaunchAttempts.value(identity).value(versionId, 0);
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        // `now >= last` 挡的是时钟被往回拨（对时）那一档：负的间隔不该被当成"刚刚点过"，
-        // 否则一次对时就能让这个框冒出来。
-        const bool withinWindow =
-            last > 0 && now >= last && now - last <= m_owner->duplicateLaunchWindowMs();
-        if (withinWindow) {
-            if (!askGuardPrompt(
-                    MessageKind::Question, tr("已有相同的游戏进程正在运行"),
-                    tr("「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。")
-                        .arg(displayName),
-                    tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。"),
-                    [this] { m_owner->m_settings->setWarnDuplicateLaunch(false); },
-                    m_owner->m_ui->getWarnDuplicateLaunchCheck())) {
-                return false;
-            }
+        if (!askGuardPrompt(
+                MessageKind::Question, tr("已有相同的游戏进程正在运行"),
+                tr("「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。")
+                    .arg(displayName),
+                tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。"),
+                [this] { m_owner->m_settings->setWarnDuplicateLaunch(false); },
+                m_owner->m_ui->getWarnDuplicateLaunchCheck())) {
+            return false;
         }
     }
 
@@ -205,9 +211,6 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
         }
     }
 
-    // 记一笔：① 那个十秒窗口下一次读的就是它。记在**两问都过了之后**，所以"用户在这一问上
-    // 选了取消"不会被当成一次"想启动"—— 他在那一问上的意思显然就是不想再开一份。
-    m_owner->m_lastLaunchAttempts[identity][versionId] = QDateTime::currentMSecsSinceEpoch();
     return true;
 }
 
@@ -377,13 +380,17 @@ void LaunchController::onStartButtonClicked() {
     // · 最后同一个实例起**两个**进程 —— 正是「启动提醒」拼命想拦住的那件事（同一份存档
     // 被两个 JVM 同时打开，后保存的盖掉先保存的），从侧门进来了。
     //
-    // 拦在这一层而不是灰按钮：等待中用户看到的是忙指针，这一下点击**没有第二个意思**，
-    // 静默丢掉就是他要的。判据必须摆在取 quickPlay **之前** —— 被丢掉的那次点击不该把
-    // "加入选中的世界"那一发顺手消费掉。
-    if (m_startInProgress) {
+    // 主页那几颗启动按钮在任务进行时会禁用；其余入口（实例树 / HUD / 快捷启动）也走
+    // 这一道闸。等待中的再次点击**没有第二个意思**，静默丢掉就是他要的。判据必须摆在取
+    // quickPlay **之前** —— 被丢掉的那次点击不该把"加入选中的世界"那一发顺手消费掉。
+    if (launchInProgress()) {
         return;
     }
+    // 收尾时**先**把标志落回 false（startGuard 先析构），再通知界面重新算一次禁用态；
+    // 这样进程真的起来、任务仍活着时按钮继续禁着，早退时立刻恢复。
+    const auto notifyLaunchAvailability = qScopeGuard([this] { m_owner->syncLaunchAvailability(); });
     const FlagGuard startGuard(m_startInProgress);
+    m_owner->syncLaunchAvailability();
     // 上一趟（关窗 / 任务中心 / 卡片）留下的取消不能带到这一趟里来（见 `abortStart()`）。
     m_abortRequested = false;
     m_cancelSource = StartCancelSource::None;

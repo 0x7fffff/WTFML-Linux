@@ -1066,7 +1066,13 @@ MainWindow::MainWindow(QWidget *parent)
     m_ui->setTaskCenterRowActivatedHandler([this](const QString &key) { openTaskDetailPage(key); });
     // 主页启动卡片（#65）：数据只有任务中心那一份（阶段 / 进度 / 失败原因），卡片和任务中心说的是同一件事。
     connect(m_activityCenter->tasks(), &Tasks::TaskManager::taskChanged, this,
-            [this](Tasks::TaskId id) { syncLaunchCard(id); });
+            [this](Tasks::TaskId id) {
+                syncLaunchCard(id);
+                if (m_launchController != nullptr
+                    && m_activityCenter->tasks()->snapshot(id).kind == Tasks::TaskKind::Launch) {
+                    syncLaunchAvailability();
+                }
+            });
     m_ui->setLaunchCardActionHandler([this](quint64 id, MainWindowUI::LaunchCardAction action) {
         if (action == MainWindowUI::LaunchCardAction::Details) {
             openTaskDetailPage(QString::number(id));

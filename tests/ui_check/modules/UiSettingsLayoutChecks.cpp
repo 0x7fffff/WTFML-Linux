@@ -312,6 +312,14 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       "「重复启动」那一格的字就是那唯一一处", duplicate->text());
                 check(worldLoss->text() == MainWindowUI::warnWorldLossCheckText(),
                       "「同一实例已运行时提醒」的文字", worldLoss->text());
+                bool foundSubtitle = false;
+                for (QLabel *label : settingsPage->findChildren<QLabel *>()) {
+                    if (label->text() == QStringLiteral("再次启动同一实例时询问。")) {
+                        foundSubtitle = true;
+                        break;
+                    }
+                }
+                check(foundSubtitle, "「重复启动时确认」下方小字是「再次启动同一实例时询问。」");
                 check(!duplicate->isChecked() && !worldLoss->isChecked(),
                       "刚搭好时两个都没勾（值是 MainWindow 从盘上灌的，界面不自己猜）");
                 // 两个勾选框都在右边那一列、各占自己那一行 —— 这一组的形状和「启动选项」

@@ -422,8 +422,8 @@ public:
     // 关掉其中一条不影响另一条 —— 它们挡的是两种不同的手滑。
     // ------------------------------------------------------------------
 
-    /// 十秒内用同一个身份再启动同一个实例时要不要拦一下。
-    /// 默认 **true**（见上）。判据与那个十秒的来历见 MainWindow::confirmLaunchWhileRunning()。
+    /// 同一个身份再启动同一个已在运行的实例时要不要拦一下。
+    /// 默认 **true**（见上）。判据见 MainWindow::confirmLaunchWhileRunning()。
     bool warnDuplicateLaunch() const { return m_warnDuplicateLaunch; }
 
     /// 设置这一项并立刻落盘。

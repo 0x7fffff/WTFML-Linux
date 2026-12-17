@@ -464,7 +464,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
     warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
     addSwitch(beforeLaunch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
+              QCoreApplication::translate("MainWindowSettingsPage", "再次启动同一实例时询问。"));
     warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
     warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
     addSwitch(beforeLaunch, warnWorldLossCheck, warnWorldLossRowText(),
