@@ -197,9 +197,10 @@ void DownloadManager::pumpPrecheckQueue() {
     if (m_shuttingDown || m_precheckPool == nullptr || !m_precheckCancel) {
         return;
     }
-    // 一次只放一条：这个活的每一件都是整份读文件，并排跑只会互相抢磁头
-    // （见 m_precheckPool 的说明）。
-    while (m_precheckActive < 1 && !m_precheckQueue.isEmpty()) {
+    // 池子的上限就是构造函数里设的 kMaxPrecheckWorkers（见 m_precheckPool 的说明）：
+    // 这里直接问池子，免得同一个数字在两处各写一遍。
+    const int maxWorkers = m_precheckPool->maxThreadCount();
+    while (m_precheckActive < maxWorkers && !m_precheckQueue.isEmpty()) {
         const PrecheckJob job = m_precheckQueue.dequeue();
         // 代次和取消令牌都在**开跑那一刻**拷一份：作业跑起来之后，主线程可能又开了新一批
         // （clearPrecheckJobs 会换令牌、加代次），那一条回来时按代次对不上就丢掉。
