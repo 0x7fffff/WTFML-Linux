@@ -309,7 +309,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                               folderListView->currentItem() &&
                               sameDir(folderListView->currentItem()->data(Qt::UserRole).toString(),
                                       AppPaths::defaultMinecraftDir()) &&
-                              pill->text() == QDir(AppPaths::defaultMinecraftDir()).dirName() &&
+                              pill->text() == MainWindowUI::folderAssistantTitle() &&
                               rows.size() == 4,
                           "主页实例弹层只列当前游戏文件夹的实例，不列也不切到其他文件夹的幽灵实例",
                           QStringLiteral("picker=%1 list=%2 root=%3 pill=%4 rows=%5 other=%6")
