@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "controllers/LaunchController.hpp"
 void runLaunchGuardTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
