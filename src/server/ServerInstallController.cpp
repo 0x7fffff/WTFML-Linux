@@ -47,9 +47,9 @@ namespace {
 constexpr int kInstallerTailChars = 1200;
 
 /// 跑安装器那条路的失败措辞：**没有 java** 和 **java 跑了但退出码不是 0** 是两件不同的事，
-/// 两句得分开写（前者用户要去「设置 → 启动 → Java 管理」看一眼，后者要看安装器自己说了什么）。
+/// 两句得分开写（前者用户要去「设置 → 游戏 → Java 管理」看一眼，后者要看安装器自己说了什么）。
 QString javaMissingMessage() {
-    return QCoreApplication::translate("ServerInstallController", "未找到可运行服务端安装器的 Java。请在「设置 → 启动 → Java 管理」中选择兼容版本。");
+    return QCoreApplication::translate("ServerInstallController", "未找到可运行服务端安装器的 Java。请在「设置 → 游戏 → Java 管理」中选择兼容版本。");
 }
 
 }  // namespace

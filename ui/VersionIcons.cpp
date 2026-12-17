@@ -1153,6 +1153,7 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("pause"), QStringLiteral("M9 6v12M15 6v12")},
         {QStringLiteral("okc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.2l2.7 2.7L16 9.6")},
         {QStringLiteral("xc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6")},
+        {QStringLiteral("cancelc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12h7")},
         {QStringLiteral("dots"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h.01M12 12h.01M16 12h.01")},
         {QStringLiteral("up"), QStringLiteral("M7 14.5l5-5 5 5")},
         {QStringLiteral("down"), QStringLiteral("M7 9.5l5 5 5-5")},
@@ -1175,7 +1176,7 @@ const QHash<QString, QString> &linePaths() {
 
 namespace VersionIcons {
 
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke) {
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke, bool fill) {
     const auto it = linePaths().constFind(name);
     if (it == linePaths().constEnd()) return;
     static QHash<QString, QPainterPath> cache;
@@ -1187,18 +1188,18 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.scale(box.width() / 24.0, box.height() / 24.0);
     // 线宽按 24 网格给（设计稿 1.6），和 SVG 一样随图标大小缩放。
     painter.setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.setBrush(fill || name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawPath(*cached);
     painter.restore();
 }
 
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke) {
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke, bool fill) {
     const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.0;
     QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
-    paintLine(p, name, QRectF(0, 0, size, size), color, stroke);
+    paintLine(p, name, QRectF(0, 0, size, size), color, stroke, fill);
     return pixmap;
 }
 

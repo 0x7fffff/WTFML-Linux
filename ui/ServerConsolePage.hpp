@@ -5,9 +5,12 @@
 #pragma once
 
 #include "ChromeDialog.hpp"
+#include <QColor>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
+#include "GameLogWindow.hpp"
 #include "RuntimeOutputModel.hpp"
 
 class QComboBox;
@@ -16,6 +19,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QToolButton;
 
 class ServerConsolePage : public ChromeDialog {
     Q_OBJECT
@@ -64,6 +68,11 @@ public:
     void setDisplayLineLimit(int limit);
     int displayLineLimit() const { return m_model.displayLimit(); }
     static QString searchPlaceholderText();
+    static QString hintText();
+    QToolButton *getFilterButton(GameLogWindow::LogLevel level) const;
+    int lineCountFor(GameLogWindow::LogLevel level) const;
+    QLabel *getHintLabel() const { return m_hintLabel; }
+    QComboBox *getLineLimitCombo() const { return m_lineLimitCombo; }
 
     // ---------- 命令历史（服务端模式保留） ----------
 
@@ -82,6 +91,7 @@ public:
     static QString searchEditName() { return QStringLiteral("serverConsoleSearchEdit"); }
     static QString lineLimitComboName() { return QStringLiteral("serverConsoleLineLimitCombo"); }
     static QString exportLogButtonName() { return QStringLiteral("serverConsoleExportButton"); }
+    static QString hintLabelName() { return QStringLiteral("serverConsoleHintLabel"); }
 
 signals:
     /// 用户提交的一批命令，每行一条。
@@ -96,11 +106,13 @@ signals:
 protected:
     /// 输入框上的上/下键走命令历史（其余键原样还给输入框）。
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     QLabel *m_titleLabel = nullptr;
     QLabel *m_statusLabel = nullptr;
     QLabel *m_exportFeedback = nullptr;
+    QLabel *m_hintLabel = nullptr;
     QPlainTextEdit *m_logView = nullptr;
     QLineEdit *m_searchEdit = nullptr;
     QComboBox *m_lineLimitCombo = nullptr;
@@ -109,9 +121,14 @@ private:
     QPushButton *m_sendButton = nullptr;
     QPushButton *m_stopButton = nullptr;
     QPushButton *m_forceKillButton = nullptr;
+    QVector<QToolButton *> m_filterButtons;
 
     RuntimeOutputModel m_model;
     bool m_logColors = true;
+    QColor m_lastSwitchOff;
+
+    void refreshFilterButtonStyles();
+    void updateFilterButtons();
     /// 命令历史（从老到新）。`m_historyCursor == m_history.size()` = 不在历史里。
     QStringList m_history;
     int m_historyCursor = 0;

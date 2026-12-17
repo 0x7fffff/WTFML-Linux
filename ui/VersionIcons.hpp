@@ -261,7 +261,7 @@ QPixmap documentMark(int size, const QColor &color);
 /// （用主题的次要面色 `Theme::tokens().subtle`，不另造颜色）。图标位因此一直留着，图到了原位换上，文字不动。
 QPixmap iconPlaceholder(int size, const QColor &fill);
 
-/// 一颗**实心圆点**：轨底"实例运行状态"那一格的状态点（颜色由调用方按状态给）。
+/// 一颗**实心圆点**：任务中心那一行与底栏摘要上「还没看过的一次失败」那颗红点（颜色由调用方给）。
 /// 画图而不是摆一个 ● 字，像素确定、能对着圆心断言颜色。
 QPixmap runStateMark(int size, const QColor &color);
 
@@ -275,8 +275,10 @@ int isoBlockKindFor(const QString &name);
 /// 设计稿那套线性图标（24 网格、圆头圆角）：home / manage / download / settings / agent /
 /// toolbox / fold / unfold / min / max / restore / close / play / swap / gear / chevR / chevD /
 /// chevU / plus / user / list。路径照抄设计稿 shell.js 的 SVG 数据；名字不认识时什么都不画。
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke = 1.6);
+/// @param fill 闭合路径是否填实（「收藏」已收藏的实心星标用；play 本身就填）。
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke = 1.6,
+               bool fill = false);
 /// 同上，画成一张 `size` 见方的透明图（按钮 setIcon 用）。
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke = 1.6);
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke = 1.6, bool fill = false);
 
 }  // namespace VersionIcons

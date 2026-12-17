@@ -61,21 +61,12 @@ ActivityCenterController::ActivityCenterController(QObject *parent)
 void ActivityCenterController::loadHistory() {
     m_transferSpeeds.clear();
     m_tasks.loadHistory();
-    // 账本从盘上读回来了，"还没看过的失败"那一份却还停在空表上（它是内存
-    // 里的，新进程一开始就是空的）。症状：上一次会话里失败、用户还没来得及点「确定」
-    // 的任务，重启之后**底栏那颗红点不见了** —— 而面板「需要处理」里照样列着它
-    // （那一栏看的是落盘的 `attentionAcknowledged`）。两处说的不是一回事，用户就会漏掉
-    // 那件真的失败过的事。
-    //
-    // 「需要处理」认详情确认，底栏红点还认列表里已经看过的失败。
-    QSet<Tasks::TaskId> unread;
-    for (const Tasks::TaskSnapshot &task : m_tasks.all()) {
-        if (task.state == Tasks::TaskState::Failed && !task.failureSeen && !task.attentionAcknowledged) {
-            unread.insert(task.id);
-        }
-    }
-    if (unread != m_unreadFailures) {
-        m_unreadFailures = unread;
+    // 红点是**这一趟会话里**还没看过的失败，不跨重启。旧失败照样以落盘的
+    // `attentionAcknowledged` 留在任务中心「需要处理」里，但再把它塞回
+    // `m_unreadFailures` 会让底栏重新选中一件早已结束的任务、进度环空转，也等于
+    // 每次启动都拿上一次的错误再提醒一遍。
+    if (!m_unreadFailures.isEmpty()) {
+        m_unreadFailures.clear();
         emit activityChanged();
     }
 }
@@ -86,7 +77,7 @@ void ActivityCenterController::clearFinished() {
     // 那一份是按 id 记的（底栏的合并摘要 `TaskSnapshot.hpp::hasFailure` 直接看它），而
     // `markViewed()` 只在 `m_tasks.has(id)` 时才肯把 id 摘掉 —— 行一没，这个 id 就再没有
     // 任何出口（`markAllViewed()` 在生产代码里没有调用者）。症状：面板里一行都不剩、
-    // 底栏写着「暂无后台任务」，那颗红色失败点却永远亮着，直到重启启动器（它不落盘）。
+    // 底栏写着「任务中心」，那颗红色失败点却永远亮着，直到重启启动器（它不落盘）。
     //
     // 触发它**不需要**什么特殊操作：面板正停在「进行中」筛选、或者搜索词恰好匹配不到
     // 那一行失败项时，那一行根本没被建出来（面板的"逐行标记看过"只标建出来的行），

@@ -135,6 +135,7 @@
 | 游戏目录 / 实例目录 / 数据目录 | Game directory / Instance folder / Data directory | 「文件夹」泛指写 folder；界面不再用「游戏文件夹」 |
 | 下载源 / 优先官方源 / 镜像 | Download source / Official first / Mirror | |
 | 任务中心 / 后台任务 | Task center / Background tasks | |
+| 无任务 / %1 个任务需要处理 | No tasks / Needs attention: %1 | 轨底运行状态与任务中心摘要 |
 | 预设 / 模组预设 | Preset / Mod preset | |
 | 前置（前置模组、依赖）| Dependency / Dependencies | required mod 也可 |
 | 启用 / 禁用 | Enable / Disable；状态 Enabled / Disabled | |

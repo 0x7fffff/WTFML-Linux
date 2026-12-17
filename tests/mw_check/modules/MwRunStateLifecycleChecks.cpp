@@ -78,7 +78,7 @@ int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir) {
             QLabel *run = w.findChild<QLabel *>(MainWindowUI::runStateLabelName());
             QLabel *detail = w.findChild<QLabel *>(MainWindowUI::runStateDetailLabelName());
             check(mark != nullptr && run != nullptr && detail != nullptr,
-                  "AG1 左下角那三块（方块 / 正文 / 第二行）都找得到");
+                  "AG1 左下角那三样（运行图标 / 正文 / 第二行）都找得到");
             if (mark != nullptr && run != nullptr && detail != nullptr && combo != nullptr) {
                 dismissNextPrompt();
                 QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
@@ -96,7 +96,7 @@ int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir) {
                 // （Y 段的预设弹窗）当成自己的点掉。这里作废它。
                 ++g_modalHandlerGeneration;
 
-                // ---- 进程起来后（包括尚未吐出第一行输出时）：左下角只显示「%1 个进程运行中」+ 绿点 ----
+                // ---- 进程起来后（包括尚未吐出第一行输出时）：左下角只显示「%1 个进程运行中」+ 绿图标 ----
                 // #52 约定：去掉「启动中」「异常退出」等其余状态，启动/崩溃提示统一进任务中心。
                 check(run->text() == MainWindowUI::runStateRunningCountText(1),
                       "AG2 进程启动后左下角直接写「1 个进程运行中」（不再写启动中）",
@@ -116,12 +116,12 @@ int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir) {
                           shot.pixelColor(shot.width() / 2, shot.height() / 2) !=
                               MainWindowUI::runStateMarkColor(
                                   MainWindowUI::RunStateMark::Error, markPalette),
-                      "AG2 进程在跑 → 方块画的是**绿**那一档（不再画黄）",
+                      "AG2 进程在跑 → 运行图标画的是**绿**那一档（不再画黄）",
                       QStringLiteral("量到 %1，绿该是 %2")
                           .arg(shot.pixelColor(shot.width() / 2, shot.height() / 2).name())
                           .arg(wantGreen.name()));
 
-                // ---- ③ 会话被**硬停**掉之后：崩溃只进任务中心，运行状态格回到灰「未运行」 ----
+                // ---- ③ 会话被**硬停**掉之后：崩溃只进任务中心，运行状态格回到灰「无任务」 ----
                 LauncherManager *manager = w.findChild<LauncherManager *>();
                 check(manager != nullptr, "AG3 拿得到那个 LauncherManager");
                 if (manager != nullptr) {
@@ -133,10 +133,10 @@ int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir) {
                     check(empty, "AG3 那一份会话停掉了（假 java 那一趟收到 kill）");
                     repaintBottomBar(&w);
                     check(run->text() == MainWindowUI::runStateNotRunningText(),
-                          "AG3 进程退掉之后运行状态回到「未运行」（异常退出只在任务中心提示）",
+                          "AG3 进程退掉之后运行状态回到「无任务」（异常退出只在任务中心提示）",
                           run->text());
                     check(!detail->isVisible() && detail->text().isEmpty(),
-                          "AG3 回到「未运行」后第二行清空收起", detail->text());
+                          "AG3 回到「无任务」后第二行清空收起", detail->text());
                     const QImage back = mark->pixmap().toImage();
                     const QColor backColor = back.isNull()
                                                  ? QColor()
@@ -146,7 +146,7 @@ int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir) {
                                                     MainWindowUI::RunStateMark::Idle,
                                                     markPalette) &&
                               runStateIsGrey(backColor),
-                          "AG3 方块跟着回到**灰**那一档（未运行）",
+                          "AG3 运行图标跟着回到**灰**那一档（无任务）",
                           backColor.name());
                 }
             }

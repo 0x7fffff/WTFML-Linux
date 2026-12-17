@@ -122,10 +122,10 @@ int UiUiRefreshCheck(QApplication &app) {
         auto *search = preview.findChild<QLineEdit *>(QStringLiteral("homePickerSearch"));
         auto *list = preview.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
         if (search && list) {
-            // 不搜的时候分两段：「最近」+「全部 · N」（两行段头 + 两行实例）。
-            expect(list->count() == 4 && list->item(0)->text() == QStringLiteral("最近") &&
-                       list->item(2)->text() == QStringLiteral("全部 · 1"),
-                   "picker lists 最近 then 全部 · N");
+            // #417：主页「当前实例」弹层直接列出全部实例，不显示「最近」或「收藏」分段。
+            expect(list->count() == 1 && list->item(0)->text() == instance.title &&
+                       list->item(0)->flags() != Qt::NoItemFlags,
+                   "picker lists all instances directly without 最近 / 收藏 sections");
             for (const QString &query : {QStringLiteral("1.21 fabric 收藏"), QStringLiteral("0.16.9"),
                                         QStringLiteral("games recent"), QStringLiteral("我的整合包")}) {
                 search->setText(query);
@@ -172,9 +172,11 @@ int UiUiRefreshCheck(QApplication &app) {
                                ? pinList->item(0)->data(Qt::UserRole).toString()
                                : QString();
                 };
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
-                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
-                       "the pinyin fixture starts from the existing 最近 / 全部 · N sections");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id &&
+                           pinList->item(1)->data(Qt::UserRole).toString() == shenghuo.id &&
+                           pinList->item(2)->data(Qt::UserRole).toString() == shenghuoDigit.id,
+                       "the pinyin fixture lists all three instances directly");
                 // 全拼与首字母都只该命中「生活大冒险」那一条：数字 2 不被跳过，
                 // 否则「生活2大冒险」会被拼成同一条全拼 / 缩写，这里就该出两条。
                 expect(matchedId(QStringLiteral("shenghuodamaoxian")) == shenghuo.id,
@@ -195,12 +197,15 @@ int UiUiRefreshCheck(QApplication &app) {
                 pinSearch->setText(QStringLiteral("shdmx 1.21"));
                 expect(pinList->count() == 0, "a pinyin hit and another field's term still need every term");
                 pinSearch->setText(QString());
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
-                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
-                       "clearing the query restores the 最近 / 全部 · N sections");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id &&
+                           pinList->item(1)->data(Qt::UserRole).toString() == shenghuo.id &&
+                           pinList->item(2)->data(Qt::UserRole).toString() == shenghuoDigit.id,
+                       "clearing the query restores all three instances directly");
                 pinSearch->setText(QStringLiteral("   "));
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近"),
-                       "a whitespace-only query restores the sections too");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id,
+                       "a whitespace-only query keeps all three instances listed directly");
             }
             ui.closeHomeInstancePicker();
         }

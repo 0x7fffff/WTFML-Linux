@@ -358,19 +358,19 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                           ServerConsolePage::consoleTitle() == QStringLiteral("服务端控制台"),
                       "★ U36.1 这一页认得出自己（页眉上那行字是 `windowTitle()` 那一个出处）",
                       page.objectName());
-                // 日志区：只读、自动换行、等宽（服务端那些行是对着列的）。
+                // 日志区：只读、不折行、等宽（和游戏日志窗一致，服务端那些行也是对着列的）。
                 // NOTE: 等宽这一条**比字体族**，不比 `QFont::fixedPitch()` —— 那一面旗是
                 // 字体后端自己报的，offscreen 那个桩字体库一律报 0（会假红）。产品那
                 // 一边问的就是 `QFontDatabase::systemFont(FixedFont)`，这里问同一个出处。
                 const QString fixedFamily =
                     QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
                 check(log->isReadOnly() &&
-                          log->lineWrapMode() == QPlainTextEdit::WidgetWidth &&
+                          log->lineWrapMode() == QPlainTextEdit::NoWrap &&
                           log->font().family() == fixedFamily,
-                      "★★ U36.1 日志区是**只读 + 自动换行 + 等宽字体**",
-                      QStringLiteral("只读=%1 自动换行=%2 字体=%3（要的是 %4）")
+                      "★★ U36.1 日志区是**只读 + 不折行 + 等宽字体**",
+                      QStringLiteral("只读=%1 不折行=%2 字体=%3（要的是 %4）")
                           .arg(log->isReadOnly() ? 1 : 0)
-                          .arg(log->lineWrapMode() == QPlainTextEdit::WidgetWidth ? 1 : 0)
+                          .arg(log->lineWrapMode() == QPlainTextEdit::NoWrap ? 1 : 0)
                           .arg(log->font().family(), fixedFamily));
 
                 // ---------- 起手：三颗全灰着（"什么都没在跑"那一档）----------
