@@ -2606,7 +2606,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     m_beaconFrom->setRange(0, 4);
     m_beaconFrom->setValue(0);
     m_beaconFrom->setSuffix(QCoreApplication::translate("ToolboxPage", " 级"));
-    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "未搭建"));  // 0 = 还没搭
+    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "无"));  // 0 = 还没搭
     m_beaconLevel = new QSpinBox(panel);
     m_beaconLevel->setObjectName(beaconLevelSpinName());
     m_beaconLevel->setRange(1, 4);
