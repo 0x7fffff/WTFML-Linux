@@ -339,12 +339,20 @@ void MainWindow::updateDownloadProgressUi(int done, int total, int failed,
     // 任务中心面板都是从账本投影出来的，没有第二处要同步（账本是唯一真相）。
     const Tasks::TaskId task = m_downloadTaskLedger->task();
 
+    // 下载计数已经到 100%（或这一批根本不需要网络下载）、只剩盘上已有文件的核对 /
+    // 本机复用没结账时，那一格固定写「核验下载列表中」（#404）：再按文件名滚动的话，
+    // 数字不动、文件名飞速滚，看起来像卡在下载里。判据只问下载器是不是真的只剩这一阶段。
+    const DownloadManager *downloads = m_versionManager != nullptr ? m_versionManager->downloads() : nullptr;
+    const bool verifying = downloads != nullptr && downloads->isVerifyingFilesOnly();
+
     // 标题下面那行小字。**没报过总数时只说"已下载多少"，不许编一个百分比出来**。
     // `total <= 0` 在这里是"这一批还没报过总数"（版本 json 还在路上、
     // 或者加载器安装器那类还算不出要下几个文件）——不是"这一批下了 0 个"。
     const int downloaded = qMax(0, done - failed);
     QString detail;
-    if (total <= 0) {
+    if (verifying) {
+        detail = tr("核验下载列表中");
+    } else if (total <= 0) {
         detail = downloaded > 0 ? tr("已下载 %1 个文件").arg(downloaded) : tr("正在准备下载…");
     } else {
         // 计数单独占第一行：任务中心那一行只画 detail 的第一行，文件名跟在后面时
@@ -361,12 +369,14 @@ void MainWindow::updateDownloadProgressUi(int done, int total, int failed,
 
     if (task != Tasks::invalidTaskId() && m_activityCenter->tasks()->has(task)) {
         // 文件总字节已知时按字节画进度，其余情况由账本按已处理文件数计算。
-        const auto [bytesDone, bytesTotal] = m_versionManager->downloads()->batchByteProgress();
+        const auto [bytesDone, bytesTotal] = downloads != nullptr
+            ? downloads->batchByteProgress() : qMakePair<qint64, qint64>(0, -1);
         m_activityCenter->tasks()->setBatchTransfer(task, done, total, bytesDone, bytesTotal);
         // 手里一个数都没有的那一帧（下一批刚开头）不盖掉别人写的阶段说明；
         // 空的、或者是这里上次写的计数，照常换成「正在准备下载…」。
+        // 核验阶段不看那几个数：总数可能是 0（全是已有文件），固定文案照常覆盖。
         const QString current = m_activityCenter->tasks()->snapshot(task).detail;
-        if (total > 0 || downloaded > 0 || current.isEmpty() || current == m_lastDownloadDetail) {
+        if (verifying || total > 0 || downloaded > 0 || current.isEmpty() || current == m_lastDownloadDetail) {
             m_activityCenter->tasks()->setDetail(task, detail);
             m_lastDownloadDetail = detail;
         }

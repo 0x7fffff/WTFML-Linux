@@ -20596,6 +20596,10 @@ The rollback point is kept so you can retry.</translation>
             <translation>Downloaded %1 / %2 files</translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation>Verifying download list</translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation>, %1 failed</translation>
         </message>

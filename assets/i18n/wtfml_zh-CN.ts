@@ -20257,6 +20257,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation type="unfinished"></translation>
         </message>
