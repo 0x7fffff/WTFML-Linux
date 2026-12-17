@@ -120,9 +120,16 @@ void runAgentPathLayoutTests() {
         AppPaths::setLauncherDataRootOverride(launcherDir);
         AppPaths::setMinecraftDir(gameDir);
         const QString perGame = gameDir + QStringLiteral("/versions/.wtfml");
+#ifdef Q_OS_LINUX
+        // Linux 不能写 exe 旁边（AppImage 挂载点与 /usr/bin 只读），取 XDG 数据根。
+        check(AppPaths::defaultLauncherDataDir() == localRoot,
+              "产品布局：Linux 默认启动器目录在 XDG 数据根下的 WTFML",
+              AppPaths::defaultLauncherDataDir());
+#else
         check(AppPaths::defaultLauncherDataDir() ==
                   QCoreApplication::applicationDirPath() + QStringLiteral("/WTFML"),
               "产品布局：默认启动器目录是 exe 旁的 WTFML", AppPaths::defaultLauncherDataDir());
+#endif
         check(AppPaths::launcherDataDir() == launcherDir &&
                   AppPaths::launcherLogPath() == launcherDir + QStringLiteral("/logs/wtfml.log") &&
                   AppPaths::javaDir() == launcherDir + QStringLiteral("/java") &&

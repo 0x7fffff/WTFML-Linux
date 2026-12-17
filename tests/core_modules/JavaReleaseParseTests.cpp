@@ -65,8 +65,13 @@ void runJavaReleaseParseTests() {
         AppPaths::setMinecraftDir(fixture.path());
         const QString java17Root = AppPaths::javaVersionDir(17);
         const QString java25Root = AppPaths::javaVersionDir(25);
-        const QString java17 = java17Root + QStringLiteral("/bin/java.exe");
-        const QString java25 = java25Root + QStringLiteral("/bin/java.exe");
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("/bin/java");
+#else
+        const QString javaBin = QStringLiteral("/bin/java.exe");
+#endif
+        const QString java17 = java17Root + javaBin;
+        const QString java25 = java25Root + javaBin;
         writeFileAt(java17, "fixture");
         writeFileAt(java25, "fixture");
         writeFileAt(java17Root + QStringLiteral("/release"), "JAVA_VERSION=\"17.0.1\"\n");
@@ -85,8 +90,13 @@ void runJavaReleaseParseTests() {
 
     {
         QTemporaryDir fixture;
-        const QString first = fixture.filePath("outside/a/bin/java.exe");
-        const QString second = fixture.filePath("outside/b/bin/java.exe");
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("bin/java");
+#else
+        const QString javaBin = QStringLiteral("bin/java.exe");
+#endif
+        const QString first = fixture.filePath("outside/a/" + javaBin);
+        const QString second = fixture.filePath("outside/b/" + javaBin);
         for (const auto &path : {first, second}) {
             writeFileAt(path, "fixture");
             writeFileAt(QFileInfo(path).absoluteDir().absoluteFilePath("../release"),

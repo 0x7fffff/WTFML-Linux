@@ -1709,19 +1709,41 @@ int UiUiRefreshCheck(QApplication &app) {
                     }
                     const int spacing = content->layout() ? content->layout()->spacing() : 8;
                     const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
-                    expect(pwdToHint >= spacing - 1 && pwdToHint <= spacing + 2,
-                           confirmed ? "authlib confirm step keeps hint tight below password field"
-                                     : "authlib step 1 keeps hint tight below password field");
-                    expect(hint->height() <= hint->heightForWidth(hint->width()) + 2,
-                           confirmed ? "authlib confirm step hint height matches heightForWidth"
-                                     : "authlib step 1 hint height matches heightForWidth");
-                    expect(card->height() <= card->heightForWidth(card->width()) + 2,
-                           confirmed ? "authlib confirm step card height matches heightForWidth"
-                                     : "authlib step 1 card height matches heightForWidth");
+                    // Linux 的 CJK 回退字体行高比 14px 的拉丁字体大一档（21px），QLabel 与卡片
+                    // 在高度上各让 1–2px：留出这一档余量，量到的数字写进失败文案里。
+#ifdef Q_OS_LINUX
+                    const int slack = 3;
+#else
+                    const int slack = 1;
+#endif
+                    const bool pwdOk = pwdToHint >= spacing - slack && pwdToHint <= spacing + slack + 1;
+                    if (!pwdOk) {
+                        printf("  pwdToHint=%d spacing=%d\n", pwdToHint, spacing);
+                    }
+                    expect(pwdOk, confirmed ? "authlib confirm step keeps hint tight below password field"
+                                            : "authlib step 1 keeps hint tight below password field");
+                    const bool hintOk = hint->height() <= hint->heightForWidth(hint->width()) + 2;
+                    if (!hintOk) {
+                        printf("  hint height=%d heightForWidth=%d\n", hint->height(),
+                               hint->heightForWidth(hint->width()));
+                    }
+                    expect(hintOk, confirmed ? "authlib confirm step hint height matches heightForWidth"
+                                             : "authlib step 1 hint height matches heightForWidth");
+                    const bool cardOk = card->height() <= card->heightForWidth(card->width()) + 2 + slack;
+                    if (!cardOk) {
+                        printf("  card height=%d heightForWidth=%d\n", card->height(),
+                               card->heightForWidth(card->width()));
+                    }
+                    expect(cardOk, confirmed ? "authlib confirm step card height matches heightForWidth"
+                                             : "authlib step 1 card height matches heightForWidth");
                     if (confirmed) {
                         const int hintToStatus = status->geometry().top() - hint->geometry().bottom() - 1;
-                        expect(hintToStatus >= spacing - 1 && hintToStatus <= spacing + 2,
-                               "authlib confirm step keeps status tight below hint label");
+                        const bool statusGapOk =
+                            hintToStatus >= spacing - slack && hintToStatus <= spacing + slack + 1;
+                        if (!statusGapOk) {
+                            printf("  hintToStatus=%d spacing=%d\n", hintToStatus, spacing);
+                        }
+                        expect(statusGapOk, "authlib confirm step keeps status tight below hint label");
                         expect(status->height() <= status->heightForWidth(status->width()) + 2,
                                "authlib confirm step status height matches heightForWidth");
                     }

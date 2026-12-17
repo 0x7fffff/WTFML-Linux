@@ -359,38 +359,25 @@ QString AccountStore::nameOf(const QString &uuid) {
 }
 
 bool AccountStore::find(const QString &uuid, SavedAccount *out) {
+    if (uuid.isEmpty()) return false;
+    // entryFor() 在 Linux 上还会看单独的离线账号记录（不在密钥环列表里）。
     const QJsonObject item = entryFor(uuid);
     if (item.isEmpty()) return false;
-    if (out) {
+    if (out != nullptr) {
+        const QString current = activeUuid();
         out->uuid = uuid;
         out->name = item.value(QLatin1String(kNameField)).toString();
         out->savedAt = item.value(QLatin1String(kSavedAtField)).toString();
         out->offline = item.value(QLatin1String(kOfflineField)).toBool();
+        const QJsonObject payload = item.value(QLatin1String(kMinecraftField)).toObject();
+        out->authlib = !out->offline && AuthlibClient::isAuthlibPayload(payload);
+        out->serverName = out->authlib
+                              ? payload.value(QStringLiteral("server_name")).toString()
+                              : QString();
         out->needsRelogin = !out->offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
-        out->isCurrent = uuid == activeUuid();
+        out->isCurrent = !current.isEmpty() && uuid == current;
     }
-    const QString current = activeUuid();
-    for (const QJsonValue &value : readAccounts()) {
-        const QJsonObject item = value.toObject();
-        if (item.value(QLatin1String(kUuidField)).toString() != uuid) {
-            continue;
-        }
-        if (out != nullptr) {
-            out->uuid = uuid;
-            out->name = item.value(QLatin1String(kNameField)).toString();
-            out->savedAt = item.value(QLatin1String(kSavedAtField)).toString();
-            out->offline = item.value(QLatin1String(kOfflineField)).toBool();
-            const QJsonObject payload = item.value(QLatin1String(kMinecraftField)).toObject();
-            out->authlib = !out->offline && AuthlibClient::isAuthlibPayload(payload);
-            out->serverName = out->authlib
-                                  ? payload.value(QStringLiteral("server_name")).toString()
-                                  : QString();
-            out->needsRelogin = !out->offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
-            out->isCurrent = !current.isEmpty() && uuid == current;
-        }
-        return true;
-    }
-    return false;
+    return true;
 }
 
 bool AccountStore::needsRelogin(const QString &uuid) {

@@ -244,8 +244,15 @@ void runJavaCommonLocationsScanTests() {
     {
         QTemporaryDir dir;
         const QString real = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_WIN
         check(GlobalJavaSettings::looksLikeWindowsExecutableImage(real),
               QStringLiteral("真 exe（测试程序自己）认作 PE 映像"), real);
+#else
+        // Linux 上测试程序自己是 ELF，不是 PE：PE 判据如实回 false（产品那一侧用
+        // looksLikeExecutableImage 按平台分派）。
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(real),
+              QStringLiteral("Linux 的 ELF 程序不算 PE 映像"), real);
+#endif
 
         const QString missing = dir.filePath(QStringLiteral("missing/bin/java.exe"));
         check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(missing),

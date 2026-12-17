@@ -65,9 +65,53 @@ QString sha1Of(const QByteArray &bytes) {
 /// 一个 PowerShell 进程造出“带嵌套 JAR 的外层包”：内层包在内存里拼好再写进外层条目。
 ///
 /// 逐个起进程（`makeFakeJar` 调 24 次）会把这条用例拖到几十秒，所以自己拼一个脚本。
+#ifdef Q_OS_LINUX
+/// 把若干 (条目名, 字节) 打成一份内存 zip。Linux 没有 PowerShell 那一支，用 libzip 写。
+QByteArray zipBytesOf(const QList<QPair<QByteArray, QByteArray>> &entries) {
+    QTemporaryDir dir;
+    if (!dir.isValid()) return {};
+    const QString path = dir.filePath(QStringLiteral("nested.jar"));
+    zip_t *archive = zip_open(QFile::encodeName(path).constData(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+    if (!archive) return {};
+    for (const auto &entry : entries) {
+        zip_source_t *source = zip_source_buffer(archive, entry.second.constData(),
+                                                 zip_uint64_t(entry.second.size()), 0);
+        if (!source || zip_file_add(archive, entry.first.constData(), source, ZIP_FL_ENC_UTF_8) < 0) {
+            if (source) zip_source_free(source);
+            zip_discard(archive);
+            return {};
+        }
+    }
+    if (zip_close(archive) != 0) {
+        zip_discard(archive);
+        return {};
+    }
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool writeJarBytes(const QString &jarPath, const QByteArray &bytes) {
+    if (bytes.isEmpty() || !QDir().mkpath(QFileInfo(jarPath).absolutePath())) return false;
+    QFile file(jarPath);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size() &&
+           file.flush();
+}
+#endif
+
 bool makeNestedFakeJar(const QString &jarPath, const QString &outerDeclaration,
                        const QStringList &innerEntries, const QStringList &innerDeclarations) {
     if (innerEntries.size() != innerDeclarations.size()) return false;
+#ifdef Q_OS_LINUX
+    QList<QPair<QByteArray, QByteArray>> outer;
+    for (int index = 0; index < innerEntries.size(); ++index) {
+        const QByteArray inner = zipBytesOf({{QByteArrayLiteral("fabric.mod.json"),
+                                              innerDeclarations.at(index).toUtf8()}});
+        if (inner.isEmpty()) return false;
+        outer.append({innerEntries.at(index).toUtf8(), inner});
+    }
+    outer.append({QByteArrayLiteral("fabric.mod.json"), outerDeclaration.toUtf8()});
+    return writeJarBytes(jarPath, zipBytesOf(outer));
+#else
     QString quotedNames;
     QString quotedJson;
     for (int index = 0; index < innerEntries.size(); ++index) {
@@ -120,12 +164,26 @@ $outer.Dispose()
     }
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
            QFile::exists(jarPath);
+#endif
 }
 
 /// 一个 PowerShell 进程造出**两层嵌套**的包：外层声明 `mid.jar`，`mid.jar` 自己再声明 `deep.jar`。
 /// 深度 2 那条路以前把更深一层的条目排进队列、随后把上一层 `ZipArchive` Dispose 掉，
 /// 于是更深一层永远读不出来（异常被吞掉）—— 嵌套提供表停在第一层。
 bool makeDeepNestedFakeJar(const QString &jarPath) {
+#ifdef Q_OS_LINUX
+    const QByteArray deep = zipBytesOf({{QByteArrayLiteral("fabric.mod.json"),
+                                         QByteArrayLiteral("{\"id\":\"deep-module\",\"version\":\"1.0.0\"}")}});
+    const QByteArray mid = zipBytesOf({
+        {QByteArrayLiteral("fabric.mod.json"),
+         QByteArrayLiteral("{\"id\":\"mid-module\",\"version\":\"1.0.0\",\"jars\":[{\"file\":\"META-INF/jars/deep.jar\"}]}")},
+        {QByteArrayLiteral("META-INF/jars/deep.jar"), deep}});
+    const QByteArray outer = zipBytesOf({
+        {QByteArrayLiteral("fabric.mod.json"),
+         QByteArrayLiteral("{\"id\":\"outer-deep\",\"version\":\"1.0.0\",\"jars\":[{\"file\":\"META-INF/jars/mid.jar\"}]}")},
+        {QByteArrayLiteral("META-INF/jars/mid.jar"), mid}});
+    return writeJarBytes(jarPath, outer);
+#else
     const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -170,6 +228,7 @@ $outer.Dispose()
     }
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
            QFile::exists(jarPath);
+#endif
 }
 
 ModDeclarations::Declaration fabricDeclaration(const QString &game, const QString &java = QString()) {
