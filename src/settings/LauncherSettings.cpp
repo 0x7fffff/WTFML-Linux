@@ -52,6 +52,9 @@ static constexpr const char kDownloadAutoIntoInstance[] = "Download/AutoIntoInst
 // "点下载那一刻多问一句"这一类的事。
 static constexpr const char kWarnMissingDependencies[] = "Download/WarnMissingDependencies";
 static constexpr const char kShowGameLog[] = "Launcher/ShowGameLog";
+static constexpr const char kGameLogWindowMode[] = "Launcher/GameLogWindowMode";
+static constexpr const char kServerConsoleStyle[] = "Launcher/ServerConsoleStyle";
+static constexpr const char kServerConsoleBehavior[] = "Launcher/ServerConsoleBehavior";
 // 主页「每日一言」的开关（默认开）。和 ShowGameLog 同一个前缀：都是「启动器自己的一次
 // 动作要不要做」，不是某个游戏实例的属性。
 static constexpr const char kDailyQuote[] = "Launcher/DailyQuote";
@@ -105,6 +108,14 @@ static constexpr const char kPriorityBelowNormal[] = "belowNormal";
 static constexpr const char kPriorityNormal[] = "normal";
 static constexpr const char kPriorityAboveNormal[] = "aboveNormal";
 static constexpr const char kPriorityHigh[] = "high";
+static constexpr const char kLogWindowHidden[] = "hidden";
+static constexpr const char kLogWindowAutoClose[] = "autoClose";
+static constexpr const char kLogWindowKeepOpen[] = "keepOpen";
+static constexpr const char kConsoleStyleNative[] = "native";
+static constexpr const char kConsoleStyleBuiltin[] = "builtin";
+static constexpr const char kConsoleBehaviorAutoClose[] = "autoOpenClose";
+static constexpr const char kConsoleBehaviorManual[] = "manual";
+static constexpr const char kConsoleBehaviorAutoOpenManualClose[] = "autoOpenManualClose";
 
 /// 把窗口大小钳进合法区间。盘上的值是**不可信数据**（用户手改注册表、或者以后
 /// 从别的地方同步过来），而这里放行的值会原样变成游戏命令行上的两个数字。
@@ -334,10 +345,33 @@ void LauncherSettings::setWarnMissingDependencies(bool warn) {
 }
 
 void LauncherSettings::setShowGameLog(bool show) {
-    if (m_showGameLog == show) {
+    setGameLogWindowMode(show ? (m_gameLogWindowMode == GameLogWindowMode::Hidden
+                                     ? GameLogWindowMode::AutoCloseOnExit
+                                     : m_gameLogWindowMode)
+                              : GameLogWindowMode::Hidden);
+}
+
+void LauncherSettings::setGameLogWindowMode(GameLogWindowMode mode) {
+    if (m_gameLogWindowMode == mode) {
         return;
     }
-    m_showGameLog = show;
+    m_gameLogWindowMode = mode;
+    save();
+}
+
+void LauncherSettings::setServerConsoleStyle(ServerConsoleStyle style) {
+    if (m_serverConsoleStyle == style) {
+        return;
+    }
+    m_serverConsoleStyle = style;
+    save();
+}
+
+void LauncherSettings::setServerConsoleBehavior(ServerConsoleBehavior behavior) {
+    if (m_serverConsoleBehavior == behavior) {
+        return;
+    }
+    m_serverConsoleBehavior = behavior;
     save();
 }
 
@@ -522,6 +556,61 @@ ProcessPriority LauncherSettings::processPriorityFromKey(const QString &key) {
     return ProcessPriority::Normal;
 }
 
+QString LauncherSettings::gameLogWindowModeKey(GameLogWindowMode mode) {
+    switch (mode) {
+    case GameLogWindowMode::AutoCloseOnExit:
+        return QString::fromLatin1(kLogWindowAutoClose);
+    case GameLogWindowMode::KeepOpen:
+        return QString::fromLatin1(kLogWindowKeepOpen);
+    case GameLogWindowMode::Hidden:
+        break;
+    }
+    return QString::fromLatin1(kLogWindowHidden);
+}
+
+GameLogWindowMode LauncherSettings::gameLogWindowModeFromKey(const QString &key) {
+    if (key == QLatin1String(kLogWindowAutoClose)) {
+        return GameLogWindowMode::AutoCloseOnExit;
+    }
+    if (key == QLatin1String(kLogWindowKeepOpen)) {
+        return GameLogWindowMode::KeepOpen;
+    }
+    return GameLogWindowMode::Hidden;
+}
+
+QString LauncherSettings::serverConsoleStyleKey(ServerConsoleStyle style) {
+    return QString::fromLatin1(style == ServerConsoleStyle::SystemNative
+                                   ? kConsoleStyleNative
+                                   : kConsoleStyleBuiltin);
+}
+
+ServerConsoleStyle LauncherSettings::serverConsoleStyleFromKey(const QString &key) {
+    return key == QLatin1String(kConsoleStyleNative) ? ServerConsoleStyle::SystemNative
+                                                      : ServerConsoleStyle::LauncherBuiltin;
+}
+
+QString LauncherSettings::serverConsoleBehaviorKey(ServerConsoleBehavior behavior) {
+    switch (behavior) {
+    case ServerConsoleBehavior::AutoOpenAndClose:
+        return QString::fromLatin1(kConsoleBehaviorAutoClose);
+    case ServerConsoleBehavior::AutoOpenManualClose:
+        return QString::fromLatin1(kConsoleBehaviorAutoOpenManualClose);
+    case ServerConsoleBehavior::Manual:
+        break;
+    }
+    return QString::fromLatin1(kConsoleBehaviorManual);
+}
+
+ServerConsoleBehavior LauncherSettings::serverConsoleBehaviorFromKey(const QString &key) {
+    if (key == QLatin1String(kConsoleBehaviorAutoClose)) {
+        return ServerConsoleBehavior::AutoOpenAndClose;
+    }
+    if (key == QLatin1String(kConsoleBehaviorAutoOpenManualClose)) {
+        return ServerConsoleBehavior::AutoOpenManualClose;
+    }
+    return ServerConsoleBehavior::Manual;
+}
+
 void LauncherSettings::load() {
     QSettings settings;
     m_lastLaunchedVersion = settings.value(kLastLaunched, m_lastLaunchedVersion).toString();
@@ -572,7 +661,17 @@ void LauncherSettings::load() {
     // 那个方向只是"少问一句"，不会替用户把东西装进他不知道的地方。
     m_warnMissingDependencies =
         settings.value(kWarnMissingDependencies, m_warnMissingDependencies).toBool();
-    m_showGameLog = settings.value(kShowGameLog, m_showGameLog).toBool();
+    {
+        const bool legacyShow = settings.value(kShowGameLog, false).toBool();
+        const QString fallback = gameLogWindowModeKey(
+            legacyShow ? GameLogWindowMode::AutoCloseOnExit : GameLogWindowMode::Hidden);
+        m_gameLogWindowMode = gameLogWindowModeFromKey(
+            settings.value(kGameLogWindowMode, fallback).toString());
+    }
+    m_serverConsoleStyle = serverConsoleStyleFromKey(settings.value(
+        kServerConsoleStyle, serverConsoleStyleKey(m_serverConsoleStyle)).toString());
+    m_serverConsoleBehavior = serverConsoleBehaviorFromKey(settings.value(
+        kServerConsoleBehavior, serverConsoleBehaviorKey(m_serverConsoleBehavior)).toString());
     // 默认值取当前成员（构造时是 true）：盘上认不出来的值给 false = 关掉那一行，
     // 方向安全 —— 关着就没有任何外发请求。
     m_dailyQuote = settings.value(kDailyQuote, m_dailyQuote).toBool();
@@ -673,7 +772,11 @@ QVariantMap LauncherSettings::persistedValues() const {
                   QVariant(m_downloadAutoIntoInstance));
     values.insert(QString::fromLatin1(kWarnMissingDependencies),
                   QVariant(m_warnMissingDependencies));
-    values.insert(QString::fromLatin1(kShowGameLog), QVariant(m_showGameLog));
+    values.insert(QString::fromLatin1(kShowGameLog), QVariant(showGameLog()));
+    values.insert(QString::fromLatin1(kGameLogWindowMode), gameLogWindowModeKey(m_gameLogWindowMode));
+    values.insert(QString::fromLatin1(kServerConsoleStyle), serverConsoleStyleKey(m_serverConsoleStyle));
+    values.insert(QString::fromLatin1(kServerConsoleBehavior),
+                  serverConsoleBehaviorKey(m_serverConsoleBehavior));
     values.insert(QString::fromLatin1(kDailyQuote), QVariant(m_dailyQuote));
     values.insert(QString::fromLatin1(kLastOpenedDate),
                   m_lastOpenedDate.isValid() ? m_lastOpenedDate.toString(Qt::ISODate) : QString());

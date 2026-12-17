@@ -120,7 +120,7 @@ constexpr qreal kLogFontPointDelta = 1.0;
 /// 所以两种状态都写全（背景 + 边 + 圆角 + 内边距），由我们自己画。**两边的边和内边距必须
 /// 一模一样**：差一点就是"点一下按钮自己变大变小"、整排跟着跳（验证工程里有一条盯着它）。
 QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor &offBg,
-                          const QColor &offInk) {
+                          const QColor &offInk, int radius) {
     // 【悬停那一档为什么必须自己写一条】
     //
     // 一旦给控件挂了样式表，Qt 就把这颗按钮整只交给样式表去画 —— 原生 Fusion 那层
@@ -147,7 +147,7 @@ QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor 
     return QStringLiteral("QToolButton { background-color: %1; color: %2; %6 }"
                           "QToolButton:hover:enabled:!checked { background-color: %3; }"
                           "QToolButton:checked { background-color: %4; color: %5; }")
-        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name(), Theme::chipBoxQss());
+        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name(), Theme::chipBoxQss(radius));
 }
 
 /// 这一档的**块**格式：底色（铺满整行）在里面。
@@ -386,8 +386,9 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         button->setChecked(true);
         // 只写字，不画图标、不摆箭头 —— 一排小开关，占了宽度就是挤正文。
         button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        // 按级别筛 = 筛选片：高度、圆角、焦点环和别处的胶囊一致；颜色仍是这一档自己的（见下）。
+        // 按级别筛 = 圆角矩形筛选片：高度和别处的筛选片一致，圆角收小到按钮圆角；颜色仍是这一档自己的。
         Theme::markChipShape(button);
+        button->setProperty("wtfmlRingRadius", Theme::buttonRadius());
         // 数字是什么、点一下会怎样，写在这里而不是写进那行说明：
         // 说明那一行是给"这个窗是干嘛的"用的，计数这件事只在鼠标停在按钮上时才需要。
         button->setToolTip(filterButtonTooltip());
@@ -917,24 +918,30 @@ void GameLogWindow::updateHintLabel() {
     }
 }
 
+QString GameLogWindow::filterButtonStyleSheet(LogLevel level, const QPalette &palette) {
+    return filterButtonStyle(filterButtonBackground(level, /*on=*/true, palette),
+                             filterButtonForeground(level, palette),
+                             switchOffColor(palette),
+                             // 关着那一颗的字用的是**中性墨**，不是"这一档的墨"：
+                             // Fatal 那一档开着时是白字，而关着时它那颗底是中灰，
+                             // 白字压上去就成了"看不见的按钮"。
+                             palette.color(QPalette::WindowText),
+                             Theme::buttonRadius());
+}
+
+void GameLogWindow::applyFilterButtonStyle(QToolButton *button, LogLevel level,
+                                           const QPalette &palette) {
+    if (button == nullptr) return;
+    button->setProperty("wtfmlRingRadius", Theme::buttonRadius());
+    button->setStyleSheet(filterButtonStyleSheet(level, palette));
+}
+
 void GameLogWindow::refreshFilterButtonStyles() {
     // 这一窗的颜色**不跟着调色板自己走**（开关和分隔线都是我们自己画的），所以每换一次
     // 主题都得重算一遍 —— **一处算五颗**，别再在别处写第二份（见构造函数里那条 NOTE）。
     const QPalette &palette = this->palette();
     for (int i = 0; i < levelCount(); ++i) {
-        QToolButton *button = m_filterButtons.at(i);
-        if (button == nullptr) {
-            continue;
-        }
-        const LogLevel level = levelAt(i);
-        button->setStyleSheet(
-            filterButtonStyle(filterButtonBackground(level, /*on=*/true, palette),
-                              filterButtonForeground(level, palette),
-                              switchOffColor(palette),
-                              // 关着那一颗的字用的是**中性墨**，不是"这一档的墨"：
-                              // Fatal 那一档开着时是白字，而关着时它那颗底是中灰，
-                              // 白字压上去就成了"看不见的按钮"。
-                              palette.color(QPalette::WindowText)));
+        applyFilterButtonStyle(m_filterButtons.at(i), levelAt(i), palette);
     }
     // 记下这一趟用的是哪一档中性灰：`changeEvent()` 拿它当"真的换了主题没有"的判据
     // （这两个事件来得比主题变化勤得多）。

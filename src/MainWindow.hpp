@@ -1829,7 +1829,7 @@ private:
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
-    /// 开「Java 管理」那一页（设置页「启动」栏那颗按钮），打开后在后台重扫一遍盘。
+    /// 开「Java 管理」那一页（设置页「游戏」栏那颗按钮），打开后在后台重扫一遍盘。
     void openJavaManage();
     /// 把 m_localJavaVersions 里的四个主版本灌进那一页。
     void pushJavaRowsToPage();
@@ -1974,6 +1974,9 @@ private:
     // / 「显示游戏日志」开关。关掉**不关已经开着的那些窗**（用户可能正在读崩溃信息）；
     // / 打开之后从下一行输出开始就会开窗（这是刻意的，见 showGameLogLine 的说明）。
     void onShowGameLogChanged();
+    void onGameLogWindowModeChanged();
+    void onServerConsoleStyleChanged();
+    void onServerConsoleBehaviorChanged();
     /// 设置页「每日一言」那个开关：立刻落盘，开着就按当前日期取一句（关着不发任何请求）。
     void onDailyQuoteChanged();
     // ---------- 「启动提醒」那两条（设置页里同一组） ----------
@@ -2247,7 +2250,7 @@ private:
     void releaseFileOperationBusy(const QString &versionId);
 
     // ------------------------------------------------------------------
-    // 启动前那两条提醒（设置页「启动 → 启动前」）
+    // 启动前那两条提醒（设置页「游戏 → 启动前」）
     // NOTE: 设置页那一栏叫「提示」（启动 / 游戏 / 提示 / 个性化 / 下载），组标题是
     // 「启动前提醒」，同栏里还有第三条（实例的 Java 对不上时问一句）。
     // ------------------------------------------------------------------
@@ -2381,8 +2384,8 @@ private:
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
     quint64 m_pendingInstalledRefreshToken = 0;
-    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 最近 / 全部）。只列当前
-    /// 游戏文件夹的实例，只负责切当前实例；管理动作在弹层底部那颗「管理全部实例」后面。
+    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只列当前游戏文件夹的
+    /// 实例，只负责切当前实例；管理动作在弹层底部那颗「管理全部实例」后面。
     void openHomeInstancePicker();
     QList<MainWindowUI::HomePickerInstance> currentFolderInstancePickerRows(const QString &currentId) const;
     /// 实例页那张树重灌一遍 —— **搜索与筛选走的就是这一条**。

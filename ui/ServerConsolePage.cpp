@@ -47,10 +47,10 @@ QLabel *makeMutedLabel(QWidget *parent, const QString &objectName) {
 }
 
 void formatLogBlocks(const QTextBlock &first, const QTextBlock &last, RuntimeOutputModel::Level level,
-                     const QPalette &palette) {
+                     const QPalette &palette, bool colors) {
     QTextCursor cursor(first);
     cursor.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
-    GameLogWindow::formatLogRange(cursor, static_cast<GameLogWindow::LogLevel>(level), palette, true);
+    GameLogWindow::formatLogRange(cursor, static_cast<GameLogWindow::LogLevel>(level), palette, colors);
 }
 
 }  // namespace
@@ -60,9 +60,17 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
     setObjectName(MainWindowUI::serverConsolePageName());
     setWindowTitle(consoleTitle());
     resize(880, 620);
+    const auto logTokens = Theme::tokens();
+    QPalette logPalette = palette();
+    logPalette.setColor(QPalette::Window, logTokens.logWindow);
+    logPalette.setColor(QPalette::Button, logTokens.logToolbar);
+    logPalette.setColor(QPalette::Base, logTokens.logBase);
+    logPalette.setColor(QPalette::Text, Theme::isDark() ? QColor("#D5DEE3") : QColor("#202020"));
+    logPalette.setColor(QPalette::PlaceholderText, logTokens.logHint);
+    setPalette(logPalette);
 
     auto *box = new QVBoxLayout(body());
-    box->setContentsMargins(12, 12, 12, 12);
+    box->setContentsMargins(20, 10, 20, 14);
     box->setSpacing(10);
 
     // ---------- 顶上：哪一个服务端 + 它现在什么状态 ----------
@@ -85,26 +93,44 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
         box->addWidget(row);
     }
 
-    // ---------- 搜索 / 显示多少行 / 导出 ----------
-    //
-    // 这三件和游戏日志窗**共用同一份模型与文案**（`RuntimeOutputModel`）：搜索是大小写
-    // 不分的子串，显示上限只影响视图，导出拿的永远是整份日志。
+    // ---------- 顶上那排：五档筛选 + 搜索 / 行数上限 / 导出（与游戏日志窗一致） ----------
     {
-        auto *row = new QWidget(this);
-        auto *layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(8);
-        m_searchEdit = MainWindowPageLayout::makeSearchEdit(row, searchEditName(), searchPlaceholderText());
+        m_filterButtons = QVector<QToolButton *>(RuntimeOutputModel::levelCount(), nullptr);
+        auto *filters = new QHBoxLayout;
+        filters->setSpacing(6);
+        for (int i = 0; i < RuntimeOutputModel::levelCount(); ++i) {
+            const auto level = RuntimeOutputModel::levelAt(i);
+            const auto logLevel = static_cast<GameLogWindow::LogLevel>(level);
+            auto *filter = new QToolButton(this);
+            filter->setObjectName(GameLogWindow::filterButtonName(logLevel));
+            filter->setText(GameLogWindow::filterButtonText(logLevel, 0));
+            filter->setCheckable(true);
+            filter->setChecked(true);
+            filter->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            filter->setToolTip(GameLogWindow::filterButtonTooltip());
+            Theme::markChipShape(filter);
+            connect(filter, &QToolButton::toggled, this, [this, level](bool visible) {
+                m_model.setLevelVisible(level, visible);
+                rebuildView();
+            });
+            m_filterButtons[i] = filter;
+            filters->addWidget(filter);
+        }
+        filters->addStretch(1);
+
+        m_searchEdit = MainWindowPageLayout::makeSearchEdit(this, searchEditName(), searchPlaceholderText());
         InputSizing::longValue(m_searchEdit, QStringLiteral("搜索框：筛选日志行，关键词长度不定"));  // i18n-ignore
         m_searchEdit->setToolTip(
             QCoreApplication::translate("ServerConsolePage", "只筛选当前显示的行；「导出日志…」仍导出完整日志。"));
+        m_searchEdit->setMinimumWidth(220);
+        m_searchEdit->setMaximumWidth(300);
         connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
             m_model.setSearchText(text);
             rebuildView();
         });
-        layout->addWidget(m_searchEdit, 1);
+        filters->addWidget(m_searchEdit);
 
-        m_lineLimitCombo = new QComboBox(row);
+        m_lineLimitCombo = new QComboBox(this);
         m_lineLimitCombo->setObjectName(lineLimitComboName());
         for (int limit : RuntimeOutputModel::lineLimitChoices()) {
             m_lineLimitCombo->addItem(RuntimeOutputModel::lineLimitText(limit), limit);
@@ -112,8 +138,7 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
         m_lineLimitCombo->setToolTip(
             QCoreApplication::translate("ServerConsolePage", "仅影响显示，日志本身不会减少。"));
         m_lineLimitCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        m_lineLimitCombo->setMinimumContentsLength(8);
-        // 滚轮防护：这是一页"滚着看输出"的地方，鼠标划过下拉框的机会不少。
+        m_lineLimitCombo->setMinimumContentsLength(12);
         WheelGuard::install(m_lineLimitCombo);
         for (int i = 0; i < m_lineLimitCombo->count(); ++i) {
             if (m_lineLimitCombo->itemData(i).toInt() == m_model.displayLimit()) {
@@ -124,54 +149,57 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
         connect(m_lineLimitCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
             setDisplayLineLimit(RuntimeOutputModel::lineLimitOfIndex(index));
         });
-        layout->addWidget(m_lineLimitCombo, 0);
+        filters->addWidget(m_lineLimitCombo);
 
-        m_exportButton = new QPushButton(QCoreApplication::translate("ServerConsolePage", "导出日志…"), row);
+        m_exportButton = new QPushButton(QCoreApplication::translate("ServerConsolePage", "导出日志…"), this);
         m_exportButton->setObjectName(exportLogButtonName());
         m_exportButton->setToolTip(
             QCoreApplication::translate("ServerConsolePage", "将控制台全部输出保存为文本文件（含被筛选排除的行）。"));
-        // 只读、低频 ⇒ Ghost（和游戏日志窗那两颗导出键同一档）。
         Theme::markButton(m_exportButton, Theme::ButtonKind::Ghost);
         connect(m_exportButton, &QPushButton::clicked, this,
                 &ServerConsolePage::exportLogRequested);
-        layout->addWidget(m_exportButton, 0);
-        box->addWidget(row);
+        filters->addWidget(m_exportButton, 0);
+        box->addLayout(filters);
+        refreshFilterButtonStyles();
     }
+
+    m_hintLabel = new QLabel(hintText(), this);
+    m_hintLabel->setObjectName(hintLabelName());
+    m_hintLabel->setWordWrap(true);
+    {
+        QFont hintFont = m_hintLabel->font();
+        hintFont = Theme::textFont(hintFont, Theme::TextRole::Caption);
+        m_hintLabel->setFont(hintFont);
+        QPalette hintPalette = m_hintLabel->palette();
+        const QColor hintInk = logPalette.color(QPalette::PlaceholderText);
+        hintPalette.setColor(QPalette::PlaceholderText, hintInk);
+        hintPalette.setColor(QPalette::WindowText, hintInk);
+        m_hintLabel->setPalette(hintPalette);
+    }
+    box->addWidget(m_hintLabel);
 
     m_exportFeedback = makeMutedLabel(this, QStringLiteral("serverConsoleExportFeedback"));
     m_exportFeedback->setWordWrap(true);
     m_exportFeedback->hide();
     box->addWidget(m_exportFeedback);
 
-    auto *levels = new QHBoxLayout;
-    for (int i = 0; i < RuntimeOutputModel::levelCount(); ++i) {
-        const auto level = RuntimeOutputModel::levelAt(i);
-        const auto logLevel = static_cast<GameLogWindow::LogLevel>(level);
-        auto *filter = new QToolButton(this);
-        filter->setObjectName(GameLogWindow::filterButtonName(logLevel));
-        filter->setText(GameLogWindow::levelName(logLevel));
-        filter->setCheckable(true);
-        filter->setChecked(true);
-        Theme::markChipShape(filter);
-        connect(filter, &QToolButton::toggled, this, [this, level](bool visible) {
-            m_model.setLevelVisible(level, visible);
-            rebuildView();
-        });
-        levels->addWidget(filter);
-    }
-    levels->addStretch();
-    box->addLayout(levels);
-
     // ---------- 中间那一大片：它的输出 ----------
     {
         m_logView = new RuntimeLogView(this);
         m_logView->setObjectName(MainWindowUI::serverConsoleLogName());
+        m_logView->setPalette(logPalette);
+        m_logView->viewport()->setPalette(logPalette);
+        const QColor base = logTokens.logBase;
+        m_logView->setStyleSheet(
+            QStringLiteral("QPlainTextEdit { background-color: rgba(%1, %2, %3, %4); color: %5;"
+                           " border: none; border-radius: 10px; }")
+                .arg(base.red()).arg(base.green()).arg(base.blue())
+                .arg(Theme::isDark() ? 115 : 140)
+                .arg(logPalette.color(QPalette::Text).name()));
         m_logView->setReadOnly(true);
-        // 等宽字体：服务端那些日志是对着列的（时间戳 / 级别 / 正文），比例字体一读就歪。
-        // 问 `QFontDatabase` 要系统那一个，不写死字体名 —— 写死的话换台机器就退回去了。
-        QFont logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        m_logView->setFont(logFont);
-        m_logView->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        m_logView->setFont(GameLogWindow::logFont());
+        m_logView->setLineWrapMode(QPlainTextEdit::NoWrap);
+        m_logView->setPlaceholderText(GameLogWindow::emptyPlaceholderText());
         box->addWidget(m_logView, 1);
     }
 
@@ -304,6 +332,7 @@ void ServerConsolePage::setMaxLines(int lines) {
     if (m_logView != nullptr) {
         m_logView->setMaximumBlockCount(viewBlockLimit());
     }
+    updateFilterButtons();
 }
 
 int ServerConsolePage::viewBlockLimit() const {
@@ -324,7 +353,7 @@ void ServerConsolePage::rebuildView() {
     shown.reserve(lines.size());
     for (const auto &line : lines) shown.append(line.text);
     m_logView->setPlainText(shown.join(QLatin1Char('\n')));
-    if (m_logColors && !lines.isEmpty()) {
+    if (!lines.isEmpty()) {
         QTextCursor edit(m_logView->document());
         edit.beginEditBlock();
         QTextBlock block = m_logView->document()->begin();
@@ -335,11 +364,12 @@ void ServerConsolePage::rebuildView() {
                 block = block.next();
                 ++i;
             }
-            formatLogBlocks(first, block, level, m_logView->palette());
+            formatLogBlocks(first, block, level, m_logView->palette(), m_logColors);
             block = block.next();
         }
         edit.endEditBlock();
     }
+    updateFilterButtons();
     // 落到最底下：用户开这一页十有八九是来看"刚才那几行"的。
     m_logView->moveCursor(QTextCursor::End);
     m_logView->ensureCursorVisible();
@@ -348,11 +378,9 @@ void ServerConsolePage::rebuildView() {
     if (m_model.lines().isEmpty()) {
         m_logView->setPlaceholderText(QCoreApplication::translate("ServerConsolePage", "等待服务端输出日志…"));
     } else if (m_model.matchingLineCount() == 0) {
-        m_logView->setPlaceholderText(
-            m_model.searchText().isEmpty()
-                ? QCoreApplication::translate("ServerConsolePage", "当前筛选下无日志。")
-                : QCoreApplication::translate("ServerConsolePage", "无匹配的日志。请更换关键词，"
-                                                                   "或清空搜索框。"));
+        m_logView->setPlaceholderText(m_model.searchText().isEmpty()
+            ? GameLogWindow::filteredOutPlaceholderText()
+            : GameLogWindow::searchEmptyPlaceholderText());
     } else {
         m_logView->setPlaceholderText(QString());
     }
@@ -376,6 +404,7 @@ void ServerConsolePage::appendLine(const QString &line) {
     const bool evictedVisibleCandidate = m_model.lineCount() == m_model.capacity() &&
         m_model.matches(m_model.lines().constFirst());
     const auto level = m_model.addLine(line);
+    updateFilterButtons();
     const bool matches = m_model.matches(level, line);
     auto *scroll = m_logView->verticalScrollBar();
     const bool follow = scroll->value() == scroll->maximum();
@@ -390,10 +419,8 @@ void ServerConsolePage::appendLine(const QString &line) {
     }
     if (matches) {
         m_logView->appendPlainText(line);
-        if (m_logColors) {
-            const QTextBlock last = m_logView->document()->lastBlock();
-            formatLogBlocks(last, last, level, m_logView->palette());
-        }
+        const QTextBlock last = m_logView->document()->lastBlock();
+        formatLogBlocks(last, last, level, m_logView->palette(), m_logColors);
         if (follow) scroll->setValue(scroll->maximum());
     }
 }
@@ -453,6 +480,53 @@ void ServerConsolePage::setDisplayLineLimit(int limit) {
 
 QString ServerConsolePage::searchPlaceholderText() {
     return QCoreApplication::translate("ServerConsolePage", "在此控制台中搜索…（不区分大小写）");
+}
+
+QString ServerConsolePage::hintText() {
+    return QCoreApplication::translate("ServerConsolePage", "此窗口显示本次运行的服务端日志。关闭窗口后，服务端会继续运行。");
+}
+
+QToolButton *ServerConsolePage::getFilterButton(GameLogWindow::LogLevel level) const {
+    const int index = GameLogWindow::levelIndex(level);
+    return index >= 0 && index < m_filterButtons.size() ? m_filterButtons.at(index) : nullptr;
+}
+
+int ServerConsolePage::lineCountFor(GameLogWindow::LogLevel level) const {
+    return m_model.countFor(static_cast<RuntimeOutputModel::Level>(int(level)));
+}
+
+void ServerConsolePage::refreshFilterButtonStyles() {
+    const QPalette &palette = this->palette();
+    for (int i = 0; i < RuntimeOutputModel::levelCount(); ++i) {
+        GameLogWindow::applyFilterButtonStyle(
+            m_filterButtons.value(i),
+            static_cast<GameLogWindow::LogLevel>(RuntimeOutputModel::levelAt(i)), palette);
+    }
+    m_lastSwitchOff = GameLogWindow::switchOffColor(palette);
+}
+
+void ServerConsolePage::updateFilterButtons() {
+    for (int i = 0; i < m_filterButtons.size(); ++i) {
+        if (QToolButton *button = m_filterButtons.at(i)) {
+            const auto level = GameLogWindow::levelAt(i);
+            button->setText(GameLogWindow::filterButtonText(level, lineCountFor(level)));
+        }
+    }
+}
+
+void ServerConsolePage::changeEvent(QEvent *event) {
+    ChromeDialog::changeEvent(event);
+    if (event->type() != QEvent::PaletteChange && event->type() != QEvent::StyleChange) {
+        return;
+    }
+    if (m_logView == nullptr) {
+        return;
+    }
+    if (GameLogWindow::switchOffColor(palette()) == m_lastSwitchOff) {
+        return;
+    }
+    refreshFilterButtonStyles();
+    rebuildView();
 }
 
 bool ServerConsolePage::stepHistory(int delta) {

@@ -108,9 +108,13 @@ int MwActivitySelectionCheck() {
             ActivityCenterController seenOnly;
             seenOnly.tasks()->setHistoryPath(path);
             seenOnly.loadHistory();
-            expect(!seenOnly.isUnreadFailure(failed) && seenOnly.isUnreadFailure(other) &&
-                       !seenOnly.item(seenOnly.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,
-                   "visible failure stays seen after restart and still needs attention");
+            expect(!seenOnly.isUnreadFailure(failed) && !seenOnly.isUnreadFailure(other) &&
+                       !seenOnly.item(seenOnly.tasks()->snapshot(failed), false, false, false).attentionAcknowledged &&
+                       !seenOnly.item(seenOnly.tasks()->snapshot(other), false, false, false).attentionAcknowledged,
+                   "restart does not restore red-dot unread failures; old failures still need attention");
+            expect(seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).attentionCount == 2 &&
+                       !seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).hasFailure,
+                   "restart leaves attention count intact without reviving the old red dot");
         }
         activity.markAllViewed();
         expect(!activity.item(activity.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,

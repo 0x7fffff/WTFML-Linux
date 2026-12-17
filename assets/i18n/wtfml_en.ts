@@ -11239,8 +11239,8 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>"%1" requires Java %2, but launched with Java %3.</translation>
         </message>
         <message>
-            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 启动」中调低内存分配。</source>
-            <translation>Game is allocated %1 MB heap memory, while system memory is %2 MB. The game may fail to launch or exit unexpectedly. Lower memory allocation in "Settings → Launch".</translation>
+            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 游戏」中调低内存分配。</source>
+            <translation>Game is allocated %1 MB heap memory, while system memory is %2 MB. The game may fail to launch or exit unexpectedly. Lower memory allocation in "Settings → Game".</translation>
         </message>
         <message>
             <source>游戏分配了 %1 MB 堆内存，超过设备总内存 %2 MB 的四分之三。请为系统和其他程序预留内存。</source>
@@ -11279,8 +11279,8 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>No ERROR or Fatal found in log. Confirm whether the game exited normally or the world save is open elsewhere.</translation>
         </message>
         <message>
-            <source>游戏进程退出前未生成日志。请在「设置 → 启动」中确认 Java 路径及内存分配。</source>
-            <translation>Game exited before generating logs. Check Java path and memory settings under "Settings → Launch".</translation>
+            <source>游戏进程退出前未生成日志。请在「设置 → 游戏」中确认 Java 路径及内存分配。</source>
+            <translation>Game exited before generating logs. Check Java path and memory settings under "Settings → Game".</translation>
         </message>
     </context>
     <context>
@@ -17947,8 +17947,8 @@ Retry, or install Java and choose "Detect Java". You can also pick a runtime in 
             <translation>Launch anyway</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
-            <translation>Turn this off in Settings → Launch → Before launch → Confirm rapid relaunch.</translation>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「重复启动时确认」）。</source>
+            <translation>Turn this off in Settings → Game → Before launch → Confirm rapid relaunch.</translation>
         </message>
         <message>
             <source>进入单人世界可能会丢失进度</source>
@@ -17963,8 +17963,8 @@ Retry, or install Java and choose "Detect Java". You can also pick a runtime in 
 Opening the same world simultaneously will let later saves overwrite earlier changes and may corrupt the world save.</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
-            <translation>Turn this off in Settings → Launch → Before launch → Warn if already running.</translation>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「同一实例已运行时提醒」）。</source>
+            <translation>Turn this off in Settings → Game → Before launch → Warn if already running.</translation>
         </message>
         <message>
             <source>启动已取消：启动器正在关闭。</source>
@@ -18499,8 +18499,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>%1 games are already running (limit %2). Close some before launching another.</translation>
         </message>
         <message>
-            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 启动 → Java 管理」中指定 Java。</source>
-            <translation>Java not found: none set in Settings and no java in system PATH. Set one in Settings → Launch → Manage Java.</translation>
+            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 游戏 → Java 管理」中指定 Java。</source>
+            <translation>Java not found: none set in Settings and no java in system PATH. Set one in Settings → Game → Manage Java.</translation>
         </message>
         <message>
             <source>未找到 Java 可执行文件：%1</source>
@@ -18640,6 +18640,18 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>已保存垃圾回收器：%1</source>
             <translation>Garbage collector saved: %1</translation>
+        </message>
+        <message>
+            <source>游戏日志：不显示日志窗口。</source>
+            <translation>Game log: don't show the log window.</translation>
+        </message>
+        <message>
+            <source>游戏日志：显示日志窗口，游戏正常退出后自动关闭。</source>
+            <translation>Game log: show the log window and close it after the game exits normally.</translation>
+        </message>
+        <message>
+            <source>游戏日志：显示日志窗口，保持开启。</source>
+            <translation>Game log: show the log window and keep it open.</translation>
         </message>
     </context>
     <context>
@@ -22035,6 +22047,38 @@ Exit details: %4
             <source>由 JVM 决定</source>
             <translation>JVM default</translation>
         </message>
+    <message>
+        <source>不显示日志窗口</source>
+        <translation>Do not show log window</translation>
+    </message>
+    <message>
+        <source>显示日志窗口，游戏正常退出后自动关闭</source>
+        <translation>Show log window and close it after the game exits normally</translation>
+    </message>
+    <message>
+        <source>显示日志窗口，保持开启</source>
+        <translation>Show log window and keep it open</translation>
+    </message>
+    <message>
+        <source>使用系统原生控制台</source>
+        <translation>Use system console</translation>
+    </message>
+    <message>
+        <source>使用启动器内置控制台</source>
+        <translation>Use built-in launcher console</translation>
+    </message>
+    <message>
+        <source>启动服务端后自动开启，停止后自动关闭</source>
+        <translation>Open automatically when the server starts and close when it stops</translation>
+    </message>
+    <message>
+        <source>自行开启和关闭</source>
+        <translation>Open and close manually</translation>
+    </message>
+    <message>
+        <source>自动开启，手动关闭</source>
+        <translation>Open automatically, close manually</translation>
+    </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -22564,6 +22608,10 @@ Exit details: %4
         <message>
             <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
             <translation>ZGC needs Java 15 or newer; ShenandoahGC needs Java 17 or newer. Unsupported versions are skipped.</translation>
+        </message>
+        <message>
+            <source>服务端控制台</source>
+            <translation>Server console</translation>
         </message>
     </context>
     <context>
@@ -23169,10 +23217,6 @@ Exit details: %4
             <translation>Pin version</translation>
         </message>
         <message>
-            <source>启动</source>
-            <translation>Launch</translation>
-        </message>
-        <message>
             <source>停止</source>
             <translation>Stop</translation>
         </message>
@@ -23619,12 +23663,16 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Logs</translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
-            <translation>No background tasks</translation>
+            <source>任务中心</source>
+            <translation>Task center</translation>
         </message>
         <message>
             <source>另有 %1 项</source>
             <translation>%1 more</translation>
+        </message>
+        <message>
+            <source>%1 个任务需要处理</source>
+            <translation>Needs attention: %1</translation>
         </message>
         <message>
             <source>（已完成）</source>
@@ -23881,10 +23929,6 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Check dependencies</translation>
         </message>
         <message>
-            <source>游戏日志窗口</source>
-            <translation>Game log window</translation>
-        </message>
-        <message>
             <source>重复启动时确认</source>
             <translation>Confirm rapid relaunch</translation>
         </message>
@@ -23957,8 +24001,8 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Server running</translation>
         </message>
         <message>
-            <source>未运行</source>
-            <translation>Not running</translation>
+            <source>无任务</source>
+            <translation>No tasks</translation>
         </message>
         <message>
             <source>异常退出</source>
@@ -24059,6 +24103,26 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>没有可用的游戏目录</source>
             <translation>No game directories available</translation>
+        </message>
+        <message>
+            <source>启动游戏时启动游戏日志窗口</source>
+            <translation>Open the game log window when launching a game</translation>
+        </message>
+        <message>
+            <source>日志窗口独立性</source>
+            <translation>Log window persistence</translation>
+        </message>
+        <message>
+            <source>决定日志窗口关闭相关</source>
+            <translation>Controls how the log window closes.</translation>
+        </message>
+        <message>
+            <source>控制台样式</source>
+            <translation>Console style</translation>
+        </message>
+        <message>
+            <source>控制台行为</source>
+            <translation>Console behavior</translation>
         </message>
     </context>
     <context>
@@ -34089,14 +34153,6 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Saves world data and exits cleanly (recommended).</translation>
         </message>
         <message>
-            <source>当前筛选下无日志。</source>
-            <translation>No logs match the current filter.</translation>
-        </message>
-        <message>
-            <source>无匹配的日志。请更换关键词，或清空搜索框。</source>
-            <translation>No matching logs. Try another keyword or clear the search box.</translation>
-        </message>
-        <message>
             <source>在此控制台中搜索…（不区分大小写）</source>
             <translation>Search console… (case-insensitive)</translation>
         </message>
@@ -34123,6 +34179,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>%1 · 服务端控制台</source>
             <translation>%1 · Server Console</translation>
+        </message>
+        <message>
+            <source>此窗口显示本次运行的服务端日志。关闭窗口后，服务端会继续运行。</source>
+            <translation>This window shows the server log for this run. The server keeps running after the window closes.</translation>
         </message>
     </context>
     <context>
@@ -34250,8 +34310,8 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>ServerInstallController</name>
         <message>
-            <source>未找到可运行服务端安装器的 Java。请在「设置 → 启动 → Java 管理」中选择兼容版本。</source>
-            <translation>No Java found to run the server installer. Choose a compatible version in Settings → Launch → Manage Java.</translation>
+            <source>未找到可运行服务端安装器的 Java。请在「设置 → 游戏 → Java 管理」中选择兼容版本。</source>
+            <translation>No Java found to run the server installer. Choose a compatible version in Settings → Game → Manage Java.</translation>
         </message>
         <message>
             <source>服务端安装超过 %1 秒，已停止。部分文件已保留，请检查网络后修复。</source>

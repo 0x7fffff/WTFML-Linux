@@ -1,13 +1,14 @@
 /**
  * @file InstanceGroupDelegate.hpp
- * @brief 实例树代理：绘制分组头，以及实例行右侧的设置/置顶/删除按钮。
+ * @brief 实例树代理：绘制分组头，以及实例行右侧的快捷操作。
  *
- * 只有带 `groupIdRole()` 的行按组头绘制；其余行交给基类。行尾按钮不是控件，几何由本文件
- * 的 `...Rect()` / `...GlyphRect()` 统一给出，paint、eventFilter 和 helpEvent 共用同一份，
- * 避免点击区域与画出来的位置错位。
+ * 只有带 `groupIdRole()` 的行按组头绘制；其余行交给基类。组行行尾那颗齿轮不是控件，几何由
+ * 本文件的 `gearRect()` / `gearGlyphRect()` 统一给出，paint、eventFilter 和 helpEvent 共用
+ * 同一份，避免点击区域与画出来的位置错位。
  *
- * 实例行（实例页）按 ListRowDelegate 画：40 封面 + 两行字 + 行尾元信息，悬停换成文件夹 / 更多 / 启动，
- * 实例和预设共用行布局。预设的操作在详情页，因此关闭行内快捷操作。
+ * 实例行（实例页）按 ListRowDelegate 的 Instance 布局画：40 封面 + 两行字 + 行尾元信息，
+ * 悬停换成文件夹 / 收藏星标 / 删除垃圾桶 / 启动，实例和预设共用行布局。预设的操作在详情页，
+ * 因此关闭行内快捷操作。
  */
 #pragma once
 
@@ -79,8 +80,9 @@ public:
     static QRect chevronRect(const QRect &row);
 
     /// 光标落在行里某颗按钮上就说那一句，没落在任何一个上就是空串。
-    /// 组行：那颗齿轮（`rowGroupGearTipText()`）；实例行：悬停快捷操作文件夹 / 更多 / 启动
-    /// （几何是 `ListRowDelegate::actionRect()`，文案从 MainWindowUI 取）。
+    /// 组行：那颗齿轮（`rowGroupGearTipText()`）；实例行：悬停快捷操作文件夹 / 收藏 / 删除 /
+    /// 启动（几何是 `ListRowDelegate::actionRect(..., ActionLayout::Instance)`，文案从
+    /// MainWindowUI 取）。
     static QString rowActionTip(const QModelIndex &index, const QRect &row, const QPoint &pos);
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
