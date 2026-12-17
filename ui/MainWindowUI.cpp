@@ -1236,12 +1236,16 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
             text->setVisible(!collapsed);
         }
         if (auto *card = taskSummaryButton->layout()) {
-            card->setContentsMargins(collapsed ? QMargins(8, 8, 8, 8) : QMargins(10, 8, 10, 8));
+            card->setContentsMargins(collapsed
+                                         ? QMargins(8, 8, 8, 8)
+                                         : QMargins(MainWindowUI::bottomBarRailRowInset(), 8,
+                                                    MainWindowUI::bottomBarRailRowRightPadding() + 2, 8));
+            card->setSpacing(collapsed ? 0 : MainWindowUI::bottomBarRailIconGap());
         }
         m_railCollapsed = collapsed;
-        // 图标轨里任务卡只剩进度环：没有任务时也把环留着，否则整颗按钮会缩成一块白框。
+        // 那枚环就是任务中心图标：收起、展开、没有任务时都留着，否则整颗按钮会缩成一块白框。
         if (progressBar != nullptr) {
-            progressBar->setVisible(collapsed || m_lastTaskSummary.hasTask);
+            progressBar->setVisible(true);
         }
         if (taskFailureBadge != nullptr) {
             taskFailureBadge->setVisible(collapsed && m_lastTaskSummary.unreadFailure);

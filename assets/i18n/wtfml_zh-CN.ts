@@ -23211,11 +23211,15 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
+            <source>任务中心</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>另有 %1 项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个任务需要处理</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23548,7 +23552,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未运行</source>
+            <source>无任务</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
