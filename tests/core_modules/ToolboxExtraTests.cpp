@@ -107,8 +107,9 @@ void runToolboxExtraTests() {
 
         const QString material = Beacon::materialText(1, 164);
         check(material.contains(QStringLiteral("164 块金块"))
-                  && material.contains(QStringLiteral("1476 个金锭")),
-              "★★ ZAI1b 折算那一句把方块与锭都写出来", material);
+                  && material.contains(QStringLiteral("1476 个金锭"))
+                  && material.contains(QStringLiteral("= 64×23 + 4")),
+              "★★ ZAI1b 折算那一句把方块与锭都写出来，并按 64 一组换算成「几组 + 几个」", material);
         check(Beacon::materialText(9, 164).contains(QStringLiteral("无效的信标底座方块")),
               "ZAI1b 材质下标越界时说「认不出」，不装作知道");
 

@@ -102,12 +102,12 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
         page.setBeaconResult(demoText(
             "4 级信标：范围 50 格，底座共 164 块。\n• 第 4 层：9 × 9 = 81 块（最上面那层固定 3 × 3）\n"
             "• 效果：速度、急迫、抗性提升、跳跃提升、力量、再生\n• 信标放在金字塔正中间，上方留出天空（可用玻璃）\n\n"
-            "164 块铁块 = 1476 个铁锭（每块 9 个）\n每颗信标另需 3 块黑曜石 + 1 颗下界之星 + 5 块玻璃（合成表：底下 3 块黑曜石、"
+            "164 块铁块 = 1476 个铁锭 = 64×23 + 4（每块 9 个）\n每颗信标另需 3 块黑曜石 + 1 颗下界之星 + 5 块玻璃（合成表：底下 3 块黑曜石、"
             "中间一颗下界之星、四周 5 块玻璃）。",
             "Tier 4 Beacon: 50-block range, 164 base blocks total.\n• Layer 4: 9 × 9 = 81 blocks (top layer is always 3 × 3)\n"
             "• Effects: Speed, Haste, Resistance, Jump Boost, Strength, Regeneration\n"
             "• Place the beacon at the center of the pyramid with sky access above (glass is allowed)\n\n"
-            "164 Blocks of Iron = 1,476 Iron Ingots (9 per block)\nEach beacon also requires 3 Obsidian + 1 Nether Star + 5 Glass."));
+            "164 Blocks of Iron = 1,476 Iron Ingots = 64×23 + 4 (9 per block)\nEach beacon also requires 3 Obsidian + 1 Nether Star + 5 Glass."));
         page.setBeamLayers({0, 1, 2, 1, 0});
         page.setBeamResult({QColor(255, 255, 255), QColor(255, 140, 0), QColor(0, 0, 255), QColor(255, 140, 0), QColor(255, 255, 255)},
                            demoText("第 1 层 / 白色玻璃 → 白\n第 2 层 / 橙色玻璃 → 橙\n第 3 层 / 蓝色玻璃 → 蓝\n"
