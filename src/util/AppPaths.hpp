@@ -390,9 +390,30 @@ inline QString taskHistoryPath() {
     return launcherDataDir() + QStringLiteral("/wtfml.tasks");
 }
 
+/// 旧布局的任务账本：升级前放在 `<默认游戏目录>/wtfml.tasks`，只用于首次读取迁移。
+inline QString legacyTaskHistoryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
+}
+
 /// 直链下载恢复记录：`<启动器目录>/WTFML/wtfml.download-recovery`（和任务账本同目录）。
 inline QString downloadRecoveryPath() {
     return launcherDataDir() + QStringLiteral("/wtfml.download-recovery");
+}
+
+/// 旧布局的直链下载恢复记录：升级前放在 `<默认游戏目录>/wtfml.download-recovery`。
+inline QString legacyDownloadRecoveryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.download-recovery");
+}
+
+/// 旧布局的自管 Java 目录。旧版按当前游戏目录存，升级后启动器目录统一管理；
+/// 扫描时把默认游戏目录与当前游戏目录都找一遍，不移动用户已有的运行时。
+inline QStringList legacyJavaDirs() {
+    QStringList dirs;
+    for (const QString &gameDir : {defaultMinecraftDir(), minecraftDir()}) {
+        const QString dir = QDir(gameDir).filePath(QStringLiteral("java"));
+        if (!dirs.contains(dir)) dirs.append(dir);
+    }
+    return dirs;
 }
 
 /// 下载下来的第三方安装器 jar 的落脚处：

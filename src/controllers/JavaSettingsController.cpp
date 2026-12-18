@@ -161,7 +161,9 @@ void JavaSettingsController::refreshList() {
     const QString root = AppPaths::javaDir();
     const auto provider = m_host.scanJava;
     queueDiscovery([root, provider] {
-        return provider ? provider(root) : GlobalJavaSettings::scanLocalJavaVersions(root);
+        if (provider) return provider(root);
+        return root == AppPaths::javaDir() ? GlobalJavaSettings::scanLocalJavaVersions()
+                                           : GlobalJavaSettings::scanLocalJavaVersions(root);
     });
 }
 

@@ -8,6 +8,7 @@
 
 #include "agent/AgentPaths.hpp"
 #include "download/DownloadCache.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
@@ -160,6 +161,28 @@ void runAgentPathLayoutTests() {
               "产品布局：本地数据根与断点续传仍在 %LOCALAPPDATA%/WTFML");
         AppPaths::setLauncherDataRootOverride(QString());
         AppPaths::setMinecraftDir(oldMinecraft);
+    }
+
+    // ---------- 升级后读取旧版任务账本 ----------
+    {
+        const QString restoreGame = AppPaths::minecraftDir();
+        AppPaths::setLauncherDataRootOverride(fixture.path() + QStringLiteral("/migrate-launcher"));
+        AppPaths::setMinecraftDir(fixture.path() + QStringLiteral("/migrate-game"));
+        Tasks::TaskSnapshot legacyTask;
+        legacyTask.id = 7;
+        legacyTask.kind = Tasks::TaskKind::Other;
+        legacyTask.state = Tasks::TaskState::Succeeded;
+        legacyTask.title = QStringLiteral("legacy task");
+        const QString legacyPath = AppPaths::legacyTaskHistoryPath();
+        const QString currentPath = AppPaths::taskHistoryPath();
+        check(Tasks::save(legacyPath, {legacyTask}), "任务历史迁移：旧版账本可写");
+        const QList<Tasks::TaskSnapshot> loaded = Tasks::load(currentPath);
+        check(loaded.size() == 1 && loaded.first().title == QStringLiteral("legacy task") &&
+                  QFileInfo::exists(currentPath),
+              "任务历史迁移：升级后读到旧任务并复制到启动器目录",
+              QString::number(loaded.size()));
+        AppPaths::setLauncherDataRootOverride(QString());
+        AppPaths::setMinecraftDir(restoreGame);
     }
 
     QCoreApplication::instance()->setProperty("wtfml.testAgentDataDir", savedAgentOverride);

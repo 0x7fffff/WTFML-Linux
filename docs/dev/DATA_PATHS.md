@@ -90,7 +90,7 @@
 | `cache/update-rollback/<实例 id>/` | 实例资源更新的回滚点与原件 |
 | `cache/world-backups/<格子名>/<时间戳>/level.dat` | 世界设置保存前自动保留的 `level.dat`（每个世界保留最近 20 代） |
 
-旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）不再写入，也不会自动搬走。
+旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）不再写入，也不会整体搬走。例外是升级后首次读取：任务账本 `wtfml.tasks` 和直链下载恢复记录 `wtfml.download-recovery` 会从默认游戏目录复制到启动器目录；旧 `java/` 目录只参与扫描发现，不移动运行时文件。
 
 ## 5. `%LOCALAPPDATA%\WTFML`
 
