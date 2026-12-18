@@ -2738,7 +2738,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     glassList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; }"
                                             "QListWidget::item { padding: 3px 6px; border-radius: 6px; }"));
     AutoHeight::install(glassList, kBeamBodyHeight);  // 与旁边光柱预览同高起步
-    // 上移 / 下移 / 删除：一组小图标钮，靠右挨着「添加」那一行。
+    // 上移 / 下移 / 删除：一组小图标钮，和卡片标题放在同一行，省出列表高度。
     const QList<QPair<Glyph, QString>> actions{{Glyph::Up, QCoreApplication::translate("ToolboxPage", "上移")},
                                                {Glyph::Down, QCoreApplication::translate("ToolboxPage", "下移")},
                                                {Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除")}};
@@ -2774,13 +2774,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     paletteRow->addWidget(m_beamColorName);
     paletteRow->addWidget(glassAdd);
     beamCard->box()->addLayout(paletteRow);
-
-    auto *layerActions = new QHBoxLayout;
-    layerActions->setContentsMargins(0, 0, 0, 0);
-    layerActions->setSpacing(8);
-    layerActions->addStretch(1);
-    for (QWidget *button : group) layerActions->addWidget(button);
-    beamCard->box()->addLayout(layerActions);
+    for (QWidget *button : group) beamHead->addWidget(button);
 
     auto *glassBody = new QHBoxLayout;
     glassBody->setContentsMargins(0, 0, 0, 0);
@@ -3268,8 +3262,8 @@ QWidget *ToolboxPage::buildBannerPanel() {
     body->addWidget(result.card, 2, Qt::AlignTop);
     layout->addLayout(body);
     layout->addStretch(1);
-    // 内容宽 < 640：两块上下叠放。
-    new NarrowFlip(panel, body, 640);
+    // 并排时色板、图层和预览至少要约 700 宽；更窄就上下叠放。
+    new NarrowFlip(panel, body, 720);
 
     const auto pushUndo = [this]() {
         m_bannerUndoStack.append(m_bannerLayers);
