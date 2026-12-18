@@ -381,6 +381,8 @@ void AuthManager::pollDeviceToken() {
     body.addQueryItem(QStringLiteral("device_code"), m_deviceCode);
 
     QNetworkRequest request{QUrl(effectiveOAuthTokenUrl())};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     request.setHeader(QNetworkRequest::ContentTypeHeader,
                       QStringLiteral("application/x-www-form-urlencoded"));
     request.setRawHeader("Accept", "application/json");

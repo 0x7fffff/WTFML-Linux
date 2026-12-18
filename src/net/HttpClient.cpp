@@ -42,6 +42,10 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
         return result;
     }
     QNetworkRequest request{url};
+    // 凭据/API Key 只允许留在原源；跨源重定向由 Qt 直接拒绝，避免把 Authorization、
+    // x-api-key 和 POST 正文（密码、refresh_token、device_code）转发到另一台主机。
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     if (!contentType.isEmpty()) {
         request.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromLatin1(contentType));
     }
