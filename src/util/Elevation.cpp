@@ -22,8 +22,11 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSettings>
 #include <QStorageInfo>
 #include <QUuid>
+
+#include <string>
 
 namespace {
 
@@ -172,6 +175,51 @@ QString winErrorText(DWORD code) {
 
 LPCWSTR wide(const QString &text) { return reinterpret_cast<LPCWSTR>(text.utf16()); }
 
+/// 授权根目录本身或任一上级是重解析点时，ACL 可能被写到链接目标之外。
+bool hasReparsePoint(const QString &path) {
+    QString current = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    while (!current.isEmpty()) {
+        const DWORD attributes = GetFileAttributesW(wide(current));
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            return true;
+        }
+        const QString parent = QFileInfo(current).absolutePath();
+        if (parent.isEmpty() || parent == current) break;
+        current = parent;
+    }
+    return false;
+}
+
+QString executableDirectory() {
+    std::wstring buffer(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
+    if (length == 0 || length >= buffer.size()) return {};
+    return QFileInfo(QString::fromWCharArray(buffer.data(), int(length))).absolutePath();
+}
+
+/// 子进程独立读配置，只允许启动器自带或已在文件夹列表里的游戏根目录。
+bool allowedGrantRoot(const QString &root) {
+    const QString canonical = QFileInfo(root).canonicalFilePath();
+    if (canonical.isEmpty()) return false;
+    const QString clean = QDir::cleanPath(canonical);
+    QSettings settings(QSettings::NativeFormat, QSettings::UserScope,
+                       QStringLiteral("WTFML"), QStringLiteral("WTFML"));
+    QStringList candidates;
+    const QString exeDir = executableDirectory();
+    if (!exeDir.isEmpty()) candidates << QDir(exeDir).filePath(QStringLiteral(".minecraft"));
+    candidates << settings.value(QStringLiteral("Launcher/Folders")).toStringList();
+    candidates << settings.value(QStringLiteral("Launcher/CurrentFolder")).toString();
+    for (const QString &candidate : candidates) {
+        if (candidate.isEmpty()) continue;
+        const QString candidateCanonical = QFileInfo(candidate).canonicalFilePath();
+        const QString candidateClean =
+            QDir::cleanPath(candidateCanonical.isEmpty() ? candidate : candidateCanonical);
+        if (candidateClean.compare(clean, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
+
 /// 给这一个对象（文件或目录）加一条「@p sid 可修改」的继承 ACE。
 /// 已经是这个样子就什么都不做（重复调用不会攒出一串重复 ACE）。
 bool addGrantAce(const QString &path, PSID sid) {
@@ -226,9 +274,16 @@ bool addGrantAce(const QString &path, PSID sid) {
 
 int runGrantAclChild(const QString &rootText, const QString &sidText) {
 #ifdef Q_OS_WIN
+    // 这个分支在 UAC 之后运行；把命令行当成授权凭据就等于把管理员权限交给任意本机程序。
+    if (sidText.compare(currentUserSid(), Qt::CaseInsensitive) != 0) return 14;
+    if (!QDir::isAbsolutePath(rootText)) return 15;
+    const QString root = QDir::cleanPath(QFileInfo(rootText).absoluteFilePath());
+    if (root.isEmpty() || QDir(root).isRoot() || !QFileInfo(root).isDir() ||
+        QFileInfo(root).isSymLink() || hasReparsePoint(root) || !allowedGrantRoot(root)) {
+        return 15;
+    }
     PSID sid = nullptr;
     if (!ConvertStringSidToSidW(wide(sidText), &sid)) return 10;
-    const QString root = QDir::toNativeSeparators(QFileInfo(rootText).absoluteFilePath());
     const bool rootOk = addGrantAce(root, sid);
     bool ok = writable(root);
     if (!ok && rootOk) {
