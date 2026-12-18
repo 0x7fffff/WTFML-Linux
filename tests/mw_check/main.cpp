@@ -3465,7 +3465,7 @@ int main(int argc, char *argv[]) {
         QSettings().sync();
     }
 
-    header("AJ. 启动前那两条提醒：十秒内重复启动 / 同一实例已经在跑（都要拦得住、放得行）");
+    header("AJ. 启动互斥与启动前两条提醒：任务完成前不许再启动 / 同一实例已在跑时确认（都要拦得住、放得行）");
     runLaunchGuardTests();
 
     // NOTE: 排在**最后**：这一节要造一个 MainWindow，而它会顺手改当前身份（见里面对

@@ -1728,6 +1728,10 @@ public:
     QString chooseModpackTargetFolder(const QList<HomePickerFolder> &folders, bool *otherFolder);
     /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
+    /// 启动任务进行中：主页「当前实例」的启动按钮和实例带上的播放钮一并禁用；
+    /// 任务结束（成功 / 失败 / 取消）后恢复。
+    void setHomeLaunchBlocked(bool blocked);
+    bool homeLaunchBlocked() const { return m_homeLaunchBlocked; }
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
     /// 眉题、实例名、元信息三行只换字，整块高度不变。数据由 MainWindow 从任务中心那一项启动任务翻过来。
     struct LaunchCard {
@@ -3091,7 +3095,7 @@ public:
     // 两个勾选框各管一条启动前的确认，默认都是勾上的（理由见 LauncherSettings 那一节）。
     // 行标题与勾选框文字**只此一处** —— 界面、验证工程、提示框上那句小字都引这里。
 
-    /// 第一条：十秒内用同一个身份再启动同一个实例。
+    /// 第一条：同一身份、同一实例已有一份在跑时再启动先问一句。
     static QString warnDuplicateLaunchCheckName() {
         return QStringLiteral("warnDuplicateLaunchCheck");
     }
@@ -4236,6 +4240,8 @@ private:
     BottomBarTaskSummary m_lastTaskSummary;
     /// 当前实例在跑（启动区主按钮写「停止游戏」）。见 setHomeLaunchRunning()。
     bool m_homeLaunchRunning = false;
+    /// 启动任务进行中（主页启动入口禁用）。见 setHomeLaunchBlocked()。
+    bool m_homeLaunchBlocked = false;
     /// 按 m_homeLaunchRunning / m_lastTaskSummary 把启动区主按钮的字、图标、动作对上。
     void syncHomeLaunchButton();
     /// 启动卡片：数据、那一行控件（随启动区重建换父控件，不跟着重建，W 的动画不断）、
