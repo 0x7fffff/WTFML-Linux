@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QListView>
 int UiBeaconBrewingChecks() {
     // ------------------------------------------------------------------
     // 这两件和原来那五件同一个形状：控件只收输入、发信号，算的过程在 controller 那边
@@ -33,12 +34,15 @@ int UiBeaconBrewingChecks() {
             check(beaconFrom->minimum() == 0 && beaconFrom->maximum() == 4
                       && beaconLevel->minimum() == 1 && beaconLevel->maximum() == 4
                       && beaconFrom->value() == 0 && beaconLevel->value() == 4,
-                  "★★ U39 两格转盘的取值范围：已有 0–4（0 = 还没搭）、目标 1–4；默认 0 → 4",
+                  "★★ U39 两格转盘的取值范围：已有 0–4（0 = 无）、目标 1–4；默认 0 → 4",
                   QStringLiteral("%1–%2 / %3–%4")
                       .arg(beaconFrom->minimum())
                       .arg(beaconFrom->maximum())
                       .arg(beaconLevel->minimum())
                       .arg(beaconLevel->maximum()));
+            check(beaconFrom->specialValueText() == QStringLiteral("无"),
+                  "★ U39 已有等级 0 档的文案是「无」（#407 由未搭建改来）",
+                  beaconFrom->specialValueText());
 
             int beaconSignals = 0;
             int lastFrom = -1;
@@ -105,6 +109,19 @@ int UiBeaconBrewingChecks() {
                   QStringLiteral("%1 种药水 / %2 种形态")
                       .arg(brewingPotion->count())
                       .arg(brewingForm->count()));
+            brewingPotion->resize(500, 36);
+            QResizeEvent resizeEvent(brewingPotion->size(), QSize());
+            QCoreApplication::sendEvent(brewingPotion, &resizeEvent);
+            auto *potionView = qobject_cast<QListView *>(brewingPotion->view());
+            const int cellWidth = potionView != nullptr ? potionView->gridSize().width() : 0;
+            check(potionView != nullptr && potionView->flow() == QListView::LeftToRight
+                      && potionView->isWrapping()
+                      && cellWidth > 0 && cellWidth * 2 <= brewingPotion->width()
+                      && cellWidth * 3 > brewingPotion->width(),
+                  "★★ U39 药水下拉框按两列排布（#409：弹层满两列换行）",
+                  QStringLiteral("格宽 %1 / 下拉宽 %2")
+                      .arg(cellWidth)
+                      .arg(brewingPotion->width()));
 
             int brewSignals = 0;
             int lastPotion = -1;
@@ -157,28 +174,11 @@ int UiBeaconBrewingChecks() {
                       QString::number(brewSignals));
             }
 
-            // 后补的「目标版本」那一格：版本表由 controller 摆进来，程序摆值不发信号。
+            // 「目标版本」那一格已在 #409 移除：酿造不再按版本选择，选中特定药水时才在结果区提示。
             auto *brewingVersion =
-                page.findChild<QComboBox *>(ToolboxPage::brewingVersionComboName());
-            check(brewingVersion != nullptr,
-                  "★★ U39 酿造多出来的「目标版本」那一格在");
-            if (brewingVersion != nullptr) {
-                brewSignals = 0;
-                page.setBrewingVersions(
-                    {QString(), QStringLiteral("1.20.4"), QStringLiteral("1.21")});
-                check(brewSignals == 0 && brewingVersion->count() == 3
-                          && brewingVersion->itemText(0) == QStringLiteral("不限版本")
-                          && brewingVersion->itemData(0).toString().isEmpty()
-                          && brewingVersion->currentData().toString().isEmpty(),
-                      "★★ U39 `setBrewingVersions()` 把空串那一项摆成「不限版本」、**不发信号**",
-                      QString::number(brewSignals));
-                brewingVersion->setCurrentIndex(2);
-                check(brewSignals == 1 && page.brewingVersion() == QStringLiteral("1.21"),
-                      "★ U39 换目标版本也发一发（controller 拿它判这一瓶在不在）",
-                      QStringLiteral("%1 发 / %2")
-                          .arg(brewSignals)
-                          .arg(page.brewingVersion()));
-            }
+                page.findChild<QComboBox *>(QStringLiteral("toolboxBrewingVersion"));
+            check(brewingVersion == nullptr,
+                  "★★ U39 酿造不再有「目标版本」下拉框（#409 移除，改由结果区提示版本）");
             page.setBrewingResult(QStringLiteral("一共 4 步"));
             check(brewingResult->text() == QStringLiteral("一共 4 步"),
                   "★ U39 酿造结果那一格逐字摆进来");

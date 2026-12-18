@@ -11,6 +11,7 @@
 #include <functional>
 #include "tools/BeaconBeam.hpp"
 #include "tools/Beacon.hpp"
+#include "tools/Brewing.hpp"
 #include "tools/BannerRender.hpp"
 #include "tools/BannerTextures.hpp"
 #include "tools/BannerDesign.hpp"
@@ -83,6 +84,30 @@ int runToolFeatureChecks() {
                "anvil output shows grindstone losses, skipped enchantments, unused books and the costly direct step");
         page->findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
         expect(result->text().isEmpty(), "changing the optimization goal clears the previous anvil result");
+    }
+    {
+        QWidget host;
+        ToolboxController controller(nullptr, &host, {});
+        controller.open(ToolboxPage::toolKey(ToolboxPage::Tool::Brewing));
+        auto *page = host.findChild<ToolboxPage *>();
+        auto *potion = page ? page->findChild<QComboBox *>(ToolboxPage::brewingPotionComboName()) : nullptr;
+        auto *result = page ? page->findChild<QLabel *>(ToolboxPage::brewingResultName()) : nullptr;
+        expect(potion != nullptr && result != nullptr && potion->count() == Brewing::potionCount(),
+               "brewing controller fills the potion list and result");
+        if (potion != nullptr && result != nullptr) {
+            const auto report = [result] { return result->property("copyText").toString(); };
+            expect(!report().contains(QStringLiteral("需要 1.21"))
+                       && report().contains(QStringLiteral("烈焰粉 × 1"))
+                       && !report().contains(QStringLiteral("燃料")),
+                   "classic potion result leaves out the version hint and the old fuel notes");
+            const int weaving = Brewing::potionNames().indexOf(QStringLiteral("盘丝药水"));
+            expect(weaving >= 0, "weaving potion exists in the potion table");
+            if (weaving >= 0) {
+                potion->setCurrentIndex(weaving);
+                expect(report().startsWith(QStringLiteral("需要 1.21 及之后版本。\n\n")),
+                       "a newer potion shows its required version hint above the result");
+            }
+        }
     }
     const auto empty = BeaconBeam::calculate({});
     expect(empty.ok && empty.finalColor == QColor(Qt::white), "no stained glass produces white beam");

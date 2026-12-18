@@ -187,6 +187,14 @@ void runLaunchGuardTests() {
                   QStringLiteral("会话 %1 · 在跑 %2 份")
                       .arg(holder)
                       .arg(manager->runningGames().size()));
+            {
+                QFile optionsFile(instanceDir.filePath(QStringLiteral("options.txt")));
+                const QByteArray initial = optionsFile.open(QIODevice::ReadOnly)
+                    ? optionsFile.readAll() : QByteArray{};
+                check(initial.contains("lang:") && initial.contains("onboardAccessibility:false"),
+                      "AJ1 首次启动写入 options.txt 时带语言与无障碍导览关闭（#405）",
+                      QString::fromUtf8(initial));
+            }
         }
 
         // 点一下「启动游戏」，把这一发弹的每一条按脚本答掉；返回**依次**弹了哪几条。

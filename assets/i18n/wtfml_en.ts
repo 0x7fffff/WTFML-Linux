@@ -7211,8 +7211,8 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 Armor Trim Smithing Template</translation>
         </message>
         <message>
-            <source>此%1来源：%2；复制需%3。</source>
-            <translation>%1 source: %2; duplicate with %3.</translation>
+            <source>%1来自%2；复制需%3。</source>
+            <translation>%1 from %2; duplicate with %3.</translation>
         </message>
         <message>
             <source>%1自 Java 版 %2 起可用。</source>
@@ -9001,8 +9001,8 @@ Pre-restore snapshot saved at:
             <translation>Invalid beacon base block (%1).</translation>
         </message>
         <message>
-            <source>%1 块%2 = %3 个%4（每块 %5 个）</source>
-            <translation>%1x %2 = %3x %4 (%5 per block)</translation>
+            <source>%1 块%2 = %3 个%4 = 64×%5 + %6（每块 %7 个）</source>
+            <translation>%1x %2 = %3x %4 = 64×%5 + %6 (%7 per block)</translation>
         </message>
         <message>
             <source>信标等级须为 1 – 4（当前为 %1）。</source>
@@ -9299,8 +9299,8 @@ Pre-restore snapshot saved at:
             <translation>Steps (%1 total):</translation>
         </message>
         <message>
-            <source>烈焰粉（燃料） × %1（1 个烈焰粉可酿造 20 次）</source>
-            <translation>Blaze Powder (fuel) × %1 (1 powers 20 brews)</translation>
+            <source>烈焰粉 × %1</source>
+            <translation>Blaze Powder × %1</translation>
         </message>
         <message>
             <source>产出：%1 × %2 瓶（酿造 %3 次）</source>
@@ -22188,6 +22188,22 @@ Exit details: %4
         <message>
             <source>游戏窗口</source>
             <translation>Game window</translation>
+        </message>
+        <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation>Applies to the game window only, not the launcher window; takes effect on the next game launch.</translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation>Type pixel values directly; the game may use its own saved window size.</translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation>Width (pixels)</translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation>Height (pixels)</translation>
         </message>
         <message>
             <source>窗口模式</source>
@@ -36782,10 +36798,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>%1 ms</translation>
         </message>
         <message>
-            <source>目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。
+            <source>需要 %1 及之后版本。
 
 </source>
-            <translation>%2 isn't available in %1 (added in Java Edition %3).
+            <translation>Requires %1 or later.
 
 </translation>
         </message>
@@ -36804,10 +36820,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>尚未选择纹饰</source>
             <translation>No trim selected</translation>
-        </message>
-        <message>
-            <source>目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。</source>
-            <translation>%1 doesn't support: %2. Your selection was kept; change the trim, material, or target version.</translation>
         </message>
         <message>
             <source>提示：
@@ -37285,7 +37297,7 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Pinging…</translation>
         </message>
         <message>
-            <source>未搭建</source>
+            <source>无</source>
             <translation>None</translation>
         </message>
         <message numerus="yes">

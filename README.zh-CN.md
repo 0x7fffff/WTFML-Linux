@@ -76,7 +76,7 @@
 
 **数据放在哪里**
 
-游戏文件在选中的游戏文件夹里（默认是 exe 旁的 `.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本和下载恢复记录在 exe 旁的 `WTFML/`；按游戏文件夹保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
+游戏文件在选中的游戏文件夹里（默认是 exe 旁的 `.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录和跨游戏文件夹共用的分组与收藏、最近游玩、更新忽略/固定账本在 exe 旁的 `WTFML/`；按游戏文件夹保存的预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
 
 **日志在哪里**
 

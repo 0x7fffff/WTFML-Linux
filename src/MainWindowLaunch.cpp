@@ -20,7 +20,6 @@
 #include "MainWindow.hpp"
 
 #include "..\ui\MainWindowUI.hpp"
-#include "..\ui\VersionIcons.hpp"
 #include "LoadingState.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/HomeQuickController.hpp"
@@ -34,9 +33,6 @@
 #include "manage/VersionManager.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
-
-#include <QDir>
-#include <QFileInfo>
 
 using namespace MainWindowViewData;
 
@@ -220,82 +216,20 @@ void MainWindow::openHomeInstancePicker() {
         return;
     }
 
-    const QString currentFolder = m_folderManager->currentFolder();
+    // 只列**当前游戏文件夹**里的实例：别把其他 .minecraft 里的版本当成可选实例
+    // 摆进来（那些目录当前不可访问，选中也会把整个启动器切到另一份目录）。
     const QString currentId = selectedVersionId(m_ui->getInstalledVersionCombo());
-    QList<MainWindowUI::HomePickerFolder> folders;
-    QList<MainWindowUI::HomePickerInstance> instances;
-
-    const auto loaderFromId = [](const QString &id) {
-        const QString lower = id.toLower();
-        // NeoForge 必须排在 Forge 前面，否则名字里那段 "forge" 会先误命中。
-        if (lower.contains(QStringLiteral("neoforge"))) {
-            return QStringLiteral("neoforge");
-        }
-        if (lower.contains(QStringLiteral("fabric"))) {
-            return QStringLiteral("fabric");
-        }
-        if (lower.contains(QStringLiteral("optifine"))) {
-            return QStringLiteral("optifine");
-        }
-        if (lower.contains(QStringLiteral("forge"))) {
-            return QStringLiteral("forge");
-        }
-        return QString();
-    };
-
-    for (const QString &folderPath : m_folderManager->folders()) {
-        MainWindowUI::HomePickerFolder folder;
-        folder.path = folderPath;
-        folder.title = folderTitle(folderPath);
-        folder.subtitle = QDir::toNativeSeparators(folderPath);
-        folder.current = (folderPath == currentFolder);
-        folders.append(folder);
-
-        if (!QFileInfo(folderPath).isDir()) {
-            continue;
-        }
-        if (folder.current) {
-            instances.append(currentFolderInstancePickerRows(currentId));
-            continue;
-        }
-
-        // 非当前文件夹不能借用 VersionManager（它绑定着当前 AppPaths），这里只做一次轻量目录
-        // 枚举；真正选中后 FolderManager 会切根并由 refreshInstalledVersions() 完整校验。
-        QDir versionsDir(QDir(folderPath).filePath(QStringLiteral("versions")));
-        const QFileInfoList entries = versionsDir.entryInfoList(
-            QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
-        for (const QFileInfo &entry : entries) {
-            const QString id = entry.fileName();
-            const QDir versionDir(entry.absoluteFilePath());
-            if (!QFileInfo::exists(versionDir.filePath(id + QStringLiteral(".json")))
-                && !QFileInfo::exists(versionDir.filePath(id + QStringLiteral(".jar")))) {
-                continue;
-            }
-            MainWindowUI::HomePickerInstance row;
-            row.folderPath = folderPath;
-            row.id = id;
-            row.title = id;
-            row.loaderKey = loaderFromId(id);
-            row.searchKeywords = folder.title;
-            row.subtitle = row.loaderKey.isEmpty() ? tr("原版") : row.loaderKey;
-            row.icon = QIcon(VersionIcons::grassBlock(MainWindowUI::instanceTreeIconSize()));
-            instances.append(row);
-        }
-    }
+    const QList<MainWindowUI::HomePickerInstance> instances =
+        currentFolderInstancePickerRows(currentId);
 
     m_ui->openHomeInstancePicker(
-        folders, instances,
-        [this](const QString &folderPath) {
-            if (m_folderManager != nullptr) {
-                m_folderManager->setCurrentFolder(folderPath);
-            }
-        },
+        {}, instances, {},
         [this](const QString &folderPath, const QString &instanceId) {
             if (m_folderManager == nullptr || m_ui == nullptr) {
                 return;
             }
-            if (folderPath != m_folderManager->currentFolder()
-                && !m_folderManager->setCurrentFolder(folderPath)) {
+            // 弹层只给当前文件夹的行；路径对不上（残留 / 别的文件夹）就不选，也不切目录。
+            if (folderPath != m_folderManager->currentFolder()) {
                 return;
             }
             QComboBox *combo = m_ui->getInstalledVersionCombo();

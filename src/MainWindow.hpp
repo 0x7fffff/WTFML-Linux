@@ -1662,7 +1662,7 @@ private:
     /// 状态也在那儿：这本账、页面对象、开页时记下的实例 id）。留着名字是因为检测收尾那条路
     /// 还要按主窗口叫它们（`InstanceUpdateCheckController::finishUpdateCheck()`）。
     void rebuildInstanceOutdatedPaths(const QString &instanceId);
-    /// 那一本账写回盘（`<数据目录>/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
+    /// 那一本账写回盘（`<exe>/WTFML/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
     /// "以后别提示我"，弹一个"存不进去"的框除了让他分心以外没有下一步可做（那一份记录在
     /// 这一次会话里仍然是生效的）。
     bool saveUpdatePolicy();
@@ -2352,8 +2352,8 @@ private:
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
     quint64 m_pendingInstalledRefreshToken = 0;
-    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只负责切当前实例，
-    /// 管理动作在弹层底部那颗「管理全部实例」后面。
+    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只列当前游戏文件夹的
+    /// 实例，只负责切当前实例；管理动作在弹层底部那颗「管理全部实例」后面。
     void openHomeInstancePicker();
     QList<MainWindowUI::HomePickerInstance> currentFolderInstancePickerRows(const QString &currentId) const;
     /// 实例页那张树重灌一遍 —— **搜索与筛选走的就是这一条**。
@@ -3016,8 +3016,8 @@ private:
     GlobalJavaSettings *m_javaSettings;
     /// Java 扫描 / 下载队列。重活在后台线程执行，MainWindow 只负责展示结果。
     JavaRuntimeController *m_javaRuntimeController;
-    // 实例分组（<数据目录>/wtfml.folders）。**不需要**在换游戏文件夹时重置它：
-    // 它每个访问器都会比一下"这次问的是哪一份 .minecraft"，不一样就自己重读。
+    // 实例分组与收藏（<exe>/WTFML/wtfml.folders）。启动器级账本，跨游戏文件夹共用；
+    // 访问器按文件路径判断是否重读，换游戏文件夹时路径不变、数据保持。
     InstanceGroupStore *m_groupStore;
     // 正开着的那一张「分组设置…」页（空 = 没开）。每次开新建一份（组清单 / 人数是
     // 开页那一刻的快照），收页之后由 openGroupDialogNow() 里那条 pageClosed 钩子收掉，

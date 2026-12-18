@@ -136,6 +136,7 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockWarnDeps(m_ui->getWarnMissingDependenciesCheck());
     const QSignalBlocker blockPriority(m_ui->getProcessPriorityCombo());
     const QSignalBlocker blockGc(m_ui->getGarbageCollectorCombo());
+    const QSignalBlocker blockWindowMode(m_ui->getGameWindowModeCombo());
     const QSignalBlocker blockWindowWidth(m_ui->getGameWindowWidthSpin());
     const QSignalBlocker blockWindowHeight(m_ui->getGameWindowHeightSpin());
 
@@ -259,6 +260,7 @@ void MainWindow::applySettingsToUi() {
     // NOTE: 文案里点明了各档"下面那个窗口大小还管不管用"，因为「最大化」那一档不吃它
     // （原版没有最大化参数，是照屏幕工作区算的，见 GameWindowSettings.hpp）。
     QComboBox *windowModeCombo = m_ui->getGameWindowModeCombo();
+    windowModeCombo->clear();
     windowModeCombo->addItem(tr("窗口"),
                              int(GameWindowMode::Windowed));
     windowModeCombo->addItem(tr("最大化"),
@@ -269,7 +271,7 @@ void MainWindow::applySettingsToUi() {
     m_ui->getGameWindowWidthSpin()->setValue(m_settings->gameWindowWidth());
     m_ui->getGameWindowHeightSpin()->setValue(m_settings->gameWindowHeight());
     // 灌完模式那一格要把"窗口大小"那一行按档位灰/亮一次 —— 上面那次 selectByEnumData()
-    // 是有 blocker 的（走不到槽里），所以这一下不能省，否则盘上存着「最大化」时，
+    // 也挡了信号（走不到槽里），所以这一下不能省，否则盘上存着「最大化」时，
     // 下面两个框会亮着一个"其实不生效"的值。
     updateGameWindowSizeEnabled();
 
