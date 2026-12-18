@@ -131,8 +131,17 @@ inline void fillToolboxSamples(ToolboxPage &page, ToolboxPage::Tool tool) {
         break;
     case Tool::Banner:
         page.setBannerColors({demoText("白色", "White"), demoText("橙色", "Orange"),
-                              demoText("品红色", "Magenta"), demoText("黑色", "Black")},
-                             {QColor(0xf9fffe), QColor(0xf9801d), QColor(0xc74ebd), QColor(0x1d1d21)});
+                              demoText("品红色", "Magenta"), demoText("黑色", "Black"),
+                              demoText("淡蓝色", "Light Blue"), demoText("黄色", "Yellow"),
+                              demoText("黄绿色", "Lime"), demoText("粉红色", "Pink"),
+                              demoText("灰色", "Gray"), demoText("淡灰色", "Light Gray"),
+                              demoText("青色", "Cyan"), demoText("紫色", "Purple"),
+                              demoText("蓝色", "Blue"), demoText("棕色", "Brown"),
+                              demoText("绿色", "Green"), demoText("红色", "Red")},
+                             {QColor(0xf9fffe), QColor(0xf9801d), QColor(0xc74ebd), QColor(0x1d1d21),
+                              QColor(0x3ab3da), QColor(0xfed83d), QColor(0x80c71f), QColor(0xf38baa),
+                              QColor(0x474f52), QColor(0x9d9d97), QColor(0x169c9c), QColor(0x8932b8),
+                              QColor(0x3c44aa), QColor(0x835432), QColor(0x5e7c16), QColor(0xb02e26)});
         page.setBannerPatterns({demoText("条纹", "Stripe"), demoText("十字", "Cross"), demoText("边框", "Bordure")});
         page.setBannerVersions({QString(), QStringLiteral("1.21")});
         // 真机上空贴图时 controller 给的就是这一句（`ToolboxController::refreshBanner`），此处照抄，

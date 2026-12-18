@@ -36658,6 +36658,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Loading local banner textures…</translation>
         </message>
         <message>
+            <source>没有找到已下载的游戏文件，请先下载游戏，或手动选择游戏 JAR / 资源包。</source>
+            <translation>No downloaded game files were found. Download the game first, or select a game JAR / resource pack manually.</translation>
+        </message>
+        <message>
             <source>保存旗帜设计</source>
             <translation>Save banner design</translation>
         </message>
@@ -36972,6 +36976,14 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>ToolboxPage</name>
+        <message>
+            <source>天空</source>
+            <translation>Sky</translation>
+        </message>
+        <message>
+            <source>信标</source>
+            <translation>Beacon</translation>
+        </message>
         <message>
             <source>头盔</source>
             <translation>Helmet</translation>
@@ -37471,8 +37483,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Target level</translation>
         </message>
         <message>
-            <source>光柱配色 · 自下而上</source>
-            <translation>Beam colors · bottom to top</translation>
+            <source>光柱配色 · 自上而下</source>
+            <translation>Beam colors · top to bottom</translation>
         </message>
         <message>
             <source>将所选玻璃添加到最上层</source>
@@ -37695,6 +37707,32 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
             <translation>Choose the minimum enchantment levels for the result. The anvil skips enchantments that cannot be applied.</translation>
+        </message>
+        <message>
+            <source>纹样</source>
+            <translation>Pattern</translation>
+        </message>
+        <message>
+            <source>旗帜预览</source>
+            <translation>Banner preview</translation>
+        </message>
+        <message>
+            <source>纹样颜色</source>
+            <translation>Pattern color</translation>
+        </message>
+        <message>
+            <source>旗帜底色</source>
+            <translation>Base color</translation>
+        </message>
+        <message>
+            <source>待添加</source>
+            <translation>Pending layer</translation>
+        </message>
+        <message>
+            <source>%1
+所需模板：%2</source>
+            <translation>%1
+Required pattern item: %2</translation>
         </message>
     </context>
     <context>

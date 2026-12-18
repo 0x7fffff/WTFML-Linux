@@ -24,9 +24,8 @@ int UiBannerArmorChecks() {
         // 工具页第一次进才搭：先进纹饰、旗帜这两片，下面才认得到它们的控件。
         page.showTool(ToolboxPage::Tool::Trim);
         page.showTool(ToolboxPage::Tool::Banner);
-        auto *base = page.findChild<QComboBox *>(ToolboxPage::bannerBaseComboName());
-        auto *pattern = page.findChild<QComboBox *>(ToolboxPage::bannerPatternComboName());
-        auto *color = page.findChild<QComboBox *>(ToolboxPage::bannerColorComboName());
+        auto *pattern = page.findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+        auto *palette = page.findChild<QWidget *>(ToolboxPage::bannerPaletteName());
         auto *add = page.findChild<QPushButton *>(ToolboxPage::bannerAddName());
         auto *list = page.findChild<QListWidget *>(ToolboxPage::bannerListName());
         auto *up = page.findChild<QPushButton *>(ToolboxPage::bannerUpName());
@@ -34,11 +33,11 @@ int UiBannerArmorChecks() {
         auto *remove = page.findChild<QPushButton *>(ToolboxPage::bannerRemoveName());
         auto *undo = page.findChild<QPushButton *>(ToolboxPage::bannerUndoName());
         auto *bannerResult = page.findChild<QLabel *>(ToolboxPage::bannerResultName());
-        check(base != nullptr && pattern != nullptr && color != nullptr && add != nullptr
+        check(pattern != nullptr && palette != nullptr && add != nullptr
                   && list != nullptr && up != nullptr && down != nullptr && remove != nullptr
                   && undo != nullptr && bannerResult != nullptr,
               "★★ U40 旗帜那一片十格都在（三张表 / 加一层 / 列表 / 四颗按钮 / 结果）");
-        if (base != nullptr && pattern != nullptr && color != nullptr && add != nullptr
+        if (pattern != nullptr && palette != nullptr && add != nullptr
             && list != nullptr && up != nullptr && down != nullptr && remove != nullptr
             && undo != nullptr && bannerResult != nullptr) {
             int bannerSignals = 0;
@@ -52,9 +51,9 @@ int UiBannerArmorChecks() {
                              });
             page.setBannerColors({QStringLiteral("红色"), QStringLiteral("白色")});
             page.setBannerPatterns({QStringLiteral("十字"), QStringLiteral("边框")});
-            check(bannerSignals == 0 && base->count() == 2 && color->count() == 2
-                      && pattern->count() == 2 && base->currentIndex() == 0,
-                  "★★ U40 三张表由 controller 摆进来、**不发信号**（开页前 controller 自己算一次）",
+            check(bannerSignals == 0 && palette->findChildren<QPushButton *>().size() == 2
+                      && pattern->count() == 2 && page.bannerBaseColor() == 0,
+                  "★★ U40 灌入纹样与颜色后保留默认底色且不发信号",
                   QString::number(bannerSignals));
 
             add->click();
@@ -62,8 +61,10 @@ int UiBannerArmorChecks() {
                       && list->count() == 1,
                   "★★ U40 「加一层」把当前选的图案与颜色并进列表，发一份 `图案:颜色`",
                   lastLayers.join(QChar(',')));
-            pattern->setCurrentIndex(1);
-            color->setCurrentIndex(1);
+            pattern->setCurrentRow(1);
+            palette->findChildren<QPushButton *>().at(1)->click();
+            check(page.bannerDraftLayer() == QStringLiteral("1:1") && bannerSignals == 1,
+                  "U40 选中的纹样和颜色先进入预览");
             add->click();
             check(bannerSignals == 2
                       && lastLayers

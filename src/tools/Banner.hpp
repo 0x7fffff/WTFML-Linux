@@ -55,6 +55,8 @@ QStringList patternNames();
 int patternIndexById(const QString &id);
 /// 这一种图案从哪一版起才有（`1.14` / `1.21`）。越界回空串。
 QString patternSince(int index);
+/// 当前版本中解锁该纹样所需的图案物品，空串表示可直接使用。
+QString patternMaterial(int index, const QString &version);
 
 // ================= 十六色 =================
 //

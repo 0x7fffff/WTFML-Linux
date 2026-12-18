@@ -37136,6 +37136,31 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
             <translation>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</translation>
         </message>
+        <message>
+            <source>纹样</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>旗帜预览</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>纹样颜色</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>旗帜底色</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待添加</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1
+所需模板：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>TransferApply</name>

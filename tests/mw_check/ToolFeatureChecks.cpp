@@ -568,8 +568,9 @@ int runToolFeatureChecks() {
     QList<bool> available;
     for (int i = 0; i < Banner::patternCount(); ++i) available.append(BannerDesign::available(i, QStringLiteral("1.20.4")));
     restored.setBannerPatternAvailability(available);
-    auto *patternCombo = restored.findChild<QComboBox *>(ToolboxPage::bannerPatternComboName());
-    expect(!(patternCombo->model()->flags(patternCombo->model()->index(flow, 0)) & Qt::ItemIsEnabled)
+    auto *patternGrid = restored.findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+    const auto *futurePattern = patternGrid ? patternGrid->item(flow) : nullptr;
+    expect(futurePattern && futurePattern->isHidden() && !(futurePattern->flags() & Qt::ItemIsEnabled)
         && restored.bannerLayers() == QStringList{red, blue}, "version filtering disables future patterns without deleting the design");
     ToolboxPage page;
     page.showTool(ToolboxPage::Tool::Beacon);
@@ -577,6 +578,9 @@ int runToolFeatureChecks() {
     page.setBannerColors({QStringLiteral("白"), QStringLiteral("黑")});
     page.setBannerPatterns({QStringLiteral("测试图案")});
     page.setBannerPatternIcons({QIcon(QPixmap::fromImage(flag))});
+    auto *bannerGrid = page.findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+    expect(bannerGrid != nullptr && bannerGrid->gridSize().width() <= 30,
+           "banner pattern tiles hug the banner width once icons are loaded");
     page.setBannerPreview(flag, {});
     auto *visual = page.findChild<QLabel *>(QStringLiteral("bannerVisualPreview"));
     expect(visual != nullptr && !visual->pixmap().isNull(), "banner page displays composed preview");
@@ -604,7 +608,10 @@ int runToolFeatureChecks() {
             page.setBannerResult(Banner::plan(0, layers).detailText());
             page.resize(1000, 820); page.showTool(ToolboxPage::Tool::Banner); page.show(); QCoreApplication::processEvents();
             expect(page.grab().save(QDir(previews).filePath(QStringLiteral("banner-preview.png"))), "save actual banner widget preview");
-            page.setBeaconResult(Beacon::detailText(0, 4)); page.setBeamColors(names);
+            page.setBeaconResult(Beacon::detailText(0, 4));
+            QList<QColor> beamSwatches;
+            for (int color = 0; color < Banner::colorCount(); ++color) beamSwatches.append(BeaconBeam::dyeColor(color));
+            page.setBeamColors(names, beamSwatches);
             auto *glass = page.findChild<QListWidget *>(QStringLiteral("beamGlassList"));
             if (glass != nullptr) for (int color : {14,11,4}) { auto *item = new QListWidgetItem(names[color] + QStringLiteral("玻璃"), glass); item->setData(Qt::UserRole, color); }
             page.setBeamResult(mixed.segments, QStringLiteral("红色 → 蓝色 → 黄色\n最终颜色：%1\n材料：三种染色玻璃各 1 块").arg(mixed.finalColor.name()));

@@ -570,7 +570,12 @@ MainWindow::MainWindow(QWidget *parent)
     m_toolboxController = new ToolboxController(
         m_ui->overlay(), m_ui->toolboxTab(),
         ToolboxController::Host{
-            [this](const QString &text) { appendLog(text); }, m_activityCenter},
+            [this](const QString &text) { appendLog(text); }, m_activityCenter,
+            [this]() {
+                QComboBox *combo = m_ui->getInstalledVersionCombo();
+                const QString id = combo != nullptr ? combo->currentData().toString() : QString();
+                return id.isEmpty() ? QString() : AppPaths::versionJarPath(id);
+            }},
         this);
     m_ui->setToolboxToolHandler(
         [this](const QString &key) { m_toolboxController->open(key); });
