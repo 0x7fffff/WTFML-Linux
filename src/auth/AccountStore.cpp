@@ -1075,5 +1075,13 @@ bool AccountStore::addAuthlib(const QJsonObject &payload, QString *errorOut) {
         restore();
         return false;
     }
+#ifdef Q_OS_LINUX
+    // Linux 的当前账号先看离线槽：从离线账号发起第三方登录时，只写活动槽不改这一格，
+    // 界面会显示登录成功、重新加载却仍然是原来的离线账号（#1 审查）。
+    if (!selectOnlineSlot(payload.value(QLatin1String(kUuidField)).toString(), errorOut)) {
+        restore();
+        return false;
+    }
+#endif
     return true;
 }
