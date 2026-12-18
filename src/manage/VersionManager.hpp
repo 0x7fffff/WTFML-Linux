@@ -428,6 +428,19 @@ public:
     static int loaderIndexForKind(LoaderKind kind);
 
     /**
+     * @brief 「列这个加载器的版本」要不要同时问镜像。纯判据，不碰下载器状态，测试可直接核。
+     * @param kind 哪一种加载器。
+     * @param mirrorPreferred 用户是不是选了镜像源（`DownloadManager::mirrorPreferred()`）。
+     * @return 要同时问镜像就 true。
+     *
+     * NeoForge 无条件问：官方 host 在国内直连不上，镜像那份与官方同一份。
+     * Forge 只在用户选了镜像源时问 —— 官方源那一档不额外去问别人的服务。
+     * Fabric / Quilt 的 host 镜像不认（`mirrorUrl()` 原样返回），OptiFine 两条路的正文格式
+     * 不一样（镜像 JSON / 官方网页），都不掺和。
+     */
+    static bool loaderVersionListWantsMirror(LoaderKind kind, bool mirrorPreferred);
+
+    /**
      * @brief 装一个带模组加载器的版本。
      * @param gameVersion 它基于的**原版**版本号（必须在"可安装版本"那张清单里）。
      * @param kind 装哪一种加载器。
@@ -2055,9 +2068,8 @@ private:
 
     // 官方那条地址问不通时该换哪个镜像地址；没得换返回空串。
     //
-    // 只有 NeoForge 一支成立：它的 maven-metadata.xml 在 BMCLAPI 上是**同一份**
-    // （实测全量），而官方 host 在国内**直接连不上**。Forge 那个同名文件
-    // 镜像上是旧的，换过去会得出"没有 Forge"的假结论。理由全文在 .cpp 里。
+    // 判据在 loaderVersionListWantsMirror()（纯函数，测试直接核）；这里只负责换地址：
+    // 认不出来的 host `mirrorUrl()` 原样返回，等于没有回退。
     QString loaderVersionsMirrorFallback(LoaderKind kind, const QString &officialUrl) const;
     // @p fromMirror 决定这条回复的解析格式。
     void fetchLoaderVersions(LoaderKind kind, const QString &url, bool fromMirror,
