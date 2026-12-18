@@ -43,6 +43,25 @@ AgentExecutionController::Phase phaseFromName(const QString &stage) {
     return P::Collecting;
 }
 
+/// 上一步是已知的写工具时，这次采集是否仍可能看到新信息。只列能证明无关的组合；
+/// 其它一律按“受影响”处理，宁可多采一次，不拿旧证据下结论。
+bool collectAffectedByChange(const QString &collectTool, const QString &changeTool) {
+    if (changeTool == QStringLiteral("mods.setEnabled") ||
+        changeTool == QStringLiteral("mods.installFix") ||
+        changeTool == QStringLiteral("mods.remove")) {
+        return !(collectTool == QStringLiteral("loader.inspect") ||
+                 collectTool == QStringLiteral("java.list") ||
+                 collectTool == QStringLiteral("instance.integrity"));
+    }
+    if (changeTool == QStringLiteral("settings.set")) {
+        return !(collectTool == QStringLiteral("mods.list") ||
+                 collectTool == QStringLiteral("mods.analyzeCompatibility") ||
+                 collectTool == QStringLiteral("loader.inspect") ||
+                 collectTool == QStringLiteral("instance.integrity"));
+    }
+    return true;
+}
+
 }  // namespace
 
 void AgentExecutionController::setRepairState(const QString &sessionId,
@@ -57,6 +76,7 @@ void AgentExecutionController::setRepairState(const QString &sessionId,
     }
     m_repairState = state;
     m_fingerprint = std::move(fingerprint);
+    m_lastStateChangeFingerprint.clear();
     if (m_repairState.requiredMilestone.isEmpty() && !m_repairState.diagnosis.isEmpty()) {
         // 有诊断结论但还没定验证目标：按故障类型补上（重启之后也能算回来）。
         m_repairState.requiredMilestone = AgentRepairState::milestoneForFault(
@@ -294,16 +314,30 @@ bool AgentExecutionController::reuseValidEvidence(const Agent::ToolCall &call,
     const auto it = m_repairState.evidence.constFind(signature);
     if (it == m_repairState.evidence.constEnd()) return false;
     const QString current = m_fingerprint();
-    if (current.isEmpty() || it->fingerprint.isEmpty() || current != it->fingerprint) return false;
+    if (current.isEmpty() || it->fingerprint.isEmpty()) return false;
+    const bool sameFingerprint = current == it->fingerprint;
+    const bool inferredFromKnownChange =
+        !sameFingerprint && !m_lastStateChange.isEmpty() &&
+        current == m_lastStateChangeFingerprint &&
+        !collectAffectedByChange(internal, m_lastStateChange);
+    if (!sameFingerprint && !inferredFromKnownChange) return false;
 
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
-    result.summary = QCoreApplication::translate(
-                         "AgentExecutionController",
-                         "现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。")
-                         .arg(internal);
+    result.summary = inferredFromKnownChange
+        ? QCoreApplication::translate(
+              "AgentExecutionController",
+              "上一步只改了「%1」，%2 这类证据不受影响；直接沿用当时采的那份，没有重新采集。")
+              .arg(m_lastStateChange, internal)
+        : QCoreApplication::translate(
+              "AgentExecutionController",
+              "现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。")
+              .arg(internal);
     result.data = QJsonObject{{QStringLiteral("reusedEvidence"), true},
                               {QStringLiteral("tool"), internal},
+                              {QStringLiteral("newInformation"), false},
+                              {QStringLiteral("stateChange"),
+                               inferredFromKnownChange ? m_lastStateChange : QString()},
                               {QStringLiteral("capturedAt"), it->capturedAt},
                               {QStringLiteral("previousSummary"), it->summary},
                               {QStringLiteral("evidenceIds"),
@@ -336,6 +370,7 @@ void AgentExecutionController::beginIncident() {
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
     m_lastStateChange.clear();
+    m_lastStateChangeFingerprint.clear();
     m_evidence.clear();
     m_bonus.clear();
     // 持久化的证据由 `setRepairState` 按会话归属决定是否沿用；内存里的证据 id 和追加额度
@@ -382,6 +417,7 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_hardFailures.clear();
     m_rewriteOrigin.clear();
     m_lastStateChange = reason;
+    m_lastStateChangeFingerprint = m_fingerprint ? m_fingerprint() : QString();
 }
 
 void AgentExecutionController::setCompacted(bool compacted, const QStringList &skillsInContext) {

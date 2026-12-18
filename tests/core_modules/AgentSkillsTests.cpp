@@ -21,7 +21,7 @@ void runAgentSkillsTests() {
     check(general.id == QStringLiteral("general"), "技能：general 可查");
     check(general.name == QStringLiteral("智能体"), "技能：名字是智能体");
     check(general.promptId == QStringLiteral("core"), "提示词：常驻段是 core.md");
-    check(general.promptVersion == 11, "提示词：promptVersion 是 11",
+    check(general.promptVersion == 12, "提示词：promptVersion 是 12",
           QString::number(general.promptVersion));
     check(general.promptProblem.isEmpty(), "提示词：常驻段可加载", general.promptProblem);
     check(general.promptHash.size() == 64, "提示词：有 SHA-256", general.promptHash);
