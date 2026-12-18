@@ -1556,6 +1556,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>The instance hasn't changed since %1, so that evidence was reused and nothing was collected again.</translation>
         </message>
         <message>
+            <source>上一步只改了「%1」，%2 这类证据不受影响；直接沿用当时采的那份，没有重新采集。</source>
+            <translation>The previous step only changed “%1”, which does not affect the evidence from %2; that evidence was reused without collecting again.</translation>
+        </message>
+        <message>
             <source>收集信息</source>
             <translation>Collecting info</translation>
         </message>
@@ -10115,6 +10119,14 @@ Lock file: %2</translation>
     </context>
     <context>
         <name>DownloadBatchController</name>
+        <message>
+            <source>文件已补齐，但补写安装记录失败；可再次继续重试。</source>
+            <translation>The files are complete, but writing the install record failed; continue again to retry.</translation>
+        </message>
+        <message>
+            <source>补写安装记录失败。</source>
+            <translation>Could not write the install record.</translation>
+        </message>
         <message>
             <source>部分暂存文件未补齐，等待明确继续以重新查询平台地址和兼容性；未自动部署。</source>
             <translation>Some staged files are incomplete; waiting to continue to re-fetch URLs and compatibility. Not deployed automatically.</translation>
@@ -18681,6 +18693,58 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+        <message>
+            <source>这不是无界面资源安装的续传记录。</source>
+            <translation>This is not a headless resource-install recovery record.</translation>
+        </message>
+        <message>
+            <source>续传记录的安装 id 无效。</source>
+            <translation>The recovery record's install id is invalid.</translation>
+        </message>
+        <message>
+            <source>续传记录指向的实例不存在。</source>
+            <translation>The instance in the recovery record does not exist.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，无法补写这次安装记录。</source>
+            <translation>The game directory has changed, so this install record cannot be written.</translation>
+        </message>
+        <message>
+            <source>续传记录的资源类型无效。</source>
+            <translation>The recovery record's resource type is invalid.</translation>
+        </message>
+        <message>
+            <source>续传记录包含非法文件路径。</source>
+            <translation>The recovery record contains an invalid file path.</translation>
+        </message>
+        <message>
+            <source>续传记录包含越界文件路径。</source>
+            <translation>The recovery record contains a file path outside the instance.</translation>
+        </message>
+        <message>
+            <source>续传完成的文件不存在或无法读取：%1</source>
+            <translation>A recovered file does not exist or cannot be read: %1</translation>
+        </message>
+        <message>
+            <source>续传完成的文件与下载记录不一致：%1</source>
+            <translation>A recovered file does not match the download record: %1</translation>
+        </message>
+        <message>
+            <source>续传记录里没有需要登记的文件。</source>
+            <translation>The recovery record has no files to record.</translation>
+        </message>
+        <message>
+            <source>无法补写安装记录。</source>
+            <translation>Could not write the install record.</translation>
+        </message>
+        <message>
+            <source>已补写安装记录，但撤销备份失败：%1</source>
+            <translation>The install record was written, but the undo backup failed: %1</translation>
+        </message>
+        <message>
+            <source>未知错误</source>
+            <translation>Unknown error</translation>
+        </message>
     <message>
         <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
         <translation>Could not read the Java requirement for Minecraft %1. Check your connection or choose a runtime in Java Manager.</translation>
