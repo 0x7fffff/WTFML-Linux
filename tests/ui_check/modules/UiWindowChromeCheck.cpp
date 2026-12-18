@@ -274,6 +274,12 @@ int UiWindowChromeCheck(QApplication &) {
     window.chrome = ui.chrome();
     window.resize(1100, 760);
     checkWindow(QStringLiteral("主窗口"), &window, false, true);
+    if (chromeNativeAvailable()) {
+        QString detail;
+        check(chromeNativeIconicMessagesGuarded(window.chrome, &detail),
+              "★ WC 最小化窗口：WM_MOVE / SIZE_RESTORED 被消费，WM_DPICHANGED 的 -32000 建议矩形被夹回屏内",
+              detail);
+    }
     // 主窗口的五页（主页 / 管理 / 下载 / 设置 / 智能体）各扫一遍。
     if (QTabWidget *tabs = ui.getTabWidget()) {
         for (int i = 1; i < tabs->count(); ++i) {

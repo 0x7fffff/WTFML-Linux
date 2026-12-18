@@ -1177,18 +1177,23 @@ MainWindow::MainWindow(QWidget *parent)
     // 清单请求要不要走镜像就是在这一步交给 VersionManager 的。
     applySettingsToUi();
     // 主窗口按上次记住的大小开（只记大小不记位置）。改大小节流 400 ms 落盘：进程被直接杀掉
-    // 最多丢最后一次改动；正常关窗 closeEvent 里再补一次。
+    // 最多丢最后一次改动；正常关窗 closeEvent 里再补一次。最小化/离屏期间只记最后一次正常
+    // 尺寸，不把 Qt 当前被污染的 geometry() 写进设置。
     MainWindowUI::restoreWindowSize(this, m_settings->mainWindowSize());
+    m_lastGoodWindowSize = size().expandedTo(minimumSize());
     m_windowSizeSaveTimer = new QTimer(this);
     m_windowSizeSaveTimer->setSingleShot(true);
     m_windowSizeSaveTimer->setInterval(400);
-    connect(m_windowSizeSaveTimer, &QTimer::timeout, this,
-            [this] { m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this)); });
-    m_ui->setWindowSizeHandler([this] { m_windowSizeSaveTimer->start(); });
+    connect(m_windowSizeSaveTimer, &QTimer::timeout, this, &MainWindow::saveWindowSizeNow);
+    m_ui->setWindowSizeHandler([this] {
+        rememberWindowSizeIfUsable();
+        m_windowSizeSaveTimer->start();
+    });
     connect(m_ui->getWindowSizeResetButton(), &QPushButton::clicked, this, [this] {
         MainWindowUI::resetWindowSize(this);
         m_windowSizeSaveTimer->stop();
-        m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
+        m_lastGoodWindowSize = MainWindowUI::rememberedWindowSize(this, m_lastGoodWindowSize);
+        saveWindowSizeNow();
     });
     // 主页那一行到这一步才决定：盘上关着就什么都不发；开着先显示缓存 / 池 / 兜底，
     // 网络回来再替换（不阻塞首帧）。
@@ -1368,9 +1373,25 @@ MainWindow::MainWindow(QWidget *parent)
     setupHud();
 }
 
-// ---------- 窗口的生命周期（析构里的四趟后台活 / 外框消息 / 关窗那一刻）----------
-// 在 `src/MainWindowLifecycle.cpp`（同一个类，另一个翻译单元）。
+// ---------- 窗口生命周期（尺寸保存 / 外框消息 / 关窗那一刻）----------
+// 析构与关窗在 `src/MainWindowLifecycle.cpp`（同一个类，另一个翻译单元）。
 
+void MainWindow::rememberWindowSizeIfUsable() {
+    m_lastGoodWindowSize = MainWindowUI::rememberedWindowSize(this, m_lastGoodWindowSize);
+}
+
+void MainWindow::saveWindowSizeNow() {
+    if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
+    const QSize size = m_lastGoodWindowSize.isValid() ? m_lastGoodWindowSize : m_settings->mainWindowSize();
+    if (size.isValid()) m_settings->setMainWindowSize(size);
+}
+
+void MainWindow::ensureMainWindowOnScreen() {
+    if (m_ui != nullptr && MainWindowUI::ensureWindowOnScreen(this, m_lastGoodWindowSize) &&
+        m_ui->chrome() != nullptr) {
+        m_ui->chrome()->applyFrame();
+    }
+}
 
 void MainWindow::setupConnections() {
     m_connectionsController->setup();
