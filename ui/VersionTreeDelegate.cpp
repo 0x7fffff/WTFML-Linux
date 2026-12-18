@@ -1,5 +1,6 @@
 #include "VersionTreeDelegate.hpp"
 #include "LoadingState.hpp"
+#include "DesignDefaults.hpp"
 #include "Popups.hpp"
 
 #include <QAbstractItemView>
@@ -12,6 +13,7 @@
 
 #include "MainWindowUI.hpp"
 #include "MotdText.hpp"
+#include "DesignDefaults.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "Animations.hpp"
@@ -120,8 +122,16 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 侧栏导航的选中底由下面那支自己画成「内缩圆角块」。这里先把 Selected 从交给
     // 平台样式的副本里拿掉，否则 Fusion 会先铺一块顶到四边的灰底，圆角外面会露出
     // 四个灰色直角。普通数据列表仍然保留平台样式负责的那块选中底。
-    if (m_navRow) {
+    // 视图要文件列表行那一块底（服务器列表）：这一格只画整行圆角块里自己那一段，
+    // 平台样式那层选中底和下面那层方的悬停底都不要，否则选中行在列与列之间断成两块。
+    const auto *rowView = qobject_cast<const QAbstractItemView *>(option.widget);
+    const bool fileRowBlock = rowView != nullptr && rowView->property(DesignDefaults::fileRowBlockProperty()).toBool();
+    if (m_navRow || fileRowBlock) {
         opt.state &= ~QStyle::State_Selected;
+    }
+    if (fileRowBlock) {
+        DesignDefaults::paintFileRowBlock(painter, option.rect, DesignDefaults::fileRowBlock(rowView, option.rect), selected,
+                                          hovered && (index.flags() & Qt::ItemIsEnabled) != 0, option.palette);
     }
     // 悬停那一行的加深底色（见上）。
     //
@@ -134,7 +144,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 不可用的那几行不染（判据和下面 `rowOpacity` 那条逐字一样）：那一档整行淡到 0.5，
     // 再铺一层底色反而像是"点得动"。在这儿**内联**写一遍是因为 `rowEnabled` 要到下面才
     // 算得出来，而这一层必须赶在样式画底色之前。
-    const bool hoverable = hovered && (index.flags() & Qt::ItemIsEnabled) != 0;
+    const bool hoverable = !fileRowBlock && hovered && (index.flags() & Qt::ItemIsEnabled) != 0;
     const auto *treeView = qobject_cast<const QTreeView *>(option.widget);
     if (m_resourceRows && treeView != nullptr && treeView->model() != nullptr) {
         // 展开的那一组（顶层那条 + 它底下露出来的行）铺一块圆角淡底：首行圆上角、末行圆下角。
@@ -214,7 +224,8 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // Sidebar selection uses a rounded inset block (no rail), matching other navigation lists.
     // The platform Selected layer is suppressed above so it cannot paint another background.
     if (m_navRow && selected) {
-        const QRectF selectedRect = QRectF(option.rect.adjusted(3, 2, -3, -2));
+        const DesignDefaults::SelectionBlock block = DesignDefaults::navRowBlock(option.rect);
+        const QRectF selectedRect = block.rect;
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         painter->setPen(Qt::NoPen);
@@ -223,7 +234,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         QColor fill = t.focus;
         fill.setAlpha(t.page.lightness() < 128 ? 34 : 30);
         painter->setBrush(fill);
-        painter->drawRoundedRect(selectedRect, Theme::controlRadius(), Theme::controlRadius());
+        painter->drawRoundedRect(selectedRect, block.radius, block.radius);
         painter->restore();
     }
 
@@ -271,11 +282,11 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         mark = qvariant_cast<QPixmap>(decoration).scaled(iconSize, iconSize, Qt::KeepAspectRatio,
                                                          Qt::SmoothTransformation);
     }
-    // 加载器末行「显示全部 / 收起」：图标那一格画展开 / 收起箭头，文字用强调色。
+    // 加载器末行「显示全部 / 收起」：图标那一格画展开 / 收起箭头，文字用强调色；切态走共用旋转器平滑转。
     const QVariant more = index.data(MainWindowUI::rowMoreRole());
     if (more.isValid()) {
         const QColor ink = Theme::tokens().primary;
-        mark = more.toBool() ? VersionIcons::chevronUp(iconSize, ink) : VersionIcons::chevron(true, iconSize, ink);
+        mark = VersionIcons::chevronRotated(moreChevronAngle(index, more.toBool(), view), iconSize, ink);
     }
     if (mark.isNull() && !isChannel && !m_resourceRows) {
         mark = VersionIcons::grassBlock(iconSize);
@@ -384,9 +395,25 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 最后那个字被切掉半个、右边那一小截贴在图标上，看着像"字画坏了"，而不是"这里还有更多"。
     // 版本名和加载器名都能长过这一格（自定义名更长），资源表那几张也一样 ——
     // 四张表都用这一个代理，截断也走同一份 `elidedText`。
+    const QFontMetrics titleMetrics(mainFont);
+    const QString visibleTitle = titleMetrics.elidedText(mainText, Qt::ElideRight, textRect.width());
     painter->drawText(QRect(textRect.left(), y, textRect.width(), mainMetrics.height()),
                       Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-                      mainMetrics.elidedText(mainText, Qt::ElideRight, textRect.width()));
+                      visibleTitle);
+    const QString suffix = index.data(titleSuffixRole()).toString();
+    if (!suffix.isEmpty() && visibleTitle == mainText) {
+        const int used = titleMetrics.horizontalAdvance(mainText) + 6;
+        const int remaining = textRect.width() - used;
+        const QString separator = QStringLiteral("· ");
+        if (remaining > subMetrics.horizontalAdvance(separator + QStringLiteral("…"))) {
+            painter->setFont(subFont);
+            painter->setPen(palette.color(QPalette::PlaceholderText));
+            painter->drawText(QRect(textRect.left() + used, y, remaining, mainMetrics.height()),
+                              Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+                              separator + subMetrics.elidedText(suffix, Qt::ElideRight,
+                                  remaining - subMetrics.horizontalAdvance(separator)));
+        }
+    }
     y += mainMetrics.height() + gap;
     if (motdLines > 0) {
         // 底下那一块按游戏那样画：一段一段接着画，每段自己的颜色和字形；换行就回到左边。
@@ -485,7 +512,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         if (carrier != nullptr && carrier->hasFocus() && carrier->property("wtfmlKeyboardFocus").toBool()) {
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing, true);
-            painter->setPen(QPen(Theme::focusRingColor(option.palette), 2.0));
+            painter->setPen(QPen(Theme::focusRingColor(option.palette), Theme::focusRingWidth()));
             painter->setBrush(Qt::NoBrush);
             const QRectF band(0, row.top(), view->viewport()->width(), row.height());
             painter->drawRoundedRect(band.adjusted(2, 1, -2, -1), 8, 8);
@@ -562,8 +589,10 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
     // 或者选中的版本号），有就按它量。
     QFont subFont = option.font;
     subFont = Theme::textFont(subFont, Theme::TextRole::Caption);
-    width = qMax(width, QFontMetrics(subFont).horizontalAdvance(
-                            index.data(MainWindowUI::rowSubTextRole()).toString()));
+    const QFontMetrics subMetrics(subFont);
+    const QString suffix = index.data(titleSuffixRole()).toString();
+    if (!suffix.isEmpty()) width += 6 + subMetrics.horizontalAdvance(QStringLiteral("· %1").arg(suffix));
+    width = qMax(width, subMetrics.horizontalAdvance(index.data(MainWindowUI::rowSubTextRole()).toString()));
     // MOTD（rowMotdRawRole()）量的是**最长的那一行**：`§` 码不是字，不能拿原串直接量
     // （量出来比画出来的宽上一大截，那一格会白白多留一块）。
     const QString motdRaw = index.data(MainWindowUI::rowMotdRawRole()).toString();
@@ -611,4 +640,36 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
         width += MainWindowUI::versionTreeIconSize() + 6 + 6;
     }
     return QSize(width, height);
+}
+
+qreal VersionTreeDelegate::moreChevronAngle(const QModelIndex &index, bool expanded, const QTreeView *view) const {
+    for (auto it = m_moreChevrons.begin(); it != m_moreChevrons.end();) {
+        if (!it.key().isValid()) {
+            delete it.value();
+            it = m_moreChevrons.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    const QPersistentModelIndex key(index);
+    auto it = m_moreChevrons.find(key);
+    if (it == m_moreChevrons.end()) {
+        QPointer<QTreeView> safeView = const_cast<QTreeView *>(view);
+        auto *self = const_cast<VersionTreeDelegate *>(this);
+        auto *rotator = new Popups::ChevronRotator(
+            self,
+            [safeView, key](qreal) {
+                if (!safeView.isNull() && safeView->viewport() != nullptr && key.isValid()) {
+                    safeView->viewport()->update(safeView->visualRect(key));
+                }
+            });
+        rotator->setOpen(expanded, false);
+        m_moreChevrons.insert(key, rotator);
+        return rotator->angle();
+    }
+    Popups::ChevronRotator *rotator = it.value();
+    if (rotator->isOpen() != expanded) {
+        rotator->setOpen(expanded, true);
+    }
+    return rotator->angle();
 }

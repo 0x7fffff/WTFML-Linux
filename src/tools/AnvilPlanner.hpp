@@ -42,8 +42,7 @@
  *
  * - **不算补耐久**（书没有耐久；拿装备当底子时"拿材料修"不在这一层）；
  * - **不改名，除非明确要求**（`plan(units, true)`）：要算的那条计划里，改名那 1 级只记一次；
- * - **不判"这件装备吃不吃这条附魔"**（wiki 里 `canEnchant` 那一档）：界面上列的单位都是
- * 附魔书，书没有这一档限制；
+ * - 装备附魔按 Java 版的适用物品表计算。同种同材质装备按满耐久时的附魔费用计算。
  * - **不联网、不读游戏文件**：这一层是纯函数，进来一串单位、出去一条计划。
  */
 
@@ -51,6 +50,7 @@
 
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -79,6 +79,15 @@ QString enchantmentName(const QString &id);
 /// 归一化 id（去 `minecraft:` 前缀、转小写、去空白）。找不到对应的表项时回归一化之后的值。
 QString normalizeId(const QString &id);
 
+struct ItemType {
+    QString id;
+    QString name;
+    QSet<QString> supportedEnchantments;
+};
+
+const QList<ItemType> &itemTypes();
+const ItemType *findItemType(const QString &id);
+
 /// 在铁砧上用过 @p uses 次的前科（`2^uses − 1`）。
 int penaltyForUses(int uses);
 /// 反着来：这一笔前科是"用过几次"（1 → 1、3 → 2、7 → 3；不是 2^n−1 的形态回 -1）。
@@ -95,6 +104,7 @@ struct Unit {
     /// 这一件是不是附魔书。**默认 true**（这一层是给附魔书算的：倍率那一列按书的那一档算，
     /// 也就是物品那一档的一半）。要算一件已经附过魔的装备当底子，把它设成 false。
     bool isBook = true;
+    QString itemType;
 };
 
 /// 一次合并算出来的账。
@@ -102,14 +112,16 @@ struct MergeCost {
     /// 牺牲品那一边的附魔价值（Σ 倍率 × 合并后等级）。
     int enchantValue = 0;
     /// 两边前科之和。
-    int penalties = 0;
+    qint64 penalties = 0;
     /// 不兼容那一条 +1 的条数。
     int incompatible = 0;
     /// 牺牲品上因为和目标互斥、这一步**没合上来**的那些附魔（id → 等级）。
     /// 界面拿它解释"谁被谁顶掉了"；不算进结果，但每一条照旧让代价 +1（上面那个数）。
     QMap<QString, int> dropped;
+    /// 右槽上无法附到这种物品的附魔，费用不计入。
+    QStringList inapplicable;
     /// 总代价（三项之和）。
-    int total = 0;
+    qint64 total = 0;
     /// 超过 39 级 ⇒ 铁砧拒绝这一次（"Too Expensive!"）。
     bool tooExpensive = false;
     /// 合并之后的附魔（同级那条已经 +1、封顶也做了）。
@@ -138,6 +150,7 @@ struct Step {
     QMap<QString, int> result;
     /// 合出来的那一件还是不是附魔书（跟着左边那件；拿装备当底子合出来的就是装备）。
     bool resultIsBook = true;
+    QString resultItemType;
     /// 这一步**顺手改了名**：改名那 1 级记在 `Plan::renameCost` 里；这一步的 `cost.total`
     /// 仍然只是合并本身的账。一条计划里最多一步是真的。
     bool renamedHere = false;
@@ -150,15 +163,16 @@ struct Plan {
     QString error;
     QList<Step> steps;
     /// 全部步骤的代价之和（这才是"要多少级经验"）。
-    int totalCost = 0;
+    qint64 totalCost = 0;
     /// 合完之后那一件的前科。
     int finalPenalty = 0;
     /// 最后那一件带着的附魔。
     QMap<QString, int> finalEnchantments;
     /// 最后那一件是不是附魔书（有装备当底子时是 false）。
     bool finalIsBook = true;
+    QString finalItemType;
     /// 改名那 1 级花在哪儿：`>= 0` 是第几步（`steps` 的下标）顺手改的；`-1` 表示合完之后
-    /// **单独**改了一次（代价 = 合完那一件的前科 + 1，封顶 39 —— 单改名不会涨前科）。
+    /// **单独**改了一次。按目标规划时在合并前改底子的名字，单改名不会增加先前工作惩罚。
     /// 没要求改名时也是 -1。
     int renameStep = -1;
     /// 改名一共花了多少级（没要求改名就是 0）。
@@ -184,6 +198,10 @@ struct Plan {
     /// 结果就是把左边那件改一改，所以中间件的身份一路往上还是某一件输入。少记这一层
     /// 的话，四件东西按两两配对合出来的计划只会记下两件（而用户实际上做掉了三件）。
     QList<int> consumed;
+
+    qsizetype operationCount() const {
+        return steps.size() + (renameCost > 0 && renameStep < 0 ? 1 : 0);
+    }
 };
 
 /// 一次搜索最多认几个单位（再多就算不动了；界面上限也是它）。
@@ -208,5 +226,24 @@ constexpr int kMaxUnits = 10;
  * 不管哪条，多出来的那几级都在 `Plan::totalCost` 里，也单独记在 `renameCost`。
  */
 Plan plan(const QList<Unit> &units, bool includeRename = false);
+
+enum class Objective { Levels, Operations };
+
+struct Goal {
+    QMap<QString, int> minimumLevels;
+    Objective objective = Objective::Levels;
+    bool rename = false;
+};
+
+struct Routes {
+    Plan direct;
+    Plan grindstone;
+    int baseIndex = -1;
+    QMap<QString, int> removedEnchantments;
+};
+
+/// 第一件装备作为底子，其余装备须同种同材质。全是书时产出一本书。
+/// 砂轮方案只使用底子与附魔书，并且只在能完成目标且优于直接方案时返回。
+Routes planForGoal(const QList<Unit> &units, const Goal &goal);
 
 }  // namespace Anvil

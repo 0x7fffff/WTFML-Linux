@@ -2,6 +2,7 @@
 #include "PresetDependencyChecks.hpp"
 #include "PresetManifestChecks.hpp"
 #include "PresetPreviewChecks.hpp"
+#include "PresetNavigationChecks.hpp"
 #include "Theme.hpp"
 #include "InlineMessage.hpp"
 #include <QJsonObject>
@@ -108,15 +109,23 @@ int runPresetInstallChecks() {
             !ok && !detail.isEmpty() ? (" [" + detail + "]").toUtf8().constData() : "");
         if (!ok) ++failures;
     };
-    const auto pump = [](const std::function<bool()> &done) {
+    const auto pumpFor = [](const std::function<bool()> &done, int limitMs) {
         QElapsedTimer deadline;
         deadline.start();
-        while (!done() && deadline.elapsed() < 4000) {
+        while (!done() && deadline.elapsed() < limitMs) {
             QApplication::processEvents();
             QThread::msleep(1);
         }
         QApplication::processEvents();
         return done();
+    };
+    const auto pump = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 4000);
+    };
+    /// 32 MiB 本地文件的后台哈希在慢 runner 上会超过 4 秒（CI #319）；这一档只给
+    /// 预设安装那几段用，普通界面断言仍按 4 秒判"没有立刻发生"。
+    const auto pumpSlow = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 30000);
     };
     struct CatalogGate {
         QSemaphore entered, release;
@@ -731,7 +740,7 @@ int runPresetInstallChecks() {
             QApplication::processEvents();
             check(task.isNull() && !finished, "destroyed initial snapshot owner never delivers a completion callback");
         } else {
-            check(pump([&]{return finished;}), "initial snapshot reaches a bounded completion");
+            check(pumpSlow([&]{return finished;}), "initial snapshot reaches a bounded completion");
             check(mode == "normal" ? result.ok : (!result.ok && (mode != "cancel" || result.cancelled)),
                   "initial snapshot accepts normal state and rejects cancelled or changed state");
         }
@@ -759,7 +768,7 @@ int runPresetInstallChecks() {
         bool finished = false; Presets::PresetModInstaller::Result result;
         holdPresetDownload = true; const int before = presetFileRequests;
         task->start({ref}, root, "1.20.1", "fabric", {}, [] { return false; }, [&](auto value) { result = value; finished = true; });
-        const bool paused = pump([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
+        const bool paused = pumpSlow([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
         check(paused, "live preset download pauses before asynchronous target scan");
         holdPresetDownload = false;
         if (!paused) { if (task) task->cancel(); continue; }
@@ -776,12 +785,12 @@ int runPresetInstallChecks() {
         check(!task->resumeDownload(), "preset resume rejects duplicate directory scans");
         if (mode == "cancel") task->cancel();
         if (mode == "changed") {
-            check(pump([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
+            check(pumpSlow([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
                 !QFileInfo::exists(root + "/mods/main.jar") && QFileInfo::exists(root + "/mods/external.json"),
                 "changed directory blocks resume and preserves the external user file");
             if (task) task->cancel();
         } else {
-            check(pump([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
+            check(pumpSlow([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
                 "background preset scan resumes successfully or honours cancellation");
             check(QFileInfo::exists(root + "/mods/main.jar") == (mode == "resume"),
                 "cancelled directory scan never deploys a mod");
@@ -896,6 +905,11 @@ int runPresetInstallChecks() {
             "unknown installed optional release is reported without blocking required mods");
         if (scenario == 29) check(mutatedInventory && !QDir(root).exists(),
             "externally removed empty instance is not recreated by the commit phase");
+        if (scenario == 0) check(result.installedFiles.contains(QStringLiteral("modrinth:main")),
+            "success exposes which project produced which installed file");
+        if (scenario == 20) check(result.installedFiles.contains(QStringLiteral("modrinth:main")) &&
+            result.alreadyInstalledKeys.contains(QStringLiteral("modrinth:dep")),
+            "already-installed dependencies are reported separately from downloaded files");
         if (scenario == 0 || scenario == 2)
             check(QFile::exists(root + "/mods/main.jar") && QFile::exists(root + "/mods/dep.jar"), "main mod and required dependency reach the instance");
         if (scenario == 1 || scenario == 3 || scenario == 5 || scenario == 6)
@@ -1043,7 +1057,7 @@ int runPresetInstallChecks() {
                     catalog->itemClicked(rows.first(), 0);
                 }
                 auto *nav = manage->findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
-                auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+                auto *transfer = nav ? nav->topLevelItem(2) : nullptr;
                 auto *update = manage->findChild<QPushButton *>(PresetManagePage::captureButtonName());
                 auto *source = manage->findChild<QComboBox *>(PresetManagePage::captureInstanceComboName());
                 check(transfer && update && source && pump([&] {
@@ -1105,7 +1119,7 @@ int runPresetInstallChecks() {
                           "update replaces the selected section in the editor and published component without a new draft");
                     check(!packPath.isEmpty() && packaged.open(QIODevice::ReadOnly) && packaged.readAll() == "fixture",
                           "current-preset capture publishes a directory data pack in its component");
-                    auto *content = nav->topLevelItem(2);
+                    auto *content = nav->topLevelItem(1);
                     nav->setCurrentItem(content->child(1));
                     auto *packTable = manage->findChild<QTableWidget *>(QStringLiteral("presetEditorFiles_resourcePacks"));
                     check(packTable && packTable->rowCount() == 1 && pump([&] {
@@ -1251,12 +1265,12 @@ int runPresetInstallChecks() {
                 check(capture->isVisible() && capture->isEnabled() && choice.vanillaOptions && !choice.vanillaKeys &&
                           !choice.servers && !choice.mods && !choice.dataPacks,
                       "sidebar shows the shared extraction options");
-                const auto before = static_cast<PresetEditorPage *>(shown.data())->document(false);
+                const auto before = static_cast<PresetEditorPage *>(shown.data())->document();
                 const auto *blocked = shown->findChild<QLabel *>(QStringLiteral("presetEditorProblem"));
                 sourceRunning = true;
                 capture->click();
                 check(blocked && blocked->text().contains(QStringLiteral("请先停止实例")) &&
-                          static_cast<PresetEditorPage *>(shown.data())->document(false) == before,
+                          static_cast<PresetEditorPage *>(shown.data())->document() == before,
                       "extracting from a running instance preserves the open preset");
                 sourceRunning = false;
                 capture->click();
@@ -1347,7 +1361,7 @@ int runPresetInstallChecks() {
                                   : QList<QTreeWidgetItem *>();
         if (!matches.isEmpty()) list->itemClicked(matches.first(), 0);
         const int before = presetProjectRequests;
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         auto *table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("正在读取名称…"),
               "uncached platform titles show a loading label before the request completes");
@@ -1445,7 +1459,7 @@ int runPresetInstallChecks() {
         check(pageWidget != nullptr, "picker fixture is hosted in the preset editor");
         if (pageWidget) {
             auto *editorPage = static_cast<PresetEditorPage *>(pageWidget);
-            editorPage->selectSection(5);
+            editorPage->selectSection(PresetEditorPage::DataPacks);
             const auto *sections = editorPage->findChild<QStackedWidget *>(QStringLiteral("presetEditorSections"));
             auto *packPage = sections ? sections->currentWidget() : nullptr;
             QPushButton *addPack = nullptr;
@@ -1470,7 +1484,7 @@ int runPresetInstallChecks() {
         failPresetProjects = true;
         check(controller.leaveEditor() && pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "retrieving project titles leaves the preset editor clean");
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("Sodium") &&
                   table->item(1, 2)->text() == QStringLiteral("AppleSkin") &&
@@ -1729,7 +1743,9 @@ int runPresetInstallChecks() {
             if (!filter || !search) return false;
             for (const auto &category : categories) {
                 auto *chip = filter->findChild<QPushButton *>(PresetManagePage::categoryChipName(category.key));
-                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y()) return false;
+                // 34 高的片在 36 高的行里竖直居中。
+                constexpr int inset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
+                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y() + inset) return false;
             }
             return true;
         };
@@ -1896,20 +1912,32 @@ int runPresetInstallChecks() {
               "legacy presets without game data keep the empty group unchecked but usable");
         const auto disabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
         check(disabled.ok && disabled.manifest.sections.isEmpty() &&
-                  !disabled.manifest.editorState.value("sections").toArray().isEmpty(),
-              "an empty group is excluded from application and retains its editable values");
+                  disabled.manifest.editorState.value("sections").toArray().isEmpty(),
+              "an empty group has no implicit game settings after moving the controls");
         if (enableGame) enableGame->setChecked(true);
-        const auto enabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
+        check(fresh.document().value("sections").toArray().isEmpty(),
+              "enabling an empty group does not inject vanilla defaults");
+        auto captured = fresh.document();
+        const QJsonArray sections{
+            QJsonObject{{"id", "vanillaOptions"}, {"kind", "vanillaOptions"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "fov"}, {"value", "0.25"}},
+                                             QJsonObject{{"key", "renderDistance"}, {"value", "15"}}}}},
+            QJsonObject{{"id", "vanillaKeys"}, {"kind", "vanillaKeys"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "key_key.jump"}, {"value", "key.keyboard.p"}}}}},
+        };
+        captured["sections"] = sections;
+        PresetEditorPage capturedEditor(captured);
+        const auto enabled = Presets::saveEditorDocument(presetRoot, capturedEditor.document(), false);
         auto withGameSettings = enabled.manifest;
         withGameSettings.modReferences.clear();
         const auto overwritten = Presets::applyPresetToInstance(presetRoot, withGameSettings, apply);
         const bool reopened = config.open(QIODevice::ReadOnly);
         const auto after = config.readAll(); config.close();
-        check(enableGame && enabled.ok && overwritten.ok && reopened && after.contains("fov:0.0") &&
-                  after.contains("renderDistance:12") && after.contains("key_key.jump:key.keyboard.space") &&
-                  after.contains("sprintWindow:7") && after.contains("key_key.friends:key.keyboard.o") &&
+        check(capturedEditor.document().value("sections").toArray() == sections &&
+                  enabled.ok && overwritten.ok && reopened && after.contains("fov:0.25") &&
+                  after.contains("renderDistance:15") && after.contains("key_key.jump:key.keyboard.p") &&
                   after.contains("unknownPreserved:yes"),
-              "enabling the group overwrites settings and key bindings even when their controls were untouched");
+              "preserved game settings and key bindings still apply from existing presets");
         check(Presets::optionsConflicts(Presets::parseOptions(after), {},
                                       Presets::defaultSelection(Presets::parseOptions(after))).isEmpty(),
               "original shared or unassigned bindings are not reported as conflicts");
@@ -1929,6 +1957,7 @@ int runPresetInstallChecks() {
     }
     failures += runPresetManifestChecks();
     failures += runPresetPreviewChecks();
+    failures += runPresetNavigationChecks();
     failures += runPresetDependencyChecks();
     return failures ? 1 : 0;
 }

@@ -185,6 +185,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/AgentControllerSessions.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerInstances.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSend.cpp
+    ${REPO_ROOT}/src/controllers/AgentControllerAttachments.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSkills.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerMcp.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerModel.cpp
@@ -230,6 +231,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AccountStore.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp
     ${REPO_ROOT}/src/net/HttpClient.cpp
@@ -407,7 +409,6 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceFilesSelection.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageFilter.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageScroll.cpp
-    ${REPO_ROOT}/ui/InstanceFilesPageInfoPanel.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageStructures.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageCapabilities.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageDirectoryStats.cpp
@@ -450,6 +451,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceGroupDelegate.cpp
     ${REPO_ROOT}/ui/OverlayHost.cpp
     ${REPO_ROOT}/ui/InlineMessage.cpp
+    ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
     ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
     ${REPO_ROOT}/ui/SkinViewer.cpp
     # 顶上那条自己画的标题栏 + 外框挂件：
@@ -655,6 +657,7 @@ add_mw_module(mw_check_tool_features ToolFeatureChecks.cpp runToolFeatureChecks)
 add_mw_module(mw_check_preset_install PresetInstallChecks.cpp runPresetInstallChecks)
 target_sources(mw_check_preset_install_case PRIVATE PresetManifestChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetPreviewChecks.cpp)
+target_sources(mw_check_preset_install_case PRIVATE PresetNavigationChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetDependencyChecks.cpp)
 add_mw_module(mw_check_instance_upgrade InstanceUpgradeChecks.cpp runInstanceUpgradeChecks)
 # HUD 的非交互安装入口（#444）：enqueueInstall / resolveInstallerJava / installModpackConfirmed。

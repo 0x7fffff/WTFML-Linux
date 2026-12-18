@@ -104,7 +104,7 @@ def main():
               'four worker threads finish the controlled log load')
         check(Path(first_state.get('settingsFile', '')).is_relative_to(shared / 'settings'),
               'settings resolve inside the private INI profile')
-        log = shared / 'game/logs/wtfml.log'
+        log = shared / 'WTFML/logs/wtfml.log'
         before = log.read_bytes() if log.exists() else b''
         lines = [line for line in before.decode('utf-8', 'replace').splitlines() if '[acceptance-stress]' in line]
         check(len(lines) == 800 and all(line.count('[acceptance-stress]') == 1 and '<redacted>' in line for line in lines),

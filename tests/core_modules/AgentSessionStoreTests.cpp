@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSessionStore.hpp"
 
 #include <QDir>
@@ -151,11 +152,27 @@ void runAgentSessionStoreTests() {
               QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id +
                                 ".state.json"),
           "会话存储：会话有自己的处置状态文件", problem);
+    // 按会话落盘的日志跟着会话一起走（`logs/<id>.log` 与轮转旧档 `<id>.log.1`）：
+    // 会话删了，诊断日志留着就是一份对不上任何会话的“幽灵证据”。
+    const QString logPath = AgentSessionLog::pathFor(second.meta.id);
+    AgentSessionLog::append(second.meta.id, QStringLiteral("tool"), QStringLiteral("删前这一行"));
+    QFile rotatedLog(logPath + QStringLiteral(".1"));
+    const bool rotatedOpen = rotatedLog.open(QIODevice::WriteOnly);
+    if (rotatedOpen) {
+        rotatedLog.write("rotated\n");
+        rotatedLog.close();
+    }
+    check(rotatedOpen && QFileInfo::exists(logPath),
+          "会话存储：会话日志落在 logs/<会话 id>.log", logPath);
     check(store.completeDeletion(second.meta.id, &problem, nullptr), "会话存储：完成删除", problem);
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".meta.json"),
           "会话存储：删除后元数据消失");
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".state.json"),
           "会话存储：删除后处置状态也一并删掉");
+    check(!logPath.isEmpty() && !QFileInfo::exists(logPath),
+          "会话存储：删除后会话日志也删掉");
+    check(!logPath.isEmpty() && !QFileInfo::exists(logPath + QStringLiteral(".1")),
+          "会话存储：删除后轮转旧档也删掉");
 
     // 大小上限：2000 条消息之后停止追加。
     AgentSession big;
@@ -180,4 +197,51 @@ void runAgentSessionStoreTests() {
               .entryList(QDir::Dirs | QDir::NoDotAndDotDot)
               .size() == 3,
           "会话存储：恢复快照最多 3 份");
+
+    // ---------- #389：带附件的消息往返 ----------
+    {
+        Agent::Attachment attachment;
+        attachment.id = QStringLiteral("att-1");
+        attachment.fileName = QStringLiteral("shot.png");
+        attachment.mimeType = QStringLiteral("image/png");
+        attachment.bytes = 2048;
+        attachment.width = 1200;
+        attachment.height = 800;
+        attachment.sha256 = QStringLiteral("abc");
+
+        Agent::Message withAttachment = userMessage(QStringLiteral("看这张图"));
+        withAttachment.attachments = {attachment};
+        withAttachment.inlinePayloads = {QStringLiteral("data:image/png;base64,AAAA")};
+
+        const QJsonObject json = withAttachment.toJson();
+        check(json.contains(QStringLiteral("attachments")) &&
+                  !json.contains(QStringLiteral("inlinePayloads")),
+              "#389 会话：附件元数据进 toJson，瞬时字段不进");
+
+        AgentSession attached;
+        check(store.create(&attached, &problem), "#389 会话：新建带附件的会话", problem);
+        attached.messages.append(withAttachment);
+        check(store.save(attached, true, &problem), "#389 会话：带附件的消息可保存", problem);
+        AgentSession reloaded;
+        check(store.load(attached.meta.id, &reloaded, &problem), "#389 会话：带附件的消息可读回", problem);
+        const Agent::Message back = reloaded.messages.constFirst();
+        check(back.attachments.size() == 1 && back.attachments.constFirst().id ==
+                                                 QLatin1String("att-1") &&
+                  back.attachments.constFirst().width == 1200 &&
+                  back.inlinePayloads.isEmpty(),
+              "#389 会话：附件元数据往返一致，瞬时字段不落盘");
+        check(AgentSessionStore::maxBodyBytes() == 8 * 1024 * 1024,
+              "#389 会话：正文上限不因附件增长");
+
+        // 导出：只带附件的消息不再整条消失，也不导出内容。
+        Agent::Message onlyAttachment = userMessage(QStringLiteral("  "), QStringLiteral("only-att"));
+        onlyAttachment.attachments = {attachment};
+        AgentSession exported;
+        exported.meta.title = QStringLiteral("附件会话");
+        exported.messages = {onlyAttachment};
+        const QString md = AgentSessionExport::toMarkdown(exported);
+        check(md.contains(QStringLiteral("- ")) && md.contains(QStringLiteral("shot.png")) &&
+                  !md.contains(QStringLiteral("data:image/")),
+              "#389 会话：导出写附件元数据，不写内容", md);
+    }
 }

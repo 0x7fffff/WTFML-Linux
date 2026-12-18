@@ -149,9 +149,9 @@ QString defaultHistoryPath() {
     // 任务中心描述的是**这个启动器进程**正在做的事，而不是某一份 .minecraft 的内容。
     // 用户可以在任务仍在执行时切换游戏文件夹；如果路径跟着 minecraftDir() 变化，内存里
     // 原来那本账会在下一次 begin()/finish() 时整本写进新目录，造成两份历史串台。
-    // 固定放在启动器自带的数据根目录，既保持“整个启动器可以拷走”的便携约定，也不会随
+    // 固定放在启动器目录 WTFML 下，既保持“整个启动器可以拷走”的便携约定，也不会随
     // 当前游戏文件夹切换。
-    return AppPaths::defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
+    return AppPaths::taskHistoryPath();
 }
 
 int finishedHistoryLimit() {
@@ -248,7 +248,34 @@ void markInterrupted(QList<TaskSnapshot> &tasks) {
 }
 
 QList<TaskSnapshot> load(const QString &path) {
-    QFile file(path);
+    QString readPath = path;
+    // 升级前任务账本放在默认游戏目录；新版先看启动器目录。新位置还没有账本时
+    // 把旧账本原子复制过来，之后 save() 才能接着写同一份，也不会把旧任务丢掉。
+    if (path == defaultHistoryPath()) {
+        const QString legacy = AppPaths::legacyTaskHistoryPath();
+        const QFileInfo targetInfo(path);
+        if (legacy != path && QFileInfo(legacy).isFile() &&
+            (!targetInfo.exists() || targetInfo.size() == 0)) {
+            QFile legacyFile(legacy);
+            if (legacyFile.open(QIODevice::ReadOnly)) {
+                const QByteArray legacyBytes = legacyFile.readAll();
+                legacyFile.close();
+                if (!targetInfo.absoluteDir().exists()) {
+                    QDir().mkpath(targetInfo.absolutePath());
+                }
+                QSaveFile migrated(path);
+                if (migrated.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                    migrated.write(legacyBytes) == legacyBytes.size() &&
+                    migrated.commit()) {
+                    readPath = path;
+                } else {
+                    migrated.cancelWriting();
+                    readPath = legacy;
+                }
+            }
+        }
+    }
+    QFile file(readPath);
     if (!file.open(QIODevice::ReadOnly)) {
         return QList<TaskSnapshot>();
     }

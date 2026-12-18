@@ -11,17 +11,20 @@ int main(int argc, char **argv) {
  const StillIsolatedOnExit stillIsolated("verify core-launch");  // 退出前复查（#552）
  const QString sandbox=fixture.filePath(".minecraft"); QDir().mkpath(sandbox); AppPaths::setMinecraftDir(sandbox);
  app.setProperty("wtfml.testDefaultMinecraftDir", sandbox);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  const QString metaDir=QStringLiteral(REPO_ROOT_PATH)+"/tests/meta";
     runLaunchOptionsTests(sandbox);
     runProcessPathLimitTests();
     runQuickPlayTests(metaDir);
     runErrorReportTests();
     runLaunchScriptExportTests();
+    runLaunchWrapperTests(sandbox);
     runNativesMarkerTests();
     runGameExitDiagnosisTests();
     runLaunchHistoryTests();
     runStartupDiagnosisTests();
     runStorageAvailabilityTests();
+    runElevationTests();
     runHudInstanceOrderTests();
  out()<<"launch: "<<g_checks-g_failures<<"/"<<g_checks<<"\n"; return g_failures==0 && moduleStatus==0 ? 0 : 1;
 }

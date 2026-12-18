@@ -14,7 +14,7 @@ Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="许可：GPL-3.0"></a>
-  <a href="https://hyperlands.github.io"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hyperlands.github.io-6C68BC" alt="官网"></a>
+  <a href="https://hyperlands.github.io/wtfml/"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hyperlands.github.io%2Fwtfml-6C68BC" alt="官网"></a>
   <a href="https://discord.gg/FUWDcnDGVp"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
   <a href="https://x.com/WTFML_mc"><img src="https://img.shields.io/badge/@WTFML__mc-000000?logo=x&amp;logoColor=white" alt="X：@WTFML_mc"></a>
   <a href="https://www.youtube.com/@WTFML-mc"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
@@ -31,16 +31,16 @@ Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。
 ## <img src="assets/readme/h-features.svg" alt="功能" height="40">
 
 - **一站式**：原版、Fabric、Quilt、Forge、NeoForge 客户端，另有 Paper、Purpur、Spigot 服务端。
-- **账号**：微软账号或离线账号，能存好几个随时切换，皮肤和披风也在这里换。
+- **账号**：微软账号、离线账号，或经 LittleSkin 等 Yggdrasil 认证服务器登录的第三方账号；能存好几个随时切换，微软账号还能换皮肤和披风。
 - **整合包**：导入 ZIP、mrpack、CurseForge 导出包和 MultiMC / Prism 实例；装了 7-Zip 还能导入 RAR、7z。
-- **实例**：分组、收藏；模组、资源包、光影、数据包、存档、服务器列表都在一处管。
+- **实例**：分组、收藏；模组、资源包、光影、数据包、存档、服务器列表都在一处管；模组可单独更新，也能复制或移动到别的实例。
 - **放心升级**：换新游戏版本时可以另存一份副本，也可以原地升级；原地升级前先做完整快照并校验，出了问题能回滚。
 - **下载**：并发、断点续传、限速、代理；已有的文件先校验，能用就不再下。
 - **Java**：找出本机装好的 Java，缺了就从 Adoptium 下一个。
-- **服务端**：控制台、`server.properties` 编辑、白名单 / OP / 封禁、备份。
+- **服务端**：控制台、`server.properties` 编辑、白名单 / OP / 封禁、导入或新建世界、备份。
 - **工具箱**：附魔顺序、坐标换算、信标、酿造、旗帜、彩色文本、服务器延迟等。
-- **智能体**：接入兼容 OpenAI 接口的模型，陪你一起看日志和崩溃报告；不经你同意，什么都不改。
-- **HUD**：只有一条输入条的小窗，选实例、启动、与智能体对话都在这里完成。
+- **智能体**：接入兼容 OpenAI 接口的模型（本地模型也行），帮你看日志、诊断崩溃、搜索安装模组；改动前先备份，每一步要不要你确认，由三档权限决定。输入框支持粘贴或拖入图片和长文本；模型服务由你自备。
+- **HUD**：只有一条输入条的小窗，选实例、启动、与智能体对话都在这里完成；一句话就能让智能体装好游戏并启动。
 - **外观**：三套风景主题配磨砂玻璃，背景图和主题色都能换成自己的。
 
 <details>
@@ -55,11 +55,15 @@ Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-settings.webp" alt="设置页"><br><sub>设置：更改即时保存</sub></td>
-    <td width="50%"><img src="assets/readme/shot-toolbox.webp" alt="工具箱"><br><sub>工具箱：常用计算与查询工具</sub></td>
+    <td width="50%"><img src="assets/readme/shot-toolbox.webp" alt="工具箱"><br><sub>工具箱：常用工具与游戏设置</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-agent.webp" alt="智能体页"><br><sub>智能体：围绕当前实例对话</sub></td>
     <td width="50%"><img src="assets/readme/themes.webp" alt="同一个主页在三套主题下的样子"><br><sub>主题：暮色雪山、冰川碧湖、落日海崖</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/shot-hud.webp" alt="HUD：智能体安装前的确认卡"><br><sub>HUD：一句话安装并启动</sub></td>
+    <td width="50%"><img src="assets/readme/shot-account.webp" alt="账号与皮肤页"><br><sub>账号：微软、第三方认证与离线账号</sub></td>
   </tr>
 </table>
 
@@ -72,11 +76,11 @@ Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。
 
 **数据放在哪里**
 
-游戏数据保存在所选的游戏文件夹，默认为 `~/.local/share/WTFML/.minecraft`。设置遵循 `XDG_CONFIG_HOME`，默认在 `~/.config/WTFML`。保存微软登录凭据需要解锁系统密钥环。
+游戏文件在选中的游戏文件夹里（默认 `~/.local/share/WTFML/.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本和下载恢复记录在 `~/.local/share/WTFML`；按游戏文件夹保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。启动器自己的设置和账号表遵循 `XDG_CONFIG_HOME`，默认在 `~/.config/WTFML`；登录令牌进系统密钥环，需要先解锁。
 
 **日志在哪里**
 
-`<游戏文件夹>/logs/wtfml.log`，每次启动重写一份。游戏自己的输出在单独的日志窗口里，不进这份文件。
+`~/.local/share/WTFML/logs/wtfml.log`，每次启动重写一份。游戏自己的输出在实例的 `logs/` 和单独的日志窗口里，不进这份文件。
 
 **能同时开两个窗口吗**
 
@@ -90,7 +94,7 @@ Linux 的智能体数据保存在 XDG 数据目录的 `WTFML/agent` 下。会话
 
 ## <img src="assets/readme/h-contributing.svg" alt="参与开发" height="40">
 
-欢迎提 issue 和 PR。遇到问题时附上 `logs/wtfml.log`，能省很多来回。
+欢迎提 issue 和 PR。遇到问题时附上 `WTFML/logs/wtfml.log`，能省很多来回。
 
 - 构建、运行与目录结构：[docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - 测试怎么跑：[docs/dev/TESTING.md](docs/dev/TESTING.md)

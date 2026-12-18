@@ -8,11 +8,13 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFrame>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QPersistentModelIndex>
 #include <QPushButton>
@@ -30,6 +32,7 @@
 #include "LoadingState.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
+#include "Popups.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -266,6 +269,21 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     connect(m_open, &QPushButton::clicked, this,
             [this] { emit openExternalRequested(m_header.openUrl); });
     buttonRow->addWidget(m_open);
+    m_platformMenu = new QPushButton(QStringLiteral("…"), card);
+    m_platformMenu->setObjectName(QStringLiteral("resourceDetailPlatformMenu"));
+    m_platformMenu->setAccessibleName(tr("选择模组平台"));
+    m_platformMenu->setToolTip(m_platformMenu->accessibleName());
+    Theme::markButton(m_platformMenu, Theme::ButtonKind::Neutral);
+    m_platformMenu->hide();
+    connect(m_platformMenu, &QPushButton::clicked, this, [this] {
+        QMenu menu(this);
+        Popups::suppressAnchorReplay(&menu, m_platformMenu);
+        for (const auto &[label, url] : std::as_const(m_header.platformLinks)) {
+            menu.addAction(label, this, [this, url] { emit openExternalRequested(url); });
+        }
+        menu.exec(m_platformMenu->mapToGlobal(QPoint(0, m_platformMenu->height())));
+    });
+    buttonRow->addWidget(m_platformMenu);
 
     m_mcmod = new QPushButton(tr("在 MC 百科搜索"), card);
     m_mcmod->setObjectName(mcmodButtonName());
@@ -322,12 +340,22 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     chipLine->setSpacing(8);
     chipLine->addWidget(m_chipRow, 1, Qt::AlignTop);
 
+    m_versionSource = new QComboBox(this);
+    m_versionSource->setObjectName(QStringLiteral("resourceDetailVersionSource"));
+    m_versionSource->setAccessibleName(tr("版本来源"));
+    m_versionSource->setToolTip(m_versionSource->accessibleName());
+    m_versionSource->hide();
+    connect(m_versionSource, &QComboBox::activated, this, [this](int index) {
+        emit versionSourceRequested(m_versionSource->itemData(index).toString());
+    });
+    chipLine->addWidget(m_versionSource, 0, Qt::AlignTop);
+
     m_showSnapshots = new QCheckBox(tr("显示快照版"), this);
     m_showSnapshots->setObjectName(showSnapshotsCheckBoxName());
     // 鼠标提示里点明快捷键。
     m_showSnapshots->setToolTip(tr("按 Alt 键也能切换"));
     m_showSnapshots->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_showSnapshots->setMinimumHeight(Theme::chipHeight());  // 和第一行 chip 同高，文字才对齐
+    m_showSnapshots->setMinimumHeight(Theme::actionHeight());  // 和第一行 chip 同高，文字才对齐
     connect(m_showSnapshots, &QCheckBox::toggled, this,
             [this](bool checked) { emit showSnapshotsChanged(checked); });
     chipLine->addWidget(m_showSnapshots, 0, Qt::AlignTop);
@@ -445,9 +473,19 @@ void ResourceDetailPage::setHeader(const Header &header) {
         m_open->setText(QString());
     }
     m_mcmod->setVisible(!header.mcmodUrl.isEmpty());
+    m_mcmod->setText(header.mcmodDirect ? tr("转到 MC 百科") : tr("在 MC 百科搜索"));
+    m_platformMenu->setVisible(header.platformLinks.size() > 1);
     m_copyName->setVisible(!header.nameToCopy.isEmpty());
     // 这一页自己的窗口标题也换掉：覆盖层那一层显示的是 titleText()，两处同一个出处。
     setWindowTitle(titleText());
+}
+
+void ResourceDetailPage::setVersionSources(const QList<Chip> &sources, const QString &activeKey) {
+    const QSignalBlocker blocker(m_versionSource);
+    m_versionSource->clear();
+    for (const auto &source : sources) m_versionSource->addItem(source.text, source.key);
+    m_versionSource->setCurrentIndex(m_versionSource->findData(activeKey));
+    m_versionSource->setVisible(sources.size() > 1);
 }
 
 void ResourceDetailPage::setIcon(const QPixmap &icon) {

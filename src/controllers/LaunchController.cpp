@@ -12,8 +12,10 @@
 #include "controllers/InstancePagesController.hpp"
 #include "launcher/AsciiPathAlias.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/MissingFilesContext.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
@@ -179,7 +181,7 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
                     MessageKind::Question, tr("已有相同的游戏进程正在运行"),
                     tr("「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。")
                         .arg(displayName),
-                    tr("可以在设置中关闭此提示（设置 → 提示 →「重复启动时确认」）。"),
+                    tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。"),
                     [this] { m_owner->m_settings->setWarnDuplicateLaunch(false); },
                     m_owner->m_ui->getWarnDuplicateLaunchCheck())) {
                 return false;
@@ -196,7 +198,7 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
                 MessageKind::Warning, tr("进入单人世界可能会丢失进度"),
                 tr("「%1」仍在运行。\n\n同时打开同一存档会使后保存的进度覆盖先前的修改，并可能损坏存档。")
                     .arg(displayName),
-                tr("可以在设置中关闭此提示（设置 → 提示 →「同一实例已运行时提醒」）。"),
+                tr("可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。"),
                 [this] { m_owner->m_settings->setWarnWorldLoss(false); },
                 m_owner->m_ui->getWarnWorldLossCheck())) {
             return false;
@@ -247,10 +249,15 @@ QStringList LaunchController::launchArguments(const QString &versionId, const QJ
     }
     // 由 generateJvmArguments() 决定这三样发成哪些参数（原版那条 has_custom_resolution
     // 规则**用不上**，理由写在那边的 NOTE 里）。
+    //
+    // 第三方认证账号要带一条 `-javaagent:`（authlib-injector）：那一发由
+    // AuthManager 在拿令牌那一步准备好（见 refreshAuthlibSession()），这里只是把它传下去。
+    // 微软 / 离线账号为空，命令行上不多一个字。
     return m_owner->m_launcherManager->generateJvmArguments(
         token, versionId, assetIndexId, versionJson, javaSettings, offlineMode, javaMajorVersion,
         m_owner->m_versionManager->versionJvmArgs(versionId), m_owner->m_authManager->playerName(),
-        m_owner->m_authManager->playerUuid(), window, screen, quickPlay);
+        m_owner->m_authManager->playerUuid(), window, screen, quickPlay, nullptr,
+        m_owner->m_authManager->authlibAgentArguments());
 }
 
 void LaunchController::abortStart(StartCancelSource source) {
@@ -282,8 +289,8 @@ void LaunchController::finishAbortedStart(Tasks::TaskId launchTask, const QStrin
     m_owner->finishTask(launchTask, false, failReason);
 }
 
-QString LaunchController::verifyStartupFiles(const QString &versionId, const QJsonObject &versionJson,
-                                            Tasks::TaskId launchTask) {
+LaunchController::StartupFilesResult LaunchController::verifyStartupFiles(
+    const QString &versionId, const QJsonObject &versionJson, Tasks::TaskId launchTask) {
     auto *versions = m_owner->m_versionManager;
     auto *downloads = versions->downloads();
     auto *tasks = m_owner->m_activityCenter->tasks();
@@ -313,14 +320,15 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
         return result.summary() + QStringLiteral("\n\n") + files.join(QLatin1Char('\n'));
     };
     if (const QString reason = m_owner->m_importController->downloadBlockReason(); !reason.isEmpty()) {
-        return reason + QStringLiteral("\n\n") + summary(report);
+        return {reason + QStringLiteral("\n\n") + summary(report), report, {}, reason};
     }
     // 暂停着的下载任务先让位（#355）：它占着下载器却不在下，不该挡住启动前补全。
     if (m_owner->m_downloadQueue != nullptr) m_owner->m_downloadQueue->yieldPaused();
     if (m_owner->m_downloadInFlight || versions->isDownloading() ||
         m_owner->m_installOccupancy.modifying(versionId)) {
-        return MainWindow::tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。")
-            + QStringLiteral("\n\n") + summary(report);
+        const QString reason =
+            MainWindow::tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。");
+        return {reason + QStringLiteral("\n\n") + summary(report), report, {}, reason};
     }
 
     const QScopedValueRollback repairOwner(m_startupRepairVersion, versionId);
@@ -346,11 +354,15 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
     versions->repairVersionFiles(versionId, report.problemPaths());
     if (!finished) repair.exec();
     if (m_abortRequested) return {};
-    if (!success) return summary(report) + QStringLiteral("\n\n") + error;
+    if (!success) {
+        return {summary(report) + QStringLiteral("\n\n") + error, report,
+                versions->lastBatchFailures(versionId), {}};
+    }
 
     // 资源索引补回来后才能列出它的对象，重新核对也能发现下载器未能修复的本地文件。
     report = inspect();
-    return m_abortRequested || report.ok() ? QString() : summary(report);
+    return m_abortRequested || report.ok() ? StartupFilesResult{}
+                                           : StartupFilesResult{summary(report), report, {}, {}};
 }
 
 void LaunchController::onStartButtonClicked() {
@@ -407,6 +419,14 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
 
+    m_startingVersionId = versionId;
+    const auto clearStartingRow = qScopeGuard([this] {
+        if (m_startingVersionId.isEmpty()) return;
+        m_startingVersionId.clear();
+        m_owner->updateInstanceTreeRunState();
+    });
+    m_owner->updateInstanceTreeRunState();
+
     // 游戏文件夹那块盘不在（移动硬盘拔了、网络盘断了）：再往下走，`checkPreLaunch()`
     // 会在 `mkpath()` 上失败，报出来的是一句「无法创建 Minecraft 目录」——
     // 用户会以为是权限或者名字的问题，照着去改设置。先问一次卷，直说盘没了。
@@ -457,7 +477,7 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
 
-    // 启动提醒（设置页「提示」栏）：同一份存档被两个进程同时打开这件事**事后救不
+    // 启动提醒（设置页「启动 → 启动前」）：同一份存档被两个进程同时打开这件事**事后救不
     // 回来**（后保存的那一份盖掉先保存的），所以只有"点在启动上那一下"挡得住才算数。
     //
     // NOTE: 摆在**换令牌之前**是刻意的。那一段是同步的（可能要发请求、单次超时 15 秒），
@@ -547,10 +567,20 @@ void LaunchController::onStartButtonClicked() {
                 return;
             }
 
+            // 「确定」收掉；「去登录」收掉后打开账号与皮肤页（和主页右栏同一个入口）。
+            // 关掉 / Esc 按「确定」算。
+            const auto warnWithLoginButton = [this](const QString &title, const QString &text) {
+                const int choice = InlineMessage::ask(m_owner->m_ui->overlay(), MessageKind::Warning,
+                                                      title, text, {tr("确定"), tr("去登录")}, 1);
+                if (choice == 1) {
+                    QTimer::singleShot(0, m_owner, [owner = m_owner] { owner->onAccountSkinButtonClicked(); });
+                }
+            };
+
             if (m_owner->m_authManager->loggedIn() &&
                 failureKind == AuthManager::RefreshFailureKind::ReloginRequired) {
-                InlineMessage::warning(
-                    m_owner->m_ui->overlay(), tr("需要重新登录"),
+                warnWithLoginButton(
+                    tr("需要重新登录"),
                     tokenError.isEmpty()
                         ? tr("登录凭据已失效，请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
                         : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
@@ -561,11 +591,11 @@ void LaunchController::onStartButtonClicked() {
 
             // NOTE: 这里的"离线"指的是**那一个动作**：在
             // 「账号与皮肤」那个窗里填个名字、点「添加离线账号」。
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("登录缺失"),
-                                 tokenError.isEmpty()
-                                     ? tr("请先登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
-                                     : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
-                                           .arg(tokenError));
+            warnWithLoginButton(tr("登录缺失"),
+                                tokenError.isEmpty()
+                                    ? tr("请先登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
+                                    : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
+                                          .arg(tokenError));
             failReason = m_owner->m_authManager->loggedIn()
                              ? tr("登录状态失效，请重新登录")
                              : tr("尚未登录账号。");
@@ -592,7 +622,7 @@ void LaunchController::onStartButtonClicked() {
                     : (offlineFallbackLaunch ? tr("离线游玩（使用本地档案）") : QString()));
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 1, Tasks::TaskStepState::Running);
     // version.json 要提前取：natives 的准备和启动前检查都依赖它
-    QJsonObject versionJson = m_owner->m_versionManager->getVersionJson(versionId);
+    const QJsonObject versionJson = m_owner->m_versionManager->runtimeVersionJson(versionId);
 
     // 拿不到 version.json 就不能猜：静默用 javaMajorVersion = 21 和
     // assetIndex = "29" 继续启动的话，26.1（需要 Java 25）会崩在
@@ -622,14 +652,31 @@ void LaunchController::onStartButtonClicked() {
 
     m_owner->beginFolderSwitchHold();
     const auto folderHold = qScopeGuard([this] { m_owner->endFolderSwitchHold(); });
-    const QString integrityProblem = verifyStartupFiles(versionId, versionJson, launchTask);
+    const StartupFilesResult startupFiles = verifyStartupFiles(versionId, versionJson, launchTask);
     if (shouldStop()) {
         logCancelledStart();
         return;
     }
-    if (!integrityProblem.isEmpty()) {
-        failReason = integrityProblem;
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法启动"), integrityProblem);
+    if (!startupFiles.problem.isEmpty()) {
+        failReason = startupFiles.problem;
+        // 「询问智能体」：把**全部**缺失文件信息（界面上只列前 8 / 前 10 条）交给智能体。
+        // 默认按钮是「确定」：误按回车不该直接开工。
+        const int choice = InlineMessage::ask(m_owner->m_ui->overlay(), MessageKind::Warning,
+                                              tr("无法启动"), startupFiles.problem,
+                                              {tr("询问智能体"), tr("确定")}, 1, -1, true);
+        if (choice == 0) {
+            MissingFilesContext::Input input;
+            input.instanceId = versionId;
+            input.instanceName = m_owner->instanceDisplayName(versionId);
+            input.report = startupFiles.report;
+            input.failedJobs = startupFiles.failedJobs;
+            input.blockedReason = startupFiles.blockedReason;
+            const QString context = MissingFilesContext::build(input);
+            // 排在下一轮：这一条还压在启动那条调用栈上（嵌套事件循环），切页签先等它收掉。
+            QTimer::singleShot(0, m_owner, [owner = m_owner, context, versionId] {
+                owner->askAgentAboutMissingFiles(context, versionId);
+            });
+        }
         return;
     }
 
@@ -773,8 +820,11 @@ void LaunchController::onStartButtonClicked() {
     // 逐字节一致 —— 那是绝大多数实例的处境，也是这条改动必须保住的性质。
     const JavaSettingsOverride override =
         javaOverrideFromJson(m_owner->m_versionManager->versionMeta(versionId));
-    EffectiveJavaSettings javaSettings =
-        resolveJavaSettings(m_owner->m_javaSettings->effective(), override);
+    // 全局包装器存在 LauncherSettings 里（它和进程优先级同一层，不在 GlobalJavaSettings
+    // 那份运行时设置里）。`resolveLaunchSettings()` 先把它放进全局那一份，实例覆盖与
+    // 「空串 = 这个实例不要」才都在同一套规矩里生效。
+    EffectiveJavaSettings javaSettings = resolveLaunchSettings(
+        m_owner->m_javaSettings->effective(), m_owner->m_settings->launchWrapper(), override);
 
     // 实例覆盖了 Java 路径 = 这个实例是**手动档**：全局那个「自动」开关不许盖掉它。
     // 不这么判的话，用户给某个实例钉死的 Java 会在下一次启动时被"按版本要求自动挑"
@@ -1069,6 +1119,30 @@ void LaunchController::onStartButtonClicked() {
     //
     // 这三条都发生在 startGame() **返回之前**、同步发出，所以只在这一小段里接一份：
     // 接完立刻断开。游戏跑起来之后的 stderr 也走同一个信号，那种不是"启动失败"。
+    // 包装器：在 java 前面再插一条命令。判据归 `LaunchWrapper`（唯一出处），这里只把
+    // 判出来的原因念给用户。
+    //
+    // NOTE: 判在 `startGame()` **之前**，而不是只靠它里面那一道：那一道会把会话收掉、
+    // 只在日志面板里留一行，而用户点了启动看到的是一句"无法启动"却不知道是包装器坏了。
+    // 这里当场拦下来，原因和"这次按什么参数启动"一起进日志、进程一个都不起。
+    //
+    // NOTE: 两半都要判。`parse()` 管"这一行拆不拆得开"（引号没闭合）；`resolve()` 管
+    // "拆开了能不能用"（程序是空的 / 带空格 / 盘上没有）。后者只有在**真要启动**的
+    // 时候才该拦人：把一条写坏了的包装器留在盘上，不该让导出脚本、别的入口跟着报错。
+    QString wrapperError;
+    const LaunchWrapper::Command wrapper =
+        LaunchWrapper::parse(javaSettings.launchWrapper, &wrapperError);
+    if (wrapperError.isEmpty()) {
+        LaunchWrapper::resolve(wrapper, javaSettings.javaPath, jvmArgs, &wrapperError);
+    }
+    if (!wrapperError.isEmpty()) {
+        const QString reason = tr("无法使用启动包装器：%1").arg(wrapperError);
+        m_owner->appendLog(reason);
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法启动"), reason);
+        failReason = reason;
+        return;
+    }
+
     QString startFailure;
     const QMetaObject::Connection startErrorConnection =
         QObject::connect(m_owner->m_launcherManager, &LauncherManager::processError, m_owner,
@@ -1079,7 +1153,7 @@ void LaunchController::onStartButtonClicked() {
     const int sessionId = m_owner->m_launcherManager->startGame(
         jvmArgs, javaSettings, versionId, m_owner->instanceDisplayName(versionId),
         launchPlayerName, launchPlayerUuid,
-        m_owner->m_settings->processPriority());
+        m_owner->m_settings->processPriority(), wrapper);
     QObject::disconnect(startErrorConnection);
     if (sessionId <= 0 && !startFailure.isEmpty()) {
         // 拦下用户操作的消息一律要弹窗（产品硬约束），并且要把原因写进那件任务 ——

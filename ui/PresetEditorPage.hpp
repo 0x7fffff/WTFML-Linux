@@ -13,7 +13,6 @@ class QStackedWidget;
 class QCheckBox;
 class QLabel;
 class QTableWidget;
-class PresetOptionsEditor;
 class PresetModEditor;
 
 // One in-memory document; no sub-page writes to disk.
@@ -23,6 +22,7 @@ class PresetModEditor;
 class PresetEditorPage final : public QDialog {
   public:
     enum class Presentation { FullPage, Embedded };
+    enum Section { Overview, Mods, ResourcePacks, DataPacks, ShaderPacks };
     explicit PresetEditorPage(const QJsonObject &document, QWidget *parent = nullptr,
                               Presentation presentation = Presentation::FullPage,
                               bool lazySections = false);
@@ -30,7 +30,7 @@ class PresetEditorPage final : public QDialog {
     void selectSection(int section);
     /// 返回箭头 / Esc：由控制器统一检查未保存的修改。
     void reject() override;
-    QJsonObject document(bool includeUntouchedDefaults = true) const;
+    QJsonObject document() const;
     void setDocument(const QJsonObject &document);
     bool isDirty() const;
     void markSaved(const QJsonObject &document);
@@ -39,6 +39,13 @@ class PresetEditorPage final : public QDialog {
 
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
+    /// 「我不再拥有外面那一块了」—— 只摘掉、**不重建**这一页。
+    ///
+    /// NOTE: 不能用 `setOverviewExtra(nullptr)` 代替：那一句会走 `setDocument()` →
+    /// `rebuildPages()`，把整页（含模组表、选项表）拆了重建一遍 —— 而调用它的场合是
+    /// "这一页马上就要被删掉"，那一趟纯属白花，还会在宿主那里多留一套刚建出来的表
+    /// 控件（验证工程按 objectName 找 "那个表" 就会找到刚建的那份空表）。
+    void releaseOverviewExtra();
     void addCapturePage(QWidget *panel);
     void removeCapturePage();
     /// 「从实例选择」模组时的候选项提供者。
@@ -50,7 +57,6 @@ class PresetEditorPage final : public QDialog {
     void setPackPickerProvider(
         std::function<QList<PresetInstancePicker::Item>(const QString &part)> provider);
     void setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider);
-    void setOptionLabels(const QHash<QString, QString> &labels);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -72,12 +78,9 @@ class PresetEditorPage final : public QDialog {
     std::function<void(PresetModEditor *)> m_connectModProjectLookup;
     std::function<QList<PresetInstancePicker::Item>(const QString &)> m_packPickerProvider;
     std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> m_packIconProvider;
-    QHash<QString, QString> m_optionLabels;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;
-    PresetOptionsEditor *m_options = nullptr;
-    PresetOptionsEditor *m_keys = nullptr;
     PresetModEditor *m_mods = nullptr;
     QHash<QString, QCheckBox *> m_enabled;
     QHash<QString, QTableWidget *> m_packs;

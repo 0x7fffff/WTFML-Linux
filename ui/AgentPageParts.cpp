@@ -22,6 +22,8 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSizePolicy>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -182,8 +184,9 @@ PopMenu::PopMenu(QWidget *owner, const QString &name, int width) : QFrame(owner,
 QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QString &text, bool on, bool danger) {
     auto *b = new QPushButton(text, this);
     b->setObjectName(name);
-    b->setCursor(Qt::PointingHandCursor);
-    b->setFixedHeight(34);
+    b->setFocusPolicy(Qt::StrongFocus);
+    b->setAutoDefault(false);
+    b->setFixedHeight(Theme::actionHeight());
     b->setProperty("on", on);
     Theme::markIconButton(b);
     const auto style = [b, icon, on, danger] {
@@ -191,11 +194,12 @@ QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QSt
         const QColor ink = danger ? Theme::textTone(t.dangerInk, t.danger) : on ? accentInk() : t.text;
         // 高度写进样式表：全局 QSS 重新 polish 时会把 setFixedHeight 钉的最小高度改回去。
         b->setStyleSheet(QStringLiteral("QPushButton { text-align: left; padding: 0 12px; border: none; border-radius: 8px;"
-                                        " min-height: 34px; max-height: 34px; background: %1; color: %2; }"
-                                        "QPushButton:hover { background: %3; }")
+                                        " min-height: %4px; max-height: %4px; background: %1; color: %2; }"
+                                        "QPushButton:hover, QPushButton:focus { background: %3; outline: none; }")
                              .arg(on ? t.selected.name(QColor::HexArgb) : QStringLiteral("transparent"),
                                   ink.name(QColor::HexArgb),
-                                  (on ? t.selected : t.hover).name(QColor::HexArgb)));
+                                  (on ? t.selected : t.hover).name(QColor::HexArgb))
+                             .arg(Theme::actionHeight()));
         // 没有图标的行放一枚透明占位，字和有图标的行对齐。
         QPixmap blank(18, 18);
         blank.fill(Qt::transparent);
@@ -204,7 +208,86 @@ QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QSt
     };
     style();
     Theme::follow(b, style);
+    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    QLayout *rows = m_scrollRows ? static_cast<QLayout *>(m_scrollRows) : layout();
+    rows->addWidget(b);
+    m_rows.append(b);
+    b->installEventFilter(this);
+    return b;
+}
+
+QPushButton *PopMenu::addOptionRow(const QString &name, const QString &title,
+                                   const QString &description, bool on) {
+    auto *b = new QPushButton(this);
+    b->setObjectName(name);
+    b->setFocusPolicy(Qt::StrongFocus);
+    b->setAutoDefault(false);
+    b->setProperty("on", on);
+    b->setAccessibleName(title);
+    b->setAccessibleDescription(description);
+    Theme::markIconButton(b);
+
+    auto *rowLayout = new QHBoxLayout(b);
+    rowLayout->setContentsMargins(12, 8, 12, 8);
+    rowLayout->setSpacing(10);
+
+    auto *textCol = new QVBoxLayout;
+    textCol->setContentsMargins(0, 0, 0, 0);
+    textCol->setSpacing(2);
+
+    auto *titleLbl = new QLabel(title, b);
+    titleLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    titleLbl->setFont(pxFont(titleLbl->font(), 13.5, QFont::DemiBold));
+
+    auto *descLbl = new QLabel(description, b);
+    descLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    descLbl->setFont(pxFont(descLbl->font(), 12));
+    descLbl->setWordWrap(true);
+
+    textCol->addWidget(titleLbl);
+    textCol->addWidget(descLbl);
+    rowLayout->addLayout(textCol, 1);
+
+    auto *checkLbl = new QLabel(b);
+    checkLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    checkLbl->setFixedSize(18, 18);
+    checkLbl->setAlignment(Qt::AlignCenter);
+    rowLayout->addWidget(checkLbl, 0, Qt::AlignVCenter);
+
+    // 按实际可用列宽算折行高度，避免说明文字在任何字号下被裁切（单行放下时不强行撑成两行）。
+    const int contentW = qMax(140, width() - 12 - 24 - 18 - 10);
+    const int titleH = QFontMetrics(titleLbl->font()).height();
+    const QFontMetrics descFm(descLbl->font());
+    const int descH =
+        descFm.boundingRect(QRect(0, 0, contentW, 10000), Qt::TextWordWrap, description).height();
+    const int rowH = qMax(48, 16 + titleH + 3 + qMax(descFm.lineSpacing(), descH) + 3);
+    b->setFixedHeight(rowH);
+
+    const auto style = [b, titleLbl, descLbl, checkLbl, on, rowH] {
+        const Theme::Tokens t = Theme::tokens();
+        const QColor titleInk = on ? accentInk() : t.text;
+        b->setStyleSheet(QStringLiteral("QPushButton { text-align: left; padding: 0; border: none; border-radius: 8px;"
+                                        " min-height: %1px; max-height: %1px; background: %2; }"
+                                        "QPushButton:hover, QPushButton:focus { background: %3; outline: none; }")
+                             .arg(rowH)
+                             .arg(on ? t.selected.name(QColor::HexArgb) : QStringLiteral("transparent"),
+                                  (on ? t.selected : t.hover).name(QColor::HexArgb)));
+        titleLbl->setStyleSheet(
+            QStringLiteral("background: transparent; color: %1;").arg(titleInk.name(QColor::HexArgb)));
+        descLbl->setStyleSheet(
+            QStringLiteral("background: transparent; color: %1;").arg(t.secondary.name(QColor::HexArgb)));
+        checkLbl->setStyleSheet(QStringLiteral("background: transparent;"));
+        if (on) {
+            checkLbl->setPixmap(VersionIcons::line(QStringLiteral("check"), 16, accentInk(), 2.0));
+        } else {
+            checkLbl->clear();
+        }
+    };
+    style();
+    Theme::follow(b, style);
     layout()->addWidget(b);
+    m_rows.append(b);
+    b->installEventFilter(this);
     return b;
 }
 
@@ -227,15 +310,135 @@ void PopMenu::addDivider() {
     layout()->addWidget(wrap);
 }
 
+QScrollArea *PopMenu::addScrollableRows(int maxHeight) {
+    m_scroll = new QScrollArea(this);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setFixedHeight(maxHeight);
+    auto *rows = new QWidget;
+    m_scrollRows = new QVBoxLayout(rows);
+    m_scrollRows->setContentsMargins(0, 0, 0, 0);
+    m_scrollRows->setSpacing(0);
+    m_scrollRows->setAlignment(Qt::AlignTop);
+    m_scroll->setWidget(rows);
+    layout()->addWidget(m_scroll);
+    return m_scroll;
+}
+
 void PopMenu::popBelow(QWidget *anchor) {
+    m_anchor = anchor;
+    Popups::suppressAnchorReplay(this, anchor);
+    Popups::setSlideOffset(this, -Popups::slideDistancePx());
     adjustSize();
     const QRect win = anchor->window()->geometry();
     QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - width(), anchor->height() + 6));
     at.setX(qBound(win.left() + 8, at.x(), qMax(win.left() + 8, win.right() - width() - 8)));
+    at.setY(qBound(win.top() + 8, at.y(), qMax(win.top() + 8, win.bottom() - height() - 8)));
     move(at);
     show();
     raise();
     activateWindow();
+}
+
+void PopMenu::popAbove(QWidget *anchor, QWidget *boundsWidget) {
+    m_anchor = anchor;
+    Popups::suppressAnchorReplay(this, anchor);
+    Popups::setSlideOffset(this, Popups::slideDistancePx());
+    adjustSize();
+    const QRect win = anchor->window()->geometry();
+    const QPoint topLeft = anchor->mapToGlobal(QPoint(0, 0));
+    int x = topLeft.x();
+    if (boundsWidget != nullptr && boundsWidget->width() > 0) {
+        const int bLeft = boundsWidget->mapToGlobal(QPoint(0, 0)).x();
+        const int bRight = bLeft + boundsWidget->width();
+        if (x + width() > bRight) x = qMax(bLeft, bRight - width());
+    }
+    x = qBound(win.left() + 8, x, qMax(win.left() + 8, win.right() - width() - 8));
+    int y = topLeft.y() - height() - 6;
+    if (y < win.top() + 8) {
+        y = topLeft.y() + anchor->height() + 6;
+    }
+    y = qBound(win.top() + 8, y, qMax(win.top() + 8, win.bottom() - height() - 8));
+    move(x, y);
+    show();
+    raise();
+    activateWindow();
+}
+
+void PopMenu::focusRow(QPushButton *row) {
+    if (row != nullptr && row->isEnabled() && row->isVisibleTo(this)) {
+        row->setFocus(Qt::PopupFocusReason);
+        return;
+    }
+    for (QPushButton *candidate : std::as_const(m_rows)) {
+        if (candidate != nullptr && candidate->isEnabled() && candidate->isVisibleTo(this)) {
+            candidate->setFocus(Qt::PopupFocusReason);
+            return;
+        }
+    }
+}
+
+void PopMenu::moveFocus(int delta) {
+    QList<QPushButton *> active;
+    for (QPushButton *row : std::as_const(m_rows)) {
+        if (row != nullptr && row->isEnabled() && row->isVisibleTo(this)) active.append(row);
+    }
+    if (active.isEmpty()) return;
+    int idx = -1;
+    for (int i = 0; i < active.size(); ++i) {
+        if (active.at(i)->hasFocus()) {
+            idx = i;
+            break;
+        }
+    }
+    const int next = idx < 0 ? (delta > 0 ? 0 : active.size() - 1)
+                             : (idx + delta + active.size()) % active.size();
+    active.at(next)->setFocus(Qt::TabFocusReason);
+    if (m_scroll && m_scroll->widget()->isAncestorOf(active.at(next)))
+        m_scroll->ensureWidgetVisible(active.at(next), 0, 0);
+}
+
+bool PopMenu::handleKey(QKeyEvent *event) {
+    switch (event->key()) {
+    case Qt::Key_Down:
+        moveFocus(1);
+        event->accept();
+        return true;
+    case Qt::Key_Up:
+        moveFocus(-1);
+        event->accept();
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        for (QPushButton *row : std::as_const(m_rows)) {
+            if (row != nullptr && row->hasFocus() && row->isEnabled()) {
+                row->click();
+                event->accept();
+                return true;
+            }
+        }
+        return false;
+    case Qt::Key_Escape:
+        close();
+        if (m_anchor != nullptr) m_anchor->setFocus(Qt::PopupFocusReason);
+        event->accept();
+        return true;
+    default:
+        return false;
+    }
+}
+
+void PopMenu::keyPressEvent(QKeyEvent *event) {
+    if (!handleKey(event)) QFrame::keyPressEvent(event);
+}
+
+bool PopMenu::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent *>(event))) {
+        return true;
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 void PopMenu::paintEvent(QPaintEvent *) {
@@ -252,7 +455,6 @@ QPushButton *iconButton(QWidget *parent, const QString &name, const QString &ico
     b->setFixedSize(side, side);
     b->setToolTip(tip);
     b->setAccessibleName(tip);
-    b->setCursor(Qt::PointingHandCursor);
     const auto tint = [b, icon, glyph] {
         b->setIcon(VersionIcons::line(icon, glyph, Theme::tokens().secondary, icon == QLatin1String("more") ? 2.4 : 1.6));
         b->setIconSize(QSize(glyph, glyph));
@@ -271,7 +473,6 @@ void markRoundButton(QPushButton *button, const QString &icon, const QString &ti
     button->setFixedSize(36, 36);
     button->setToolTip(tip);
     button->setAccessibleName(tip);
-    button->setCursor(Qt::PointingHandCursor);
     const auto tint = [button, icon, kind] {
         const Theme::Tokens t = Theme::tokens();
         // 禁用态：中性按下那档的淡底 + 禁用字色的箭头。全局禁用底（浅色主题近白）落在输入岛上
@@ -329,11 +530,10 @@ void styleCapsule(QPushButton *b, int height, std::function<QColor()> fill, std:
                   std::function<QColor()> ink) {
     Theme::markIconButton(b);
     b->setFixedHeight(height);
-    b->setCursor(Qt::PointingHandCursor);
     const auto apply = [b, height, fill, hover, ink] {
         b->setStyleSheet(QStringLiteral("QPushButton { border: none; border-radius: %1px; padding: 0 12px; background: %2;"
                                         " color: %3; }"
-                                        "QPushButton:hover, QPushButton[open=\"true\"] { background: %4; }")
+                                        "QPushButton:hover, QPushButton:focus, QPushButton[open=\"true\"] { background: %4; outline: none; }")
                              .arg(height / 2)
                              .arg(fill().name(QColor::HexArgb), ink().name(QColor::HexArgb),
                                   hover().name(QColor::HexArgb)));

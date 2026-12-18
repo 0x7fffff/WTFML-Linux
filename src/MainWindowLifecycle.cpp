@@ -18,6 +18,8 @@
  */
 
 #include "MainWindow.hpp"
+#include "controllers/ServerConsoleController.hpp"
+#include "server/ServerProcess.hpp"
 
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "../ui/HudWindow.hpp"
@@ -47,14 +49,15 @@
 #include "launcher/LauncherManager.hpp"
 
 #include <QCloseEvent>
+#include <QSystemTrayIcon>
 
 MainWindow::~MainWindow() {
     m_launchHistory->finishAllPlayTimes();
+    if (m_gameSessionController->isKeepingLiveLogs())
+        m_launcherManager->detachRunningGame();
     if (m_agentController) m_agentController->shutdown();
     if (m_downloadBatches) m_downloadBatches->shutdown();
-    // 日志窗**没有父窗口**（理由见 GameSessionController::ensureGameLogWindow() 那段），
-    // 所以 Qt 不会顺手把它们带走 —— 这里自己收，否则关掉启动器之后屏幕上会留着几扇无主的
-    // 日志窗。那一份表连同收法都在那一位控制器里（它建的那些窗，它自己收）。
+    // 日志窗没有父窗口。等事件循环退出后，在这里收掉仍由控制器跟踪的窗口。
     m_gameSessionController->closeAllGameLogWindows();
     // 体检那一趟可能还在跑（几千次 stat，慢盘上要好几秒）。**先把收手旗子举起来再等它**
     // —— worker 每比几条看一眼那面旗，看到就退（见 submitIntegrityCheck 里那段）。
@@ -116,16 +119,28 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (m_closeFog == WindowMotion::CloseFog::Running && !qGuiApp->isSavingSession()) {
+        event->ignore();
+        return;
+    }
     // 窗口大小先落盘（节流那一发可能还没到点）；关窗被取消也无妨，值本来就该是这个。
     if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
     m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
     if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
-    if (m_presetController && !m_presetController->leaveEditor()) { event->ignore(); return; }
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
     // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
     // 同一个顺序，不然同一件事两句话看着像两件事）。
-    const QStringList serverIds = m_serverWorkspace->runningServerIds();
+    QStringList serverIds;
+    QStringList nativeServerIds;
+    for (const auto &id : m_serverWorkspace->runningServerIds()) {
+        auto *process = m_serverWorkspace->process(id);
+        (process->usesNativeConsole() ? nativeServerIds : serverIds).append(id);
+    }
+    const auto leaveNativeConsoles = [&] {
+        for (const auto &id : nativeServerIds) m_serverWorkspace->detach(id);
+        m_serverConsole->closeAll();
+    };
 
     if (m_launchController->isStarting()) {
         const int choice = InlineMessage::ask(
@@ -195,6 +210,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
     if (games.isEmpty() && serverIds.isEmpty()) {
         if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
+        leaveNativeConsoles();
         if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
         QMainWindow::closeEvent(event);
         return;
@@ -302,14 +318,20 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
 
-    if (!games.isEmpty()) {
-        // 顺序要紧：**先**把进程交出去（脱离所有权 + 断信号），再让窗口关掉 —— 关窗口之后
-        // 紧接着就是析构链，交出去那一步必须在那之前做完（见 LauncherManager::detachRunningGame）。
+    // 确认期间游戏可能已经退出，按此刻仍在运行的会话决定是否保留日志窗口。
+    if (!m_launcherManager->runningGames().isEmpty() &&
+        (qGuiApp->isSavingSession() || !m_gameSessionController->keepLiveLogsOnClose())) {
         m_launchHistory->finishAllPlayTimes();
         m_launcherManager->detachRunningGame();
         appendLog(tr("已关闭启动器，游戏继续运行。"));
     }
     if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
+    if (m_gameSessionController->isKeepingLiveLogs()) {
+        m_expandedForPrompt = false;
+        if (m_tray != nullptr) m_tray->hide();
+        if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();
+    }
+    leaveNativeConsoles();
     if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

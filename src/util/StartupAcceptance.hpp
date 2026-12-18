@@ -90,6 +90,7 @@ inline void record(const Context &context, QJsonObject fields) {
     object.insert("pid", QString::number(QCoreApplication::applicationPid()));
     object.insert("platform", QGuiApplication::platformName());
     object.insert("dataRoot", AppPaths::minecraftDir());
+    object.insert("launcherDataDir", AppPaths::launcherDataDir());
     object.insert("agentDataDir", AgentPaths::dataDir());
     object.insert("settingsFile", QSettings().fileName());
     QSaveFile output(path); output.setDirectWriteFallback(false);

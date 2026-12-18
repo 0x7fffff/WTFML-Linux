@@ -15,7 +15,7 @@
  * 这里只做"把页面上的控件读成参数 → 调 `src/tools/` → 把结果翻成页面认的那几个字符串"。
  *
  * 不改现有游戏文件。「高速下载」由 DirectDownloadController 写用户指定目标；
- * 纹饰预览资源由 ArmorTrimPreviewController 写独立 cache/preview-resources，不安装或执行客户端。
+ * 纹饰预览资源由 ArmorTrimPreviewController 写独立 versions/.wtfml/cache/preview-resources，不安装或执行客户端。
  *
  * 【为什么那几张表由 controller 喂给页面】
  *
@@ -71,6 +71,9 @@ public:
      * 页只在首次打开时创建，避免未使用的控件参与主窗口首次布局。
      */
     void open(const QString &toolKey);
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
 
     /// 收线程（析构会调一次；`MainWindow` 收尾时也调一次）。
     void shutdown();
@@ -86,6 +89,8 @@ private:
     void ensurePage();
     /// 某件工具那一片刚搭出来（`ToolboxPage::toolBuilt`）：灌它的下拉表、摆回记住的输入、算初值。
     void setupTool(ToolboxPage::Tool tool);
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QHash<QString, QImage> m_bannerTextures;
     bool m_bannerTextureLoading = false;
     // ---------- 附魔顺序助手 ----------

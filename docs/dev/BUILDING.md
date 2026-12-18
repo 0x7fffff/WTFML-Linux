@@ -137,19 +137,22 @@ Windows 系统 DLL。
 
 ## 跑起来之后
 
-**数据目录 = 当前选中的游戏文件夹**，不是 exe 所在目录。
+**游戏目录 = 当前选中的游戏文件夹**（默认 exe 旁的 `.minecraft`）。启动器固定输出在 exe 旁的 `WTFML/`；按游戏目录保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏目录>/versions/.wtfml/`。全部路径见 [DATA_PATHS.md](DATA_PATHS.md)。
 
 | 什么 | 在哪 |
 | --- | --- |
-| 日志 | `<数据目录>/logs/wtfml.log`，**每次启动截断重写** |
+| 日志 | `<exe 目录>/WTFML/logs/wtfml.log`，**每次启动重写**；上一份轮转为 `wtfml-*.log`，下载明细 `wtfml-download.log` |
 | 启动器状态、账户表 | `HKCU\Software\WTFML`（令牌是 DPAPI 加密后落盘的） |
-| 图标 / 主题图 / 备份等缓存 | `<数据目录>/cache/` |
-| 无界面资源安装记录（供撤销） | `<数据目录>/cache/resource-install-records/<安装 id>.json` |
+| 下载的 Java / 皮肤缓存 | `<exe 目录>/WTFML/java/<主版本>/`、`<exe 目录>/WTFML/skins/` |
+| 任务账本 / 下载恢复 / 批次回执 | `<exe 目录>/WTFML/wtfml.tasks`、`wtfml.download-recovery`、`download-batches/` |
+| 按游戏目录的配置与预设 | `<游戏目录>/versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates`、`presets/` |
+| 图标 / 主题图 / 备份等缓存 | `<游戏目录>/versions/.wtfml/cache/` |
+| 无界面资源安装记录（供撤销） | `<游戏目录>/versions/.wtfml/cache/resource-install-records/<安装 id>.json` |
 | 智能体会话（全局，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\agent\sessions`；API Key 在 Windows 凭据管理器/DPAPI |
 | 智能体其它数据（artifacts / 备份 / MCP 配置） | `%LOCALAPPDATA%\WTFML\agent\{artifacts,backups,mcp}` |
 | 断点续传缓存（启动器级，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\cache\range-downloads` |
 
-同一个数据目录同时只允许一个启动器窗口。第二个进程在写日志、开主窗口之前就会被拒绝并退出；
+同一个游戏目录或同一个启动器目录同时只允许一个启动器窗口。第二个进程在写日志、开主窗口之前就会被拒绝并退出；
 边界细节见 [DIRECTORY_SESSION_LOCK.md](../features/DIRECTORY_SESSION_LOCK.md)。
 
 GUI 子系统下面**没人看得见 stdout / stderr**，那份日志文件就是“当时到底发生了什么”的

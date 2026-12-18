@@ -14,9 +14,13 @@
 #include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSettings.hpp"
 #include "agent/AgentSkill.hpp"
 
 #include "AgentComposer.hpp"
+#include "AgentProviderCatalog.hpp"
+#include "AgentViewTypes.hpp"
+#include "InlineMessage.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -24,65 +28,147 @@
 #include <QTimer>
 #include <QUuid>
 
-using namespace AgentControllerInternals;
+#include <utility>
 
-bool AgentController::startHudSession() {
-    // 空会话复用与新建都走「新对话」那条路（`ensureBlankSession()`）；在飞的那一段先停。
-    if (!ensureBlankSession()) return false;
-    m_hudSessionId = m_session.meta.id;
-    updateHeader();
-    refreshSessions();
-    return true;
-}
+using namespace AgentControllerInternals;
 
 void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
-    // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
-    // 下一次提交因此另起一条。
-    if (!isHudSession() && !startHudSession()) return;
-    // HUD 的每一句话都走「启动游戏」：不进模式胶囊（P4），也不锁实例（§5.2）。
-    const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
-    if (play.id.isEmpty() || !play.promptAvailable()) {
-        logPromptProblem(play);
+    // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
+    // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
+    if (m_session.meta.id.isEmpty()) {
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+    } else if (!isCurrentSessionUsable()) {
+        m_session = {};
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+        emit hudNotice(QCoreApplication::translate("AgentController", "已新建对话。"));
+    }
+    // 去模式之后 HUD 不再切技能：同一套工具、同一份系统提示。常驻提示词不可用时照旧报错。
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);  // 否则 HUD 停在「正在想」
+        emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
     }
-    if (m_workflow.skill().id != play.id) {
-        m_workflow.setSkill(play);
-        // HUD 新开 play 会话归入 new_session：旧会话的计划与 Auto-safe 不带进来。
-        startIncident(AgentRepairState::Reason::kNewSession);
-    }
-    m_session.meta.skill = play.id;
-    applySkillToLoop();
+    // HUD 的每条消息都带 Surface 提示；play 手册只在没加载过时附一次（#317 E3）。
+    m_pendingHudMessage = true;
+    m_pendingAttachSkills.append(QStringLiteral("play"));
     refreshChipBar();
-    onSend(trimmed);
+    onSend(trimmed, {});
 }
 
-void AgentController::onSend(const QString &text) {
-    if (m_loop->busy()) return;
+void AgentController::onSend(const QString &text,
+                             const QList<AgentView::PendingAttachment> &attachments) {
+    if (m_loop->busy() || m_imageProbePending) return;
     const QString trimmed = text.trimmed();
-    if (trimmed.isEmpty()) return;
+    if (trimmed.isEmpty() && attachments.isEmpty()) return;
+    // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
+    const bool fromHud = std::exchange(m_pendingHudMessage, false);
+    QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
 
     refreshApiState();
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
-        if (isHudSession()) emit hudFailed(problem);
+        emit hudFailed(problem);
         openSettings();
         return;
     }
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "当前模式的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);
+        emit hudFailed(notice);
         return;
     }
+
+    // #389：先编码再预检 —— 弹窗里列的数字就是真要发出去的数字。预检在建会话之前。
+    const QList<EncodedAttachment> encoded = encodePending(attachments);
+    // 图片输入是「自动」且这个模型还没结论：先向接口实测一次收不收图片，实测回来再预检、再发。
+    // 内置目录里的标记不作数（deepseek-flash 被旧标记拦过），也不拿一次 400 换答案。
+    if (needsImageProbe(encoded)) {
+        m_imageProbePending = true;
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController",
+                                                          "正在确认当前模型是否支持图片输入…"));
+        }
+        requestImageProbe(
+            m_profile.baseUrl, m_profile.model, m_profile.authMode, currentApiKey(),
+            qMin(m_profile.timeoutSec, 30),
+            [this, trimmed, encoded, fromHud, attachSkills](bool ok, bool supported,
+                                                           const QString &summary) {
+                Q_UNUSED(supported);  // 结论已经记进缓存，预检那边按缓存判
+                m_imageProbePending = false;
+                if (!ok) {
+                    showImageProbeBlocked(summary);
+                    return;
+                }
+                proceedSend(trimmed, encoded, fromHud, attachSkills);
+            });
+        return;
+    }
+    proceedSend(trimmed, encoded, fromHud, attachSkills);
+}
+
+bool AgentController::needsImageProbe(const QList<EncodedAttachment> &encoded) const {
+    const QString mode = m_profile.imageInput.trimmed().toLower();
+    if (!mode.isEmpty() && mode != QLatin1String("auto")) return false;
+    bool hasImage = false;
+    for (const EncodedAttachment &item : encoded) {
+        if (item.mimeType != QLatin1String("text/plain")) {
+            hasImage = true;
+            break;
+        }
+    }
+    if (!hasImage) return false;
+    return !knownImageSupport(m_profile.baseUrl, m_profile.model, m_profile.authMode).has_value();
+}
+
+void AgentController::showImageProbeBlocked(const QString &reason) const {
+    const QString text =
+        QCoreApplication::translate("AgentController",
+                                    "没能确认当前模型收不收图片，附件已保留在输入框。\n原因：%1\n"
+                                    "可以稍后重试，或在「API 与模型设置」里把「图片输入」改成「支持」。")
+            .arg(reason);
+    const QString title = QCoreApplication::translate("AgentController", "附件不能发送");
+    if (m_overlay != nullptr) {
+        InlineMessage::warning(m_overlay, title, text);
+    } else if (m_page != nullptr) {
+        m_page->showNotice(text);
+    }
+}
+
+void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded,
+                                  bool fromHud, const QStringList &attachSkills) {
+    if (m_loop->busy()) return;
+    if (!encoded.isEmpty()) {
+        AgentAttachmentPolicy::Request request;
+        request.imageInput = m_profile.imageInput;
+        request.liveSupportsImages =
+            knownImageSupport(m_profile.baseUrl, m_profile.model, m_profile.authMode);
+        request.cloudDeployment = m_profile.deployment != QLatin1String("local") &&
+                                  !AgentProviderCatalog::isLocalBaseUrl(m_profile.baseUrl);
+        request.imageEgressAcknowledged = m_profile.imageEgressAcknowledged;
+        request.strictEgress = AgentSettings::strictEgress();
+        request.items = encoded;
+        request.sessionBytes = m_attachments.sessionBytes(m_session.meta.id);
+        request.sessionQuota = m_attachments.sessionQuotaBytes();
+        const AgentAttachmentPolicy::Result result = AgentAttachmentPolicy::evaluate(request);
+        if (result.hasBlock()) {
+            showAttachmentsBlocked(result, int(encoded.size()));
+            return;
+        }
+        if (result.needsConfirm() && !confirmImageEgress(result, encoded)) return;
+    }
+
     if (m_session.meta.id.isEmpty()) {
         AgentSession created;
         QString createProblem;
@@ -91,14 +177,13 @@ void AgentController::onSend(const QString &text) {
             return;
         }
         m_session = created;
-        // 新会话从一次新的处置开始。会话建出来之前打开的 Auto-safe 属于这一次处置
-        // （那时候还没有上一次处置可以作废），别在这里关掉它；授权里空着的 sessionId
-        // 在这里认领新会话 —— 不认领的话，附着在旧会话上的复核会让它第一发工具调用就失效。
-        startIncident(AgentRepairState::Reason::kNewSession, /*keepAutoSafe=*/true);
+        // 新会话从一次新的处置开始，并按当前权限档同步 Auto-safe 认领新会话。
+        startIncident(AgentRepairState::Reason::kNewSession);
         if (m_autoSafe.adoptSession(m_session.meta.id)) syncAutoSafeContext();
     }
 
     QString textForSend = trimmed;
+    QList<Agent::Attachment> storedAttachments;
     removeTrailingFailedAssistant();
     const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
     if (redacted.containsCredentials()) {
@@ -108,15 +193,36 @@ void AgentController::onSend(const QString &text) {
         }
     }
     const QString content = redacted.text;
-    if (content.trimmed().isEmpty()) {
+    // #389：只带附件发送是合法的 —— 正文与附件都空才取消。
+    if (content.trimmed().isEmpty() && encoded.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "消息只包含凭据，已取消发送。"));
         return;
+    }
+
+    // #389：附件落盘（配额复核、加密）。落不成就不发请求、输入框与待发附件一个都不清。
+    int imageCount = 0;
+    int fileCount = 0;
+    for (const EncodedAttachment &item : encoded) {
+        Agent::Attachment attachment;
+        QString putProblem;
+        if (!m_attachments.put(m_session.meta.id, m_session.meta.encrypted, item, &attachment,
+                               &putProblem)) {
+            if (m_page != nullptr) m_page->showNotice(putProblem);
+            return;
+        }
+        if (attachment.isText()) {
+            ++fileCount;
+        } else {
+            ++imageCount;
+        }
+        storedAttachments.append(attachment);
     }
 
     Agent::Message user;
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    user.attachments = storedAttachments;
     user.modelContext = AgentContextBuilder::runtimeContextLine();
     if (m_workflow.active()) {
         user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
@@ -132,31 +238,56 @@ void AgentController::onSend(const QString &text) {
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
     }
+    // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
+    if (fromHud) {
+        user.modelContext += QStringLiteral(
+            "\nSurface: HUD (small window). Keep replies to at most two short sentences.");
+    }
+    // 旧会话：处置有 crashKey、但 crash-rescue 还没加载过（卡片转发前建的会话、或旧版本写下的
+    // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
+    QStringList skills = attachSkills;
+    const AgentRepairState::State repairState =
+        m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
+    if (!m_session.meta.instanceLock.server && !repairState.crashKey.isEmpty() &&
+        !repairState.loadedSkills.contains(QStringLiteral("crash-rescue"))) {
+        skills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+    }
+    if (m_execution != nullptr && !skills.isEmpty()) {
+        m_execution->attachSkillsToUserMessage(&user, skills);
+    }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();
     m_session.messages.append(user);
     if (m_session.meta.title.isEmpty() || m_session.meta.title == QCoreApplication::translate("AgentController", "新对话")) {
-        m_session.meta.title = AgentSessionTitle::fromMessage(content);
+        // 只带附件发送时标题取第一个附件名，否则永远停在「新对话」。
+        m_session.meta.title = AgentSessionTitle::fromMessage(
+            content.trimmed().isEmpty() && !storedAttachments.isEmpty()
+                ? storedAttachments.constFirst().fileName
+                : content);
     }
     m_session.meta.provider = QJsonObject{{QStringLiteral("profileId"), m_profile.id},
                                           {QStringLiteral("model"), m_profile.model},
                                           {QStringLiteral("deployment"), m_profile.deployment}};
     if (m_page != nullptr) {
-        upsertPageMessage(viewMessage(user));
+        upsertPageMessage(viewMessageOf(user));
         m_page->setTitle(m_session.meta.title);
         m_page->composer()->clear();
+        m_page->clearPendingAttachments();
         m_page->showNotice(QString());
     }
     // 加密会话的日志留不了原文：用户消息只写指纹（和工具参数同一个写法）。
+    // #389：附件只记计数，不记文件名。
     {
         const bool encrypted = m_session.meta.encrypted;
         AgentSessionLog::append(
             m_session.meta.id, QStringLiteral("send"),
-            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 %4=%5")
+            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 images=%4 files=%5 %6=%7")
                 .arg(content.size())
                 .arg(m_workflow.skill().id,
-                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"),
-                     encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
+                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"))
+                .arg(imageCount)
+                .arg(fileCount)
+                .arg(encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
                      AgentSessionLog::protectSensitiveText(content.simplified().left(120),
                                                            encrypted)));
     }
@@ -177,7 +308,7 @@ void AgentController::onStop() {
     setPageStreaming(false);
     const QString notice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
     if (m_page != nullptr) m_page->showNotice(notice);
-    if (isHudSession()) emit hudNotice(notice);
+    emit hudNotice(notice);
     refreshSessions();
 }
 
@@ -207,15 +338,6 @@ void AgentController::notePlayOutcome(const QString &sessionId, const QString &t
     }
     upsertAssistant(note);
     flushSave(true);
-}
-
-bool AgentController::showHudSession() {
-    if (m_hudSessionId.isEmpty()) return false;
-    if (m_session.meta.id != m_hudSessionId) {
-        selectSession(m_hudSessionId);
-        refreshSessions();
-    }
-    return true;
 }
 
 void AgentController::onRetry(const QString &messageId) {

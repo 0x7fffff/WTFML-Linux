@@ -12,6 +12,8 @@
 #include "GlassPopover.hpp"
 #include "MotdText.hpp"
 #include "AutoHeight.hpp"
+#include "PresetOptionsEditor.hpp"
+#include "SettingsPageParts.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -21,7 +23,6 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFrame>
-#include <QGraphicsOpacityEffect>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -48,6 +49,7 @@
 #include <QTextLayout>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <functional>
 
 #include "MainWindowUI.hpp"
@@ -55,7 +57,7 @@
 
 namespace {
 
-/// 九件工具的那张表（**键 / 名字 / 目录里那一句的唯一出处**，次序 = 目录页与切换浮层的次序）。
+/// 工具键、名称和摘要在目录页与切换浮层共用。
 struct ToolInfo {
     ToolboxPage::Tool tool;
     const char *key;
@@ -73,6 +75,7 @@ const ToolInfo kToolInfos[] = {
     {ToolboxPage::Tool::Trim, "trim", QT_TRANSLATE_NOOP("ToolboxPage", "纹饰搭配"), QT_TRANSLATE_NOOP("ToolboxPage", "盔甲纹饰与材料搭配")},
     {ToolboxPage::Tool::Download, "download", QT_TRANSLATE_NOOP("ToolboxPage", "高速下载"), QT_TRANSLATE_NOOP("ToolboxPage", "直链下载，可断点续传")},
     {ToolboxPage::Tool::Server, "server", QT_TRANSLATE_NOOP("ToolboxPage", "延迟测试"), QT_TRANSLATE_NOOP("ToolboxPage", "服务器状态与延迟")},
+    {ToolboxPage::Tool::GameSettings, "gameSettings", QT_TRANSLATE_NOOP("ToolboxPage", "游戏设置"), QT_TRANSLATE_NOOP("ToolboxPage", "自定义键位与游戏选项")},
 };
 
 const ToolInfo *infoOf(ToolboxPage::Tool tool) {
@@ -92,7 +95,7 @@ const ToolInfo *infoOf(ToolboxPage::Tool tool) {
 // 坐标系里 = 屏幕上 1.7 px —— 和界面里正文笔画差不多粗细。色由调用方给：面板那边
 // 拿主题色的 `Ink` 档（深色主题下换 `Pure`），不在这里另立一条配色。
 //
-// NOTE: 九件一件一个 switch 分支，**没有 default 省略** —— 以后往 `Tool` 里加一件，
+// 每个工具对应一个图标分支。新增 Tool 枚举值时，
 // 编译器会在这里点名。
 QIcon drawToolIcon(ToolboxPage::Tool tool, const QColor &ink) {
     constexpr int kSide = 48;
@@ -218,6 +221,14 @@ QIcon drawToolIcon(ToolboxPage::Tool tool, const QColor &ink) {
             painter.drawLine(QPointF(24, 29), QPointF(28, 23));
         }
         break;
+    case ToolboxPage::Tool::GameSettings:
+        painter.drawLine(QPointF(9, 14), QPointF(39, 14));
+        painter.drawLine(QPointF(9, 24), QPointF(39, 24));
+        painter.drawLine(QPointF(9, 34), QPointF(39, 34));
+        painter.drawLine(QPointF(18, 10), QPointF(18, 18));
+        painter.drawLine(QPointF(30, 20), QPointF(30, 28));
+        painter.drawLine(QPointF(22, 30), QPointF(22, 38));
+        break;
     }
     painter.end();
     pixmap.setDevicePixelRatio(2.0);
@@ -246,7 +257,7 @@ bool darkPage() { return Theme::tokens().page.lightness() < 128; }
 /// 柔和面板（#32）：圆角 14、半透明淡底、不描边。深色底上 5% 的白，浅色底上 40% 的白 ——
 /// 磨砂底透得过来，不会出现一块纯白。结果区、预览区、输出框都装在它里面。
 /// （section 那档面在 7a 以后是全透明的，挂属性等于没有底，所以这里自己画。）
-class SoftPanel final : public QFrame {
+class SoftPanel : public QFrame {
 public:
     explicit SoftPanel(QWidget *parent) : QFrame(parent) {
         setFrameShape(QFrame::NoFrame);
@@ -403,20 +414,22 @@ QIcon colorDotIcon(const QColor &color) {
     return QIcon(pixmap);
 }
 
-/// 小图标钮：Ghost（没底没边，悬停才显底）。text 为空 = 只有图标的方钮。
+/// 小图标钮：Ghost（没底没边，悬停才显底）。text 为空 = 只有图标的方钮（图标档，边长
+/// `Theme::iconButtonSide()`）；带字的是普通动作按钮那一档（`Theme::actionHeight()`）。
 QPushButton *makeGlyphButton(QWidget *parent, const QString &objectName, Glyph glyph, const QString &tooltip,
-                             const QString &text = QString(), int height = 28) {
+                             const QString &text = QString()) {
+    const int height = text.isEmpty() ? Theme::iconButtonSide() : Theme::actionHeight();
     auto *button = new QPushButton(text, parent);
     if (!objectName.isEmpty()) button->setObjectName(objectName);
     button->setToolTip(tooltip);
     button->setAccessibleName(tooltip);
     button->setAutoDefault(false);
-    button->setCursor(Qt::PointingHandCursor);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
     const auto paint = [button, glyph] { button->setIcon(glyphIcon(glyph, Theme::tokens().secondary)); };
     paint();
     Theme::follow(button, paint);
     button->setIconSize(QSize(16, 16));
+    if (text.isEmpty()) Theme::markIconButton(button);  // 只有图标的方钮归图标档（巡检按 iconButtonSide 量它）
     // 尺寸写进这颗自己的样式表：全局那条按钮最小高度每次 polish 都会把 setFixedSize 的下限改回去。
     const int content = height - 2;  // Ghost 留着 1px 透明边
     button->setStyleSheet(text.isEmpty()
@@ -450,9 +463,9 @@ QWidget *makeNumberField(QWidget *parent, QAbstractSpinBox *spin, bool steppers,
     spin->setFixedWidth(width);
     if (steppers) {
         auto *minus = makeGlyphButton(field, spin->objectName() + QStringLiteral("Minus"), Glyph::Minus,
-                                      QCoreApplication::translate("ToolboxPage", "减一"), QString(), 30);
+                                      QCoreApplication::translate("ToolboxPage", "减一"));
         auto *plus = makeGlyphButton(field, spin->objectName() + QStringLiteral("Plus"), Glyph::Plus,
-                                     QCoreApplication::translate("ToolboxPage", "加一"), QString(), 30);
+                                     QCoreApplication::translate("ToolboxPage", "加一"));
         minus->setFocusPolicy(Qt::NoFocus);
         plus->setFocusPolicy(Qt::NoFocus);
         QObject::connect(minus, &QPushButton::clicked, spin, &QAbstractSpinBox::stepDown);
@@ -824,7 +837,6 @@ public:
         setObjectName(ToolboxPage::toolCellName(tool));
         setFlat(true);
         setAttribute(Qt::WA_Hover);
-        setCursor(Qt::PointingHandCursor);
         setAccessibleName(text());
         setAccessibleDescription(m_summary);
         // 高度写进自己的样式表：全局按钮样式在 polish 时会改写 min/max 高。
@@ -851,10 +863,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
         const QRect tile(14, (height() - 36) / 2, 36, 36);
         p.setPen(Qt::NoPen);
@@ -1031,7 +1043,6 @@ QPushButton *makeCrumbButton(QWidget *parent, const QString &objectName, const Q
     auto *button = new QPushButton(text, parent);
     button->setObjectName(objectName);
     button->setFlat(true);
-    button->setCursor(Qt::PointingHandCursor);
     button->setAttribute(Qt::WA_Hover);
     QFont font = Theme::handFont(button->font(), Theme::HandFont::KaiLight);
     font.setPixelSize(26);
@@ -1053,221 +1064,139 @@ QPushButton *makeCrumbButton(QWidget *parent, const QString &objectName, const Q
 }
 
 // ---------------------------------------------------------------------------
-// 附魔行：固定列宽网格（附魔 1fr(min 200) · 等级 72 · 物品 128 · 已用次数 88 · 删除 32）
-// 四个框统一高 36；内容宽 < 640 时附魔独占第一行，其余三个在第二行。
+// 附魔助手：每件材料有自己的附魔列表和铁砧次数。
 // ---------------------------------------------------------------------------
 
-constexpr int kAnvilNarrowBelow = 640;
-constexpr int kAnvilLevelWidth = 72;   // 等级列宽的下限
-constexpr int kAnvilKindWidth = 128;   // 物品列宽的下限
-constexpr int kAnvilUsesWidth = 88;    // 已用次数列宽的下限
-constexpr int kAnvilRemoveWidth = 32;
-
-/// 三列的实际宽：按当前语言的译文实测（文字宽 + 框内左右留白），下限是上面三个原值、上限 200，
-/// 所以中文不变、英文长词（Enchanted Book）不再被切半个字母。表头列宽与行内控件用同一个值。
-int anvilFittedWidth(const QStringList &texts, int floorWidth) {
-    const QFontMetrics metrics(Theme::textFont(QApplication::font(), Theme::TextRole::Body));
-    int widest = 0;
-    for (const QString &text : texts) widest = qMax(widest, metrics.horizontalAdvance(text));
-    return qBound(floorWidth, widest + 30, 200);
-}
-int anvilLevelWidth() {
-    return anvilFittedWidth({QStringLiteral("9") + QCoreApplication::translate("ToolboxPage", " 级")}, kAnvilLevelWidth);
-}
-int anvilKindWidth() {
-    return anvilFittedWidth({QCoreApplication::translate("ToolboxPage", "附魔书"),
-                             QCoreApplication::translate("ToolboxPage", "装备"),
-                             QCoreApplication::translate("ToolboxPage", "同上一件")},
-                            kAnvilKindWidth);
-}
-int anvilUsesWidth() {
-    return anvilFittedWidth({QStringLiteral("9") + QCoreApplication::translate("ToolboxPage", " 次")}, kAnvilUsesWidth);
-}
-
-QSpinBox *makeUnitSpin(QWidget *parent, int minimum, int maximum, const QString &unit, int width) {
+QSpinBox *anvilSpin(QWidget *parent, int minimum, int maximum, const QString &suffix) {
     auto *spin = new QSpinBox(parent);
     spin->setRange(minimum, maximum);
-    spin->setSuffix(unit);
+    spin->setSuffix(suffix);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    spin->setFixedSize(width, Theme::inputHeight());
+    const QFontMetrics metrics(Theme::textFont(QApplication::font(), Theme::TextRole::Body));
+    spin->setFixedSize(qMax(76, metrics.horizontalAdvance(QString::number(maximum) + suffix) + 30),
+                       Theme::inputHeight());
     return spin;
 }
 
-class AnvilRowWidget final : public QWidget {
+class AnvilEnchantRow final : public QWidget {
 public:
+    AnvilEnchantRow(QWidget *parent, const QList<ToolboxPage::AnvilChoice> &choices,
+                    const QString &id, int rank) : QWidget(parent) {
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        enchant = new QComboBox(this);
+        enchant->setObjectName(QStringLiteral("anvilEnchantment"));
+        enchant->setAccessibleName(QCoreApplication::translate("ToolboxPage", "附魔"));
+        enchant->setFixedHeight(Theme::inputHeight());
+        enchant->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        enchant->setMinimumContentsLength(12);
+        enchant->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        enchant->addItem(QCoreApplication::translate("ToolboxPage", "选择附魔"));
+        for (const auto &choice : choices) {
+            enchant->addItem(choice.name, choice.id);
+            enchant->setItemData(enchant->count() - 1, choice.maxLevel, Qt::UserRole + 1);
+            enchant->setItemData(enchant->count() - 1, choice.name, Qt::ToolTipRole);
+        }
+        const int index = id.isEmpty() ? 0 : qMax(0, enchant->findData(id));
+        enchant->setCurrentIndex(index);
+        level = anvilSpin(this, 1, 5, QCoreApplication::translate("ToolboxPage", " 级"));
+        level->setObjectName(QStringLiteral("anvilLevel"));
+        level->setAccessibleName(QCoreApplication::translate("ToolboxPage", "等级"));
+        const auto updateLevel = [this](int selected) {
+            level->setEnabled(selected > 0);
+            level->setMaximum(qMax(1, enchant->currentData(Qt::UserRole + 1).toInt()));
+            enchant->setToolTip(selected > 0 ? enchant->currentText() : QString());
+        };
+        updateLevel(index);
+        level->setValue(rank);
+        connect(enchant, &QComboBox::currentIndexChanged, this, updateLevel);
+        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveEnchantment"), Glyph::Remove,
+                                 QCoreApplication::translate("ToolboxPage", "移除此附魔"));
+        layout->addWidget(enchant, 1);
+        layout->addWidget(level);
+        layout->addWidget(remove);
+    }
+
     QComboBox *enchant = nullptr;
     QSpinBox *level = nullptr;
-    QComboBox *kind = nullptr;
-    QSpinBox *uses = nullptr;
     QPushButton *remove = nullptr;
-
-    explicit AnvilRowWidget(QWidget *parent) : QWidget(parent) {
-        setAttribute(Qt::WA_Hover);
-        enchant = new QComboBox(this);
-        enchant->setFixedHeight(Theme::inputHeight());
-        enchant->setMinimumWidth(200);
-        enchant->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        level = makeUnitSpin(this, 1, 9, QCoreApplication::translate("ToolboxPage", " 级"), anvilLevelWidth());  // 附魔等级没有超过 5 的，给到 9 留余地
-        level->setValue(1);
-        kind = new QComboBox(this);
-        kind->setFixedSize(anvilKindWidth(), Theme::inputHeight());
-        uses = makeUnitSpin(this, 0, 9, QCoreApplication::translate("ToolboxPage", " 次"), anvilUsesWidth());
-        uses->setToolTip(QCoreApplication::translate("ToolboxPage", "在铁砧上使用过的次数。"));
-        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveRow"), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除此行"),
-                                 QString(), kAnvilRemoveWidth);
-        // 悬停才出现；键盘到达时（焦点在行里）也出现。
-        auto *fade = new QGraphicsOpacityEffect(remove);
-        fade->setOpacity(0.0);
-        remove->setGraphicsEffect(fade);
-        m_fade = fade;
-        for (QWidget *child : {static_cast<QWidget *>(enchant), static_cast<QWidget *>(level),
-                               static_cast<QWidget *>(kind), static_cast<QWidget *>(uses),
-                               static_cast<QWidget *>(remove)}) {
-            child->installEventFilter(this);
-        }
-        auto *grid = new QGridLayout(this);
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(10);
-        grid->setVerticalSpacing(8);
-        m_grid = grid;
-        arrange(false);
-    }
-
-    void setNarrow(bool narrow) {
-        if (narrow == m_narrow) return;
-        arrange(narrow);
-    }
-    void setRemovable(bool removable) {
-        remove->setEnabled(removable);
-        syncRemoveVisibility();
-    }
-
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override {
-        Q_UNUSED(watched);
-        if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut ||
-            event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
-            QTimer::singleShot(0, this, [this] { syncRemoveVisibility(); });
-        }
-        return false;
-    }
-    void enterEvent(QEnterEvent *event) override {
-        QWidget::enterEvent(event);
-        syncRemoveVisibility();
-    }
-    void leaveEvent(QEvent *event) override {
-        QWidget::leaveEvent(event);
-        QTimer::singleShot(0, this, [this] { syncRemoveVisibility(); });
-    }
-
-private:
-    void syncRemoveVisibility() {
-        const bool show = remove->isEnabled() && (underMouse() || hasFocusWithin());
-        m_fade->setOpacity(show ? 1.0 : 0.0);
-    }
-    bool hasFocusWithin() const {
-        QWidget *focus = QApplication::focusWidget();
-        return focus != nullptr && isAncestorOf(focus);
-    }
-    void arrange(bool narrow) {
-        m_narrow = narrow;
-        while (m_grid->count() > 0) delete m_grid->takeAt(0);
-        for (int column = 0; column < 6; ++column) {
-            m_grid->setColumnStretch(column, 0);
-            m_grid->setColumnMinimumWidth(column, 0);
-        }
-        if (!narrow) {
-            m_grid->addWidget(enchant, 0, 0);
-            m_grid->addWidget(level, 0, 1);
-            m_grid->addWidget(kind, 0, 2);
-            m_grid->addWidget(uses, 0, 3);
-            m_grid->addWidget(remove, 0, 4);
-            m_grid->setColumnStretch(0, 1);
-            m_grid->setColumnMinimumWidth(0, 200);
-        } else {
-            // 附魔占前四列整行；等级 / 物品 / 已用次数在第二行；删除钮在第一行右端。
-            m_grid->addWidget(enchant, 0, 0, 1, 4);
-            m_grid->addWidget(remove, 0, 4);
-            m_grid->addWidget(level, 1, 0);
-            m_grid->addWidget(kind, 1, 1);
-            m_grid->addWidget(uses, 1, 2);
-            m_grid->setColumnStretch(3, 1);
-        }
-    }
-    QGridLayout *m_grid = nullptr;
-    QGraphicsOpacityEffect *m_fade = nullptr;
-    bool m_narrow = false;
 };
 
-/// 列头一行（宽时显示）：列宽与行内网格一致，窄时隐藏。
-class AnvilHeadRow final : public QWidget {
-public:
-    explicit AnvilHeadRow(QWidget *parent) : QWidget(parent) {
-        auto *grid = new QGridLayout(this);
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(10);
-        const QStringList names{QCoreApplication::translate("ToolboxPage", "附魔"), QCoreApplication::translate("ToolboxPage", "等级"), QCoreApplication::translate("ToolboxPage", "物品"),
-                                QCoreApplication::translate("ToolboxPage", "已用次数")};
-        const int widths[] = {0, anvilLevelWidth(), anvilKindWidth(), anvilUsesWidth()};
-        for (int i = 0; i < 4; ++i) {
-            auto *label = makeMutedLabel(this);
-            label->setText(names.at(i));
-            label->setWordWrap(false);
-            label->setContentsMargins(2, 0, 0, 0);
-            grid->addWidget(label, 0, i);
-            if (widths[i] > 0) grid->setColumnMinimumWidth(i, widths[i]);
-        }
-        grid->setColumnStretch(0, 1);
-        grid->setColumnMinimumWidth(0, 200);
-        grid->setColumnMinimumWidth(4, kAnvilRemoveWidth);
-    }
-};
-
-/// 装一行行输入的容器：按自己的宽度决定每行是否折成两行（相当于容器查询）。
-class AnvilRowsHost final : public QWidget {
-public:
-    explicit AnvilRowsHost(QWidget *parent) : QWidget(parent) {
-        m_layout = new QVBoxLayout(this);
-        m_layout->setContentsMargins(0, 0, 0, 0);
-        m_layout->setSpacing(8);
-        m_head = new AnvilHeadRow(this);
-        m_layout->addWidget(m_head);
-    }
-    void addRow(AnvilRowWidget *row) {
-        m_layout->addWidget(row);
-        row->setNarrow(m_narrow);
-        m_rows.append(row);
-    }
-    void relayout() { applyNarrow(width() < kAnvilNarrowBelow, true); }
-    bool narrow() const { return m_narrow; }
-
-protected:
-    void resizeEvent(QResizeEvent *event) override {
-        QWidget::resizeEvent(event);
-        applyNarrow(event->size().width() < kAnvilNarrowBelow, false);
-    }
-
-private:
-    void applyNarrow(bool narrow, bool force) {
-        if (narrow == m_narrow && !force) return;
-        m_narrow = narrow;
-        m_head->setVisible(!narrow);
-        m_layout->setSpacing(narrow ? 16 : 8);
-        for (const QPointer<AnvilRowWidget> &row : std::as_const(m_rows)) {
-            if (row) row->setNarrow(narrow);
+QMap<QString, int> anvilEnchantments(const QWidget *host) {
+    QMap<QString, int> enchantments;
+    if (!host) return enchantments;
+    for (int index = 0; index < host->layout()->count(); ++index) {
+        const auto *row = static_cast<const AnvilEnchantRow *>(host->layout()->itemAt(index)->widget());
+        const QString id = row->enchant->currentData().toString();
+        if (!id.isEmpty()) {
+            enchantments.insert(id, qMax(enchantments.value(id), row->level->value()));
         }
     }
-    QVBoxLayout *m_layout = nullptr;
-    AnvilHeadRow *m_head = nullptr;
-    QList<QPointer<AnvilRowWidget>> m_rows;
-    bool m_narrow = false;
+    return enchantments;
+}
+
+class AnvilMaterialWidget final : public SoftPanel {
+public:
+    AnvilMaterialWidget(QWidget *parent, const ToolboxPage::AnvilMaterial &material,
+                        const QList<ToolboxPage::AnvilItemChoice> &itemTypes)
+        : SoftPanel(parent), isBook(material.isBook) {
+        setObjectName(QStringLiteral("anvilMaterial"));
+        auto *layout = box();
+        layout->setContentsMargins(12, 8, 12, 8);
+        auto *head = new QHBoxLayout;
+        title = new QLabel(this);
+        head->addWidget(title, 1);
+        if (!isBook) {
+            type = new QComboBox(this);
+            type->setObjectName(QStringLiteral("anvilItemType"));
+            type->setAccessibleName(QCoreApplication::translate("ToolboxPage", "物品类型"));
+            type->setFixedHeight(Theme::inputHeight());
+            type->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            type->setMinimumContentsLength(12);
+            type->addItem(QCoreApplication::translate("ToolboxPage", "选择物品类型"));
+            for (const auto &item : itemTypes) {
+                type->addItem(item.name, item.id);
+            }
+            type->setCurrentIndex(qMax(0, type->findData(material.itemType)));
+            head->addWidget(type, 1);
+        }
+        auto *usesLabel = makeMutedLabel(this);
+        usesLabel->setText(QCoreApplication::translate("ToolboxPage", "已用铁砧"));
+        uses = anvilSpin(this, 0, 31, QCoreApplication::translate("ToolboxPage", " 次"));
+        uses->setObjectName(QStringLiteral("anvilPriorUses"));
+        uses->setValue(material.uses);
+        usesLabel->setBuddy(uses);
+        uses->setAccessibleName(usesLabel->text());
+        head->addWidget(usesLabel);
+        head->addWidget(uses);
+        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveMaterial"), Glyph::Remove,
+                                 QCoreApplication::translate("ToolboxPage", "移除此材料"));
+        head->addWidget(remove);
+        layout->addLayout(head);
+
+        enchantments = new QWidget(this);
+        auto *rows = new QVBoxLayout(enchantments);
+        rows->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(enchantments);
+        add = makeGlyphButton(this, QStringLiteral("anvilAddEnchantment"), Glyph::Plus,
+                              QCoreApplication::translate("ToolboxPage", "添加已有附魔"),
+                              QCoreApplication::translate("ToolboxPage", "添加已有附魔"));
+        layout->addWidget(add, 0, Qt::AlignLeft);
+    }
+
+    const bool isBook;
+    QLabel *title = nullptr;
+    QSpinBox *uses = nullptr;
+    QComboBox *type = nullptr;
+    QPushButton *remove = nullptr;
+    QPushButton *add = nullptr;
+    QWidget *enchantments = nullptr;
 };
 
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// 九件工具那张表（键 / 名字 / 用途）
+// 工具键、名称与摘要
 // ---------------------------------------------------------------------------
 
 QString ToolboxPage::toolKey(Tool tool) {
@@ -1478,6 +1407,7 @@ QWidget *ToolboxPage::ensureTool(Tool tool) {
     case Tool::Banner: panel = buildBannerPanel(); break;
     case Tool::Trim: panel = buildTrimPanel(); break;
     case Tool::Download: panel = buildDownloadPanel(); break;
+    case Tool::GameSettings: panel = buildGameSettingsPanel(); break;
     }
     panel->setObjectName(toolPanelName(tool));
     panel->layout()->setContentsMargins(0, 4, 0, 0);
@@ -1503,6 +1433,63 @@ QWidget *ToolboxPage::ensureTool(Tool tool) {
     // 先让 controller 灌表、恢复输入、算出初值，再换到这一页（`showTool()` 接着做）。
     emit toolBuilt(tool);
     return scroll;
+}
+
+QWidget *ToolboxPage::buildGameSettingsPanel() {
+    auto *panel = new QWidget(this);
+    auto *layout = new QVBoxLayout(panel);
+    auto *bindings = new SettingsParts::ExpandSection(
+        QCoreApplication::translate("MainWindowSettingsPage", "按键绑定"), panel);
+    bindings->setObjectName(QStringLiteral("gameSettingsBindings"));
+    layout->addWidget(bindings);
+    auto *options = new SettingsParts::SettingsGroup(
+        QCoreApplication::translate("MainWindowSettingsPage", "游戏选项"), panel);
+    options->setObjectName(QStringLiteral("gameSettingsOptions"));
+    layout->addWidget(options);
+
+    m_gameDefaultsToast = new SettingsParts::SavedToast(this);
+    m_gameDefaultsToast->setObjectName(QStringLiteral("toolboxGameSettingsSavedToast"));
+    m_gameKeysEditor = createGameDefaultsEditor(bindings->body(), true);
+    bindings->bodyLayout()->addWidget(m_gameKeysEditor);
+    auto *rows = options->rowsHost();
+    m_gameOptionsEditor = createGameDefaultsEditor(rows, false);
+    rows->layout()->addWidget(m_gameOptionsEditor);
+    layout->addStretch(1);
+    return panel;
+}
+
+void ToolboxPage::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                          std::function<bool(bool, const QVariantMap &)> edit) {
+    m_loadGameDefaults = std::move(load);
+    m_editGameDefaults = std::move(edit);
+    reloadGameDefaults(true);
+    reloadGameDefaults(false);
+}
+
+PresetOptionsEditor *ToolboxPage::createGameDefaultsEditor(QWidget *parent, bool keys) {
+    QList<PresetOptionsEditor::Entry> entries;
+    if (m_loadGameDefaults) {
+        const auto values = m_loadGameDefaults(keys);
+        for (auto it = values.cbegin(); it != values.cend(); ++it) entries.append({it.key(), it.value().toString()});
+    }
+    using Mode = PresetOptionsEditor::Mode;
+    auto *editor = new PresetOptionsEditor(entries, parent, keys ? Mode::Keys : Mode::Options,
+                                            PresetOptionsEditor::Presentation::InlineVanilla);
+    if (m_editGameDefaults) {
+        editor->setVanillaEditsHandler([this, keys](const QVariantMap &edits) {
+            if (m_editGameDefaults(keys, edits)) m_gameDefaultsToast->ping();
+        });
+    }
+    return editor;
+}
+
+void ToolboxPage::reloadGameDefaults(bool keys) {
+    auto *&editor = keys ? m_gameKeysEditor : m_gameOptionsEditor;
+    if (!editor) return;
+    auto *parent = editor->parentWidget();
+    delete editor;
+    editor = createGameDefaultsEditor(parent, keys);
+    parent->layout()->addWidget(editor);
 }
 
 void ToolboxPage::showTool(Tool tool) {
@@ -1549,65 +1536,74 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     auto *panel = new QWidget(this);
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
+    layout->setSpacing(12);
 
-    auto *rowsHost = new AnvilRowsHost(panel);
-    rowsHost->setObjectName(QStringLiteral("anvilRows"));
-    m_anvilRowsHost = rowsHost;
-    layout->addWidget(rowsHost);
+    m_anvilForm = new QWidget(panel);
+    auto *form = new QVBoxLayout(m_anvilForm);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setSpacing(8);
+    form->addWidget(new QLabel(tr("材料"), m_anvilForm));
+    auto *hint = makeMutedLabel(m_anvilForm);
+    hint->setText(tr("第一件物品作为底子。合并两件物品时须同种同材质，按满耐久计算。"));
+    form->addWidget(hint);
 
-    auto *rowButtons = new QHBoxLayout;
-    rowButtons->setContentsMargins(0, 6, 0, 0);
-    rowButtons->setSpacing(10);
-    auto *addRow = makeGlyphButton(panel, QStringLiteral("anvilAddRow"), Glyph::Plus,
-                                   QCoreApplication::translate("ToolboxPage", "在末尾添加一行"), QCoreApplication::translate("ToolboxPage", "添加一行"), 36);
-    auto *renameLabel = new QLabel(QCoreApplication::translate("ToolboxPage", "同时重命名"), panel);
-    renameLabel->setProperty(Theme::textRolePropertyName().toUtf8().constData(), Theme::secondaryTextRoleValue());
-    auto *rename = new QCheckBox(panel);
-    rename->setObjectName(QStringLiteral("anvilRename"));
-    rename->setText(QCoreApplication::translate("ToolboxPage", "同时重命名"));  // 开关只画胶囊；文字作无障碍名
-    Theme::markSwitch(rename);
-    // 铁砧改名只加在一次操作上：合的时候顺手改（+1 级），或合完单独改一次；规则在结果那一句里说明。
-    rename->setToolTip(QCoreApplication::translate("ToolboxPage", "勾选「同时重命名」时增加 1 级。"));
-    renameLabel->setToolTip(rename->toolTip());
-    m_anvilRename = rename;
-    auto *plan = new QPushButton(QCoreApplication::translate("ToolboxPage", "计算"), panel);
-    plan->setObjectName(QStringLiteral("anvilPlan"));
-    Theme::markButton(plan, Theme::ButtonKind::Primary);
-    plan->setAutoDefault(false);
-    rowButtons->addWidget(addRow);
-    rowButtons->addStretch(1);
-    rowButtons->addWidget(renameLabel);
-    rowButtons->addWidget(rename);
-    rowButtons->addSpacing(4);
-    rowButtons->addWidget(plan);
-    layout->addLayout(rowButtons);
+    m_anvilMaterialsHost = new QWidget(m_anvilForm);
+    m_anvilMaterialsHost->setObjectName(QStringLiteral("anvilMaterials"));
+    auto *materials = new QVBoxLayout(m_anvilMaterialsHost);
+    materials->setContentsMargins(0, 0, 0, 0);
+    form->addWidget(m_anvilMaterialsHost);
+    auto *addButtons = new QHBoxLayout;
+    m_anvilAddItem = makeGlyphButton(m_anvilForm, QStringLiteral("anvilAddItem"), Glyph::Plus, tr("添加物品"), tr("添加物品"));
+    m_anvilAddBook = makeGlyphButton(m_anvilForm, QStringLiteral("anvilAddBook"), Glyph::Plus, tr("添加附魔书"), tr("添加附魔书"));
+    addButtons->addWidget(m_anvilAddItem);
+    addButtons->addWidget(m_anvilAddBook);
+    addButtons->addStretch();
+    form->addLayout(addButtons);
+    connect(m_anvilAddItem, &QPushButton::clicked, this, [this]() { appendAnvilMaterial({false, 0, {}, {}}); });
+    connect(m_anvilAddBook, &QPushButton::clicked, this, [this]() { appendAnvilMaterial({}); });
 
-    // 结果：有结果（或报错）才出现。
+    form->addSpacing(8);
+    form->addWidget(new QLabel(tr("目标附魔"), m_anvilForm));
+    auto *goalHint = makeMutedLabel(m_anvilForm);
+    goalHint->setText(tr("选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。"));
+    form->addWidget(goalHint);
+    m_anvilGoalHost = new QWidget(m_anvilForm);
+    m_anvilGoalHost->setObjectName(QStringLiteral("anvilGoal"));
+    auto *goals = new QVBoxLayout(m_anvilGoalHost);
+    goals->setContentsMargins(0, 0, 0, 0);
+    form->addWidget(m_anvilGoalHost);
+    auto *addGoal = makeGlyphButton(m_anvilForm, QStringLiteral("anvilAddGoal"), Glyph::Plus,
+                                   tr("添加目标附魔"), tr("添加目标附魔"));
+    form->addWidget(addGoal, 0, Qt::AlignLeft);
+    connect(addGoal, &QPushButton::clicked, this, [this]() { appendAnvilEnchant(m_anvilGoalHost); });
+
+    auto *controls = new QHBoxLayout;
+    m_anvilObjective = new QComboBox(m_anvilForm);
+    m_anvilObjective->setObjectName(QStringLiteral("anvilObjective"));
+    m_anvilObjective->setAccessibleName(tr("优化目标"));
+    m_anvilObjective->addItem(tr("经验等级最少"));
+    m_anvilObjective->addItem(tr("铁砧操作最少"));
+    m_anvilObjective->setFixedHeight(Theme::inputHeight());
+    controls->addWidget(m_anvilObjective);
+    m_anvilRename = new QCheckBox(tr("同时重命名"), m_anvilForm);
+    m_anvilRename->setObjectName(QStringLiteral("anvilRename"));
+    controls->addWidget(m_anvilRename);
+    controls->addStretch(1);
+    m_anvilPlanButton = new QPushButton(tr("计算"), m_anvilForm);
+    m_anvilPlanButton->setObjectName(QStringLiteral("anvilPlan"));
+    Theme::markButton(m_anvilPlanButton, Theme::ButtonKind::Primary);
+    m_anvilPlanButton->setAutoDefault(false);
+    controls->addWidget(m_anvilPlanButton);
+    form->addLayout(controls);
+    connect(m_anvilPlanButton, &QPushButton::clicked, this, &ToolboxPage::anvilPlanRequested);
+    connect(m_anvilObjective, &QComboBox::currentIndexChanged, this, &ToolboxPage::anvilInputEdited);
+    connect(m_anvilRename, &QCheckBox::toggled, this, &ToolboxPage::anvilInputEdited);
+    layout->addWidget(m_anvilForm);
+
     m_anvilResultBox = new QWidget(panel);
     m_anvilResultBox->setObjectName(QStringLiteral("anvilResultBox"));
     auto *resultLayout = new QVBoxLayout(m_anvilResultBox);
-    resultLayout->setContentsMargins(0, 18, 0, 0);
-    resultLayout->setSpacing(8);
-    auto *resultHead = new QHBoxLayout;
-    resultHead->setContentsMargins(0, 0, 0, 0);
-    resultHead->setSpacing(12);
-    auto *resultTitle = new QLabel(QCoreApplication::translate("ToolboxPage", "合并顺序"), m_anvilResultBox);
-    {
-        QFont font = resultTitle->font();
-        font.setPixelSize(Theme::textSize(Theme::TextRole::Heading));
-        font.setWeight(QFont::DemiBold);
-        resultTitle->setFont(font);
-    }
-    resultHead->addWidget(resultTitle);
-    m_anvilStepCount = makeMutedLabel(m_anvilResultBox, QStringLiteral("anvilStepCount"));
-    m_anvilStepCount->setWordWrap(false);
-    resultHead->addWidget(m_anvilStepCount);
-    resultHead->addStretch(1);
-    resultLayout->addLayout(resultHead);
-    m_anvilError = makeMutedLabel(m_anvilResultBox, QStringLiteral("anvilError"));
-    m_anvilError->hide();
-    resultLayout->addWidget(m_anvilError);
+    resultLayout->setContentsMargins(0, 8, 0, 0);
     m_anvilResult = new QLabel(m_anvilResultBox);
     m_anvilResult->setObjectName(QStringLiteral("anvilResult"));
     m_anvilResult->setTextFormat(Qt::RichText);
@@ -1618,161 +1614,178 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     m_anvilResultBox->hide();
     layout->addWidget(m_anvilResultBox);
     layout->addStretch(1);
-
-    connect(addRow, &QPushButton::clicked, this, [this]() { appendAnvilRow(); });
-    connect(plan, &QPushButton::clicked, this, [this]() { emit anvilPlanRequested(); });
-
-    // 一进来就摆一行 —— 空表看着像没搭好。
-    appendAnvilRow();
     return panel;
 }
 
-void ToolboxPage::appendAnvilRow() {
-    auto *host = static_cast<AnvilRowsHost *>(m_anvilRowsHost);
-    if (host == nullptr || m_anvilRowWidgets.size() >= 64) {
-        return;
+void ToolboxPage::appendAnvilMaterial(const AnvilMaterial &material) {
+    if (m_anvilMaterialWidgets.size() >= 10) return;
+    auto *card = new AnvilMaterialWidget(m_anvilMaterialsHost, material, m_anvilItemTypes);
+    m_anvilMaterialsHost->layout()->addWidget(card);
+    m_anvilMaterialWidgets.append(card);
+    connect(card->uses, &QSpinBox::valueChanged, this, &ToolboxPage::anvilInputEdited);
+    if (card->type) connect(card->type, &QComboBox::currentIndexChanged, this, &ToolboxPage::anvilInputEdited);
+    connect(card->add, &QPushButton::clicked, this, [this, card]() { appendAnvilEnchant(card->enchantments); });
+    connect(card->remove, &QPushButton::clicked, this, [this, card]() {
+        m_anvilMaterialWidgets.removeOne(card);
+        m_anvilMaterialsHost->layout()->removeWidget(card);
+        card->hide();
+        card->deleteLater();
+        refreshAnvilMaterials();
+        anvilInputEdited();
+    });
+    for (auto it = material.enchantments.cbegin(); it != material.enchantments.cend(); ++it) {
+        appendAnvilEnchant(card->enchantments, it.key(), it.value());
     }
-    auto *row = new AnvilRowWidget(host);
-    // 下拉框与数字框的合法值域由控件自己管着（不让用户敲一串文本再回来判"这算不算一条附魔"）。
-    for (const auto &pair : m_anvilChoices) {
-        row->enchant->addItem(pair.second, pair.first);
+    if (material.isBook && material.enchantments.isEmpty()) {
+        appendAnvilEnchant(card->enchantments);
     }
-    row->kind->addItem(QCoreApplication::translate("ToolboxPage", "附魔书"), QStringLiteral("book"));
-    row->kind->addItem(QCoreApplication::translate("ToolboxPage", "装备"), QStringLiteral("gear"));
-    host->addRow(row);
-    m_anvilRowWidgets.append(row);
-    connect(row->kind, &QComboBox::currentIndexChanged, this, [this](int) { refreshAnvilRows(); });
-    connect(row->remove, &QPushButton::clicked, this, [this, row]() {
-        const int index = int(m_anvilRowWidgets.indexOf(row));
-        if (index < 0 || m_anvilRowWidgets.size() <= 1) return;
-        m_anvilRowWidgets.removeAt(index);
+    refreshAnvilMaterials();
+    anvilInputEdited();
+}
+
+void ToolboxPage::appendAnvilEnchant(QWidget *host, const QString &id, int level) {
+    if (host->layout()->count() >= m_anvilChoices.size()) return;
+    auto *row = new AnvilEnchantRow(host, m_anvilChoices, id, level);
+    host->layout()->addWidget(row);
+    connect(row->enchant, &QComboBox::currentIndexChanged, this, &ToolboxPage::anvilInputEdited);
+    connect(row->level, &QSpinBox::valueChanged, this, &ToolboxPage::anvilInputEdited);
+    connect(row->remove, &QPushButton::clicked, this, [this, host, row]() {
+        host->layout()->removeWidget(row);
         row->hide();
         row->deleteLater();
-        refreshAnvilRows();
+        anvilInputEdited();
     });
-    refreshAnvilRows();
+    anvilInputEdited();
 }
 
-void ToolboxPage::refreshAnvilRows() {
-    for (int index = 0; index < m_anvilRowWidgets.size(); ++index) {
-        auto *row = static_cast<AnvilRowWidget *>(m_anvilRowWidgets.at(index));
-        // 「同上一件」= 这一条附魔并进上一行那一件（一本书带两条附魔、一件装备本来有好几条）。
-        // 第一行没有上一行，下拉里不提供。
-        const int same = row->kind->findData(QStringLiteral("same"));
-        {
-            const QSignalBlocker blocker(row->kind);
-            if (index == 0 && same >= 0) {
-                if (row->kind->currentIndex() == same) row->kind->setCurrentIndex(0);
-                row->kind->removeItem(same);
-            } else if (index > 0 && same < 0) {
-                row->kind->addItem(QCoreApplication::translate("ToolboxPage", "同上一件"), QStringLiteral("same"));
-            }
-        }
-        // 并进上一行时，「已用次数」归上一行那一件管，这一格灰掉。
-        row->uses->setEnabled(row->kind->currentData().toString() != QStringLiteral("same"));
-        row->setRemovable(m_anvilRowWidgets.size() > 1);
+void ToolboxPage::refreshAnvilMaterials() {
+    int index = 0;
+    bool hasBase = false;
+    for (QWidget *widget : std::as_const(m_anvilMaterialWidgets)) {
+        auto *card = static_cast<AnvilMaterialWidget *>(widget);
+        ++index;
+        card->title->setText(card->isBook ? tr("附魔书 %1").arg(index)
+                            : hasBase ? tr("物品 %1").arg(index) : tr("物品 %1（底子）").arg(index));
+        hasBase |= !card->isBook;
     }
-    if (auto *host = static_cast<AnvilRowsHost *>(m_anvilRowsHost)) host->relayout();
+    const bool room = m_anvilMaterialWidgets.size() < 10;
+    m_anvilAddItem->setEnabled(room);
+    m_anvilAddBook->setEnabled(room);
 }
 
-void ToolboxPage::setAnvilRows(const QList<AnvilRow> &rows) {
-    for (QWidget *old : m_anvilRowWidgets) {
-        old->hide();
-        old->deleteLater();
-    }
-    m_anvilRowWidgets.clear();
-    for (const auto &entry : rows.mid(0, 64)) {
-        appendAnvilRow();
-        auto *row = static_cast<AnvilRowWidget *>(m_anvilRowWidgets.last());
-        const int index = row->enchant->findData(entry.id);
-        if (index < 0) {
-            m_anvilRowWidgets.removeLast();
-            row->hide();
-            row->deleteLater();
-            continue;
-        }
-        row->enchant->setCurrentIndex(index);
-        row->level->setValue(entry.level);
-        const bool same = m_anvilRowWidgets.size() > 1 && entry.sameAsPrevious;
-        row->kind->setCurrentIndex(row->kind->findData(same ? QStringLiteral("same")
-                                                       : entry.isBook ? QStringLiteral("book") : QStringLiteral("gear")));
-        row->uses->setValue(entry.uses);
-    }
-    if (m_anvilRowWidgets.isEmpty()) appendAnvilRow();
-    refreshAnvilRows();
+void ToolboxPage::setEnchantmentChoices(const QList<AnvilChoice> &choices,
+                                       const QList<AnvilItemChoice> &itemTypes) {
+    const auto materials = anvilMaterials();
+    const auto goal = anvilGoal();
+    m_anvilChoices = choices;
+    m_anvilItemTypes = itemTypes;
+    if (m_anvilForm) setAnvilInputs(materials, goal);
 }
 
-void ToolboxPage::setEnchantmentChoices(const QList<QPair<QString, QString>> &idAndName) {
-    m_anvilChoices = idAndName;
-    // 已经摆着的那几行也得跟上（表是构造之后才喂进来的）。
-    for (QWidget *widget : m_anvilRowWidgets) {
-        auto *row = static_cast<AnvilRowWidget *>(widget);
-        const QString previous = row->enchant->currentData().toString();
-        row->enchant->clear();
-        for (const auto &pair : idAndName) {
-            row->enchant->addItem(pair.second, pair.first);
-        }
-        const int index = row->enchant->findData(previous);
-        if (index >= 0) {
-            row->enchant->setCurrentIndex(index);
+void ToolboxPage::refreshAnvilGoalChoices() {
+    QString baseType;
+    for (QWidget *widget : m_anvilMaterialWidgets) {
+        const auto *card = static_cast<const AnvilMaterialWidget *>(widget);
+        if (!card->isBook) {
+            baseType = card->type->currentData().toString();
+            break;
         }
     }
+    const auto found = std::find_if(m_anvilItemTypes.cbegin(), m_anvilItemTypes.cend(),
+                                    [&baseType](const AnvilItemChoice &choice) { return choice.id == baseType; });
+    auto *layout = m_anvilGoalHost->layout();
+    for (int row = 0; row < layout->count(); ++row) {
+        auto *combo = static_cast<AnvilEnchantRow *>(layout->itemAt(row)->widget())->enchant;
+        auto *model = qobject_cast<QStandardItemModel *>(combo->model());
+        for (int i = 1; i < combo->count(); ++i) {
+            const bool supported = found == m_anvilItemTypes.cend()
+                || found->supportedEnchantments.contains(combo->itemData(i).toString());
+            // 先保留用户已填写的目标。类型改变导致目标不适用时，由计算结果解释。
+            model->item(i)->setEnabled(supported || i == combo->currentIndex());
+        }
+    }
+}
+
+void ToolboxPage::setAnvilInputs(const QList<AnvilMaterial> &materials, const QMap<QString, int> &goal) {
+    if (!m_anvilForm) return;
+    const QSignalBlocker blocker(this);
+    for (QWidget *widget : std::as_const(m_anvilMaterialWidgets)) {
+        delete widget;
+    }
+    m_anvilMaterialWidgets.clear();
+    auto *goalLayout = m_anvilGoalHost->layout();
+    while (auto *entry = goalLayout->takeAt(0)) {
+        delete entry->widget();
+        delete entry;
+    }
+    for (const auto &material : materials.mid(0, 10)) {
+        appendAnvilMaterial(material);
+    }
+    for (auto it = goal.cbegin(); it != goal.cend(); ++it) {
+        appendAnvilEnchant(m_anvilGoalHost, it.key(), it.value());
+    }
+    if (goal.isEmpty()) appendAnvilEnchant(m_anvilGoalHost);
+    refreshAnvilMaterials();
+    setAnvilViews({});
+}
+
+QList<ToolboxPage::AnvilMaterial> ToolboxPage::anvilMaterials() const {
+    QList<AnvilMaterial> materials;
+    for (const QWidget *widget : m_anvilMaterialWidgets) {
+        const auto *card = static_cast<const AnvilMaterialWidget *>(widget);
+        materials.append({card->isBook, card->uses->value(), anvilEnchantments(card->enchantments),
+                          card->type ? card->type->currentData().toString() : QString()});
+    }
+    return materials;
+}
+
+QMap<QString, int> ToolboxPage::anvilGoal() const {
+    return anvilEnchantments(m_anvilGoalHost);
+}
+
+bool ToolboxPage::anvilMinimizeOperations() const {
+    return m_anvilObjective && m_anvilObjective->currentIndex() == 1;
 }
 
 bool ToolboxPage::anvilRename() const {
-    return m_anvilRename != nullptr && m_anvilRename->isChecked();
+    return m_anvilRename && m_anvilRename->isChecked();
 }
 
-QList<ToolboxPage::AnvilRow> ToolboxPage::anvilRows() const {
-    QList<AnvilRow> rows;
-    for (int index = 0; index < m_anvilRowWidgets.size(); ++index) {
-        const auto *row = static_cast<const AnvilRowWidget *>(m_anvilRowWidgets.at(index));
-        AnvilRow entry;
-        entry.id = row->enchant->currentData().toString();
-        entry.level = row->level->value();
-        const QString kind = row->kind->currentData().toString();
-        entry.isBook = kind != QStringLiteral("gear");
-        entry.uses = row->uses->value();
-        entry.sameAsPrevious = index > 0 && kind == QStringLiteral("same");
-        if (!entry.id.isEmpty()) {
-            rows.append(entry);
+void ToolboxPage::anvilInputEdited() {
+    refreshAnvilGoalChoices();
+    setAnvilViews({});
+    emit anvilInputsChanged();
+}
+
+void ToolboxPage::setAnvilPlanning(bool planning) {
+    m_anvilForm->setEnabled(!planning);
+    m_anvilPlanButton->setText(planning ? tr("计算中…") : tr("计算"));
+}
+
+void ToolboxPage::setAnvilViews(const QList<AnvilView> &views) {
+    if (!m_anvilResultBox) return;
+    QString html;
+    for (const auto &view : views) {
+        if (!view.title.isEmpty()) {
+            html.append(QStringLiteral("<h3>%1</h3>").arg(view.title.toHtmlEscaped()));
+        }
+        if (!view.ok) {
+            html.append(QStringLiteral("<p>%1</p>").arg(view.error.toHtmlEscaped()));
+            continue;
+        }
+        if (!view.summary.isEmpty()) {
+            html.append(QStringLiteral("<p><b>%1</b></p>").arg(view.summary.toHtmlEscaped()));
+        }
+        for (const QString &note : view.notes) {
+            html.append(QStringLiteral("<div style='color:%1'>%2</div>")
+                            .arg(Theme::tokens().secondary.name(QColor::HexRgb), note.toHtmlEscaped()));
+        }
+        for (const QString &step : view.steps) {
+            html.append(QStringLiteral("<p>%1</p>").arg(step.toHtmlEscaped()));
         }
     }
-    return rows;
-}
-
-void ToolboxPage::setAnvilView(const AnvilView &view) {
-    if (m_anvilError == nullptr || m_anvilResult == nullptr) {
-        return;
-    }
-    m_anvilError->setText(view.error);
-    m_anvilError->setVisible(!view.error.isEmpty());
-    if (!view.ok) {
-        m_anvilResult->clear();
-        m_anvilResult->hide();
-        m_anvilStepCount->clear();
-        m_anvilResultBox->setVisible(!view.error.isEmpty());
-        return;
-    }
-    m_anvilResultBox->show();
-    m_anvilResult->show();
-    m_anvilStepCount->setText(view.steps.isEmpty() ? QString() : QCoreApplication::translate("ToolboxPage", "%1 步").arg(view.steps.size()));
-    // 先一行结论大字，再是说明（次要色），最后一步一步的列表。
-    QString html;
-    if (!view.summary.isEmpty()) {
-        html.append(QStringLiteral("<div style='font-size:16px;font-weight:600;margin-bottom:6px'>%1</div>")
-                        .arg(view.summary.toHtmlEscaped()));
-    }
-    if (!view.notes.isEmpty()) {
-        QStringList notes;
-        for (const QString &note : view.notes) notes << note.toHtmlEscaped();
-        html.append(QStringLiteral("<div style='color:%1;margin-bottom:6px'>%2</div>")
-                        .arg(Theme::tokens().secondary.name(QColor::HexRgb), notes.join(QStringLiteral("<br>"))));
-    }
-    for (const QString &step : view.steps) {
-        html.append(QStringLiteral("<div style='margin-top:3px'>%1</div>").arg(step.toHtmlEscaped()));
-    }
     m_anvilResult->setText(html);
+    m_anvilResultBox->setVisible(!html.isEmpty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1824,7 +1837,7 @@ QWidget *ToolboxPage::buildTextPanel() {
     m_textHex->setFixedWidth(104);
     m_textHex->setToolTip(QCoreApplication::translate("ToolboxPage", "需 1.16 起。"));
     auto *hexInsert = makeGlyphButton(inputCard, QStringLiteral("textHexInsert"), Glyph::Plus,
-                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插入自定义颜色"), 32);
+                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插入自定义颜色"));
     connect(hexInsert, &QPushButton::clicked, this,
             [this]() { emit textHexColorRequested(m_textHex->text().trimmed()); });
     connect(m_textHex, &QLineEdit::returnPressed, this,
@@ -1974,7 +1987,6 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
         button->setToolTip(QCoreApplication::translate("ToolboxPage", "%1（§%2）").arg(entry.name, entry.code));
         button->setAccessibleName(button->toolTip());
         button->setAutoDefault(false);
-        button->setCursor(Qt::PointingHandCursor);
         if (entry.isColor) {
             // 颜色码那一颗：画成一颗它自己颜色的圆点，字母用反差色（颜色就是它的样子）。
             const QColor color(entry.rgbHex);
@@ -2003,8 +2015,6 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
         } else {
             // 格式码那一颗：它没有"自己的色"，就按普通 chip 画，字写它的意思。
             Theme::markChipButton(button);
-            button->setFixedHeight(28);
-            button->setStyleSheet(QStringLiteral("padding: 2px 10px; min-height: 18px;"));
             button->setText(entry.code == QStringLiteral("r") ? QCoreApplication::translate("ToolboxPage", "复位") : entry.name);
             styleRow->addWidget(button);
         }
@@ -2652,7 +2662,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     glassColor->setObjectName(QStringLiteral("beamGlassColor"));
     glassColor->setMinimumWidth(110);
     auto *glassAdd = makeGlyphButton(beamCard, QStringLiteral("beamGlassAdd"), Glyph::Plus,
-                                     QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"), 32);
+                                     QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"));
     auto *glassList = new QListWidget(beamCard);
     glassList->setObjectName(QStringLiteral("beamGlassList"));
     glassList->setFrameShape(QFrame::NoFrame);
@@ -3495,7 +3505,8 @@ QWidget *ToolboxPage::buildTrimPanel() {
         button->setObjectName(QStringLiteral("trimResourceAction%1").arg(i)); button->setAutoDefault(false);
         button->setToolTip(tips[i]);
         Theme::markButton(button,Theme::ButtonKind::Ghost);
-        button->setStyleSheet(QStringLiteral("QPushButton { padding: 0px 8px; min-height: 28px; max-height: 28px; }"));
+        button->setStyleSheet(QStringLiteral("QPushButton { padding: 0px 8px; min-height: %1px; max-height: %1px; }")
+                                  .arg(Theme::actionHeight() - 2));  // Ghost 留着 1px 透明边
         connect(button,&QPushButton::clicked,this,[this,i]{emit trimResourcesRequested(i);});
         m_trimResourceButtons.append(button); actions->addWidget(button);
     }

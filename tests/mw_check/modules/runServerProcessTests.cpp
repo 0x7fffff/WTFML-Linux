@@ -27,6 +27,29 @@ void runServerProcessTests() {
               "T41.0c 启动中主动停止并干净退出，不误报启动失败");
     }
 
+#ifdef Q_OS_WIN
+    // Windows 的原生命令行窗口：子进程共用当前控制台，日志不经过 QProcess 管道。
+    // Linux 版不提供 nativeConsole（ServerProcess 只接了 Windows 的修饰器），这条断言
+    // 只在 Windows 跑。
+    {
+        ServerRun::ServerProcess process;
+        int exitCode = -1;
+        QObject::connect(&process, &ServerRun::ServerProcess::exited, &process,
+                         [&](const QString &, int code) { exitCode = code; });
+        process.start(QStringLiteral("native"), dir.path(), exe,
+                      {QStringLiteral("--fake-server"), QStringLiteral("native-console-check")}, 4000, true);
+        check(pumpUntil([&] { return !process.isRunning(); }, 5000) &&
+                  exitCode == 0 && process.usesNativeConsole() && process.logLines().isEmpty(),
+              "T41 native mode attaches real Windows stdin, stdout and stderr and tracks exit");
+        process.start(QStringLiteral("native"), dir.path(), exe,
+                      {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
+        const bool captured = pumpUntil([&] { return process.status() == ServerModel::Status::Running; }, 5000);
+        check(captured && !process.usesNativeConsole() && !process.logLines().isEmpty() &&
+                  process.requestStop() && pumpUntil([&] { return !process.isRunning(); }, 5000),
+              "T41 changing native mode back restores captured I/O and graceful stop");
+    }
+#endif
+
     // ---- T41.1 起 → 读到 `Done (` → 运行中 ----
     {
         ServerRun::ServerProcess process;
@@ -104,6 +127,12 @@ void runServerProcessTests() {
             },
             10000);
         check(echoed, "T41.3 服务端那边读到了它（回声回来了 ⇒ 换行补上了）");
+
+        check(process.sendCommand(QStringLiteral("say one\nsay two")) && pumpUntil([&] {
+                  const auto lines = process.logLines();
+                  return lines.size() >= 2 && lines.at(lines.size() - 2).endsWith(QStringLiteral("[echo] say one"))
+                      && lines.last().endsWith(QStringLiteral("[echo] say two"));
+              }, 5000), "T41 multiline commands arrive as distinct commands in order");
 
         // ---- T41.4 正常停：写 `stop` → 它自己退 0 → 已停止 ----
         check(process.requestStop(), "T41.4 那一句 `stop` 写出去了");

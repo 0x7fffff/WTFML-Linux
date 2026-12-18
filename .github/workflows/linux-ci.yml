@@ -76,3 +76,30 @@ jobs:
           name: linux-test-logs
           path: build/linux-ci/test-runs
           if-no-files-found: ignore
+
+  qt68-compat:
+    # 通用包使用 Qt 6.8.3；这里只验证 Qt 6.8 头文件/API 兼容编译。
+    # Ubuntu 20.04 的运行库基线仍由通用包发布环境负责。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6.8
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          archives: 'qtbase qttools icu'
+          cache: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13 ninja-build libzip-dev zipcmp zipmerge ziptool zlib1g-dev libssl-dev libsecret-1-dev
+      - name: Build with Qt 6.8
+        run: |
+          cmake -S . -B build/qt68-compat -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DWTFML_BUILD_TESTS=OFF -DWTFML_STRICT_WARNINGS=ON
+          cmake --build build/qt68-compat --target WTFMinecraftLauncher --parallel "$(nproc)"

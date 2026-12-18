@@ -17,7 +17,7 @@
  *
  * HUD 是无父窗口的 `Qt::Tool`（不占任务栏按钮），Qt 不把它算进「最后一个窗口关了就退出」。
  * HUD Alt+F4、托盘「退出」都走主窗口的 `closeEvent`（游戏在跑、正在安装那些确认都在那里），
- * 放行了就自己 `quit()`：主窗口这时可能是藏着的，靠不上 Qt 自己那条路。
+ * 主窗口可能已经藏着，放行后需显式退出。还在显示实时日志时，由日志窗口决定退出时机。
  */
 
 #include "MainWindow.hpp"
@@ -32,6 +32,7 @@
 #include "auth/AuthManager.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/GameSessionController.hpp"
 #include "controllers/HudInstanceOrder.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -45,6 +46,7 @@
 #include <QMenu>
 #include <QScreen>
 #include <QSystemTrayIcon>
+#include <QTabWidget>
 #include <QTimer>
 
 namespace {
@@ -63,11 +65,18 @@ bool anchorOnSomeScreen(const QPoint &anchor) {
 
 void MainWindow::setupHud() {
     m_hud = new HudWindow();
-    // 品牌标、失败行「打开完整界面」：有 HUD 会话就切到智能体页并选中它（§9 B7）。
+    // 失败行 / 会话收尾行的「打开完整界面」：展开并切到智能体页（#317 E6：HUD 跟随当前会话）。
     connect(m_hud, &HudWindow::expandRequested, this, [this] {
         expandToFull();
-        if (m_agentController->showHudSession()) {
-            m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    });
+    // 左上角品牌标是「回到完整界面」，不是「打开智能体」：回到进入 HUD 前停的那一页。
+    connect(m_hud, &HudWindow::brandExpandRequested, this, [this] {
+        const int returnTab = m_hudReturnTab;
+        expandToFull();
+        QTabWidget *tabs = m_ui->getTabWidget();
+        if (tabs != nullptr && returnTab >= 0 && returnTab < tabs->count()) {
+            tabs->setCurrentIndex(returnTab);
         }
     });
     connect(m_hud, &HudWindow::closeRequested, this, &MainWindow::quitFromSurface);
@@ -84,15 +93,11 @@ void MainWindow::setupHud() {
         expandToFull();
         m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
     });
-    connect(m_hud, &HudWindow::apiSettingsRequested, this, [this] {
-        expandToFull();
-        m_agentController->openSettingsFromHud();
-    });
     connect(m_hud, &HudWindow::dragFinished, this, [this] { m_settings->setHudAnchor(m_hud->anchor()); });
     m_hud->setAgentConfigured(m_agentController->isConfigured());
     connect(m_agentController, &AgentController::configuredChanged, m_hud, &HudWindow::setAgentConfigured);
 
-    // ---- 输入框交给「启动游戏」：控制器的 hud* 信号一一接到 HUD，HUD 的操作接回控制器 ----
+    // ---- 输入框交给智能体：HUD 跟随智能体页当前会话（#317 E6） ----
     AgentController *agent = m_agentController;
     connect(agent, &AgentController::hudMessage, m_hud, &HudWindow::showAgentMessage);
     connect(agent, &AgentController::hudToolStatus, m_hud, &HudWindow::showToolStatus);  // 空串收起
@@ -101,13 +106,16 @@ void MainWindow::setupHud() {
     connect(agent, &AgentController::hudStreaming, m_hud, &HudWindow::setAgentStreaming);
     connect(agent, &AgentController::hudNotice, m_hud, &HudWindow::showNotice);
     connect(agent, &AgentController::hudFailed, m_hud, &HudWindow::showAgentFailure);
-    connect(m_hud->conversation(), &HudConversation::stateChanged, this, [this](HudAgentState state) {
-        if (state != HudAgentState::Idle && hudAgentSegmentOver(state)) m_hudSegmentOver = true;
-    });
+    connect(agent, &AgentController::hudConversationReset, m_hud, &HudWindow::resetConversation);
+    connect(agent, &AgentController::autoExecuted, m_hud,
+            [this](const AgentApprovalPolicy::AutoExecutedRecord &record) {
+                if (m_hud != nullptr && m_hud->isVisible()) {
+                    m_hud->showNotice(
+                        QCoreApplication::translate("AgentController", "已自动执行：%1")
+                            .arg(record.summary));
+                }
+            });
     connect(m_hud, &HudWindow::submitted, this, [this](const QString &text) {
-        // 停止时 Cancelled 在提示之前就到了，所以不在进终态那一刻结束会话，等下一次提交再另起。
-        if (m_hudSegmentOver) m_agentController->endHudSession();
-        m_hudSegmentOver = false;
         m_agentController->sendFromHud(text);
     });
     connect(m_hud, &HudWindow::approvalAnswered, agent, &AgentController::approveFromHud);
@@ -226,6 +234,7 @@ void MainWindow::showHud() {
     const bool wasVisible = m_hud->isVisible();
     m_lastSurface = m_hud;
     if (!wasVisible) {
+        if (QTabWidget *tabs = m_ui->getTabWidget()) m_hudReturnTab = tabs->currentIndex();
         QPoint anchor = m_settings->hudAnchor();
         if (!m_settings->hasHudAnchor() || !anchorOnSomeScreen(anchor)) {
             anchor = HudWindow::defaultAnchor(screen()->availableGeometry());
@@ -293,7 +302,8 @@ void MainWindow::refreshHudInstances() {
     QList<HudWindow::Instance> rows;
     for (const MainWindowUI::HomePickerInstance &row :
          HudInstanceOrder::sorted(currentFolderInstancePickerRows(currentId))) {
-        rows.append(HudWindow::Instance{row.id, row.title, row.subtitle, row.icon});
+        rows.append(HudWindow::Instance{row.id, row.title, row.subtitle, row.icon,
+                                        row.searchKeywords});
     }
     m_hud->setInstances(rows, currentId);
 }
@@ -332,7 +342,7 @@ void MainWindow::onAccountReady() {
 void MainWindow::quitFromSurface() {
     const auto attempt = [this] {
         if (close()) {
-            QCoreApplication::quit();
+            if (!m_gameSessionController->isKeepingLiveLogs()) QCoreApplication::quit();
             return;
         }
         // 没关成、也没有提示把完整界面摆出来：别让两种界面都不见。

@@ -27,6 +27,7 @@
 #include "Animations.hpp"
 
 #include <QComboBox>
+#include <algorithm>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSet>
@@ -141,7 +142,7 @@ bool InstanceFilesPage::stateFilterVisible(StateFilter filter) const {
     // 个：一条禁用都没有 ⇒ 启用的那些**就是全部**，「启用(N)」和「全部(N)」是同一份名单
     // —— 一颗按下去什么都不筛的按钮。
     //
-    // 这是一条**不对称**的规矩（和底下那条操作条上的「启用/禁用」逐字同一套）：反过来
+    // 这是一条**不对称**的规矩（和批量行上的「启用/禁用」逐字同一套）：反过来
     // "全是禁用"那一档，「禁用(N)」**照样露着**。两半各自都对得上它的用处：
     // * 一条禁用都没有 → 启用/禁用这两个筛子都没意义（禁用那一档由下面那句自己收）；
     // * 全是禁用 → 用户**确实**可能想"只看禁用的那些"，这一档得留着。
@@ -174,6 +175,16 @@ void InstanceFilesPage::ensureStateFilterVisible() {
 }
 
 void InstanceFilesPage::fillStateButtons() {
+    for (int i = 0; i < m_sourceButtons.size(); ++i) {
+        QPushButton *button = m_sourceButtons.at(i);
+        const auto count = std::count_if(m_entries.cbegin(), m_entries.cend(),
+                                         [i](const Entry &entry) { return entry.source == i; });
+        button->setText(QStringLiteral("%1(%2)").arg(button->property("sourceLabel").toString()).arg(count));
+        if (button->isChecked() != (i == m_sourceFilter)) {
+            const QSignalBlocker blocker(button);
+            button->setChecked(i == m_sourceFilter);
+        }
+    }
     if (m_stateButtons.isEmpty()) {
         return;
     }
@@ -261,7 +272,8 @@ void InstanceFilesPage::setStateFilter(StateFilter filter) {
     rebuildRows();
 }
 
-void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool checked) {
+void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool checked,
+                                        const QHash<QString, UpdateArrowInfo> &info) {
     const QSet<QString> incoming(outdatedPaths.cbegin(), outdatedPaths.cend());
     // 这份名单**每一行都在吃**（那一行名字后面的 ↑ 就是它，见 makeItem
     // 里那段）—— 于是它一变就得把行重列一遍。
@@ -270,7 +282,8 @@ void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool c
     const bool changed = (m_outdatedPaths != incoming) || (m_updateChecked != checked);
     m_outdatedPaths = incoming;
     m_updateChecked = checked;
-    // 这份名单**三处**在吃：行里那个 ↑、顶上那四颗的字（`可更新(126)`）、以及悬浮条上
+    m_updateInfo = info;  // 只有悬停提示和右键在读，不用重列
+    // 这份名单**三处**在吃：行里那个 ↑、顶上那四颗的字（`可更新(126)`）、以及批量行上
     // 「更新」那一颗的灰化（选中的里面有没有一条可更新）。所以无论下面重不重列，
     // 这几处都得跟着重算。
     fillStateButtons();
@@ -284,6 +297,9 @@ void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool c
 }
 
 bool InstanceFilesPage::entryMatchesFilter(const Entry &entry) const {
+    if (!m_sourceButtons.isEmpty() && entry.source != m_sourceFilter) {
+        return false;
+    }
     // ---------- 状态那一栏 ----------
     switch (m_stateFilter) {
     case StateFilter::Enabled:
@@ -315,7 +331,12 @@ bool InstanceFilesPage::entryMatchesFilter(const Entry &entry) const {
     }
     // 比**两样**：界面上那一格写的（可能挂着「（已禁用）」那四个字 —— 用户看着它找），
     // 以及盘上那个文件名（禁用着的那条带着 `.disabled`，用户手里那个文件就是这么叫的）。
-    // 子串、不分大小写：`sodium.jar` 敲 `SOD`、`odium`、`.JAR` 都该中。
-    return entry.displayName.contains(needle, Qt::CaseInsensitive) ||
-           entry.raw.contains(needle, Qt::CaseInsensitive);
+    // 子串、不分大小写：`sodium.jar` 敲 `SOD`、`odium`、`.JAR` 都该中。空格分开的几个词
+    // 要**都**中（截图、日志那几页原来就这么搜：`alpha 2026`）。
+    const QStringList terms = needle.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QString shown = shownFileName(entry);
+    return std::all_of(terms.cbegin(), terms.cend(), [&entry, &shown](const QString &term) {
+        return shown.contains(term, Qt::CaseInsensitive) ||
+               entry.raw.contains(term, Qt::CaseInsensitive);
+    });
 }

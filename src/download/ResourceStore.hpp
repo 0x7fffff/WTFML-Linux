@@ -104,7 +104,7 @@ public:
     void search(const QString &requestKey, ResourceCatalog::Kind kind,
                 ResourceCatalog::Source source, const QString &query,
                 const QString &gameVersion = QString(), const QString &loader = QString(),
-                const QString &category = QString());
+                const QString &category = QString(), bool matchPartialNames = false);
     void cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::Source source);
 
     /**
@@ -125,9 +125,12 @@ public:
     void fetchCurseForgeVersion(const QString &requestKey, const QString &fileId);
     // Exact installed files, not latest updates. At most 100 unique SHA-1s per call.
     void fetchModrinthFiles(const QString &requestKey, const QStringList &sha1s);
+    /// @param allPages CurseForge 专用：`/mods/{id}/files` 默认只回第一页 50 条。
+    ///        true = 按 `index`/`pageSize` 翻到底再发**一次** `versionsFinished`。
+    ///        Modrinth 的版本接口本来就是全量，这一位对它没有影响；其它调用点保持默认 false。
     void fetchVersions(const QString &requestKey, const QString &projectId,
                        ResourceCatalog::Source source, const QString &gameVersion,
-                       const QString &loader = QString());
+                       const QString &loader = QString(), bool allPages = false);
 
     /**
      * @brief 批量问"这一串文件各自该换成哪一版"。
@@ -266,7 +269,7 @@ public:
     /// 图，最多一周之后自己就过来了。
     static constexpr qint64 kIconRevalidateTtlMs = 7LL * 24 * 60 * 60 * 1000;
 
-    /// 凭据那份旁挂文件：`<数据目录>/cache/icons/<cacheId>.icon.meta`。
+    /// 凭据那份旁挂文件：`<当前游戏目录>/versions/.wtfml/cache/icons/<cacheId>.icon.meta`。
     /// 跟着 iconCachePath() 一起走 —— 同样地，cacheId 不是文件名安全的那一类时回空串。
     ///
     /// NOTE: 为什么另起一个文件而不是塞进 `.icon` 里：那个文件是**整段图片字节**，
@@ -291,7 +294,7 @@ public:
     static bool saveIconValidators(const QString &cacheId, const IconValidators &validators,
                                    const QString &url);
 
-    /// 某个图标的缓存路径：`<数据目录>/cache/icons/<cacheId>.icon`。
+    /// 某个图标的缓存路径：`<当前游戏目录>/versions/.wtfml/cache/icons/<cacheId>.icon`。
     /// cacheId 一律走 `Hit::iconCacheId()`（带来源前缀，见上面那段）。
     ///
     /// cacheId 不是文件名安全的那一类（含 `/`、`\`、`:`、`..` 之类）时回**空串** ——
@@ -417,6 +420,17 @@ signals:
 private:
     void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
                           RequestBudget::ControlGet::Completion finished);
+    void searchNext(const QString &requestKey, ResourceCatalog::Source source,
+                    QList<QNetworkRequest> requests, ResourceCatalog::SearchResult result);
+    /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在
+    /// `m_versionsPages` 里，取消时整格摘掉即可，不靠 lambda 自持。
+    void requestVersionsPage(const QString &requestKey, const QString &projectId,
+                             ResourceCatalog::Source source, const QString &gameVersion,
+                             const QString &loader, const QString &apiBase);
+    /// 解析一发版本列表回复；失败时**已经发过** versionsFinished，调用方直接 return。
+    bool parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
+                            QNetworkReply *reply, const QString &jobError,
+                            QList<ResourceCatalog::VersionEntry> *out);
 
     /// 失败话术（**不是** 429：那条有自己唯一的一句话，见 HttpClient::throttledText）。
     /// 正文里带着接口自己那句 `description` 时把它带上 —— 实测接口报错就是这个形状，
@@ -489,6 +503,15 @@ private:
     /// 根本不会回调。回调里照旧先把钥匙摘掉（`m_replies.remove(requestKey)`）—— 信号发出去
     /// 之后接的人可能立刻在同一个钥匙上开新的一发，晚一步摘就等于把新的那格删了。
     QHash<QString, RequestBudget::ControlGet *> m_replies;
+
+    /// 详情页那一路的「CurseForge 全量版本」翻页状态。一把钥匙一格，取消/换资源时
+    /// 随 `m_replies` 一起摘掉。
+    struct VersionsPageRun {
+        QList<ResourceCatalog::VersionEntry> merged;
+        int nextIndex = 0;
+        int pages = 0;
+    };
+    QHash<QString, VersionsPageRun> m_versionsPages;
 
     /// 「这一串文件各自该换成哪一版」那一批（见 fetchLatestVersions）。**和上面那张表
     /// 不是一个形状**：那一批是"分几发出去、合并着回**一发**信号"，所以要存的是"这一批

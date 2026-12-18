@@ -58,6 +58,10 @@ bool migrateLegacyDataDir(QString *problem) {
 QString sessionsDir() { return dataDir() + QStringLiteral("/sessions"); }
 QString artifactsRootDir() { return dataDir() + QStringLiteral("/artifacts"); }
 QString artifactDir(const QString &sessionId) { return artifactsRootDir() + QLatin1Char('/') + sessionId; }
+QString attachmentsRootDir() { return dataDir() + QStringLiteral("/attachments"); }
+QString attachmentDir(const QString &sessionId) {
+    return attachmentsRootDir() + QLatin1Char('/') + sessionId;
+}
 QString recoveryRootDir() { return sessionsDir() + QStringLiteral("/.recovery"); }
 QString recoveryDir(const QString &sessionId) { return recoveryRootDir() + QLatin1Char('/') + sessionId; }
 QString maintenanceBackupDir() { return dataDir() + QStringLiteral("/backups/maintenance"); }
@@ -82,7 +86,7 @@ QString sessionBodyPath(const QString &sessionId, bool encrypted) {
 }
 
 bool ensureDataDir(QString *problem) {
-    const QStringList dirs{sessionsDir(), artifactsRootDir(), recoveryRootDir(),
+    const QStringList dirs{sessionsDir(), artifactsRootDir(), attachmentsRootDir(), recoveryRootDir(),
                            maintenanceBackupDir(), mcpConfigDir(), logsDir(), workspaceRecordsDir(),
                            transactionsDir()};
     for (const QString &dir : dirs) {

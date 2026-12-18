@@ -43,6 +43,8 @@ add_library(wtfml_ui_runtime STATIC
                                 ${REPO_ROOT}/ui/InlineMessage.cpp
                                 # 登录卡：HUD 验证（UiHudChecks）要把它摆进 HUD 自己的覆盖层量宽。
                                 ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
+                                # 第三方认证登录卡：官网截图（UiReviewShotsCheck --site）摆它。
+                                ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
                                 ${REPO_ROOT}/ui/InstanceSettingsDialog.cpp
 ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/InstanceUpdateWizard.cpp
@@ -57,7 +59,6 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
     ${REPO_ROOT}/ui/InstanceFilesSelection.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageFilter.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageScroll.cpp
-    ${REPO_ROOT}/ui/InstanceFilesPageInfoPanel.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageStructures.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageCapabilities.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageDirectoryStats.cpp
@@ -90,6 +91,7 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentMarkdown.cpp
                                 ${REPO_ROOT}/ui/AgentMessageView.cpp
                                 ${REPO_ROOT}/ui/AgentComposer.cpp
+                                ${REPO_ROOT}/ui/AgentAttachmentStrip.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
                                 # 智能体页的另外四份：少了任一份，链接期报的是
                                 # `undefined reference to AgentPage::buildHeader/…`。
@@ -204,6 +206,11 @@ endif()
 if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
     target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp
                                     ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
+endif()
+# 启动包装器（wrapper）：理由同上，有才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                    ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
 endif()
 # ZipUtil 是 InstanceFiles.cpp 要的（`mainClassJavaMajor()` 要读 jar 里
 # 那个 class 文件的头 6、7 字节来判这个主类编给哪个 Java）。少了它链接期报的是
@@ -345,6 +352,7 @@ add_ui_module(ui_check_loading_state_shots modules/UiLoadingStateShots.cpp UiLoa
 add_ui_module(ui_check_detail_chip_shots modules/UiDetailChipShots.cpp UiDetailChipShots)  # 样张，不进 ctest
 add_ui_module(ui_check_home_greeting_shots modules/UiHomeGreetingShots.cpp UiHomeGreetingShots)  # 样张，不进 ctest
 add_ui_module(ui_check_account_kind_shots modules/UiAccountKindShots.cpp UiAccountKindShots)  # 样张，不进 ctest
+add_ui_module(ui_check_account_fix_shots modules/UiAccountFixShots.cpp UiAccountFixShots)  # 样张，不进 ctest
 add_ui_module(ui_check_popups modules/UiPopupCheck.cpp UiPopupCheck)
 if(WIN32)
     add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
@@ -492,7 +500,8 @@ set_tests_properties(wtfml.lifecycle PROPERTIES
 )
 set_tests_properties(wtfml.ui-refresh PROPERTIES
     LABELS "ui"
-    TIMEOUT 30
+    # 本机空载 20 秒上下，CI 的两核机器上与同分片并行时超过 30 秒（2026-12-09 ci-ui 就是这么超时的）。
+    TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。

@@ -11,7 +11,7 @@
  * · `-DWTFML_DIAG_DOWNLOAD=ON`：编译进 exe，永远开着（发给测试员的特供版）；
  * · 环境变量 `WTFML_DOWNLOAD_DEBUG=1`：普通构建临时打开（开发机排查用）。
  *
- * 落点：`<数据目录>/logs/wtfml-download.log`（每次启动截断）。同时每一行也走 qInfo，
+ * 落点：`<exe 目录>/WTFML/logs/wtfml-download.log`（每次启动截断）。同时每一行也走 qInfo，
  * 所以同一份明细在 `wtfml.log` 里也看得到 —— 用户只需要把 logs 目录整个发回来。
  *
  * NOTE: 编译期那个宏**只作用于 DownloadDiagnostics.cpp 一个文件**（见 CMakeLists）：调用点
@@ -40,7 +40,7 @@ void setSink(std::function<void(const QString &)> sink);
 /// 结果缓存一次 —— 它在一个进程里不会变。
 bool enabled();
 
-/// 打开（截断）本次启动的诊断日志。@p logsDir 一般是 `<数据目录>/logs`。
+/// 打开（截断）本次启动的诊断日志。@p logsDir 一般是 `<exe 目录>/WTFML/logs`。
 ///
 /// 不调用也能记：第一行会按当时的数据目录自己开文件。main() 里排在 openFileLog()
 /// 之后调，是为了和 wtfml.log 落在同一个目录、同一份"这一次启动"上。

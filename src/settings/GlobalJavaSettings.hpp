@@ -177,24 +177,30 @@ public:
                               const std::function<void(qint64 done, qint64 total)> &progress = {},
                               const std::atomic_bool *cancel = nullptr);
 
-    /**
-     * @brief Scans local installations for Java versions.
-     * @return Map from major version to executable path.
-     *
-     * NOTE: 这是**同步**的，而且每个候选运行时都要认一次主版本（见
-     * majorVersionFromReleaseFile()）。界面在切到设置页那一下调它，
-     * 所以它花多少毫秒，界面就冻多少毫秒 —— 认版本那条路快不快要紧。
-     *
-     * NOTE: 它是 static 的：扫的是"这台机器上有什么"，和这个对象的设置（xmx、配的
-     * Java 路径……）一个字都不相干。标注成 static 正是为了把这一点写死 ——
-     * 顺手也让验证工程不必为了扫一遍而 new 一个对象（那个构造函数会去读用户的
-     * 真实配置）。
-     */
+    /// 启动时先查启动器目录、手动添加的运行时和原版运行时，按主版本取首选。
     static QMap<int, QString> scanLocalJavaVersions();
     /// 显式扫描根，供后台任务使用；不在工作线程读取可切换的 AppPaths 根。
     static QMap<int, QString> scanLocalJavaVersions(const QString &javaDir);
-    /// 实例选单保留同一主版本下的所有已发现路径。
-    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir);
+    /// 管理页、客户端和服务端共用。包含环境变量与常见安装位置，须在后台调用。
+    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir, bool refresh = false);
+    static QStringList addedJavaPaths();
+    static bool setJavaRegistered(const QString &absolutePath, bool registered);
+    static QString javaDetails(const QString &path);
+
+    /// 用户额外添加的扫描目录（持久化键 Java/ScanDirs），"检测已有 Java" 会递归扫它们。
+    QStringList extraJavaScanDirs() const { return m_extraScanDirs; }
+    /// 归一化、去重后写进内存；落盘调 save()。不存在的目录不收。
+    bool addExtraJavaScanDir(const QString &dir);
+    void clearExtraJavaScanDirs() { m_extraScanDirs.clear(); }
+
+    /**
+     * @brief 递归收集根目录下的 java.exe（含 `dir/bin/java.exe`），有深度、数量与时间上限。
+     *
+     * 给额外扫描目录和常见安装位置用：只认目录名含 java/jdk/jre 等关键词的顶层目录，
+     * 不递归整块磁盘。返回值按发现顺序、按真实路径去重；预算用完就提前收手。
+     */
+    static QStringList javaExecutablesInRoots(const QStringList &rootDirs, int maxDepth = 5,
+                                              qint64 budgetMs = 1200);
 
     /**
      * @brief 从 JDK/JRE 根目录那个 release 文件的内容里读出主版本。
@@ -207,11 +213,42 @@ public:
     static int majorVersionFromReleaseFile(const QString &releaseText);
 
     /**
+     * @brief 这份文件是不是一个**能交给 Windows 去跑的** PE 映像。
+     * @param path 待检查的文件。
+     * @return 文件头是 MZ、偏移 0x3C 那个 `e_lfanew` 指到 `PE\0\0`、机器类型是 i386 / x64 /
+     *         ARM64 时返回 true；其余（文本文件、空文件、截断的、`e_lfanew` 离谱的）返回 false。
+     *
+     * 为什么要先看一眼再起进程：`CreateProcess` 对**坏掉的映像**的行为跟着机器走 —— 本机（Windows 11
+     * 客户端）立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH，CI 的 Windows Server 上同一条测试
+     * 在走进这一趟之后再没出过一行输出，直到阶段的 900 s 上限把进程杀掉（2026-12-05 ci-core，
+     * 那条路上能无限期等下去的就只有 `QProcess::start()` 里那条 `CreateProcess`）。
+     * 真 java.exe 一定是 PE 映像，读两小段头的代价比让系统去试一趟低得多，也不会把界面拖住。
+     *
+     * 公开它是为了让验证工程能直接钉这张表：各种坏头的文件是造得出来的，
+     * 真跑去 `CreateProcess` 才知道结果的那种验法跟着机器变。
+     */
+    static bool looksLikeWindowsExecutableImage(const QString &path);
+
+    /**
+     * @brief 「真的问一次这份 java.exe 是什么版本」那一趟（默认实现是起一次 `java -version`）。
+     *
+     * 返回 true 表示它答了，`versionOutput` 接它说的原话（`java -version` 是写到 stderr 的）。
+     * 验证工程会把它换成自己的函数：只有这样才能把"起进程失败 / 起进程挂住"这两件事做成
+     * **确定的**用例 —— 真机上它们取决于操作系统对那份 exe 的处理，跟着机器变。
+     */
+    using JavaVersionVerify =
+        std::function<bool(const QString &exe, QString *versionOutput, int timeoutMs)>;
+
+    /**
      * @brief 认出一个 java.exe 的主版本：先读 release 文件，读不到才真的跑一次 java -version。
      * @param javaExe java.exe 的完整路径。
      * @param versionOutput 退回探测时用来接 java -version 的原始输出（可以传 nullptr）。
      * @param verifyTimeoutMs 退回 `java -version` 那一趟的超时。默认 5 s；Program Files 扫描
      *        传 1.5 s —— 一趟要认好几个候选，起不来的 JVM 不值得让界面等它 5 s。
+     * @param verify 起进程那一趟（空 = 真的起；验证工程换成自己的函数，见 JavaVersionVerify）。
+     *        它整趟都在**别的线程**上跑、主线程只等到 `verifyTimeoutMs + 收尸时间`：
+     *        `QProcess::start()` 里那条 `CreateProcess` 没有超时参数，那一条上挂住时
+     *        任何放在它**后面**的判断都来不及。
      * @return 主版本号；exe 不存在、或者两种办法都认不出来时返回 -1。
      *
      * NOTE: 不是每个运行时都有 release。原版启动器那份 jre-legacy（Java 8 的老布局）就只有
@@ -230,7 +267,8 @@ public:
      * 是哪个版本"，而且它总是冷启一个 JVM。
      */
     static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr,
-                                     int verifyTimeoutMs = 5000);
+                                     int verifyTimeoutMs = 5000,
+                                     const JavaVersionVerify &verify = JavaVersionVerify());
 
     /**
      * @brief 一次 Program Files 兜底扫描的计数：进日志，也是"慢在遍历还是慢在验版本"的唯一凭据。
@@ -247,13 +285,33 @@ public:
     };
 
     /**
+     * @brief 一次 Program Files 兜底扫描的两道时限，以及"怎么问版本"那个可换的口子。
+     *
+     * 默认值就是生产值：整趟 20 s、单个候选 1.5 s。参数化的理由和 findJavaInRoots 的
+     * 根目录参数一样 —— 验证工程要在几百毫秒里验完"预算用完就收手"，不能真等 20 s。
+     *
+     * NOTE: `budgetMs` 是**两次检查之间**的上限：主线程在每个候选之前看一眼用了多久，
+     * 用超了就不再探下一个。所以整趟的真实上界是 `budgetMs` 加**一个**候选的
+     * `perCandidateTimeoutMs`（再加收尸那 2 s），不是严格等于 `budgetMs`。
+     */
+    struct ScanOptions {
+        qint64 budgetMs = 20000;           ///< 整趟扫描的耗时上限（所有根共用）
+        int perCandidateTimeoutMs = 1500;  ///< 单个候选 `java -version` 的超时
+        /// 起进程问版本那一趟（空 = 真的起，见 JavaVersionVerify）。验证工程用它替掉真进程。
+        JavaVersionVerify verify = JavaVersionVerify();
+        /// 枚举模式收集全部匹配项，启动时未指定回调则仍在首个匹配处停止。
+        std::function<void(const QString &)> collect;
+    };
+
+    /**
      * @brief 在这几个根目录下递归找 Java：只枚举目录，每个目录探一次 `dir\java.exe`。
      *
      * @param rootDirs 根目录列表，按真实路径去重（生产上就是 ProgramFiles /
      *                 ProgramFiles(x86) / ProgramW6432，见 .cpp 里的 commonJavaRoots()）。
      * @param requiredMajor 需要的 Java 主版本；< 0 表示不限版本（第一个认得出版本的就采用）。
      * @param stats 计数器，可空。
-     * @return 命中那份 java.exe 的绝对路径；没找到、或者 20 s 预算用完时返回空字符串。
+     * @param options 两道时限 + 可换的探针；空 = 用 ScanOptions 的默认值（生产值）。
+     * @return 命中那份 java.exe 的绝对路径；没找到、或者预算用完时返回空字符串。
      *
      * NOTE: 生产路径只从环境变量取根（ensureJavaForVersion 的最后一个兜底）。参数化的入口是
      * 给验证工程用的：它要在临时目录里摆一棵假的 Program Files 树，否则这一段只能靠真机
@@ -263,7 +321,8 @@ public:
      * "路径 + 修改时间"缓存），所以这里不再调 javaMatchesMajor()：后者每次都会冷启一个 JVM。
      */
     static QString findJavaInRoots(const QStringList &rootDirs, int requiredMajor = -1,
-                                   ScanStats *stats = nullptr);
+                                   ScanStats *stats = nullptr,
+                                   const ScanOptions *options = nullptr);
 
     /**
      * @brief 进程内尝试起过多少次 `java -version`（只增不减）。
@@ -301,6 +360,10 @@ public:
     static bool installerJavaFor(int requiredMajor, const QString &configuredPath,
                                  QString *javaPathOut, QString *reasonOut);
 
+    /// 自动模式使用匹配的主版本。手动模式校验指定路径，结果只用于本次服务端操作。
+    bool serverJavaFor(int requiredMajor, const QString &configuredPath, bool automatic,
+                       QString *javaPathOut, QString *reasonOut);
+
     /**
      * @brief 从候选里挑一份"够新"的 Java：主版本 >= requiredMajor 里**最小**的那个。
      * @param candidates 主版本 -> java.exe 路径。
@@ -331,6 +394,22 @@ public:
      */
     static bool downloadJavaFromMojang(
         int majorVersion, QString *javaPathOut = nullptr,
+        const std::function<void(qint64 done, qint64 total)> &progress = {},
+        const std::atomic_bool *cancel = nullptr);
+
+    /// 可选下载来源（持久化键 Java/DownloadSource）：adoptium / zulu / graalvm-ce / graalvm-ee。
+    QString javaDownloadSource() const { return m_javaDownloadSource; }
+    void setJavaDownloadSource(const QString &source);
+
+    /**
+     * @brief 按指定来源下载并安装某个主版本的 Java 运行时到 `<数据目录>/java/<主版本>`。
+     *
+     * adoptium 走 Temurin/Microsoft；zulu 查 Azul Metadata API 取最新 JDK；
+     * graalvm-ce 查 GraalVM Community 的 GitHub release；graalvm-ee 取 Oracle GraalVM
+     * 的 latest 归档。GraalVM 只支持 17/21/25，其它主版本直接返回 false。
+     */
+    static bool downloadJavaRuntimeFrom(
+        int majorVersion, const QString &source, QString *javaPathOut = nullptr,
         const std::function<void(qint64 done, qint64 total)> &progress = {},
         const std::atomic_bool *cancel = nullptr);
 
@@ -436,9 +515,10 @@ public:
      * @brief Returns extra JVM arguments configured by the user.
      *
      * 这就是 PCL「自定义 Java 启动参数」的**全局**入口（持久化键 Java/ExtraArgs，
-     * 默认 -XX:+UseG1GC）。在 LauncherManager::generateJvmArguments() 里它是先入列
-     * 的那一份，"按版本"的那份（wtfml.meta 的 jvmArgs）排在它之后，所以同一条选项
-     * 写两遍时单个实例胜出。
+     * 默认空；默认的 -XX:+UseG1GC 现在由「垃圾回收器」档位产生，持久化键 Java/GcMode）。
+     * 在 LauncherManager::generateJvmArguments() 里垃圾回收器参数先入列，这一串排在
+     * 它之后、"按版本"的那份（wtfml.meta 的 jvmArgs）再排在最后，所以同一条选项
+     * 后写的胜出。
      *
      * NOTE: 界面入口在设置页「启动」栏里的「JVM 参数」那一行（ui/MainWindowUI.cpp 的 extraJvmArgsEdit
      * ＋旁边那个「应用」按钮），经 MainWindow::onApplyExtraJvmArgsClicked() 落盘。
@@ -451,6 +531,12 @@ public:
      * @param args Additional arguments string.
      */
     void setExtraJvmArgs(const QString &args);
+
+    /// 垃圾回收器档位（键见 javaGarbageCollectorKeys()）。默认 g1。
+    QString garbageCollector() const { return m_gcMode; }
+    void setGarbageCollector(const QString &mode) {
+        m_gcMode = normalizeJavaGarbageCollector(mode);
+    }
 
     /**
      * @brief Loads persisted Java settings.
@@ -484,6 +570,9 @@ private:
     int m_xmx;
     int m_xms;
     QString m_extraJvmArgs;
+    QString m_gcMode = QStringLiteral("g1");
+    QString m_javaDownloadSource = QStringLiteral("adoptium");
+    QStringList m_extraScanDirs;
     /// 「Java 版本」选的是不是自动档。默认 true —— 老配置文件（没有这个键）读回来也是自动。
     bool m_autoSelectJava = true;
     /// 「实例指定的 Java 版本不符时提醒」这个总闸。默认 true —— 该提醒就提醒；

@@ -406,7 +406,10 @@ void runInstanceStartActionsTests() {
                     const QString remoteLibrary = remoteDir.filePath(QStringLiteral("maven/t19/t19lib-1.0.jar"));
                     const bool removed = QFile::remove(libPath) && QFile::remove(remoteLibrary);
                     check(removed, "T19 缺失的依赖库无法从测试源补回");
-                    PromptAnswerer failure({0});
+                    // 这一框有两颗：「询问智能体」与「确定」（下标 1，也是默认按钮）。这里量的是
+                    // “补文件失败就停”，点「确定」；点 0 会真去开智能体会话，下一节 T19.7
+                    // 那条「版本信息缺失」会被那一问顶掉，测试看到的是“没弹”。
+                    PromptAnswerer failure({1});
                     failure.start();
                     launcher->onStartButtonClicked();
                     failure.stop();

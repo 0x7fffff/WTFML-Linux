@@ -40,6 +40,7 @@ public:
     void cancel(const QString &requestId) override;
     void testConnection(const Agent::ModelRequest &request) override;
     void listModels(const Agent::ModelRequest &request) override;
+    void probeImageSupport(const Agent::ModelRequest &request) override;
 
     /// 测试专用：注入自己的 QNetworkAccessManager（本地假服务器）。
     void setNetworkAccessManagerForTest(QNetworkAccessManager *manager);

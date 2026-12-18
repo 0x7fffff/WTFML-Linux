@@ -117,6 +117,7 @@ AgentRepairRunner::~AgentRepairRunner() {
 }
 
 bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scopes,
+                              const AgentRepairBudgetRequest &budget,
                               const AgentRepairHost::BeginCompletion &done, QString *problem) {
     if (m_active || m_beginWatcher != nullptr || m_finishWatcher != nullptr) {
         if (problem != nullptr) *problem = QStringLiteral("已有事务操作在运行。");  // i18n-ignore
@@ -193,24 +194,48 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
         QString loadProblem;
         if (!m_transactions.load(m_beginTransactionId, &record, &loadProblem)) {
             m_active = false;
-            if (m_beginDone) m_beginDone(AgentRepairBeginResult{false, {}, {}, 0, loadProblem});
+            if (m_beginDone) {
+                AgentRepairBeginResult failed;
+                failed.ok = false;
+                failed.problem = loadProblem;
+                failed.errorCode = QStringLiteral("integrity_failure");
+                m_beginDone(failed);
+            }
             return;
         }
         if (!prepared.ok || cancel->load()) {
-            record.state = QStringLiteral("failed");
+            // 准备工作区就失败：事务记 cancelled（不占实例），工作区连登记一起删。
+            // 以前记 failed，而 failed 算活动事务，下一次 repair.begin 得先去回滚它。
+            record.state = QStringLiteral("cancelled");
             record.problem = prepared.problem;
+            record.scopeBytes = prepared.scopeBytes;
+            record.budgetBytes = prepared.budgetBytes;
+            record.grantedBy = prepared.grantedBy;
             m_transactions.save(record, nullptr);
-            m_workspaces.updateStatus(m_beginWorkspaceId, QStringLiteral("failed"), nullptr);
+            m_workspaces.remove(m_beginWorkspaceId, true, nullptr);
             m_active = false;
             const AgentRepairHost::BeginCompletion callback = m_beginDone;
             m_beginDone = {};
             if (callback) {
-                callback(AgentRepairBeginResult{false, record.id, record.workspaceId, 0,
-                                                prepared.problem});
+                AgentRepairBeginResult result;
+                result.ok = false;
+                result.transactionId = record.id;
+                result.workspaceId = record.workspaceId;
+                result.problem = prepared.problem;
+                result.errorCode = prepared.errorCode.isEmpty()
+                                       ? QStringLiteral("integrity_failure")
+                                       : prepared.errorCode;
+                result.scopeBytes = prepared.scopeBytes;
+                result.budgetBytes = prepared.budgetBytes;
+                result.grantedBy = prepared.grantedBy;
+                callback(result);
             }
             return;
         }
         record.baseline = prepared.baseline;
+        record.budgetBytes = prepared.budgetBytes;
+        record.scopeBytes = prepared.scopeBytes;
+        record.grantedBy = prepared.grantedBy;
         record.state = QStringLiteral("ready");
         record.problem.clear();
         m_transactions.save(record, nullptr);
@@ -219,12 +244,45 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
         const AgentRepairHost::BeginCompletion callback = m_beginDone;
         m_beginDone = {};
         if (callback) {
-            callback(AgentRepairBeginResult{true, record.id, record.workspaceId, prepared.bytes,
-                                            QString()});
+            AgentRepairBeginResult result;
+            result.ok = true;
+            result.transactionId = record.id;
+            result.workspaceId = record.workspaceId;
+            result.baselineBytes = prepared.bytes;
+            result.scopeBytes = prepared.scopeBytes;
+            result.budgetBytes = prepared.budgetBytes;
+            result.grantedBy = prepared.grantedBy;
+            callback(result);
         }
     });
     m_beginWatcher->setFuture(QtConcurrent::run([=] {
         BeginPrepared prepared;
+        // 预算先判：范围大小只 stat 不哈希，超限就不必去复制整个实例。
+        QString measureProblem;
+        qint64 scopeBytes = 0;
+        if (!AgentRepairTransactionStore::measureScope(source, scopes, &scopeBytes,
+                                                      &measureProblem)) {
+            prepared.problem = measureProblem;
+            prepared.errorCode = QStringLiteral("integrity_failure");
+            return prepared;
+        }
+        prepared.scopeBytes = scopeBytes;
+        const AgentRepairBudget::Decision decision =
+            AgentRepairBudget::decide(scopeBytes, budget.requestedMb);
+        prepared.budgetBytes = decision.grantBytes;
+        prepared.grantedBy = decision.grantedBy;
+        if (!decision.ok) {
+            prepared.problem = decision.problem;
+            prepared.errorCode = decision.errorCode;
+            return prepared;
+        }
+        if (decision.needsUserConfirm && !budget.userConfirmed) {
+            prepared.problem = QStringLiteral("本次事务预算 %1 MB 超过自动上限 %2 MB，需要用户确认。")  // i18n-ignore
+                                   .arg(decision.grantBytes / (1024 * 1024))
+                                   .arg(AgentRepairBudget::kAutoCeilingBytes / (1024 * 1024));
+            prepared.errorCode = QStringLiteral("budget_exceeded");
+            return prepared;
+        }
         qint64 bytes = 0;
         QDirIterator it(source, QDir::Files | QDir::Hidden | QDir::System,
                         QDirIterator::Subdirectories);
@@ -234,12 +292,15 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
             if (bytes > kTransactionLimitBytes) break;
         }
         if (bytes > kTransactionLimitBytes) {
+            // 整实例的硬红线：预算批的是范围，这条线不跟着预算走，只能换一条路。
             prepared.problem = QStringLiteral("实例超过 16 GB 事务上限。");  // i18n-ignore
+            prepared.errorCode = QStringLiteral("unsupported_operation");
             return prepared;
         }
         const QStorageInfo storage(workspaceRoot);
         if (storage.isValid() && storage.bytesAvailable() < bytes + kTransactionHeadroomBytes) {
             prepared.problem = QStringLiteral("事务工作区所在磁盘空间不足。");  // i18n-ignore
+            prepared.errorCode = QStringLiteral("insufficient_space");
             return prepared;
         }
         QString copyProblem;
@@ -254,17 +315,39 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
             return prepared;
         }
         QString baselineProblem;
-        prepared.baseline = AgentRepairTransactionStore::captureBaseline(source, scopes,
-                                                                          &baselineProblem);
+        qint64 capturedBytes = 0;
+        prepared.baseline = AgentRepairTransactionStore::captureBaseline(
+            source, scopes, &baselineProblem, decision.grantBytes, &capturedBytes);
         if (!baselineProblem.isEmpty()) {
             prepared.problem = baselineProblem;
+            prepared.scopeBytes = capturedBytes;
+            // 量完之后范围又变大、超过这次批到的预算：那是预算问题，不是现场不可信。
+            prepared.errorCode = capturedBytes > decision.grantBytes
+                                     ? QStringLiteral("budget_exceeded")
+                                     : QStringLiteral("integrity_failure");
             return prepared;
         }
+        prepared.scopeBytes = capturedBytes;
         prepared.bytes = bytes;
         prepared.ok = true;
         return prepared;
     }));
     return true;
+}
+
+bool AgentRepairRunner::measureScopeBytes(const QString &instanceId, const QStringList &scopes,
+                                         qint64 *scopeBytes, QString *problem) {
+    if (scopeBytes != nullptr) *scopeBytes = 0;
+    if (instanceId.isEmpty()) {
+        if (problem != nullptr) *problem = QStringLiteral("实例未接入。");  // i18n-ignore
+        return false;
+    }
+    const QString sourceRoot = AppPaths::versionDir(instanceId);
+    if (!QDir(sourceRoot).exists()) {
+        if (problem != nullptr) *problem = QStringLiteral("实例目录不存在。");  // i18n-ignore
+        return false;
+    }
+    return AgentRepairTransactionStore::measureScope(sourceRoot, scopes, scopeBytes, problem);
 }
 
 bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
@@ -534,14 +617,18 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         }
         const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
         QDir().mkpath(filesRoot);
+        // 提交时的备份上限跟着这次事务批到的预算走：范围能批多大，被覆盖的原文件就能备多大。
+        // 旧事务记录里没有预算字段，按 512 MB 兜底。
+        const qint64 backupBudget = qMax(BackupFiles::kMaxFilesBackupBytes, record.budgetBytes);
         const QString backupId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString backupDir = QDir(filesRoot).filePath(backupId);
         const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
-            manifest, sourceRoot, backupPaths, backupDir);
+            manifest, sourceRoot, backupPaths, backupDir, {}, false, backupBudget);
         if (!written.ok) {
             // 备份不成立就整次不提交：宁可不修，也不做半份备份、不动原实例。
             prepared.problem = written.tooLarge
-                ? QStringLiteral("本次修复要替换的原文件超过 512 MB，未应用修复。")  // i18n-ignore
+                ? QStringLiteral("本次修复要替换的原文件超过 %1 MB，未应用修复。")  // i18n-ignore
+                      .arg(backupBudget / (1024 * 1024))
                 : written.noSpace
                       ? QStringLiteral("磁盘空间不足，无法在修复前备份原文件，未应用修复。")  // i18n-ignore
                       : written.problem;

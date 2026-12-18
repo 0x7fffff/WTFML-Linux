@@ -904,7 +904,12 @@ void OverlayHost::relayout() {
     const int width = qMin(preferredWidth, qMax(0, this->width() - 2 * margin));
     const int available = qMax(0, height() - 2 * margin);
     if (wanted < 0) {
-        wanted = qMin(m_promptCard->sizeHint().height(), available);
+        // 卡片里带 wordWrap 的 QLabel 在 sizeHint() 里按默认窄宽折行，比实际卡宽下高出一大截；
+        // 按最终卡宽问 heightForWidth() 才能算出不留多余空白的真实高度。
+        const int hfw = (width > 0 && m_promptCard->hasHeightForWidth())
+                            ? m_promptCard->heightForWidth(width)
+                            : -1;
+        wanted = qMin(hfw >= 0 ? hfw : m_promptCard->sizeHint().height(), available);
     }
     // 一样就不动：这一条是**防循环**的 —— 改尺寸会让卡片里那套布局重算，而重算又会
     // 以 LayoutRequest 的形状回到上面 eventFilter 里（那边还会再叫一次 relayout）。

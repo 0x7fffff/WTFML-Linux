@@ -606,13 +606,13 @@ void runServerPingTests() {
         const qint64 wallMs = wall.elapsed();
         ServerPing::setTimeoutMs(saved);
 
-        // 这一档必须说成"连上了但它没答话"，**不能**说成"网络不通"：连接明明建起来了，
-        // 说网络不通会把人往查网线的方向带。Qt 在 waitForReadyRead 超时时也会把 error()
-        // 设成 SocketTimeoutError，所以产品那一侧是**按走到哪一步**分的话术，不是照 error()
-        // 翻表 —— 这条断言钉的就是那个区分。
+        // 这一档是"连接建起来了、它一个字都没回"（下面那条 `connections` 钉着），给用户的
+        // 结论写「无法连接」（#368）：这一趟没问出结果。判据仍是**按走到哪一步**分的话术，
+        // 不是照 error() 翻表 —— Qt 在 waitForReadyRead 超时时也会把 error() 设成
+        // SocketTimeoutError。
         check(!status.ok && status.error.contains(QStringLiteral("超时")) &&
-                  status.error.contains(QStringLiteral("无响应")),
-              "ZH8 没人回答 = 「已连接，但服务器无响应（等待超时）」",
+                  status.error.contains(QStringLiteral("未响应")),
+              "ZH8 没人回答 = 「无法连接，服务器未响应（等待超时）」",
               QStringLiteral("「%1」").arg(status.error));
         // 界面上那一格对超时只写两个字（用户 ：「超时的只写超时」），判据是
         // 这一位 —— 所以它必须是**真的判定出来的**，而不是界面上拿 error 那句话的前缀猜的。
@@ -681,6 +681,42 @@ void runServerPingTests() {
               "ZH9 包是收全了，但里面说正文有 9999 字节 = 「正文长度不对」",
               QStringLiteral("「%1」").arg(truncated.error));
         waitFakeServer(shortBody);
+    }
+
+    section("ZH9b. 状态帧的边界不随 TCP 分片改变");
+    {
+        const auto packet = [](const QByteArray &body) {
+            return ServerPing::varIntBytes(body.size()) + body;
+        };
+        const auto invalid = [](const QByteArray &bytes) {
+            const auto parsed = ServerPing::parseStatusFrame(bytes);
+            return parsed && !parsed->ok && parsed->kind == ServerPing::Kind::Protocol;
+        };
+        const QByteArray json = QByteArrayLiteral("{\"description\":\"first\"}") + QByteArray(128, ' ');
+        const QByteArray body = ServerPing::varIntBytes(0) + packet(json);
+        const QByteArray first = packet(body);
+        const QByteArray second = packet(ServerPing::varIntBytes(0) + packet(QByteArrayLiteral("{}")));
+        bool waits = true;
+        for (int n = 0; n < first.size(); ++n) {
+            if (ServerPing::parseStatusFrame(first.left(n))) waits = false;
+        }
+        const auto alone = ServerPing::parseStatusFrame(first);
+        const auto together = ServerPing::parseStatusFrame(first + second);
+        check(waits && alone && alone->ok && alone->motd == QStringLiteral("first"),
+              "ZH9b 分片到达时，长度前缀和正文都收全才解析");
+        check(together && together->ok && together->motd == QStringLiteral("first"),
+              "ZH9b 连续两帧只取第一帧");
+
+        // 分别把包号、JSON 长度字段、JSON 正文截在帧边界，界外字节不能补足它们。
+        for (const int cut : {0, 2, 10}) {
+            const QByteArray partial = packet(body.left(cut));
+            check(invalid(partial) && invalid(partial + body.mid(cut)),
+                  "ZH9b 后续字节不能补足第一帧中的字段", QString::number(cut));
+        }
+        check(invalid(packet(body + "x")), "ZH9b JSON 结束后帧内不能再有其他字节");
+        check(invalid(QByteArray(5, char(0x80))) &&
+                  invalid(QByteArray(4, char(0x80)) + char(0x10)),
+              "ZH9b 长度超出 32 位时立即判协议错误");
     }
 
     section("ZH10. 几台一起问（并发）：三台假服务器互相等，串行必红");

@@ -26,7 +26,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
         'hud-window' = @('hud-window')
-        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
+        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry', 'agent-release')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
                'ui-daily-quote', 'ui-long-instance-name', 'surface-sweep', 'fold-motion', 'loading-state',
                'design-defaults', 'group-editor', 'window-motion', 'launch-card', 'upgrade-report'); theme = @('theme')
@@ -135,6 +135,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # （清单校验/嵌入字节一致）。不加这一条会落进 default ⇒ 整个 full。
             '^assets/assetdirector/|^tools/assetdirector-knownset\.py$' { @('core-resources'); break }
             '^assets/agent/' { @('core-agent'); break }
+            # 用户协议正文（「设置 → 关于」那一节）：界面与真主窗口那两套各验一遍。
+            '^assets/legal/' { @('ui', 'window'); break }
             # 崩溃/日志夹具（tests/meta/agent/）：只有 core-agent 读它们。
             '^tests/meta/agent/|^tests/core_modules/AgentLauncherTestHost\.hpp$' { @('core-agent'); break }
             '^assets/i18n/' { @('ui-history'); break }
@@ -149,6 +151,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # HUD 与托盘的 MainWindow 接线：真主窗口那一套 + 完整界面回归。
             '^src/MainWindowHud\.cpp$' { @('hud-window', 'window'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
+            # 修复事务的复制、预算与提交：跑 agent-window 与 window 两套（事务工具的夹具在这两边）。
+            '^src/controllers/AgentRepairRunner\.(cpp|hpp)$' { @('agent-window','window'); break }
             # 「启动游戏」的宿主与「装完就启动」：只有 core-agent 那一套（假宿主）钉它。
             '^src/controllers/(AgentPlayHostImpl|PlayAfterInstall)\.(cpp|hpp)$' { @('core-agent'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }

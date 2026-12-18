@@ -114,11 +114,14 @@ int UiAccountSkinChecks() {
                 auto *menu = dialog.findChild<QMenu *>(AccountSkinDialog::addAccountMenuName());
                 auto *microsoft = dialog.findChild<QAction *>(AccountSkinDialog::addMicrosoftActionName());
                 auto *offlineAction = dialog.findChild<QAction *>(AccountSkinDialog::addOfflineActionName());
+                auto *authlibAction = dialog.findChild<QAction *>(AccountSkinDialog::addAuthlibActionName());
                 check(menu != nullptr && microsoft != nullptr && offlineAction != nullptr &&
+                          authlibAction != nullptr &&
                           microsoft->text() == AccountSkinDialog::microsoftAccountText() &&
                           offlineAction->text() == AccountSkinDialog::offlineAccountText() &&
-                          microsoft->isEnabled() && menu->actions().size() == 2,
-                      "「添加账号」菜单两项：微软账号 / 离线账号，微软账号默认可选");
+                          authlibAction->text() == AccountSkinDialog::authlibMenuText() &&
+                          microsoft->isEnabled() && menu->actions().size() == 3,
+                      "「添加账号」菜单三项：微软账号 / 离线账号 / 第三方认证，微软账号默认可选");
                 if (microsoft != nullptr && offlineAction != nullptr) {
                     int logins = 0;
                     const auto link = QObject::connect(&dialog, &AccountSkinDialog::loginRequested, &dialog,
@@ -261,21 +264,56 @@ int UiAccountSkinChecks() {
                 QApplication::processEvents();
             }
 
-            // ---- X4 没有「当前」账号时选第一条 ----
-            // 凭据被清掉了（比如删了当前账号）但列表还在，这时不能一行都不选 ——
-            // 一行都不选的话三个按钮全是灰的，看着像坏了。
+            // ---- X4 没有「当前」账号时一条都不选（issue #326） ----
+            // 删掉当前账号后活动槽被清空：列表里剩下的账号都不是当前，选中谁都和页头 / 预览对不上。
+            // 硬选第一条会让强调底色落在一个用户没点过的账号上，看着像"选中延续到了下一个账号"。
             {
-                QList<AccountSkinDialog::AccountRow> noneCurrent;
-                noneCurrent.append(AccountSkinDialog::AccountRow{QStringLiteral("uuid-b"),
-                                                                 QStringLiteral("Bob"),
-                                                                 QString(), false});
-                noneCurrent.append(AccountSkinDialog::AccountRow{QStringLiteral("uuid-c"),
-                                                                 QStringLiteral("Carol"),
-                                                                 QString(), false});
-                dialog.setAccounts(noneCurrent);
+                const auto account = [](const QString &uuid, const QString &name, bool current) {
+                    AccountSkinDialog::AccountRow row;
+                    row.uuid = uuid;
+                    row.name = name;
+                    row.offline = true;
+                    row.current = current;
+                    return row;
+                };
+                const QList<AccountSkinDialog::AccountRow> all{account(QStringLiteral("u-a"), QStringLiteral("A"), false),
+                                                              account(QStringLiteral("u-b"), QStringLiteral("B"), false),
+                                                              account(QStringLiteral("u-c"), QStringLiteral("C"), false)};
+                // 第一个 / 中间 / 最后一个当前账号各删一次：删完重建的列表里没有当前账号。
+                for (int deleted = 0; deleted < 3; ++deleted) {
+                    QList<AccountSkinDialog::AccountRow> before = all;
+                    before[deleted].current = true;
+                    dialog.setAccounts(before);
+                    QApplication::processEvents();
+                    check(accountList->currentRow() == deleted && dialog.selectedUuid() == before[deleted].uuid,
+                          QStringLiteral("删除前选中的是当前账号（第 %1 条）").arg(deleted + 1),
+                          QString::number(accountList->currentRow()));
+                    QList<AccountSkinDialog::AccountRow> after = all;
+                    after.removeAt(deleted);
+                    dialog.setAccounts(after);
+                    QApplication::processEvents();
+                    check(accountList->currentRow() == -1 && accountList->selectedItems().isEmpty() &&
+                              dialog.selectedUuid().isEmpty(),
+                          QStringLiteral("删掉当前账号（第 %1 条）后列表里没有选中项，强调不延续到相邻账号")
+                              .arg(deleted + 1),
+                          QString::number(accountList->currentRow()));
+                    check(!switchBtn->isEnabled() && !removeBtn->isEnabled(),
+                          "没有选中项时「切换 / 删除」灰着，和列表外观一致");
+                }
+                // 选中的是**非当前**账号并删掉它：回到当前账号（和页头 / 预览同一个账号）。
+                QList<AccountSkinDialog::AccountRow> before = all;
+                before[0].current = true;
+                dialog.setAccounts(before);
                 QApplication::processEvents();
-                check(accountList->currentRow() == 0,
-                      "一个「当前」都没有时选中第一条",
+                accountList->setCurrentRow(2);
+                QApplication::processEvents();
+                QList<AccountSkinDialog::AccountRow> after = before;
+                after.removeAt(2);
+                dialog.setAccounts(after);
+                QApplication::processEvents();
+                check(accountList->currentRow() == 0 && dialog.selectedUuid() == QStringLiteral("u-a") &&
+                          accountList->selectedItems().size() == 1,
+                      "删掉选中的非当前账号后选中当前账号（唯一一条选中）",
                       QString::number(accountList->currentRow()));
             }
 
@@ -336,7 +374,7 @@ int UiAccountSkinChecks() {
                 dialog.setCapes(capes);
                 QApplication::processEvents();
                 {
-                    // #174：刷新外观时冒出来 / 收起的状态字不挪披风格子。
+                    // #174：刷新档案时冒出来 / 收起的状态字不挪披风格子。
                     // 加载提示在「披风」标题行里：出现、收起前后格子矩形一模一样。
                     const auto capeRect = [&] {
                         QApplication::processEvents();
@@ -527,7 +565,7 @@ int UiAccountSkinChecks() {
                       "忙的时候状态行说的是在等什么", statusLabel->text());
                 check(!loginBtn->isEnabled() && !refreshBtn->isEnabled() &&
                           !uploadBtn->isEnabled(),
-                      "登录 / 刷新外观 / 上传皮肤一起灰掉");
+                      "登录 / 刷新档案 / 上传皮肤一起灰掉");
                 check(!switchBtn->isEnabled() && !removeBtn->isEnabled() &&
                           !applyCapeBtn->isEnabled(),
                       "「切换到所选 / 删除所选 / 显示所选披风」也灰掉（不能一边登录一边切账号）");
@@ -849,7 +887,7 @@ int UiAccountSkinChecks() {
                 dialog.findChild<QAction *>(AccountSkinDialog::addMicrosoftActionName())->trigger();
                 refreshBtn->click();
                 check(loginCount == 1, "选「添加账号」里的「微软账号」发 loginRequested");
-                check(refreshCount == 1, "点「刷新外观」发 refreshRequested");
+                check(refreshCount == 1, "点「刷新档案」发 refreshRequested");
                 // NOTE: 「上传皮肤…」**故意不点** —— 它会开一个模态的 QFileDialog，
                 // 在 offscreen 上会一直等下去（看着像死循环）。它那条路的两个半边
                 // 各有落点：选项怎么读是 X1/X7，尺寸那条规矩在 verify 的 X4。

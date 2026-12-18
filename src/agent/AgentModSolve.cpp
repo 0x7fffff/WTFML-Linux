@@ -203,6 +203,7 @@ QJsonObject Change::toJson() const {
     if (!fromVersion.isEmpty()) object.insert(QStringLiteral("fromVersion"), fromVersion);
     if (!toVersion.isEmpty()) object.insert(QStringLiteral("toVersion"), toVersion);
     if (!versionId.isEmpty()) object.insert(QStringLiteral("versionId"), versionId);
+    if (!source.isEmpty()) object.insert(QStringLiteral("source"), source);
     return object;
 }
 
@@ -378,6 +379,7 @@ void capture(Probe *probe, const AgentModSolve::Request &request, const QStringL
         change.projectId = candidate.projectId;
         change.versionId = candidate.versionId;
         change.toVersion = candidate.versionNumber;
+        change.source = candidate.source;
         if (installed.contains(key)) {
             const AgentModSolve::Installed *mod = installed.value(key);
             change.fromVersion = mod->version;
@@ -414,7 +416,7 @@ void capture(Probe *probe, const AgentModSolve::Request &request, const QStringL
 
     solution.explanation = QCoreApplication::translate(
                                "AgentModSolve", "方案：%1 项变更、%2 个模组被禁用；"
-                                                "静态约束全部满足，仍需启动验证。")
+                                                "已核对候选与已装模组的声明约束，仍需启动验证。")
                                .arg(solution.changes.size())
                                .arg(solution.disabledMods.size());
     probe->best = solution;
@@ -467,6 +469,57 @@ Solution solve(const Request &request) {
         for (const QString &alias : mod.provides) addProvider(&fixed, alias, QString());
     }
 
+    // 已装模组声明的必需依赖：如果盘上已经提供就按版本区间判；没有提供但候选里有
+    // 对应组件就拉进变量（会生成 Install）；候选也没有则记一条未满足约束。
+    QSet<QString> installedRequiredKeys;
+    QList<AgentModSolve::Violation> installedViolations;
+    for (const Installed &mod : request.installed) {
+        if (!mod.enabled || mod.modId.isEmpty()) continue;
+        for (const Constraint &constraint : mod.depends) {
+            if (constraint.id.isEmpty()) continue;
+            const bool present = idPresent(fixed, constraint.id);
+            if (present) {
+                QString why;
+                if (!dependsSatisfied(fixed, constraint.id, constraint.range, &why)) {
+                    // 如果这个 id 有候选，求解阶段仍可能通过换版本把它满足；否则就是死约束。
+                    if (!byComponent.contains(constraint.id)) {
+                        AgentModSolve::Violation violation;
+                        violation.constraint = QStringLiteral("depends");
+                        violation.from = mod.modId;
+                        violation.to = constraint.id;
+                        violation.detail = QCoreApplication::translate(
+                            "AgentModSolve", "已装模组 %1 声明的前置 %2 不满足：%3")
+                            .arg(mod.modId, constraint.id, why);
+                        installedViolations.append(violation);
+                    } else {
+                        installedRequiredKeys.insert(constraint.id);
+                    }
+                }
+                continue;
+            }
+            if (byComponent.contains(constraint.id)) {
+                installedRequiredKeys.insert(constraint.id);
+                continue;
+            }
+            AgentModSolve::Violation violation;
+            violation.constraint = QStringLiteral("depends");
+            violation.from = mod.modId;
+            violation.to = constraint.id;
+            violation.detail = QCoreApplication::translate(
+                "AgentModSolve", "已装模组 %1 声明的前置 %2 缺失（%3）")
+                .arg(mod.modId, constraint.id,
+                     constraint.range.isEmpty() ? QStringLiteral("*") : constraint.range);
+            installedViolations.append(violation);
+        }
+    }
+    if (!installedViolations.isEmpty()) {
+        // 有没有候选都补不上的已装约束：直接如实报无解，不拿一个违反已装声明的方案充数。
+        result.solved = false;
+        result.unsatisfiedConstraints = installedViolations;
+        result.explanation = installedViolations.first().detail;
+        return result;
+    }
+
     // 变量：mustEnable 里没有候选就无解；有候选的按候选数升序（最受限的先定）。
     QStringList variables;
     for (const QString &id : request.mustEnable) {
@@ -490,6 +543,11 @@ Solution solve(const Request &request) {
         if (variables.contains(mod.modId)) continue;
         if (!request.mayReplace.isEmpty() && !request.mayReplace.contains(mod.modId)) continue;
         variables.append(mod.modId);
+    }
+    // 已装模组缺的前置在候选里能补齐的：也作为变量，选中的候选就是 Install。
+    for (const QString &id : installedRequiredKeys) {
+        if (!byComponent.contains(id) || variables.contains(id) || idPresent(fixed, id)) continue;
+        variables.append(id);
     }
     if (!result.unsatisfiedConstraints.isEmpty() && variables.isEmpty()) {
         result.explanation = QCoreApplication::translate(
@@ -527,6 +585,16 @@ Solution solve(const Request &request) {
                 }
                 for (const QString &dep : candidate.depends) {
                     if (!dependsSatisfied(frame.world, dep, QString(), &why)) return;
+                }
+            }
+            QString constraintWhy;
+            for (const Installed &mod : request.installed) {
+                if (!mod.enabled || mod.modId.isEmpty()) continue;
+                for (const Constraint &constraint : mod.depends) {
+                    if (!dependsSatisfied(frame.world, constraint.id, constraint.range,
+                                          &constraintWhy)) {
+                        return;
+                    }
                 }
             }
             if (probe.bestCost < 0 || frame.cost < probe.bestCost) {

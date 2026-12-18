@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QTextBlock>
 #include "ListRowDelegate.hpp"
 int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs) {
     // ---------- U34 实例页顶部模式切换 + 服务端那半页（M4-1）----------
@@ -25,77 +26,34 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             ui.getInstanceModeButton(MainWindowUI::InstanceMode::Client);
         QPushButton *serverChip =
             ui.getInstanceModeButton(MainWindowUI::InstanceMode::Server);
-        QPushButton *presetChip =
-            ui.getInstanceModeButton(MainWindowUI::InstanceMode::Preset);
         QStackedWidget *modeStack = ui.getInstanceModeStack();
         QTreeWidget *serverTree = ui.getServerList();
         QLabel *serverEmpty = ui.getServerEmptyLabel();
         QPushButton *newServer = ui.getNewServerButton();
-        QWidget *presetHost = ui.getInstancePresetPage();
-        const bool modeThere = clientChip != nullptr && serverChip != nullptr &&
-                               presetChip != nullptr && modeStack != nullptr &&
-                               serverTree != nullptr && serverEmpty != nullptr &&
-                               newServer != nullptr && presetHost != nullptr;
-        check(modeThere,
-              "U34.0 前提：模式行那三颗 chip / 换页容器 / 服务端那棵树 / 空状态那句 / "
-              "「新建服务端…」/ 预设那一页的宿主都按 objectName 找得到");
+        const bool modeThere = clientChip && serverChip && modeStack && serverTree && serverEmpty && newServer;
+        check(modeThere, "客户端与服务端模式均具备所需控件");
         if (modeThere) {
-            // ---------- ① 三颗 chip：文字、能亮/能灭、初始停在「客户端」 ----------
+            check(modeStack->count() == 2 && modeStack->currentIndex() == 0 &&
+                      clientChip->isChecked() && !serverChip->isChecked(),
+                  "管理页有两种模式，默认停在客户端");
             check(clientChip->isCheckable() && serverChip->isCheckable() &&
-                      presetChip->isCheckable() &&
-                      clientChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Client) &&
-                      serverChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Server) &&
-                      presetChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Preset),
-                  "★ U34.1 三颗模式 chip 的文字逐字是约定的「客户端 / 服务端 / 预设」，"
-                  "而且都是「能亮/能灭」的那一档（它们要的是「正停在哪一边」这个状态）",
-                  QStringLiteral("%1 / %2 / %3")
-                      .arg(clientChip->text(), serverChip->text(), presetChip->text()));
-            check(!clientChip->toolTip().isEmpty() && !serverChip->toolTip().isEmpty() &&
-                      !presetChip->toolTip().isEmpty(),
-                  "★ U34.1 三颗各自挂着一句说明（悬停能看出这半页各自管什么）");
-            check(modeStack->count() == 3 && modeStack->currentIndex() == 0 &&
-                      clientChip->isChecked() && !serverChip->isChecked() &&
-                      !presetChip->isChecked(),
-                  "★★ U34.2 起手停在「客户端」：换页容器的第 0 页 + 左边那颗勾着、"
-                  "另外两颗没勾",
-                  QStringLiteral("页数=%1 停在第%2页").arg(modeStack->count())
-                      .arg(modeStack->currentIndex()));
-
-            // ---------- ② 换页：setInstanceMode 是「停在哪一页 + 谁勾着」的唯一出处 ----------
+                      clientChip->text() == MainWindowUI::instanceModeText(MainWindowUI::InstanceMode::Client) &&
+                      serverChip->text() == MainWindowUI::instanceModeText(MainWindowUI::InstanceMode::Server) &&
+                      !clientChip->toolTip().isEmpty() && !serverChip->toolTip().isEmpty(),
+                  "两种模式的文字、提示和选中状态可用");
             ui.setInstanceMode(MainWindowUI::InstanceMode::Server);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 1 && serverChip->isChecked() &&
-                      !clientChip->isChecked() && !presetChip->isChecked(),
-                  "★★ U34.2 切到服务端：换页容器停到第 1 页，而且**勾跟着换**（三颗是一组"
-                  "互斥的 chip，不是各自能按的按钮）",
-                  QStringLiteral("停在第%1页 服务端勾=%2 客户端勾=%3 预设勾=%4")
-                      .arg(modeStack->currentIndex())
-                      .arg(serverChip->isChecked() ? 1 : 0)
-                      .arg(clientChip->isChecked() ? 1 : 0)
-                      .arg(presetChip->isChecked() ? 1 : 0));
-            ui.setInstanceMode(MainWindowUI::InstanceMode::Preset);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 2 && presetChip->isChecked() &&
-                      !clientChip->isChecked() && !serverChip->isChecked() &&
-                      modeStack->widget(2) == presetHost,
-                  "★★ U34.2 切到预设：停在第 2 页（那一页正是 `instancePresetPage` 宿主），"
-                  "勾也换过去");
+            check(modeStack->currentIndex() == 1 && serverChip->isChecked() && !clientChip->isChecked(),
+                  "切到服务端会同步更新选中状态");
             ui.setInstanceMode(MainWindowUI::InstanceMode::Client);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 0 && clientChip->isChecked() &&
-                      !serverChip->isChecked() && !presetChip->isChecked(),
-                  "★ U34.2 切回客户端：又回到第 0 页、勾也换回来");
+            check(modeStack->currentIndex() == 0 && clientChip->isChecked() && !serverChip->isChecked(),
+                  "返回客户端会同步更新选中状态");
 
-            // ---------- ②b 路径行与「导入整合包…」按三个标签显隐（issue #18）----------
+            // ---------- ②b 路径行与「导入整合包…」按模式切换（issue #18）----------
             {
                 QLabel *pathLine = ui.getInstanceFolderLabel();
                 QPushButton *importButton = ui.getImportModpackButton();
                 ui.setInstanceFolderText(QStringLiteral("C:\\MC（2 个实例）"));
                 ui.setServerFolderText(QStringLiteral("C:\\MC\\Servers（1 个服务端）"));
-                ui.setPresetSubtitle(QStringLiteral("C:\\Presets（3 份预设）"));
                 struct Expect {
                     MainWindowUI::InstanceMode mode;
                     const char *text;
@@ -103,7 +61,6 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 } const expects[] = {
                     {MainWindowUI::InstanceMode::Client, "C:\\MC（2 个实例）", true},
                     {MainWindowUI::InstanceMode::Server, "C:\\MC\\Servers（1 个服务端）", true},
-                    {MainWindowUI::InstanceMode::Preset, "C:\\Presets（3 份预设）", false},
                     {MainWindowUI::InstanceMode::Client, "C:\\MC（2 个实例）", true},
                 };
                 for (const Expect &e : expects) {
@@ -114,8 +71,8 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                               !pathLine->isHidden() && pathLine->text() == want &&
                               pathLine->toolTip() == want &&
                               !importButton->isHidden() == e.importVisible,
-                          "★★ U34.2b 三个标签下路径行都在、写法统一（无「当前文件夹：」前缀），"
-                          "「导入整合包…」只在预设标签收起",
+                          "★★ U34.2b 两种模式的路径行都在、写法统一（无「当前文件夹：」前缀），"
+                          "「导入整合包…」保持可用",
                           QStringLiteral("模式=%1 路径行=%2 导入按钮显示=%3")
                               .arg(static_cast<int>(e.mode))
                               .arg(pathLine != nullptr ? pathLine->text() : QStringLiteral("<无>"))
@@ -378,7 +335,7 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             auto *title = page.findChild<QLabel *>(MainWindowUI::serverConsoleTitleName());
             auto *status = page.findChild<QLabel *>(MainWindowUI::serverConsoleStatusName());
             auto *log = page.findChild<QPlainTextEdit *>(MainWindowUI::serverConsoleLogName());
-            auto *edit = page.findChild<QLineEdit *>(MainWindowUI::serverConsoleCommandEditName());
+            auto *edit = page.findChild<QPlainTextEdit *>(MainWindowUI::serverConsoleCommandEditName());
             auto *send = page.findChild<QPushButton *>(MainWindowUI::serverConsoleSendButtonName());
             auto *stop = page.findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName());
             auto *kill =
@@ -398,23 +355,22 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   "停止 / 强制结束）都按 objectName 找得到");
             if (pageThere) {
                 check(page.objectName() == MainWindowUI::serverConsolePageName() &&
-                          ServerConsolePage::windowTitle() == QStringLiteral("服务端控制台"),
+                          ServerConsolePage::consoleTitle() == QStringLiteral("服务端控制台"),
                       "★ U36.1 这一页认得出自己（页眉上那行字是 `windowTitle()` 那一个出处）",
                       page.objectName());
-                // 日志区：只读、不折行、等宽（服务端那些行是对着列的）。
+                // 日志区：只读、自动换行、等宽（服务端那些行是对着列的）。
                 // NOTE: 等宽这一条**比字体族**，不比 `QFont::fixedPitch()` —— 那一面旗是
                 // 字体后端自己报的，offscreen 那个桩字体库一律报 0（会假红）。产品那
                 // 一边问的就是 `QFontDatabase::systemFont(FixedFont)`，这里问同一个出处。
                 const QString fixedFamily =
                     QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
                 check(log->isReadOnly() &&
-                          log->lineWrapMode() == QPlainTextEdit::NoWrap &&
+                          log->lineWrapMode() == QPlainTextEdit::WidgetWidth &&
                           log->font().family() == fixedFamily,
-                      "★★ U36.1 日志区是**只读 + 不折行 + 等宽字体**（折了之后时间戳和正文"
-                      "错开，反而更难读；只读是因为这地方不该能改）",
-                      QStringLiteral("只读=%1 不折行=%2 字体=%3（要的是 %4）")
+                      "★★ U36.1 日志区是**只读 + 自动换行 + 等宽字体**",
+                      QStringLiteral("只读=%1 自动换行=%2 字体=%3（要的是 %4）")
                           .arg(log->isReadOnly() ? 1 : 0)
-                          .arg(log->lineWrapMode() == QPlainTextEdit::NoWrap ? 1 : 0)
+                          .arg(log->lineWrapMode() == QPlainTextEdit::WidgetWidth ? 1 : 0)
                           .arg(log->font().family(), fixedFamily));
 
                 // ---------- 起手：三颗全灰着（"什么都没在跑"那一档）----------
@@ -443,6 +399,34 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 check(page.logLines().size() == 3 &&
                           page.logLines().last() == QStringLiteral("第三行"),
                       "★ U36.3 `appendLine()` 续在末尾（服务端刚吐出来的那一行）");
+                page.setLog({QStringLiteral("[Server thread/INFO]: Normal"),
+                             QStringLiteral("[Server thread/WARN]: Warning")});
+                page.appendLine(QStringLiteral("[Server thread/ERROR]: Error"));
+                page.appendLine(QStringLiteral("  at test.StackTrace"));
+                page.appendLine(QStringLiteral("[Server thread/INFO]: Normal again"));
+                const auto blockFormat = [log](int row) {
+                    return log->document()->findBlockByNumber(row).blockFormat();
+                };
+                const auto lineColors = [log, &blockFormat](int row) {
+                    const auto block = log->document()->findBlockByNumber(row);
+                    const auto fragment = block.begin().fragment();
+                    return qMakePair(blockFormat(row).background(), fragment.charFormat().foreground());
+                };
+                const auto infoColor = lineColors(0);
+                const auto errorColor = lineColors(2);
+                check(infoColor != lineColors(1) && lineColors(1) != errorColor &&
+                          lineColors(3) == errorColor && lineColors(4) == infoColor,
+                      "server console colors warn/error, carries stack color and resets on info");
+                page.setSearchText(QStringLiteral("StackTrace"));
+                check(log->toPlainText() == QStringLiteral("  at test.StackTrace") && lineColors(0) == errorColor,
+                      "server console filtering preserves continuation colors");
+                page.setSearchText(QString());
+                auto *info = page.findChild<QAbstractButton *>(
+                    GameLogWindow::filterButtonName(GameLogWindow::LogLevel::Info));
+                if (info) info->click();
+                check(info && page.visibleLogLines().size() == 3 && page.logLines().size() == 5,
+                      "server console severity filter keeps model history and hides INFO");
+                if (info) info->click();
                 page.setLog(QStringList());
                 check(page.logLines().isEmpty(), "★ U36.3 空表 = 清空（不是留一段老日志）");
 
@@ -493,24 +477,34 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                                      ++submitted;
                                      lastCommand = command;
                                  });
-                edit->setText(QStringLiteral("  say 大家好  "));
+                edit->setPlainText(QStringLiteral("  say 大家好  "));
                 send->click();
                 check(submitted == 1 && lastCommand == QStringLiteral("say 大家好"),
                       "★★ U36.5 按「发送」发出去的是**去掉两头空白**的那一行，一个字不加"
                       "（换行由 `ServerProcess::sendCommand()` 补，这一页不碰它）",
                       lastCommand);
-                check(edit->text().isEmpty(),
+                check(edit->toPlainText().isEmpty(),
                       "★ U36.5 发完把输入框清干净（同一条命令连按两下会重复执行）");
                 // 回车 = 发送（同一件事）。
-                edit->setText(QStringLiteral("op 我"));
+                edit->setPlainText(QStringLiteral("op 我"));
                 QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                 QApplication::sendEvent(edit, &enter);
                 check(submitted == 2 && lastCommand == QStringLiteral("op 我"),
                       "★ U36.5 在那一格按回车 == 按「发送」（同一个槽）", lastCommand);
+                edit->setPlainText(QStringLiteral("say one"));
+                edit->moveCursor(QTextCursor::End);
+                QKeyEvent newline(QEvent::KeyPress, Qt::Key_Return, Qt::ShiftModifier);
+                QApplication::sendEvent(edit, &newline);
+                check(submitted == 2 && edit->toPlainText().endsWith(QLatin1Char('\n')),
+                      "Shift+Enter adds a line without sending");
+                edit->insertPlainText(QStringLiteral("\n say two "));
+                QApplication::sendEvent(edit, &enter);
+                check(submitted == 3 && lastCommand == QStringLiteral("say one\nsay two"),
+                      "Enter sends nonblank command lines in order");
                 // 空行 / 只有空白：什么都不发。
-                edit->setText(QStringLiteral("   "));
+                edit->setPlainText(QStringLiteral("   "));
                 send->click();
-                check(submitted == 2, "★★ U36.5 空行**不发**（服务端收到一个空命令只会回一句"
+                check(submitted == 3, "★★ U36.5 空行**不发**（服务端收到一个空命令只会回一句"
                                       "没用的报错）",
                       QString::number(submitted));
 

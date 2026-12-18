@@ -45,6 +45,15 @@
 
 namespace InstanceSettingsDialogInternals {
 
+/// 小节标题（概览的基本 / 更新 / 文件与导出，备份与操作那几节）：标题字号，上面空一段。
+inline QLabel *overviewSection(const QString &text, QWidget *parent, bool first = false) {
+    auto *label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("instanceOverviewSection"));
+    label->setFont(Theme::textFont(label->font(), Theme::TextRole::Heading));
+    label->setContentsMargins(0, first ? 0 : 18, 0, 4);
+    return label;
+}
+
 // ---------------------------------------------------------------------------
 // 图标预览
 // ---------------------------------------------------------------------------
@@ -209,6 +218,7 @@ public:
         // 窗外挂系统瞬态亚克力），不再铺一块不透明面板色。
         // NOTE: 这块框**每次现建** ⇒ 不用挂 follow()：主题换了之后下一次打开自然就是新的。
         Popups::preparePopup(this);
+        Popups::suppressOutsideReplay(this);
         setAutoFillBackground(false);
     }
 
@@ -241,15 +251,6 @@ protected:
             return;
         }
         QWidget::keyPressEvent(event);
-    }
-
-    void mousePressEvent(QMouseEvent *event) override {
-        if (!rect().contains(event->position().toPoint())) {
-            // 落在框外面的那一发：Qt 接下来就会把这块 popup 关掉，而它读 WA_NoMouseReplay
-            // 正是在那一刻（理由见类头那段）。**钉在基类之前**。
-            setAttribute(Qt::WA_NoMouseReplay, true);
-        }
-        QWidget::mousePressEvent(event);
     }
 
     /// 浮层那一层唯一的面：磨砂玻璃（圆角 14 + 1px 亮边）。原来那圈 Mid 细边和

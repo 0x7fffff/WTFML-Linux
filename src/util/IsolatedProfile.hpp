@@ -29,7 +29,8 @@ inline bool configure(const QString &root) {
     const QString systemSettings = root + QStringLiteral("/settings-system");
     const QString game = root + QStringLiteral("/game");
     const QString agent = root + QStringLiteral("/agent");
-    const QStringList paths{settings, systemSettings, game, agent};
+    const QString launcher = root + QStringLiteral("/WTFML");
+    const QStringList paths{settings, systemSettings, game, agent, launcher};
     for (const QString &path : paths) {
         if (!safeDirectoryPath(path)) return false;
     }
@@ -42,7 +43,7 @@ inline bool configure(const QString &root) {
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, systemSettings);
     QCoreApplication::instance()->setProperty("wtfml.testDefaultMinecraftDir", game);
     QCoreApplication::instance()->setProperty("wtfml.testAgentDataDir", agent);
-    AppPaths::setLocalDataRootOverride(root + QStringLiteral("/local-data"));
+    AppPaths::setLauncherDataRootOverride(launcher);
     AppPaths::setMinecraftDir(game);
     return true;
 }

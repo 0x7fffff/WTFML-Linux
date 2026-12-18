@@ -90,6 +90,7 @@
 namespace {
 
 QString maintenancePageKey(const QString &key) {
+    if (key == QStringLiteral("crash")) return QStringLiteral("logs");
     if (key == QStringLiteral("integrity") || key == QStringLiteral("repair") ||
         key == QStringLiteral("integritymenu") || key == QStringLiteral("diagnosticsmenu"))
         return QStringLiteral("diagnosis");
@@ -217,6 +218,8 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     auto *folder = new QToolButton(header);
     folder->setObjectName(QStringLiteral("instanceHeaderFolder"));
     folder->setAutoRaise(true);
+    Theme::markIconButton(folder);
+    folder->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     const auto updateFolderIcon = [folder] {
         folder->setIcon(VersionIcons::line(QStringLiteral("folder"), 18, Theme::tokens().text));
     };
@@ -569,8 +572,10 @@ void InstanceSettingsDialog::ensurePage(const QString &key) {
         // 「文件管理」那几页**全建完了**：留给它们补灌的那几份就用不上了（见 filePagesPending()）。
         m_pendingFileIcons.clear();
         m_pendingFileResources.clear();
+        m_pendingModNames.clear();
         m_hasPendingUpdates = false;
         m_pendingOutdatedPaths.clear();
+        m_pendingUpdateInfo.clear();
     }
     // 新造出来的控件要接上"改了就写"那几条线 —— 构造末尾那一次 watchEditors() 扫不到它们。
     //
@@ -750,8 +755,20 @@ void InstanceSettingsDialog::applyEntry(int row) {
     applyPageKey(item->data(Qt::UserRole).toString());
 }
 
-void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+bool InstanceSettingsDialog::isPageShownInNavigation(const QString &key) const {
+    return InstanceSettingsPageChoices::isShown(key, m_pageAvailable, m_pageOverrides);
+}
+
+QString InstanceSettingsDialog::resolveNavigablePageKey(const QString &requestedKey) const {
     const QString key = maintenancePageKey(requestedKey);
+    if (optionalPageKeys().contains(key) && !isPageShownInNavigation(key)) {
+        return overviewCategoryKey();
+    }
+    return key;
+}
+
+void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+    const QString key = resolveNavigablePageKey(requestedKey);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
         return;
@@ -766,7 +783,13 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     // 用户手里碰不到这一位：点同一条时 QListWidget 本来就不发信号（见 .hpp 那条 NOTE）。
     const bool alreadyHere = m_stack->currentIndex() == index;
     m_stack->setCurrentIndex(index);
-    refreshLifecycleFiles(key);
+    // 崩溃报告并进了日志页（「游戏日志 / 崩溃报告」两颗筛选片）：从哪个键进来就亮哪颗；
+    // 同一页再摆一次不动用户自己点的那颗。
+    if (key == QStringLiteral("logs") && (requestedKey == QStringLiteral("crash") || !alreadyHere)) {
+        if (InstanceFilesPage *logs = filesPage(key))
+            logs->setSourceFilter(requestedKey == QStringLiteral("crash") ? 1 : 0);
+    }
+    if (key == QStringLiteral("worldbackup")) refreshLifecycleFiles(key);
     if (key == QStringLiteral("diagnosis")) emit diagnosisRequested();
     if (key == QStringLiteral("migration") || key == QStringLiteral("upgrade")) {
         const QString targetId = transferTarget(key);
@@ -921,6 +944,7 @@ bool InstanceSettingsDialog::eventFilter(QObject *watched, QEvent *event) {
          (watched == m_navigationTree && autoPickPending(m_navigationTree)))) {
         return true;
     }
+    if (watched == m_serverActionStack && event->type() == QEvent::Resize) fitServerSelectionActions();
     return QDialog::eventFilter(watched, event);
 }
 
@@ -937,7 +961,7 @@ void InstanceSettingsDialog::refreshPageChecks() {
         // 不可用的那一条**不勾且勾不上**，原因走 tooltip（悬停文本解释）。灰着而不是
         // 藏起来：用户得看得见"有这么一页、这个实例上用不上、为什么"。
         const QSignalBlocker checkBlocker(check);
-        check->setChecked(available && m_pageOverrides.value(key).toBool(true));
+        check->setChecked(isPageShownInNavigation(key));
         check->setEnabled(available);
         check->setToolTip(available ? pageShownHint() : pageUnavailableText(key));
     }
@@ -1067,8 +1091,7 @@ void InstanceSettingsDialog::relayoutShortcuts() {
 
 QString InstanceSettingsDialog::filesHint(const QString &key) {
     if (key == QStringLiteral("shortcut")) return tr("打开实例目录及相关文件夹。");
-    if (key == QStringLiteral("schematic") || key == QStringLiteral("structure")) return tr("查看投影和结构文件。");
-    if (key == QStringLiteral("config")) return tr("双击文件或按 Enter 编辑，双击文件夹进入。");
+    if (key == QStringLiteral("structure")) return tr("存档 generated 目录中的结构文件。");
     if (key == QStringLiteral("save")) return tr("管理世界、备份和导入存档。");
     if (key == QStringLiteral("server")) return tr("编辑服务器名称和地址；右键地址可复制。");
     return QString();
@@ -1102,7 +1125,23 @@ QString InstanceSettingsDialog::filesEmptyText(const QString &key) {
     if (key == QStringLiteral("server")) {
         return serverEmptyText();
     }
+    if (key == QStringLiteral("screenshots")) return tr("暂无截图");
+    if (key == QStringLiteral("replay")) return tr("暂无回放");
+    if (key == QStringLiteral("structure")) return tr("暂无结构文件");
+    if (key == QStringLiteral("logs")) return tr("暂无游戏日志");
     return QString();
+}
+
+QString InstanceSettingsDialog::filesCountText(const QString &key) {
+    if (key == QStringLiteral("mod")) return tr("共 %1 个模组");
+    if (key == QStringLiteral("resourcepack")) return tr("共 %1 个资源包");
+    if (key == QStringLiteral("datapack")) return tr("共 %1 个数据包");
+    if (key == QStringLiteral("shader")) return tr("共 %1 个光影包");
+    if (key == QStringLiteral("save")) return tr("共 %1 个世界");
+    if (key == QStringLiteral("screenshots")) return tr("共 %1 张截图");
+    if (key == QStringLiteral("replay")) return tr("共 %1 个回放");
+    if (key == QStringLiteral("structure")) return tr("共 %1 个结构");
+    return tr("共 %1 项");
 }
 
 QString InstanceSettingsDialog::shaderUnavailableText() {
@@ -1244,9 +1283,10 @@ void InstanceSettingsDialog::setFileDirs(const QHash<QString, QString> &dirs) {
     const QList<QString> keys = m_filesPages.keys();
     for (const QString &key : keys) {
         if (InstanceFilesPage *page = m_filesPages.value(key)) {
+            if (key == QStringLiteral("mod")) page->setModNamingScope(m_instanceDir);
             // setDirectory() 一律回到**根** —— 换了一个实例再回来，不该还停在上一个实例
             // 翻到的那个子目录里（那个路径在新实例上多半根本不存在）。
-            page->setDirectory(m_fileDirs.value(key));
+            page->setDirectory(m_fileDirs.value(filesDirKey(key)));
         }
     }
     updateConfigUpButton();
@@ -1450,12 +1490,14 @@ void InstanceSettingsDialog::refreshFilePages() {
     }
 }
 
-void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked) {
+void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked,
+                                            const QHash<QString, UpdateArrowInfo> &info) {
     // 只有**开得了「可更新」那一格**的页接（现在只有模组页，见构造里 setCanFilterUpdates
     // 那一条）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的名单
     // （而有名单就会有"下一次刷新之后它还在"这类问题）。
     if (filePagesPending()) {
         m_pendingOutdatedPaths = outdatedPaths;
+        m_pendingUpdateInfo = info;
         m_pendingUpdatesChecked = checked;
         m_hasPendingUpdates = true;
     }
@@ -1463,7 +1505,7 @@ void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bo
         if (it.value() == nullptr || !it.value()->canFilterUpdates()) {
             continue;
         }
-        it.value()->setUpdateResult(outdatedPaths, checked);
+        it.value()->setUpdateResult(outdatedPaths, checked, info);
     }
 }
 
@@ -1507,7 +1549,7 @@ InstanceFilesPage *InstanceSettingsDialog::filesPage(const QString &key) {
     return m_filesPages.value(key);
 }
 
-void InstanceSettingsDialog::setFileResource(const QString &path, const QString &title) {
+void InstanceSettingsDialog::setFileResource(const QString &path, const QString &title, const QString &modDisplayName) {
     // 走**带键**的遍历（不像 setFileIcon() 那样 `values()` 一把梭）：哪几页接这件事是
     // 有讲究的（见 filesNameOpensResource()）—— 同一份路径当然只会在一个目录里，
     // 所以"过滤掉哪几页"这件事靠的不是路径，而是**规矩**：不在 filesNameOpensResource()
@@ -1522,8 +1564,13 @@ void InstanceSettingsDialog::setFileResource(const QString &path, const QString 
         // 空 tip 也要往下走 —— 那是"把上一趟戴上的链接摘掉"（同一个路径换了内容、
         // 认不出来了；这一趟的负结果得覆盖上一趟的正结果）。
         it.value()->setResourceForPath(path, tip);
+        if (it.key() == QStringLiteral("mod")) it.value()->setModDisplayName(path, modDisplayName);
     }
-    if (filePagesPending()) m_pendingFileResources.insert(path, tip);
+    if (filePagesPending()) {
+        m_pendingFileResources.insert(path, tip);
+        if (modDisplayName.isEmpty()) m_pendingModNames.remove(path);
+        else m_pendingModNames.insert(path, modDisplayName);
+    }
 }
 
 // ---------- 概览栏那三行（见 .hpp 里 setIcon() 上面那一段）----------
@@ -1598,7 +1645,6 @@ void InstanceSettingsDialog::setGroupChoices(const QList<QPair<QString, QString>
         // 随时会变，拿文字当身份必错（和实例页那块「挑目标」浮层同一条）。
         button->setObjectName(groupMenuRowName(m_groupRows.size()));
         button->setStyleSheet(menuEntryStyle(m_groupMenu->palette()));
-        button->setCursor(Qt::PointingHandCursor);
         const int index = m_groupRows.size();
         connect(button, &QPushButton::clicked, this, [this, index]() { chooseGroup(index); });
         box->addWidget(button);
@@ -1678,6 +1724,10 @@ void InstanceSettingsDialog::refreshGroupMenuState() {
 
 void InstanceSettingsDialog::popUpMenuBelow(QWidget *menu, const QWidget *anchor) {
     if (menu == nullptr || anchor == nullptr) {
+        return;
+    }
+    if (menu->isVisible()) {
+        menu->close();
         return;
     }
     // 只有 MenuPopup 知道怎么摆（贴着按钮下边缘、超出屏幕往里收）。这一句是"两个成员在
@@ -1803,7 +1853,7 @@ void InstanceSettingsDialog::showEvent(QShowEvent *event) {
 }
 
 void InstanceSettingsDialog::showPage(const QString &requestedKey) {
-    const QString key = maintenancePageKey(requestedKey);
+    const QString key = resolveNavigablePageKey(requestedKey);
     ensureFilePage(key);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
@@ -1830,7 +1880,8 @@ void InstanceSettingsDialog::showPage(const QString &requestedKey) {
     }
     // 无论上面那一发有没有真的换过去（`setCurrentRow()` 在"本来就亮着这一条"时不发信号），
     // 这里都摆一次。同一页重复摆的那一多半由 alreadyHere 挡掉。
-    applyPageKey(key);
+    // 崩溃报告并进了日志页：把原来的键带过去，好亮「崩溃报告」那颗筛选片。
+    applyPageKey(requestedKey == QStringLiteral("crash") ? requestedKey : key);
 }
 
 QString InstanceSettingsDialog::currentPageKey() const {
@@ -1891,19 +1942,25 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
     };
     leaf(nullptr, overviewCategoryKey());
     leaf(nullptr, launchCategoryKey());
-    auto *content = group(nullptr, tr("内容管理"), QStringLiteral("content"));
-    for (const QString &key : {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                               QStringLiteral("datapack"), QStringLiteral("shader")}) {
-        // 保留用户明确关闭页面的选择；可用性不足在既有页面里解释，不吞掉导航入口。
-        if (m_pageOverrides.value(key).toBool(true)) leaf(content, key);
-    }
-    auto *worlds = group(nullptr, tr("世界与联机"), QStringLiteral("worlds"));
-    for (const QString &key : {QStringLiteral("save"), QStringLiteral("server")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(worlds, key);
-    auto *creative = group(nullptr, tr("创作工具"), QStringLiteral("creative"));
-    for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("replay"),
-                               QStringLiteral("schematic"), QStringLiteral("structure")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(creative, key);
+    const auto addGroup = [this, &group, &leaf](const QString &title, const QString &id,
+                                                const QStringList &keys) {
+        QStringList shown;
+        for (const QString &key : keys) {
+            if (isPageShownInNavigation(key)) shown.append(key);
+        }
+        if (shown.isEmpty()) return;
+        auto *parent = group(nullptr, title, id);
+        for (const QString &key : shown) leaf(parent, key);
+    };
+    // 与「显示页面」勾选项共用同一判据（isPageShownInNavigation）：版本不支持或用户手动隐藏的页均不出现在左栏导航。
+    addGroup(tr("内容管理"), QStringLiteral("content"),
+             {QStringLiteral("mod"), QStringLiteral("resourcepack"),
+              QStringLiteral("datapack"), QStringLiteral("shader")});
+    addGroup(tr("世界与联机"), QStringLiteral("worlds"),
+             {QStringLiteral("save"), QStringLiteral("server")});
+    addGroup(tr("创作工具"), QStringLiteral("creative"),
+             {QStringLiteral("screenshots"), QStringLiteral("replay"),
+              QStringLiteral("schematic"), QStringLiteral("structure")});
     auto *maintenance = group(nullptr, tr("维护"), QStringLiteral("maintenance"));
     leaf(maintenance, QStringLiteral("diagnosis"));
     leaf(maintenance, QStringLiteral("logs"));
@@ -2068,6 +2125,8 @@ void InstanceSettingsDialog::refreshHints() {
                    m_global.javaPath.isEmpty() ? tr("未指定") : m_global.javaPath);
     followOrCustom(extraJvmArgsField(), isCustomChoice(extraJvmArgsField()),
                    m_global.extraJvmArgs.isEmpty() ? tr("未设置") : m_global.extraJvmArgs);
+    followOrCustom(launchWrapperField(), isCustomChoice(launchWrapperField()),
+                   m_global.launchWrapper.isEmpty() ? tr("未设置") : m_global.launchWrapper);
 
     // ---------- 窗口模式 / 窗口大小 ----------
     //
@@ -2168,6 +2227,13 @@ InstanceSettingsDialog::Override InstanceSettingsDialog::override() const {
 
     if (isCustomChoice(extraJvmArgsField())) {
         result.extraJvmArgs = m_extraJvmArgsEdit->text().trimmed();
+    }
+
+    // 包装器：**空串照存**。和上面那一条（以及 javaPath 那条）都不一样，理由写在
+    // .hpp 里 Override::launchWrapper 那段：这一项的空值是一句明确的话（"这个实例不要
+    // 包装器"），抹掉它用户就没办法关掉全局那一份。
+    if (isCustomChoice(launchWrapperField())) {
+        result.launchWrapper = m_launchWrapperEdit->text().trimmed();
     }
 
     // 窗口模式：选「自定义」就把下拉框里当前那一项的**代号**收进去（itemData 存的就是它，
@@ -2313,6 +2379,7 @@ QStringList InstanceSettingsDialog::valueSignature() const {
     inputs.xms = values.xms;
     inputs.autoMemory = values.autoMemory;
     inputs.extraJvmArgs = values.extraJvmArgs;
+    inputs.launchWrapper = values.launchWrapper;
     inputs.windowMode = values.windowMode;
     inputs.windowWidth = values.windowWidth;
     inputs.windowHeight = values.windowHeight;

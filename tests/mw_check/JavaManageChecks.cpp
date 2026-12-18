@@ -2,6 +2,7 @@
 
 #include "JavaManageDialog.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include <QComboBox>
 #include <QFile>
 #include <QDir>
 #include <QLabel>
@@ -46,7 +47,25 @@ int runJavaManageChecks() {
     page.setRuntime(11, {});
     check(page.hasMissing() && !page.isInstalled(11), "removing Java 11 makes batch download available");
 
-    // 「手动指定 java.exe…」：这一页只发信号（选文件、认版本、写设置全在外面）。
+    const QString external = QStringLiteral("C:/jdk16/bin/java.exe");
+    const QString gone = QStringLiteral("C:/missing/bin/java.exe");
+    page.setInventory({{16, {external}}}, {{external, QStringLiteral("16.0.1 · Test · amd64")}}, {external, gone});
+    QString selectedPath, removedPath;
+    QObject::connect(&page, &JavaManageDialog::usePathRequested, &page, [&](QString path) { selectedPath = path; });
+    QObject::connect(&page, &JavaManageDialog::removeRequested, &page, [&](QString path) { removedPath = path; });
+    for (auto *button : page.findChildren<QPushButton *>()) {
+        if (button->isHidden()) continue;
+        if (button->objectName() == QStringLiteral("javaUsePathButton")) {
+            check(button->property("javaPath") == external, "missing registration cannot be selected");
+            button->click();
+        } else if (button->objectName() == QStringLiteral("javaRemoveButton") &&
+                   button->property("javaPath") == gone) {
+            button->click();
+        }
+    }
+    check(selectedPath == external && removedPath == gone, "additional major selectable and missing path removable");
+
+    // 「添加 Java…」只请求打开文件选择框。
     int manualRequests = 0;
     QObject::connect(&page, &JavaManageDialog::manualPathRequested, &page,
                      [&manualRequests] { ++manualRequests; });
@@ -58,6 +77,56 @@ int runJavaManageChecks() {
     page.setBusy(true);
     check(manual == nullptr || !manual->isEnabled(), "busy state also disables the manual picker");
     page.setBusy(false);
+
+    // 扫描目录：两颗按钮只发信号，目录行用 setExtraScanDirs 摆出来。
+    int addScanRequests = 0, clearScanRequests = 0;
+    QObject::connect(&page, &JavaManageDialog::addScanDirRequested, &page,
+                     [&addScanRequests] { ++addScanRequests; });
+    QObject::connect(&page, &JavaManageDialog::clearScanDirsRequested, &page,
+                     [&clearScanRequests] { ++clearScanRequests; });
+    auto *addScan = page.findChild<QPushButton *>(JavaManageDialog::addScanDirButtonName());
+    auto *clearScan = page.findChild<QPushButton *>(JavaManageDialog::clearScanDirsButtonName());
+    auto *scanLabel = page.findChild<QLabel *>(JavaManageDialog::scanDirsLabelName());
+    check(addScan != nullptr && addScan->text() == JavaManageDialog::addScanDirText() &&
+              clearScan != nullptr && clearScan->text() == JavaManageDialog::clearScanDirsText(),
+          "scan directory buttons exist with their own texts");
+    check(clearScan == nullptr || clearScan->isHidden(),
+          "clear scan directory button hidden while no extra directory");
+    if (addScan != nullptr) addScan->click();
+    check(addScanRequests == 1, "add scan directory forwards one request");
+    page.setExtraScanDirs({QStringLiteral("C:/Java")});
+    check(scanLabel != nullptr && !scanLabel->isHidden() &&
+              scanLabel->text().contains(QStringLiteral("C:/Java")) &&
+              clearScan != nullptr && !clearScan->isHidden(),
+          "extra scan directory is displayed with its clear button");
+    if (clearScan != nullptr) clearScan->click();
+    check(clearScanRequests == 1, "clear scan directories forwards one request");
+    page.setBusy(true);
+    check(addScan == nullptr || !addScan->isEnabled(), "busy state disables add scan directory");
+    check(clearScan == nullptr || !clearScan->isEnabled(),
+          "busy state disables clear scan directories");
+    page.setBusy(false);
+
+    // 下载来源：四条、默认 Adoptium；GraalVM 不支持 8/11，对应行的下载钮要灰。
+    check(JavaManageDialog::downloadSourceKeys() ==
+              QStringList({QStringLiteral("adoptium"), QStringLiteral("zulu"),
+                           QStringLiteral("graalvm-ce"), QStringLiteral("graalvm-ee")}),
+          "download sources list Adoptium, Zulu, GraalVM CE and GraalVM EE");
+    check(page.downloadSource() == QStringLiteral("adoptium"),
+          "default download source is Adoptium");
+    auto *sourceCombo = page.findChild<QComboBox *>(JavaManageDialog::downloadSourceComboName());
+    check(sourceCombo != nullptr && sourceCombo->count() == 4,
+          "download source combo shows all four sources");
+    page.setDownloadSource(QStringLiteral("graalvm-ce"));
+    auto *row17 = page.findChild<QPushButton *>(JavaManageDialog::rowButtonName(17));
+    auto *row8 = page.findChild<QPushButton *>(JavaManageDialog::rowButtonName(8));
+    check(page.downloadSource() == QStringLiteral("graalvm-ce") &&
+              row17 != nullptr && row17->isEnabled() && row8 != nullptr && !row8->isEnabled(),
+          "GraalVM CE enables 17/21/25 rows and disables 8/11 rows");
+    page.setDownloadSource(QStringLiteral("adoptium"));
+    auto *row11 = page.findChild<QPushButton *>(JavaManageDialog::rowButtonName(11));
+    check(row8 != nullptr && row11 != nullptr && row8->isEnabled() && row11->isEnabled(),
+          "switching back to Adoptium re-enables 8/11 rows");
     QTemporaryDir fixture;
     check(fixture.isValid(), "runtime version fixture available");
     if (fixture.isValid()) {

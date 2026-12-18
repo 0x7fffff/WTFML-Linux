@@ -6,6 +6,7 @@
 #include "AgentBackupIndex.hpp"
 
 #include "AgentPaths.hpp"
+#include "AgentRepairTransaction.hpp"
 #include "util/SecretProtector.hpp"
 
 #include <QCoreApplication>
@@ -348,41 +349,51 @@ QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy) {
     return items;
 }
 
+qint64 safetyBudget(const Item &item, const AgentRepairTransactionStore &store) {
+    AgentRepairTransactionRecord record;
+    if (item.trigger != kTriggerRepair || item.path.isEmpty() || item.transactionId.isEmpty() ||
+        !store.load(item.transactionId, &record) || record.instanceId != item.instanceId ||
+        record.backupPath.isEmpty() || QFileInfo(record.backupPath) != QFileInfo(item.path)) {
+        return BackupFiles::kMaxFilesBackupBytes;
+    }
+    return qBound(BackupFiles::kMaxFilesBackupBytes, record.budgetBytes,
+                  AgentRepairBudget::kHardCeilingBytes);
+}
+
 RestorePlan restorePlan(const QList<Item> &group) {
     RestorePlan plan;
+    // 0 是最新一份。先记下每条路径最后一次出现在哪一份，新增文件就不用
+    // 逐个回扫所有后续备份。最旧的一份不会改写更早的文件，单份备份也不建索引。
+    QHash<QString, int> latestMention;
+    for (int i = int(group.size()) - 2; i >= 0; --i) {
+        for (const QString &path : group.at(i).added) latestMention.insert(path.toCaseFolded(), i);
+        for (const QString &path : group.at(i).paths) latestMention.insert(path.toCaseFolded(), i);
+    }
     QSet<QString> seen;
-    QHash<QString, int> addedAt;  // 小写路径 → 把它算成新增的那一份
-    const auto take = [&seen](const QString &path) {
-        if (seen.contains(path.toLower())) return false;
-        seen.insert(path.toLower());
-        return true;
+    const auto take = [&seen](const QString &key) {
+        const auto before = seen.size();
+        seen.insert(key);
+        return seen.size() != before;
     };
     // 从旧到新走一遍：同一个路径只认最早提到它的那一份，
     // `added` 优先于同一份的 `paths`。
     for (int i = group.size() - 1; i >= 0; --i) {
         for (const QString &path : group.at(i).added) {
-            if (!take(path)) continue;
-            addedAt.insert(path.toLower(), i);
+            const QString key = path.toLower();
+            if (!take(key)) continue;
             plan.removePaths.append(path);
+            // 判重沿用小写；判断改写沿用对小写键的 Qt::CaseInsensitive 比较
+            // （如希腊字母 ς 和 σ）。只有更晚的记录才会让新增时的摘要失效。
+            const QString hash = group.at(i).addedHashes.value(path);
+            if (hash.isEmpty()) {
+                plan.removeUnverified.insert(key);
+            } else if (latestMention.value(key.toCaseFolded(), i) >= i) {
+                plan.removeHashes.insert(path, hash);
+            }
         }
         for (const QString &path : group.at(i).paths) {
-            if (take(path)) plan.files.append({path, i});
+            if (take(path.toLower())) plan.files.append({path, i});
         }
-    }
-    // 规则 3：先建的文件被更新的备份又写过，这段内容没有 sha1 记录
-    // → 不带 hash，照旧删。
-    const auto mentions = [](const QStringList &paths, const QString &key) {
-        return std::any_of(paths.cbegin(), paths.cend(), [&key](const QString &path) {
-            return path.compare(key, Qt::CaseInsensitive) == 0;
-        });
-    };
-    for (const QString &path : std::as_const(plan.removePaths)) {
-        const QString key = path.toLower();
-        bool rewritten = false;
-        for (int i = addedAt.value(key) - 1; i >= 0 && !rewritten; --i)
-            rewritten = mentions(group.at(i).paths, key) || mentions(group.at(i).added, key);
-        const QString hash = group.at(addedAt.value(key)).addedHashes.value(path);
-        if (!rewritten && !hash.isEmpty()) plan.removeHashes.insert(path, hash);
     }
     return plan;
 }

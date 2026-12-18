@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -40,6 +41,9 @@ const QString kExpandedField = QStringLiteral("expanded");
 /// **文件里没有这一条 = 不是置顶组**（老文件、手写的文件都不认领这个身份）—— 只有一条
 /// 例外在读取口上：一个都没有时退回那个叫「置顶」的默认组，见 pinnedGroupId()。
 const QString kPinnedField = QStringLiteral("pinned");
+/// **「愚人节版」那一组补过没有**（一次性迁移的记号，见 ensureLoaded() 里那一段）。
+/// 老文件里没有这一格；补过一次之后写盘就带上它，于是用户删掉那一组它也不会再长回来。
+const QString kAprilFoolsSeededField = QStringLiteral("aprilFoolsGroupSeeded");
 /// **置顶前的归属**：那颗上箭头点下去之前，这个实例待在哪儿。
 /// 与 members 平级的一个对象，键和 members 同一套（实例归属键），值有三种形态 ——
 /// 完整规矩与"为什么第三种必须是 null"见 .hpp 文件头那一段。
@@ -48,7 +52,7 @@ const QString kPinnedField = QStringLiteral("pinned");
 /// 一律落未分组。
 const QString kPinOriginField = QStringLiteral("pinOrigin");
 
-/// 五个默认组的 id。**写死的**、不是 UUID —— 理由见 .hpp 里 defaultGroupId() 那段。
+/// 六个默认组的 id。**写死的**、不是 UUID —— 理由见 .hpp 里 defaultGroupId() 那段。
 /// 前面那个 `default-` 前缀是给用户看的（他拿记事本打开这份文件时一眼能认出哪几个是
 /// 默认组），顺带保证它和 newGroupId() 生成的 UUID 在形式上就不可能撞。
 const QString kDefaultIdPinned = QStringLiteral("default-pinned");
@@ -56,6 +60,7 @@ const QString kDefaultIdModdable = QStringLiteral("default-moddable");
 const QString kDefaultIdVanilla = QStringLiteral("default-vanilla");
 const QString kDefaultIdSnapshot = QStringLiteral("default-snapshot");
 const QString kDefaultIdOld = QStringLiteral("default-old");
+const QString kDefaultIdAprilFools = QStringLiteral("default-aprilfools");
 
 }  // namespace
 
@@ -77,6 +82,8 @@ QString InstanceGroupStore::defaultGroupId(DefaultKind kind) {
         return kDefaultIdSnapshot;
     case DefaultKind::Old:
         return kDefaultIdOld;
+    case DefaultKind::AprilFools:
+        return kDefaultIdAprilFools;
     }
     return QString();
 }
@@ -86,27 +93,30 @@ QString InstanceGroupStore::defaultGroupName(DefaultKind kind) {
     case DefaultKind::Pinned:
         return QCoreApplication::translate("InstanceGroupStore", "收藏");
     case DefaultKind::Moddable:
-        return QCoreApplication::translate("InstanceGroupStore", "可安装mod");
+        return QCoreApplication::translate("InstanceGroupStore", "可装模组");
     case DefaultKind::Vanilla:
         return QCoreApplication::translate("InstanceGroupStore", "原版");
     case DefaultKind::Snapshot:
         return QCoreApplication::translate("InstanceGroupStore", "快照版");
     case DefaultKind::Old:
         return QCoreApplication::translate("InstanceGroupStore", "远古版");
+    case DefaultKind::AprilFools:
+        return QCoreApplication::translate("InstanceGroupStore", "愚人节版");
     }
     return QString();
 }
 
 QList<InstanceGroupStore::Group> InstanceGroupStore::defaultGroups() {
-    // 顺序就是 DefaultKind 那个枚举的顺序（用户给的那五个词的原样，置顶在最前）。
+    // 顺序就是 DefaultKind 那个枚举的顺序（用户给的那几个词的原样，置顶在最前）。
     const DefaultKind order[] = {DefaultKind::Pinned, DefaultKind::Moddable, DefaultKind::Vanilla,
-                                DefaultKind::Snapshot, DefaultKind::Old};
+                                DefaultKind::Snapshot, DefaultKind::Old,
+                                DefaultKind::AprilFools};
     QList<Group> groups;
     for (const DefaultKind kind : order) {
         Group group;
         group.id = defaultGroupId(kind);
         group.name = defaultGroupName(kind);
-        // 「置顶」这一组**就是**那个置顶组（只有它是），其余四个都不是。它和「默认展开」
+        // 「置顶」这一组**就是**那个置顶组（只有它是），其余几个都不是。它和「默认展开」
         // 的关系是：展开那半是缺省（true），所以这里不用显式写出来。
         //
         // NOTE: 种默认（seedDefaultGroups）和恢复默认（restoreDefaultGroups）**共用这一个
@@ -124,7 +134,7 @@ QString InstanceGroupStore::ungroupedMarker() {
 bool InstanceGroupStore::seedDefaultGroups(QString *errorOut) {
     ensureLoaded();
 
-    // 文件在 = 这一份 .minecraft 已经分过组了（哪怕里面一个组都没有 —— 用户把默认那五个
+    // 文件在 = 这一份 .minecraft 已经分过组了（哪怕里面一个组都没有 —— 用户把默认那六个
     // 全删光了），一个字节都不写。理由见 .hpp 里那段 NOTE。
     if (QFile::exists(AppPaths::instanceGroupFilePath())) {
         return true;
@@ -151,7 +161,7 @@ bool InstanceGroupStore::isAssigned(const QString &instanceKey) const {
 }
 
 void InstanceGroupStore::ensureLoaded() const {
-    const QString dir = AppPaths::minecraftDir();
+    const QString dir = AppPaths::launcherGameDataDir();
     if (m_loadedFor == dir) {
         return;
     }
@@ -210,7 +220,37 @@ void InstanceGroupStore::ensureLoaded() const {
         return;
     }
 
-    m_root = root;
+    // 老文件里没有「愚人节版」这个默认组（它比文件格式晚）。给**已经有默认组**的文件补上
+    // 一组，否则升级上来的用户那些愚人节实例仍然落「未分组」——那正是 #337 报的那一幕。
+    //
+    // 只补一次：写盘时带上 kAprilFoolsSeededField，之后用户删掉它也不会再长回来
+    // （"默认组可以删"那条规矩不变）。自定义组为主的文件不动（没有默认组的 id），
+    // 用户把默认组全删光的空清单也不动 —— 那是他明确删过的。
+    const QString aprilFoolsId = defaultGroupId(DefaultKind::AprilFools);
+    const bool hasAprilFoolsMarker = root.value(kAprilFoolsSeededField).toBool(false);
+    QJsonArray groups = root.value(kGroupsField).toArray();
+    bool hasAprilFoolsGroup = false;
+    bool hasAncientDefaultGroup = false;
+    for (const QJsonValue &value : groups) {
+        const QString id = value.toObject().value(kIdField).toString();
+        if (id == aprilFoolsId) {
+            hasAprilFoolsGroup = true;
+        }
+        if (id == defaultGroupId(DefaultKind::Pinned) || id == defaultGroupId(DefaultKind::Moddable) ||
+            id == defaultGroupId(DefaultKind::Vanilla) || id == defaultGroupId(DefaultKind::Snapshot) ||
+            id == defaultGroupId(DefaultKind::Old)) {
+            hasAncientDefaultGroup = true;
+        }
+    }
+    if (!hasAprilFoolsMarker && !hasAprilFoolsGroup && hasAncientDefaultGroup) {
+        groups.append(QJsonObject{{kIdField, aprilFoolsId},
+                                  {kNameField, defaultGroupName(DefaultKind::AprilFools)},
+                                  {kExpandedField, true}});
+        m_root = root;
+        m_root.insert(kGroupsField, groups);
+    } else {
+        m_root = root;
+    }
 }
 
 QList<InstanceGroupStore::Group> InstanceGroupStore::groups() const {
@@ -242,6 +282,11 @@ QList<InstanceGroupStore::Group> InstanceGroupStore::groups() const {
         // 用户自己改过的组名原样保留。下一次写盘时会自然保存成新名字。
         if (id == kDefaultIdPinned && group.name == QCoreApplication::translate("InstanceGroupStore", "置顶")) {
             group.name = QCoreApplication::translate("InstanceGroupStore", "收藏");
+        }
+        // 「可装模组」的旧默认名是「可安装mod」（#379）。迁移规矩同上：只认稳定 id 且名字
+        // 正好是旧默认名；旧名按字面比，不过翻译，英文界面下也要认出文件里存的中文旧名。
+        if (id == kDefaultIdModdable && group.name == QStringLiteral("可安装mod")) {  // i18n-ignore
+            group.name = defaultGroupName(DefaultKind::Moddable);
         }
         // **缺省是展开**（toBool 的缺省值）：没有这一格的老文件按展开读，保持界面上
         // 组一律展开的样子。
@@ -310,7 +355,7 @@ QString InstanceGroupStore::pinnedGroupIdOf(const QList<Group> &groups) {
     const auto found =
         std::find_if(groups.constBegin(), groups.constEnd(),
                      [&fallback](const Group &group) { return group.id == fallback; });
-    // 第三条出口：连「置顶」组都被删了（用户把五个默认组删光了，或者自己建的几个组都不
+    // 第三条出口：连「置顶」组都被删了（用户把六个默认组删光了，或者自己建的几个组都不
     // 打算当置顶组）⇒ 空串。调用方拿到空串就什么都不做 —— 那颗上箭头此刻没有去处。
     return found == groups.constEnd() ? QString() : fallback;
 }
@@ -798,6 +843,8 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     QJsonObject candidate = m_root;
     candidate.insert(kVersionField, kVersion);
     candidate.insert(kGroupsField, array);
+    // 老文件里补过「愚人节版」那一组之后留下记号：用户再删掉它，下一次读不许又补回来。
+    candidate.insert(kAprilFoolsSeededField, true);
     candidate.insert(kMembersField, members);
     // 一律写出来（哪怕是空的 {}）：读侧的缺省值只负责"老文件读成一条记录都没有"，
     // 写侧不靠缺省 —— 和 expanded / pinned 那两格同一条规矩（两处都省的话，"文件里
@@ -807,8 +854,9 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     const QString path = AppPaths::instanceGroupFilePath();
     QString lockProblem;
     if (!WriteDirectoryGuard::acquire(path, &lockProblem)) return fail(lockProblem);
-    if (!QDir().mkpath(AppPaths::minecraftDir())) {
-        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(AppPaths::minecraftDir())));
+    const QString parent = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(parent)));
     }
 
     // QSaveFile：先写同目录的临时文件、commit() 时才改名覆盖。断电或崩溃只会留下

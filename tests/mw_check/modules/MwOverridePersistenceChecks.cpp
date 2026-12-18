@@ -56,6 +56,16 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
         mcDir.mkpath(QStringLiteral("assets"));
 
         const QString iniPath = settingsDir + QStringLiteral("/WTFML-check/mw_check.ini");
+        const auto globalJavaSettings = [&iniPath] {
+            QSettings settings(iniPath, QSettings::IniFormat);
+            settings.sync();
+            settings.beginGroup(QStringLiteral("Java"));
+            QVariantMap values;
+            for (const QString &key : settings.allKeys()) {
+                values.insert(key, settings.value(key));
+            }
+            return values;
+        };
         QByteArray iniBefore;
         {
             MainWindow w;
@@ -75,8 +85,10 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
                   "U1 前提：选中了它（启动按钮指着这个实例）",
                   combo != nullptr ? selectedId(combo) : QString());
 
-            // 基线：全局那份 ini 和实例那份 meta 的字节都记下来，点完之后逐字节比对。
+            // 启动会处理窗口事件，可能顺带写入窗口尺寸等设置。这里只比较全局 Java 项，
+            // 并逐字节检查实例 meta，防止实例覆盖串到全局或留下半截修改。
             iniBefore = readBytesAt(iniPath);
+            const QVariantMap globalBeforeLaunch = globalJavaSettings();
             const QByteArray metaBefore = readBytesAt(metaPath);
             check(!iniBefore.isEmpty(), "U1 前提：沙盒那份 ini 里有东西可比",
                   QString::number(iniBefore.size()));
@@ -93,9 +105,8 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             check(!g_modalText.contains(QStringLiteral("请手动指定 Java 路径")),
                   "U1 不是全局那一句（那句说的是「你根本没设过」）", g_modalText);
 
-            // 这一条是整个 U 段的重心：一次失败的启动**不许**在全局留下任何东西。
-            check(readBytesAt(iniPath) == iniBefore,
-                  "U1 全局配置一个字节都没变（这次启动没往全局写过东西）");
+            check(globalJavaSettings() == globalBeforeLaunch,
+                  "U1 启动失败没有修改全局 Java 和内存设置");
             check(readBytesAt(metaPath) == metaBefore,
                   "U1 实例自己的 meta 也没被动（失败不留半截写入）",
                   QString::fromUtf8(readBytesAt(metaPath)));
@@ -215,7 +226,7 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             setGlobalWarn(true);
             MainWindow w;
             prepare(w);
-            const QByteArray iniBeforeLaunch = readBytesAt(iniPath);
+            const QVariantMap globalBeforeLaunch = globalJavaSettings();
             const QByteArray metaBefore = readBytesAt(remindMetaPath);
 
             answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
@@ -242,8 +253,8 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             check(readBytesAt(remindMetaPath) == metaBefore,
                   "U4 「仍然用这个 Java 启动」没有改实例设置（一个字节都没动）",
                   QString::fromUtf8(readBytesAt(remindMetaPath)));
-            check(readBytesAt(iniPath) == iniBeforeLaunch,
-                  "U4 全局配置也没被动（实例钉的那条路径不许写进全局）");
+            check(globalJavaSettings() == globalBeforeLaunch,
+                  "U4 继续使用实例 Java 时，全局 Java 和内存设置保持原值");
         }
 
         // ---- U5 「以后不再提醒这个实例」：写进 meta，下次不再问 ----
@@ -286,7 +297,7 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             setGlobalWarn(true);
             MainWindow w;
             prepare(w);
-            const QByteArray iniBeforeLaunch = readBytesAt(iniPath);
+            const QVariantMap globalBeforeLaunch = globalJavaSettings();
 
             answerJavaMismatchDialog(JavaMismatchDialog::useMatchingButtonName(), false);
             QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
@@ -306,8 +317,8 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             check(meta.value(QStringLiteral("autoMemory")).toBool(),
                   "U6 覆盖层里别的项一个都没丢（是合并写，不是整份重写）",
                   QString::fromUtf8(readBytesAt(remindMetaPath)));
-            check(readBytesAt(iniPath) == iniBeforeLaunch,
-                  "U6 全局配置一个字节都没变 —— 自动挑中的路径写回的是**这个实例**");
+            check(globalJavaSettings() == globalBeforeLaunch,
+                  "U6 改用匹配的 Java 时，只更新实例的 Java 路径");
             check(!QFile::exists(javaDir + QStringLiteral("/17")),
                   "U6 也没有在 java 目录里新下一个运行时（挑中的是本机已有的那个）");
 
@@ -326,7 +337,7 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             setGlobalWarn(false);
             MainWindow w;
             prepare(w);
-            const QByteArray iniBeforeLaunch = readBytesAt(iniPath);
+            const QVariantMap globalBeforeLaunch = globalJavaSettings();
             const QByteArray metaBefore = readBytesAt(remindMetaPath);
 
             answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
@@ -338,7 +349,7 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
                   g_mismatchLabel + QStringLiteral(" / ") + g_modalText);
             check(readBytesAt(remindMetaPath) == metaBefore,
                   "U7 实例设置没被动（他钉的还是他钉的那个）");
-            check(readBytesAt(iniPath) == iniBeforeLaunch, "U7 全局配置也没被动");
+            check(globalJavaSettings() == globalBeforeLaunch, "U7 关闭提醒时，全局 Java 和内存设置保持原值");
         }
 
         // 收拾：假运行时和专用实例都不能留在沙盒里 —— 后者会被后面 O 节数进"沙盒里有

@@ -33,6 +33,9 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         if (a.extraJvmArgs != b.extraJvmArgs) {
             fields << QStringLiteral("extraJvmArgs");
         }
+        if (a.garbageCollector != b.garbageCollector) {
+            fields << QStringLiteral("garbageCollector");
+        }
         return fields;
     };
     const auto onlyChanged = [&](const JavaSettingsOverride &ov, const QString &field) {
@@ -44,6 +47,34 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         const EffectiveJavaSettings got = resolveJavaSettings(global, JavaSettingsOverride());
         check(diff(global, got).isEmpty(), "R1 没有任何覆盖时有效值 == 全局逐字段",
               diff(global, got).join(QStringLiteral(" | ")));
+    }
+
+    // ---- R1b 垃圾回收器档位：纯值表与合成保留 ----
+    {
+        check(javaGarbageCollectorKeys() ==
+                  QStringList({QStringLiteral("g1"), QStringLiteral("zgc"),
+                               QStringLiteral("shenandoah"), QStringLiteral("parallel"),
+                               QStringLiteral("serial"), QStringLiteral("default")}),
+              "R1b 回收器档位表固定六个键");
+        check(normalizeJavaGarbageCollector(QStringLiteral(" ZGC ")) == QStringLiteral("zgc") &&
+                  normalizeJavaGarbageCollector(QStringLiteral("unknown")) ==
+                      QStringLiteral("default"),
+              "R1b 认得的键归一化，认不出的退回 default");
+        check(javaGarbageCollectorJvmArgs(QStringLiteral("g1"), 8) ==
+                  QStringList{QStringLiteral("-XX:+UseG1GC")} &&
+                  javaGarbageCollectorJvmArgs(QStringLiteral("zgc"), 17) ==
+                      QStringList{QStringLiteral("-XX:+UseZGC")} &&
+                  javaGarbageCollectorJvmArgs(QStringLiteral("zgc"), 8).isEmpty() &&
+                  javaGarbageCollectorJvmArgs(QStringLiteral("shenandoah"), 17) ==
+                      QStringList{QStringLiteral("-XX:+UseShenandoahGC")} &&
+                  javaGarbageCollectorJvmArgs(QStringLiteral("shenandoah"), 8).isEmpty() &&
+                  javaGarbageCollectorJvmArgs(QStringLiteral("default"), 21).isEmpty(),
+              "R1b 回收器参数按档位给出，并按 Java 主版本过滤不支持的选项");
+        EffectiveJavaSettings gcGlobal = global;
+        gcGlobal.garbageCollector = QStringLiteral("zgc");
+        const EffectiveJavaSettings gcGot = resolveJavaSettings(gcGlobal, JavaSettingsOverride());
+        check(gcGot.garbageCollector == QStringLiteral("zgc"),
+              "R1b 合成保留全局的垃圾回收器档位");
     }
 
     // ---- R2 逐项覆盖：只动被覆盖的那一项 ----
@@ -195,9 +226,9 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         }
         nullKeys.sort();
         check(nullKeys == QStringList({QStringLiteral("autoMemory"), QStringLiteral("extraJvmArgs"),
-                                       QStringLiteral("javaPath"), QStringLiteral("xms"),
-                                       QStringLiteral("xmx")}),
-              "R5 一项覆盖都没有时五个键都在、值都是 null（= 让写侧把键删掉）",
+                                       QStringLiteral("javaPath"), QStringLiteral("launchWrapper"),
+                                       QStringLiteral("xms"), QStringLiteral("xmx")}),
+              "R5 一项覆盖都没有时六个键都在、值都是 null（= 让写侧把键删掉）",
               nullKeys.join(QStringLiteral(",")));
 
         JavaSettingsOverride ov;
@@ -281,13 +312,13 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         {
             const QJsonObject fields =
                 javaOverrideMetaFields(JavaSettingsOverride(), QStringList(), jvmKey);
-            check(fields.size() == 6, "R7 六个键一个都不漏（五项 + 追加参数）",
+            check(fields.size() == 7, "R7 七个键一个都不漏（六项 + 追加参数）",
                   QString::number(fields.size()));
             bool allNull = true;
             for (const QString &key : fields.keys()) {
                 allNull = allNull && fields.value(key).isNull();
             }
-            check(allNull, "R7 一项都没覆盖时六个键全是 Null（写侧照它删键）",
+            check(allNull, "R7 一项都没覆盖时七个键全是 Null（写侧照它删键）",
                   QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));
         }
 

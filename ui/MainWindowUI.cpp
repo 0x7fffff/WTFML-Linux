@@ -129,7 +129,6 @@ class HomeInstBlock final : public QAbstractButton {
 public:
     explicit HomeInstBlock(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     QSize sizeHint() const override { return layout() != nullptr ? layout()->sizeHint() : QSize(); }
@@ -152,10 +151,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -331,7 +330,6 @@ public:
     enum class Shape { Pill, Square, Tile, Play, Capsule };
     HeroButton(Shape shape, QWidget *parent) : QPushButton(parent), m_shape(shape) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
     /// 卡片上那颗只在悬停 / 键盘焦点时出现的子控件（设计稿：悬停才出播放钮）。
     void setRevealOnHover(QWidget *child) {
@@ -405,10 +403,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+            const QRectF r = QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset());
             p.drawRoundedRect(r, radius - 1, radius - 1);
         }
     }
@@ -448,7 +446,6 @@ class HeroLink final : public QPushButton {
 public:
     explicit HeroLink(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
 
 protected:
@@ -462,10 +459,10 @@ protected:
         p.drawText(rect(), Qt::AlignCenter, text());
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -654,7 +651,6 @@ class HomeAccountButton final : public QPushButton {
 public:
     explicit HomeAccountButton(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         // 高度归 QSS（全局按钮规则带 max-height，C++ 的定高会在 polish 时被冲掉），宽度这里钉。
         setProperty("wtfmlAccountHeader", true);
         setFixedSize(kHomeAccountButtonSize, kHomeAccountButtonSize);
@@ -678,10 +674,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(box.adjusted(1, 1, -1, -1));
+            p.drawEllipse(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()));
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -695,35 +691,24 @@ protected:
 };
 
 /// 实例带上的「最近 / 收藏」页签：字直接压在风景上、不铺底（和「管理」同一路 ghost）。平时 heroInk2，
-/// 悬停 heroInk；选中的那颗 heroInk + 半粗，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
-/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。两颗都按半粗字 + 箭头留宽，切页签时不挪。
+/// 悬停 heroInk；选中的那颗 heroInk，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
+/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。选中与否同一字重（不加粗，雅黑无半粗档会被渲染成粗体）。
 /// 展开时箭头朝上（点了往上收），收起时朝下；开合时箭头随之翻过去。
 class HomeStripTab final : public QPushButton {
 public:
     explicit HomeStripTab(const QString &text, QWidget *parent) : QPushButton(text, parent) {
         setAttribute(Qt::WA_Hover, true);
-        m_turn = new QVariantAnimation(this);
-        m_turn->setDuration(200);
-        m_turn->setEasingCurve(QEasingCurve::OutCubic);
-        QObject::connect(m_turn, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
-            m_angle = v.toReal();
-            update();
-        });
+        // 与全仓共用旋转器一致（展开 150ms、收起 120ms、OutCubic）：展开时朝上（0°），收起时朝下（180°）。
+        m_chevron = new Popups::ChevronRotator(this, [this](qreal) { update(); }, this, 180.0, 0.0);
+        m_chevron->setOpen(true, false);
     }
     void setCollapsed(bool collapsed, bool animate) {
-        const qreal target = collapsed ? 180.0 : 0.0;
-        m_turn->stop();
-        if (animate && Anim::enabled() && isVisible() && isChecked()) {
-            m_turn->setStartValue(m_angle);
-            m_turn->setEndValue(target);
-            m_turn->start();
-        } else {
-            m_angle = target;
-            update();
+        if (m_chevron != nullptr) {
+            m_chevron->setOpen(!collapsed, animate && isVisible() && isChecked());
         }
     }
     QSize sizeHint() const override {
-        return QSize(kPad + QFontMetrics(activeFont()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
+        return QSize(kPad + QFontMetrics(font()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -732,7 +717,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool active = isChecked();
-        const QFont f = active ? activeFont() : font();
+        const QFont f = font();
         p.setFont(f);
         p.setPen(heroInk(!active && !underMouse()));
         p.drawText(rect().adjusted(kPad, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
@@ -744,17 +729,17 @@ protected:
             p.setPen(pen);
             p.save();
             p.translate(kPad + QFontMetrics(f).horizontalAdvance(text()) + kGap + kChevron / 2.0, height() / 2.0);
-            p.rotate(m_angle);
+            p.rotate(m_chevron != nullptr ? m_chevron->angle() : 0.0);
             const QPointF chevron[] = {{-5.0, 2.5}, {0.0, -2.5}, {5.0, 2.5}};
             p.drawPolyline(chevron, 3);
             p.restore();
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -770,13 +755,7 @@ private:
     static constexpr int kPad = 6;      ///< 左右各让一点，键盘焦点框不压字
     static constexpr int kGap = 5;      ///< 字和箭头之间
     static constexpr int kChevron = 10; ///< 箭头宽
-    QFont activeFont() const {
-        QFont f = font();
-        f.setWeight(QFont::DemiBold);
-        return f;
-    }
-    QVariantAnimation *m_turn = nullptr;
-    qreal m_angle = 0.0;
+    Popups::ChevronRotator *m_chevron = nullptr;
 };
 
 /// 实例带从左缘排列等宽卡片，单卡达到上限后剩余空间留在右侧。
@@ -1006,7 +985,6 @@ bool MainWindowUI::isHomeTabCurrent() const {
 /// 切选项卡的公共那一段：顶上导航和导航轨底部的「工具箱」都走它（唯一出处）。
 /// 返回 -1 = 被导航守卫拦下；0 = 已翻页；1 = 点的就是当前这一颗（已收覆盖层）。
 int MainWindowUI::applyTabRequest(int index) {
-    if (navigationGuard && !navigationGuard()) return -1;
     const int sourceIndex = tabWidget->currentIndex();
     const bool reselected = index == sourceIndex;
     // 点上方那四大钮时要**收起任务中心**，不能卡在别的页上没反应。
@@ -1250,7 +1228,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
             if (!canAnimate()) return;
             DesignDefaults::settlePageLayout(page);
             if (!tabs || !page || tabs->currentWidget() != page || !page->isVisible() || !canAnimate()) return;
-            Anim::pageAppear(tabs, /*blendFinalFrame=*/index == instancesTabIndex());
+            Anim::pageAppear(tabs);
         }, Qt::QueuedConnection);
     });
 
@@ -1534,7 +1512,7 @@ QWidget *MainWindowUI::setupHomePage() {
         // 文字是两行（"启动游戏\n<显示名>"，由 MainWindow::updateStartButtonText() 维护；
         // 高度固定给足，免得两行被压成一行半。
         startButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        startButton->setMinimumHeight(kStartButtonMinHeight);
+        startButton->setMinimumHeight(Theme::startActionHeight());
         QFont startFont = startButton->font();
         startFont.setBold(true);
         startFont = Theme::textFont(startFont, Theme::TextRole::Heading);
@@ -1583,7 +1561,6 @@ QWidget *MainWindowUI::setupHomePage() {
             button->setCheckable(true);
             button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             button->setProperty("wtfmlHomeQuickTab", true);
-            button->setCursor(Qt::PointingHandCursor);
             QFont tabFont = button->font();
             tabFont.setPixelSize(14);
             button->setFont(tabFont);
@@ -1766,7 +1743,6 @@ QWidget *MainWindowUI::setupInstancePage() {
     instance.left.widget->setVisible(false);
     auto *folderPill = new QPushButton(instance.right.header);
     folderPill->setObjectName(instanceFolderPillName());
-    folderPill->setCursor(Qt::PointingHandCursor);
     folderPill->setProperty("wtfmlFolderPill", true);
     folderPill->setIconSize(QSize(16, 16));
     const auto paintPill = [folderPill]() {
@@ -1774,9 +1750,10 @@ QWidget *MainWindowUI::setupInstancePage() {
         folderPill->setIcon(QIcon(VersionIcons::line(QStringLiteral("folder"), 16, t.secondary)));
         folderPill->setStyleSheet(QStringLiteral(
             "QPushButton { background: %2; color: %1; border: 1px solid transparent; border-radius: 10px;"
-            " padding: 0 12px 0 10px; min-height: 34px; max-height: 34px; text-align: left; font-weight: 600; }"
+            " padding: 0 12px 0 10px; min-height: %4px; max-height: %4px; text-align: left; font-weight: 600; }"
             "QPushButton:hover { background: %3; }")
-            .arg(t.text.name(QColor::HexArgb), t.subtle.name(QColor::HexArgb), t.fillSoftHover.name(QColor::HexArgb)));
+            .arg(t.text.name(QColor::HexArgb), t.subtle.name(QColor::HexArgb), t.fillSoftHover.name(QColor::HexArgb))
+            .arg(Theme::actionHeight() - 2));  // min-height 量内容盒：扣上下 1px 边，外高和普通按钮一样
     };
     paintPill();
     Theme::follow(folderPill, paintPill);
@@ -1787,12 +1764,17 @@ QWidget *MainWindowUI::setupInstancePage() {
     // 文件夹浮层：和其他浮层同一张磨砂面（原先铺的是一块不透明卡片色）。
     auto *folderPopup = new FolderPopupSurface(instanceTab);
     folderPopup->setObjectName(instanceFolderPopupName());
+    Popups::suppressAnchorReplay(folderPopup, folderPill);
     auto *popupLayout = new QVBoxLayout(folderPopup);
     popupLayout->setContentsMargins(12, 12, 12, 12);
     popupLayout->setSpacing(8);
     instance.left.layout = popupLayout;
     instance.left.surface = folderPopup;
     QObject::connect(folderPill, &QPushButton::clicked, folderPopup, [folderPill, folderPopup]() {
+        if (folderPopup->isVisible()) {
+            folderPopup->close();
+            return;
+        }
         folderPopup->setFixedWidth(qMax(360, folderPill->width()));
         folderPopup->adjustSize();
         folderPopup->move(folderPill->mapToGlobal(QPoint(0, folderPill->height() + 6)));
@@ -1847,8 +1829,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         addFolderButton = new QPushButton(addFolderText(), instance.left.surface);
         addFolderButton->setObjectName(addFolderButtonName());
         addFolderButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        addFolderButton->setFixedHeight(34);
-        addFolderButton->setCursor(Qt::PointingHandCursor);
         addFolderButton->setIconSize(QSize(16, 16));
         const auto styleAddFolder = [button = addFolderButton] {
             const Theme::Tokens t = Theme::tokens();
@@ -1929,8 +1909,8 @@ QWidget *MainWindowUI::setupInstancePage() {
             auto *row = new QHBoxLayout(instanceFilterRow);
             row->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             row->setSpacing(kFilterRowSpacing);
-            instanceSearchEdit = makeListFilterSearch(instanceFilterRow, instanceSearchName(),
-                                                        instanceSearchPlaceholder());
+            instanceSearchEdit = makeSearchEdit(instanceFilterRow, instanceSearchName(), instanceSearchPlaceholder());
+            instanceSearchEdit->setFixedWidth(kListFilterSearchWidth);
 
             // 四颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
             // 会变的是"露不露"和"亮不亮"，不是"有没有这一颗"—— 建/不建会让"这一页该有什么"
@@ -1943,7 +1923,7 @@ QWidget *MainWindowUI::setupInstancePage() {
                 button->setObjectName(instanceFilterButtonName(which));
                 button->setCheckable(true);
                 button->setToolTip(instanceFilterTipText(which));
-                // chip 那一档（24px 高、圆角、勾上是实底主题色）—— **和资源详情页那排
+                // chip 那一档（和普通按钮同高、圆角、勾上是实底主题色）—— **和资源详情页那排
                 // 游戏版本同一处出处**（`Theme::markChipButton()`）。
                 Theme::markChipButton(button);
                 instanceFilterButtons.append(button);
@@ -2079,8 +2059,7 @@ QWidget *MainWindowUI::setupInstancePage() {
             auto *modeLayout = new QHBoxLayout(modeRow);
             modeLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             modeLayout->setSpacing(kFilterRowSpacing);
-            for (int i = 0; i < 3; ++i) {
-                const auto mode = static_cast<InstanceMode>(i);
+            for (const auto mode : {InstanceMode::Client, InstanceMode::Server}) {
                 auto *button = new QPushButton(instanceModeText(mode), modeRow);
                 button->setObjectName(instanceModeButtonName(mode));
                 button->setCheckable(true);
@@ -2090,7 +2069,7 @@ QWidget *MainWindowUI::setupInstancePage() {
                 // 那一套，和这一页别处的手感不一致（见 InstanceFilterButton 那段）。
                 instanceModeButtons.append(button);
             }
-            // 设计稿分段控件（客户端实例 / 服务端 / 预设）：一个容器包三段。
+            // 设计稿分段控件（客户端实例 / 服务端）。
             auto *segment = new QWidget(modeRow);
             auto *segmentLayout = new QHBoxLayout(segment);
             segmentLayout->setContentsMargins(3, 3, 3, 3);
@@ -2103,12 +2082,10 @@ QWidget *MainWindowUI::setupInstancePage() {
             newClientButton->setObjectName(newClientButtonName());
             newServerButton = new QPushButton(newServerText(), modeRow);
             newServerButton->setObjectName(newServerButtonName());
-            newPresetButton = new QPushButton(modeRow);
             Theme::markButton(newClientButton, Theme::ButtonKind::Accent);
             Theme::markButton(newServerButton, Theme::ButtonKind::Accent);
             modeLayout->addWidget(newClientButton);
             modeLayout->addWidget(newServerButton);
-            modeLayout->addWidget(newPresetButton);
             instance.right.layout->addWidget(modeRow);
         }
         // 焦点链：左栏底下那两颗按钮 → 这一排模式 → 搜索框。
@@ -2160,8 +2137,9 @@ QWidget *MainWindowUI::setupInstancePage() {
             serverFilters->addWidget(chip);
         }
         serverFilters->addStretch(1);
-        serverSearchEdit = makeListFilterSearch(serverFilterRow, serverSearchName(),
+        serverSearchEdit = makeSearchEdit(serverFilterRow, serverSearchName(),
             QCoreApplication::translate("MainWindowUI", "搜索服务端名称、版本号或类型"));
+        serverSearchEdit->setFixedWidth(kListFilterSearchWidth);
         serverFilters->addWidget(serverSearchEdit);
         serverLayout->addWidget(serverFilterRow);
 
@@ -2171,7 +2149,9 @@ QWidget *MainWindowUI::setupInstancePage() {
         serverEmptyLabel->setAlignment(Qt::AlignCenter);
         serverEmptyLabel->setWordWrap(true);
         serverEmptyLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        serverEmptyLabel->setVisible(false);
+        // 服务端清单延后到切到服务端模式才扫；还没扫过的这一页按空状态摆着，
+        // 扫描后由 `applyServerListFilters()` 按实际条目收起来。
+        serverEmptyLabel->setVisible(true);
         serverEmptyLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         serverLayout->addWidget(serverEmptyLabel);
 
@@ -2196,17 +2176,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         reserveTreeScrollGap(serverList);
 
         instanceModeStack->addWidget(serverPage);  // 第 1 页 = 服务端
-
-        // ---- 第 2 页：预设----
-        //
-        // 只是一个**宿主**：整页的内容（列表 / 提取 / 计划）由 `PresetController` 建好塞进来。
-        // 这一层不 include 预设那一层，也不该知道它长什么样。
-        instancePresetPage = new QWidget(instanceModeStack);
-        instancePresetPage->setObjectName(instancePresetPageName());
-        auto *presetHostLayout = new QVBoxLayout(instancePresetPage);
-        presetHostLayout->setContentsMargins(0, 0, 0, 0);
-        presetHostLayout->setSpacing(0);
-        instanceModeStack->addWidget(instancePresetPage);  // 第 2 页 = 预设
 
         instance.right.layout->addWidget(instanceModeStack, 1);
         // 起手停在第 0 页（客户端实例）—— 顺带把那两颗按钮的勾摆正（`setInstanceMode()`
@@ -2236,9 +2205,7 @@ QWidget *MainWindowUI::setupInstancePage() {
 
 void MainWindowUI::showInstanceFolderText() {
     if (instanceFolderLabel == nullptr) return;
-    const QString &text = instanceMode == InstanceMode::Preset   ? presetSubtitleText
-                          : instanceMode == InstanceMode::Server ? serverFolderText
-                                                                 : instanceFolderText;
+    const auto &text = instanceMode == InstanceMode::Server ? serverFolderText : instanceFolderText;
     instanceFolderLabel->setText(text);
     instanceFolderLabel->setToolTip(text);  // 路径被省略时，提示里是全文
 }
@@ -2255,32 +2222,6 @@ void MainWindowUI::setServerFolderText(const QString &text) {
     showInstanceFolderText();
 }
 
-void MainWindowUI::setPresetSubtitle(const QString &text) {
-    presetSubtitleText = text;
-    showInstanceFolderText();
-}
-
-void MainWindowUI::setPresetDetailVisible(bool visible) {
-    presetDetailVisible = visible;
-    if (!instanceModeStack) return;
-    auto *page = tabWidget->widget(instancesTabIndex());
-    if (!page) return;
-    const bool detail = instanceMode == InstanceMode::Preset && visible;
-    if (auto *header = page->findChild<QWidget *>(pageHeaderName(QStringLiteral("instance"))))
-        header->setVisible(!detail);
-    if (auto *modes = page->findChild<QWidget *>(instanceModeRowName()))
-        modes->setVisible(!detail);
-
-    // 只收放上边距，左右仍是整页那一档。
-    auto *workspace = instanceModeStack->parentWidget()->layout();
-    QMargins margins = workspace->contentsMargins();
-    margins.setTop(detail ? 0 : kSurfacePadding);
-    workspace->setContentsMargins(margins);
-    margins = page->layout()->contentsMargins();
-    margins.setTop(detail ? 0 : kPageMargin);
-    page->layout()->setContentsMargins(margins);
-}
-
 void MainWindowUI::setServerFormIntro(const QString &text) {
     if (serverFormIntroLabel != nullptr) {
         serverFormIntroLabel->setText(text);
@@ -2288,33 +2229,16 @@ void MainWindowUI::setServerFormIntro(const QString &text) {
 }
 
 void MainWindowUI::setInstanceMode(InstanceMode mode) {
-    if (navigationGuard && !navigationGuard()) {
-        const int current = instanceModeStack ? instanceModeStack->currentIndex() : 0;
-        for (int i=0;i<instanceModeButtons.size();++i)
-            if (instanceModeButtons[i]) instanceModeButtons[i]->setChecked(i==current);
-        return;
-    }
     const int index = static_cast<int>(mode);
     if (instanceModeStack == nullptr || index < 0 || index >= instanceModeStack->count()) {
         return;  // 界面没搭出来 / 越界：什么都不改（见头文件那段）
     }
-    // 三颗按钮的勾和停着的那一页**一起**改（这是这个函数存在的全部意义）。
+    // 两颗按钮的勾和停着的那一页**一起**改（这是这个函数存在的全部意义）。
     instanceModeStack->setCurrentIndex(index);
-    // Presets live in the selected game folder too (they serve that folder's instances),
-    // so the game folder pill stays visible in every mode.
-    if (auto *page = tabWidget->widget(instancesTabIndex())) {
-        if (auto *title = page->findChild<QLabel *>(pageTitleName(QStringLiteral("instance"))))
-            title->setText(mode==InstanceMode::Preset ? QCoreApplication::translate("MainWindowUI", "预设") : QCoreApplication::translate("MainWindowUI", "实例"));
-    }
-    if (groupInstanceButton) groupInstanceButton->setVisible(mode != InstanceMode::Preset);
-    // 导入整合包只在客户端 / 服务端标签露面，预设标签收起。
-    if (importModpackButton) importModpackButton->setVisible(mode != InstanceMode::Preset);
     newClientButton->setVisible(mode == InstanceMode::Client);
     newServerButton->setVisible(mode == InstanceMode::Server);
-    newPresetButton->setVisible(mode == InstanceMode::Preset);
     instanceMode = mode;
-    setPresetDetailVisible(presetDetailVisible);
-    // 页头路径行三个标签都有：换档只是换一份底稿。
+    // 页头显示当前模式的路径。
     showInstanceFolderText();
     for (int i = 0; i < instanceModeButtons.size(); ++i) {
         if (instanceModeButtons.at(i) != nullptr) {
@@ -2533,7 +2457,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
 
     // ---------- 实例带（设计稿 .strip .card）----------
     // 封面 48 + 名字 / 版本两行；平时无底，悬停（或键盘焦点）铺一层玻璃底并在右边出一颗
-    // 播放钮。点卡片 = 设为当前实例；点播放钮 = 直接启动它。实例带不摆空卡。
+    // 播放钮。点卡片（含紧凑态下的封面）= 打开该实例的设置；点播放钮 = 直接启动它。实例带不摆空卡。
     const auto rebuildRow = [this, &clearRow](QHBoxLayout *row, const QList<HomeQuickItem> &items) {
         if (row == nullptr) return;
         clearRow(row);
@@ -2637,7 +2561,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             content->addWidget(play, 0, Qt::AlignVCenter);
             card->setRevealOnHover(play);
             QObject::connect(card, &QPushButton::clicked, card, [this, key = item.key]() {
-                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Select);
+                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Edit);
             });
             // 紧凑态仍给固定尺寸的封面与播放钮留足空间。
             const int compactWidth = content->contentsMargins().left() + content->contentsMargins().right()

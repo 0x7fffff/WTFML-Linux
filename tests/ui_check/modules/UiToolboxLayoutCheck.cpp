@@ -170,7 +170,7 @@ int UiToolboxLayoutCheck(QApplication &app) {
                     check(cell->width() >= 240 - 1 || xs.size() == 1, "目录格不窄于 240", QString::number(cell->width()));
                 }
             }
-            check(cells == 9, "目录页：九个工具一格不少", QString::number(cells));
+            check(cells == 10, "目录页：十个工具一格不少", QString::number(cells));
             check(xs.size() >= 2 && xs.size() <= 4, "目录页：自适应成多列", QString::number(xs.size()));
             check(page->findChild<QCheckBox *>(QStringLiteral("toolboxRememberInputs")) != nullptr &&
                       page->findChild<QCheckBox *>(QStringLiteral("toolboxRememberInputs"))->isVisible(),
@@ -236,8 +236,10 @@ int UiToolboxLayoutCheck(QApplication &app) {
                     auto *trimButton = page->findChild<QPushButton *>(QStringLiteral("downloadCacheAction1"));
                     auto *expireButton = page->findChild<QPushButton *>(QStringLiteral("downloadCacheAction2"));
                     check(limit != nullptr && trimButton != nullptr && expireButton != nullptr &&
-                              limit->height() == trimButton->height() && trimButton->height() == expireButton->height(),
-                          QStringLiteral("高速下载 %1：缓存上限数字框与两颗整理按钮等高").arg(sizeText),
+                              limit->height() == Theme::inputHeight() && trimButton->height() == Theme::actionHeight() &&
+                              trimButton->height() == expireButton->height() &&
+                              limit->y() + limit->height() / 2 == trimButton->y() + trimButton->height() / 2,
+                          QStringLiteral("高速下载 %1：缓存上限数字框与两颗整理按钮可见底等高（外高各按一档、竖直居中）").arg(sizeText),
                           QStringLiteral("数字框 %1 / 按钮 %2 %3")
                               .arg(limit != nullptr ? limit->height() : -1)
                               .arg(trimButton != nullptr ? trimButton->height() : -1)
@@ -259,8 +261,10 @@ int UiToolboxLayoutCheck(QApplication &app) {
                           QStringLiteral("%1 > %2").arg(panel ? panel->minimumSizeHint().width() : -1).arg(scroll->viewport()->width()));
                     check(panel != nullptr && noChildClipped(panel, &why),
                           QStringLiteral("%1 %2：没有控件被右侧裁掉").arg(key, sizeText), why);
-                    // 每个工具页在最小窗口下整页放得下，不出纵向滚动条（旗帜页 585 起放得下，最小高 590 留 5px 余量）。
-                    if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
+                    // 游戏选项随页面纵向滚动；其余工具在最小窗口下整页放得下。
+                    if (tool == ToolboxPage::Tool::GameSettings || tool == ToolboxPage::Tool::Anvil) {
+                        check(scroll->verticalScrollBar()->maximum() > 0, QStringLiteral("%1：页面可纵向滚动").arg(key));
+                    } else if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
                         check(scroll->verticalScrollBar()->maximum() == 0,
                               QStringLiteral("%1 %2：没有纵向滚动范围").arg(key, sizeText),
                               QStringLiteral("max=%1 viewport=%2 content=%3").arg(scroll->verticalScrollBar()->maximum())
@@ -270,19 +274,16 @@ int UiToolboxLayoutCheck(QApplication &app) {
                 shot(key);
             }
 
-            // ---- 附魔页：四个框统一高、宽窗口一行 ----
             page->showTool(ToolboxPage::Tool::Anvil);
             pump();
-            QList<QComboBox *> combos = page->findChild<QWidget *>(QStringLiteral("anvilRows"))->findChildren<QComboBox *>();
-            QList<QSpinBox *> spins = page->findChild<QWidget *>(QStringLiteral("anvilRows"))->findChildren<QSpinBox *>();
-            combos.removeIf([](QComboBox *c) { return !c->isVisible(); });  // 刚被替换掉、等着删的旧行
-            spins.removeIf([](QSpinBox *c) { return !c->isVisible(); });
-            bool sameHeight = !combos.isEmpty() && !spins.isEmpty();
-            for (QWidget *w : QList<QWidget *>(combos.cbegin(), combos.cend()) + QList<QWidget *>(spins.cbegin(), spins.cend()))
-                sameHeight = sameHeight && w->height() == Theme::inputHeight();
-            check(sameHeight, "附魔行：附魔 / 等级 / 物品 / 已用次数四个框统一高 36", sizeText);
-            const bool oneLine = !combos.isEmpty() && combos.first()->mapTo(page, QPoint(0, 0)).y() == spins.first()->mapTo(page, QPoint(0, 0)).y();
-            check(oneLine == (size.width() >= 900), "附魔行：宽窗口一行排下", sizeText);
+            auto *materials = page->findChild<QWidget *>(QStringLiteral("anvilMaterials"));
+            auto *goal = page->findChild<QWidget *>(QStringLiteral("anvilGoal"));
+            check(materials && goal && materials->isVisible() && goal->isVisible(),
+                  "附魔助手分别显示材料和目标附魔", sizeText);
+            if (materials) {
+                const auto cards = materials->findChildren<QWidget *>(QStringLiteral("anvilMaterial"));
+                check(cards.size() == 3 && page->anvilGoal().size() == 2, "每件材料有独立卡片，目标可以选多条");
+            }
 
             // ---- 切换浮层 ----
             auto *crumbTool = page->findChild<QPushButton *>(ToolboxPage::crumbToolName());
@@ -291,8 +292,8 @@ int UiToolboxLayoutCheck(QApplication &app) {
             QWidget *popover = window.findChild<QWidget *>(ToolboxPage::switchPopoverName());
             check(popover != nullptr && popover->isVisible() && popover->width() == 236, "点工具名弹出切换浮层（宽 236）", sizeText);
             check(popover != nullptr && popover->findChild<QListWidget *>() != nullptr &&
-                      popover->findChild<QListWidget *>()->count() == 9,
-                  "切换浮层列出九个工具");
+                      popover->findChild<QListWidget *>()->count() == ToolboxPage::tools().size(),
+                  "切换浮层列出目录中的全部工具");
             shot(QStringLiteral("switch"));
             if (auto *list = popover != nullptr ? popover->findChild<QListWidget *>() : nullptr) {
                 list->itemClicked(list->item(1));
@@ -334,20 +335,9 @@ int UiToolboxLayoutCheck(QApplication &app) {
                 if (!shotDir.isEmpty() && (width == 560 || width == 700) && narrow.grab().save(QDir(shotDir).filePath(
                         QStringLiteral("toolbox-narrow-%1-dark-%2x620.png").arg(ToolboxPage::toolKey(tool)).arg(width)))) ++saved;
             }
-            narrow.showTool(ToolboxPage::Tool::Anvil);
-            pump();
-            auto *rows = narrow.findChild<QWidget *>(QStringLiteral("anvilRows"));
-            auto combos = rows->findChildren<QComboBox *>();
-            auto spins = rows->findChildren<QSpinBox *>();
-            combos.removeIf([](QComboBox *c) { return !c->isVisible(); });
-            spins.removeIf([](QSpinBox *c) { return !c->isVisible(); });
-            const bool oneLine = combos.first()->mapTo(&narrow, QPoint(0, 0)).y() == spins.first()->mapTo(&narrow, QPoint(0, 0)).y();
-            check(oneLine == (rows->width() >= 640), QStringLiteral("附魔行折行阈值 640：内容宽 %1").arg(rows->width()));
-            if (rows->width() < 640) {
-                check(combos.first()->width() >= 200, "窄时附魔框独占一行并 ≥ 200");
-            }
+
         }
     }
-    if (!shotDir.isEmpty()) std::printf("saved %d shots to %s\n", saved, qPrintable(shotDir));
+    if (!shotDir.isEmpty()) std::printf("saved %d shots to %s\n", saved, qUtf8Printable(shotDir));
     return 0;
 }

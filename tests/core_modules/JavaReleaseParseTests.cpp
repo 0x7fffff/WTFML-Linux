@@ -59,6 +59,98 @@ void runJavaReleaseParseTests() {
               QStringLiteral("自动选择仍沿用原本的同版本优先顺序"));
     }
 
+    {
+        QTemporaryDir fixture;
+        const QString beforeGame = AppPaths::minecraftDir();
+        const QString beforeLauncher = AppPaths::launcherDataRootOverride();
+        AppPaths::setLauncherDataRootOverride(fixture.path() + QStringLiteral("/launcher"));
+        AppPaths::setMinecraftDir(fixture.path() + QStringLiteral("/game"));
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("bin/java");
+#else
+        const QString javaBin = QStringLiteral("bin/java.exe");
+#endif
+        const QString legacyRuntime = AppPaths::minecraftDir() + QStringLiteral("/java/99");
+        const QString legacyJava = legacyRuntime + QLatin1Char('/') + javaBin;
+        writeFileAt(legacyJava, "fixture");
+        writeFileAt(legacyRuntime + QStringLiteral("/release"), "JAVA_VERSION=\"99.0.1\"\n");
+        const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
+        check(scanned.value(99) == legacyJava,
+              "旧 Java 兼容：旧版游戏目录 java/ 下的运行时仍能被自动发现",
+              scanned.value(99));
+        const QMap<int, QStringList> available =
+            GlobalJavaSettings::scanAvailableJavaPaths(AppPaths::javaDir());
+        check(available.value(99).contains(legacyJava),
+              "旧 Java 兼容：旧版游戏目录 java/ 下的运行时仍出现在候选列表",
+              available.value(99).join(QLatin1Char(',')));
+        AppPaths::setLauncherDataRootOverride(beforeLauncher);
+        AppPaths::setMinecraftDir(beforeGame);
+    }
+
+    {
+        QTemporaryDir fixture;
+        const QString before = AppPaths::minecraftDir();
+        AppPaths::setMinecraftDir(fixture.path());
+        const QString java17Root = AppPaths::javaVersionDir(17);
+        const QString java25Root = AppPaths::javaVersionDir(25);
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("/bin/java");
+#else
+        const QString javaBin = QStringLiteral("/bin/java.exe");
+#endif
+        const QString java17 = java17Root + javaBin;
+        const QString java25 = java25Root + javaBin;
+        writeFileAt(java17, "fixture");
+        writeFileAt(java25, "fixture");
+        writeFileAt(java17Root + QStringLiteral("/release"), "JAVA_VERSION=\"17.0.1\"\n");
+        writeFileAt(java25Root + QStringLiteral("/release"), "JAVA_VERSION=\"25.0.1\"\n");
+        GlobalJavaSettings settings;
+        QString chosen;
+        QString reason;
+        check(settings.serverJavaFor(17, java25, true, &chosen, &reason) && chosen == java17,
+              "服务端自动选择匹配的 Java 17，不沿用上次的 Java 25", reason);
+        check(settings.serverJavaFor(17, java25, false, &chosen, &reason) && chosen == java25,
+              "启动器保留用户手动指定的可用 Java 路径", reason);
+        check(!settings.serverJavaFor(25, java17, false, &chosen, &reason) && chosen.isEmpty() && reason.contains("25"),
+              "服务端指定的 Java 过低时报出版本需求，不静默换掉");
+        AppPaths::setMinecraftDir(before);
+    }
+
+    {
+        QTemporaryDir fixture;
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("bin/java");
+#else
+        const QString javaBin = QStringLiteral("bin/java.exe");
+#endif
+        const QString first = fixture.filePath("outside/a/" + javaBin);
+        const QString second = fixture.filePath("outside/b/" + javaBin);
+        for (const auto &path : {first, second}) {
+            writeFileAt(path, "fixture");
+            writeFileAt(QFileInfo(path).absoluteDir().absoluteFilePath("../release"),
+                        "JAVA_VERSION=\"99.0.1\"\nIMPLEMENTOR=\"Example JDK\"\nOS_ARCH=\"amd64\"\n");
+        }
+        const QStringList before = GlobalJavaSettings::addedJavaPaths();
+        check(GlobalJavaSettings::setJavaRegistered(first, true) &&
+                  GlobalJavaSettings::setJavaRegistered(QDir::toNativeSeparators(first), true) &&
+                  GlobalJavaSettings::setJavaRegistered(second, true) &&
+                  GlobalJavaSettings::addedJavaPaths().size() == before.size() + 2,
+              "手动登记按路径去重，保留同版本的多个运行时");
+        check(GlobalJavaSettings::javaDetails(second) == QStringLiteral("99.0.1 · Example JDK · amd64"),
+              "运行时详情从 release 读取完整版本、发行商和架构");
+        const auto choices = GlobalJavaSettings::scanAvailableJavaPaths(fixture.filePath("java")).value(99);
+        check(choices.contains(first) && choices.contains(second), "实例和服务端候选包含手动添加的运行时");
+        QString picked, reason;
+        check(GlobalJavaSettings().serverJavaFor(99, {}, true, &picked, &reason) && picked == first,
+              "服务端自动按主版本使用手动登记的运行时", reason);
+        check(GlobalJavaSettings::setJavaRegistered(first, false) && QFileInfo::exists(first) &&
+                  GlobalJavaSettings::scanLocalJavaVersions().value(99) == second,
+              "移除只删除登记，自动选择可回退到同版本的下一条路径");
+        check(GlobalJavaSettings::setJavaRegistered(second, false) &&
+                  GlobalJavaSettings::addedJavaPaths() == before && QFileInfo::exists(second),
+              "移除后保留实际文件和其它登记");
+    }
+
     // 真机对账：本机扫出来的每个运行时，两个来源必须说同一个版本。
     GlobalJavaSettings settings;
     const QMap<int, QString> found = settings.scanLocalJavaVersions();

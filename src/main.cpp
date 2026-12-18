@@ -18,6 +18,7 @@
 #include <QRecursiveMutex>
 #include <QMutexLocker>
 #include "util/StartupAcceptance.hpp"
+#include "util/Elevation.hpp"
 
 #include "MainWindow.hpp"
 #include "util/FileAssociations.hpp"
@@ -88,7 +89,7 @@ FileLogState &fileLogState() {
 /// 这个 exe 是 **GUI 子系统**（见 CMakeLists 里那两行 set_target_properties）：
 /// 双击启动时不会弹黑框。代价是"那些话没人看得见"，所以要有个地方补上：出问题的时候能查。
 ///
-/// 落在 `<数据目录>/logs/wtfml.log`。**每次启动前先把上一次那份改名留档**
+/// 落在 `<exe 目录>/WTFML/logs/wtfml.log`。**每次启动前先把上一次那份改名留档**
 /// （`wtfml-YYYYMMDD-HHmmss.log`），再新开本次的 `wtfml.log`：和游戏日志并排放，
 /// 但不会因为重开一次启动器就把上一次的现场抹掉。旧档只保留最近 10 份。
 ///
@@ -158,9 +159,9 @@ void rotateFileLog(const QString &path) {
 void openFileLog() {
     auto &state = fileLogState();
     QMutexLocker guard(&state.mutex);
-    const QString dir = AppPaths::minecraftDir() + QStringLiteral("/logs");
+    const QString dir = AppPaths::launcherLogDir();
     QDir().mkpath(dir);
-    const QString path = dir + QStringLiteral("/wtfml.log");
+    const QString path = AppPaths::launcherLogPath();
     rotateFileLog(path);
     state.file.setFileName(path);
     // 正常情况刚轮转过，文件不存在，用 Truncate 新建；轮转失败时退回 Append，绝不截断旧日志。
@@ -190,6 +191,34 @@ void openFileLog() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // 管理员副本：只给一个文件夹加一条写权限，做完立刻退出（见 src/util/Elevation.hpp）。
+    //
+    // 必须排在最前面：这个进程是用 `ShellExecuteEx(runas)` 拉起来的，如果走到下面的
+    // `installFileLog()` / 目录锁 / 建窗口，它会把**正在跑的那一份**的日志清掉、把目录锁
+    // 抢走。所以这里只看命令行、不建界面、不碰盘上任何状态。
+    {
+        QString grantRoot;
+        QString grantSid;
+        for (int index = 1; index < argc; ++index) {
+            const QString argument = QString::fromLocal8Bit(argv[index]);
+            const auto valueOf = [&argument](const char *prefix) {
+                const QString head = QLatin1String(prefix);
+                if (!argument.startsWith(head)) return QString();
+                QString value = argument.mid(int(head.size()));
+                if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) &&
+                    value.endsWith(QLatin1Char('"'))) {
+                    value = value.mid(1, value.size() - 2);
+                }
+                return value;
+            };
+            if (grantRoot.isEmpty()) grantRoot = valueOf("--fs-grant-acl=");
+            if (grantSid.isEmpty()) grantSid = valueOf("--fs-grant-sid=");
+        }
+        if (!grantRoot.isEmpty() && !grantSid.isEmpty()) {
+            return Elevation::runGrantAclChild(grantRoot, grantSid);
+        }
+    }
+
     // **handler 排在 QApplication 构造之前**。上面那段 NOTE 说设计动机正是
     // 要留住"字体库那几句"（它们比当前游戏文件夹还早）：那一句若排在 QApplication
     // 构造**之后**，那几句话发生在 handler 装上之前，既没进 state.pending 也没进日志文件，
@@ -312,6 +341,8 @@ int main(int argc, char *argv[]) {
             failedRoot = startupFolders.currentFolder();
         } else if (!DirectorySessionLock::acquire(FolderManager::defaultFolder(), &lockProblem)) {
             failedRoot = FolderManager::defaultFolder();
+        } else if (!DirectorySessionLock::acquire(AppPaths::launcherDataDir(), &lockProblem)) {
+            failedRoot = AppPaths::launcherDataDir();
         } else {
             break;
         }
@@ -379,7 +410,10 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    QElapsedTimer startupTimer;
+    startupTimer.start();
     MainWindow window;
+    qInfo() << "[startup] MainWindow ctor" << startupTimer.elapsed() << "ms";
     if (!firstRunRoot.isEmpty()) {
         window.setWindowTitle(QCoreApplication::translate("MainWindow", "WTFML · 首次使用测试"));
     }
@@ -405,6 +439,7 @@ int main(int argc, char *argv[]) {
         WindowMotion::armOpening(&window);
         window.show();
     }
+    qInfo() << "[startup] window shown" << startupTimer.elapsed() << "ms";
 
     // 日志文件到这一刻才开：窗口立起来 = FolderManager 已经把「当前游戏文件夹」从
     // QSettings 里恢复好了，落点才是对的（见 installFileLog 的 NOTE）。
@@ -418,7 +453,7 @@ int main(int argc, char *argv[]) {
 
     // 特供版（-DWTFML_DIAG_DOWNLOAD=ON）的下载明细：和 wtfml.log 同一个目录、同一份
     // "这一次启动"。普通构建里 enabled() 是编译期常量 false，这两句什么都不做。
-    DownloadDiag::init(AppPaths::minecraftDir() + QStringLiteral("/logs"));
+    DownloadDiag::init(AppPaths::launcherLogDir());
     DownloadDiag::logEnvironment();
 
     // 测量构建（-DWTFML_PERF_PROBE=ON）的界面探针：argv 里没有

@@ -9,12 +9,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
-#include <QJsonParseError>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include "../util/AppPaths.hpp"
 #include "InstanceFiles.hpp"
+#include "download/AssetNames.hpp"
 
 namespace VersionIntegrity {
 
@@ -93,14 +95,51 @@ QString Report::summary() const {
     if (!error.isEmpty()) {
         return error;
     }
+    QString text;
     if (problems.isEmpty()) {
-        return QCoreApplication::translate("VersionIntegrity", "%1 个文件都完好").arg(checked);
+        text = QCoreApplication::translate("VersionIntegrity", "%1 个文件都完好").arg(checked);
+    } else {
+        text = QCoreApplication::translate("VersionIntegrity", "%1 个文件里 %2 个要修：缺 %3 个、坏 %4 个")
+                   .arg(checked)
+                   .arg(problems.size())
+                   .arg(missing())
+                   .arg(corrupt());
     }
-    return QCoreApplication::translate("VersionIntegrity", "%1 个文件里 %2 个要修：缺 %3 个、坏 %4 个")
-        .arg(checked)
-        .arg(problems.size())
-        .arg(missing())
-        .arg(corrupt());
+    if (!profile.ok) {
+        text += QCoreApplication::translate("VersionIntegrity",
+                                            "；加载器 profile 缺 %1 项声明、%2 个文件")
+                    .arg(profile.declarationMissing())
+                    .arg(profile.fileMissing());
+    }
+    return text;
+}
+
+int ProfileReport::declarationMissing() const {
+    int count = 0;
+    for (const ProfileIssue &issue : issues) {
+        if (issue.kind == QStringLiteral("declaration_missing")) ++count;
+    }
+    return count;
+}
+
+int ProfileReport::fileMissing() const {
+    int count = 0;
+    for (const ProfileIssue &issue : issues) {
+        if (issue.kind == QStringLiteral("file_missing")) ++count;
+    }
+    return count;
+}
+
+QJsonObject ProfileReport::toJson() const {
+    QJsonArray array;
+    for (const ProfileIssue &issue : issues) {
+        array.append(QJsonObject{{QStringLiteral("kind"), issue.kind},
+                                 {QStringLiteral("coordinate"), issue.coordinate},
+                                 {QStringLiteral("relativePath"), issue.relativePath}});
+    }
+    return QJsonObject{{QStringLiteral("ok"), ok},
+                       {QStringLiteral("unknown"), unknown},
+                       {QStringLiteral("issues"), array}};
 }
 
 // ---------- 按组数（见头文件那段 NOTE：只数 problems）----------
@@ -143,6 +182,90 @@ QList<Verdict> Report::problemsInGroup(Group group) const {
 
 namespace {
 
+bool safeLibraryRelativePath(const QString &raw) {
+    const QString path = raw.trimmed();
+    if (path.isEmpty()) return false;
+    if (path.startsWith(QLatin1Char('/')) || path.startsWith(QLatin1Char('\\'))) return false;
+    if (path.size() >= 2 && path.at(0).isLetter() && path.at(1) == QLatin1Char(':')) return false;
+    const QStringList parts = path.split(QRegularExpression(QStringLiteral("[/\\\\]")),
+                                         Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        if (part == QStringLiteral("..") || part == QStringLiteral(".")) return false;
+    }
+    return !parts.isEmpty();
+}
+
+QString mavenPathForCoordinate(const QString &coordinate) {
+    const QStringList parts = coordinate.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    if (parts.size() < 3) return {};
+    QString group = parts.at(0);
+    group.replace(QLatin1Char('.'), QLatin1Char('/'));
+    const QString artifact = parts.at(1);
+    const QString version = parts.at(2);
+    const QString classifier = parts.size() > 3 ? parts.at(3) : QString();
+    QString file = artifact + QLatin1Char('-') + version;
+    if (!classifier.isEmpty()) file += QLatin1Char('-') + classifier;
+    file += QStringLiteral(".jar");
+    return group + QLatin1Char('/') + artifact + QLatin1Char('/') + version + QLatin1Char('/') + file;
+}
+
+QString argumentValue(const QJsonValue &value, const QString &flag) {
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (int i = 0; i < array.size(); ++i) {
+            const QJsonValue item = array.at(i);
+            if (item.isString() && item.toString().trimmed() == flag && i + 1 < array.size()) {
+                const QJsonValue next = array.at(i + 1);
+                if (next.isString() && !next.toString().trimmed().isEmpty()) {
+                    return next.toString().trimmed();
+                }
+                if (next.isObject()) {
+                    const QString nested = argumentValue(next, flag);
+                    if (!nested.isEmpty()) return nested;
+                }
+            }
+            const QString nested = argumentValue(item, flag);
+            if (!nested.isEmpty()) return nested;
+        }
+    } else if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        if (object.contains(QStringLiteral("value"))) {
+            const QString nested = argumentValue(object.value(QStringLiteral("value")), flag);
+            if (!nested.isEmpty()) return nested;
+        }
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            if (it.key() == QStringLiteral("value")) continue;
+            const QString nested = argumentValue(it.value(), flag);
+            if (!nested.isEmpty()) return nested;
+        }
+    }
+    return {};
+}
+
+struct ProfileLoader {
+    QString kind;
+    QString version;
+};
+
+ProfileLoader profileLoaderOf(const QJsonObject &json) {
+    ProfileLoader found;
+    for (const QJsonValue &value : json.value(QStringLiteral("libraries")).toArray()) {
+        const QString name = value.toObject().value(QStringLiteral("name")).toString();
+        const QStringList parts = name.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        if (parts.size() < 3) continue;
+        const QString group = parts.at(0).toLower();
+        const QString artifact = parts.at(1).toLower();
+        if (artifact == QStringLiteral("neoforge") && group.contains(QStringLiteral("neoforged"))) {
+            return {QStringLiteral("neoforge"), parts.at(2)};
+        }
+        if (artifact == QStringLiteral("forge") && group.contains(QStringLiteral("minecraftforge")) &&
+            found.kind.isEmpty()) {
+            found = {QStringLiteral("forge"), parts.at(2)};
+        }
+    }
+    return found;
+}
+
 /// 资源对象那一档的判据（见头文件）：只看在不在、字节数对不对，**不哈希**。
 /// @param objects 索引 json 里那份 objects 表（`{"<逻辑名>": {"hash": …, "size": …}}`）。
 void appendAssetObjects(QList<ExpectedFile> &files, const QJsonObject &objects) {
@@ -150,9 +273,8 @@ void appendAssetObjects(QList<ExpectedFile> &files, const QJsonObject &objects) 
     for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
         const QJsonObject object = it.value().toObject();
         const QString hash = object.value(QStringLiteral("hash")).toString();
-        // 长度不是 40 的条目装配侧也是直接跳过（parseAndDownloadAssets 里那一句 qWarning），
-        // 这里跟着跳：体检报一个"装配时根本不会去下"的文件，只会是假的告警。
-        if (hash.size() != 40) {
+        // 与下载器使用同一套哈希校验，体检只列出可以补全的资源对象。
+        if (!AssetNames::isSha1Hex(hash)) {
             continue;
         }
         // 落点和装配侧同一条规矩：objects/<hash 前两位>/<hash>。文件名就是 sha1，所以
@@ -169,6 +291,96 @@ void appendAssetObjects(QList<ExpectedFile> &files, const QJsonObject &objects) 
 }
 
 }  // namespace
+
+ProfileReport checkLoaderProfile(const QJsonObject &runtimeVersionJson,
+                                 const QString &versionId, const QString &versionDir,
+                                 const QString &librariesDir) {
+    Q_UNUSED(versionId);
+    Q_UNUSED(versionDir);
+    ProfileReport report;
+    if (runtimeVersionJson.isEmpty()) {
+        report.unknown = true;
+        return report;
+    }
+    const ProfileLoader loader = profileLoaderOf(runtimeVersionJson);
+    if (loader.kind.isEmpty()) {
+        report.unknown = true;
+        return report;
+    }
+    const QString clientVersion =
+        runtimeVersionJson.value(QStringLiteral("clientVersion")).toString().trimmed();
+    if (clientVersion.isEmpty() || loader.version.trimmed().isEmpty()) {
+        report.unknown = true;
+        return report;
+    }
+
+    QString loaderVersion = loader.version.trimmed();
+    const QString prefix = clientVersion + QLatin1Char('-');
+    if (loaderVersion.startsWith(prefix, Qt::CaseInsensitive)) {
+        loaderVersion = loaderVersion.mid(prefix.size());
+    }
+    QString mcpVersion = argumentValue(runtimeVersionJson, QStringLiteral("--fml.mcpVersion"));
+    if (mcpVersion.isEmpty() && loader.kind == QStringLiteral("forge") &&
+        clientVersion == QStringLiteral("1.20.1")) {
+        // 1.20.1 Forge profile 的已知 MCP 坐标（案例里的 47.x 都同名）。
+        mcpVersion = QStringLiteral("20230612.114412");
+    }
+    if (mcpVersion.isEmpty()) {
+        report.unknown = true;
+        return report;
+    }
+    QString clientCoordinateVersion = mcpVersion;
+    if (!clientCoordinateVersion.startsWith(clientVersion + QLatin1Char('-'), Qt::CaseInsensitive)) {
+        clientCoordinateVersion = clientVersion + QLatin1Char('-') + clientCoordinateVersion;
+    }
+
+    QStringList required;
+    required.append(QStringLiteral("net.minecraft:client:%1:srg").arg(clientCoordinateVersion));
+    required.append(QStringLiteral("net.minecraft:client:%1:extra").arg(clientCoordinateVersion));
+    if (loader.kind == QStringLiteral("forge")) {
+        const QString fullVersion = clientVersion + QLatin1Char('-') + loaderVersion;
+        required.append(QStringLiteral("net.minecraftforge:forge:%1:client").arg(fullVersion));
+    } else {
+        required.append(QStringLiteral("net.neoforged:neoforge:%1:client").arg(loaderVersion));
+    }
+
+    QHash<QString, QJsonObject> declared;
+    for (const QJsonValue &value : runtimeVersionJson.value(QStringLiteral("libraries")).toArray()) {
+        const QJsonObject library = value.toObject();
+        const QString name = library.value(QStringLiteral("name")).toString().trimmed();
+        if (!name.isEmpty()) declared.insert(name.toLower(), library);
+    }
+    for (const QString &coordinate : required) {
+        const auto it = declared.constFind(coordinate.toLower());
+        const QString fallbackPath = mavenPathForCoordinate(coordinate);
+        if (it == declared.constEnd()) {
+            report.issues.append({QStringLiteral("declaration_missing"), coordinate, fallbackPath});
+            continue;
+        }
+        if (librariesDir.trimmed().isEmpty()) continue;
+        const QJsonObject library = it.value();
+        QString relativePath = library.value(QStringLiteral("downloads"))
+                                   .toObject()
+                                   .value(QStringLiteral("artifact"))
+                                   .toObject()
+                                   .value(QStringLiteral("path"))
+                                   .toString();
+        if (relativePath.trimmed().isEmpty()) {
+            relativePath = library.value(QStringLiteral("path")).toString();
+        }
+        if (!safeLibraryRelativePath(relativePath)) relativePath = fallbackPath;
+        if (safeLibraryRelativePath(relativePath)) {
+            relativePath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        }
+        const QString fullPath = QDir(librariesDir).filePath(relativePath);
+        const QFileInfo info(fullPath);
+        if (!info.isFile() || info.size() <= 0) {
+            report.issues.append({QStringLiteral("file_missing"), coordinate, relativePath});
+        }
+    }
+    report.ok = report.issues.isEmpty();
+    return report;
+}
 
 QList<ExpectedFile> plan(const QJsonObject &mergedJson, const QString &versionId,
                          const QList<Library> &libraries, const AssetIndex &assetIndex) {
@@ -199,27 +411,20 @@ QList<ExpectedFile> plan(const QJsonObject &mergedJson, const QString &versionId
                       lib.size, Group::Libraries});
     }
 
-    // ③ 资源索引那个 json。url / id 有一个是空的时候装配侧一句都不下（downloadAssets()
-    // 开头那条早退），所以这里也不列 —— 列了就是无中生有的一条"缺文件"。
+    const QString assetsRoot = AppPaths::assetsDir();
+    const QString indexId = AssetNames::localIndexId(assetsRoot, assetIndex.id, assetIndex.sha1, assetIndex.size);
+    const QString indexPath = indexId.isEmpty() ? QString() : AssetNames::indexPath(assetsRoot, indexId);
     if (!assetIndex.id.isEmpty() && !assetIndex.url.isEmpty()) {
         files.append({QCoreApplication::translate("VersionIntegrity", "资源索引 %1").arg(assetIndex.id),
-                      AppPaths::assetsDir() + QStringLiteral("/indexes/") + assetIndex.id
-                          + QStringLiteral(".json"),
-                      assetIndex.sha1, assetIndex.size, Group::AssetIndex});
+                      indexPath, assetIndex.sha1.toLower(), assetIndex.size, Group::AssetIndex});
     }
 
-    // ④ 资源对象（索引里那份 objects 表）。这是这一层**唯一**的读盘：读的就是上面那条
-    // 索引文件。读不出来（不存在、或者不是 json）时一条都不列 —— 索引缺了这件事本身
-    // 已经在清单上了，用户修它就够，不用再叠 3000 条"资源对象 xx 缺失"的噪声。
-    if (!assetIndex.id.isEmpty()) {
-        QFile indexFile(AppPaths::assetsDir() + QStringLiteral("/indexes/") + assetIndex.id
-                        + QStringLiteral(".json"));
-        if (indexFile.open(QIODevice::ReadOnly)) {
-            QJsonParseError parseError;
-            const QJsonDocument doc = QJsonDocument::fromJson(indexFile.readAll(), &parseError);
-            if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
-                appendAssetObjects(files, doc.object().value(QStringLiteral("objects")).toObject());
-            }
+    // 索引校验失败时，只报告索引本身。等补全后再查这份索引实际需要的资源。
+    if (!indexPath.isEmpty()) {
+        const auto bytes = AssetNames::readIndex(indexPath);
+        if (AssetNames::matchesIndex(bytes, assetIndex.sha1, assetIndex.size)) {
+            const auto doc = QJsonDocument::fromJson(bytes);
+            appendAssetObjects(files, doc.object().value(QStringLiteral("objects")).toObject());
         }
     }
 

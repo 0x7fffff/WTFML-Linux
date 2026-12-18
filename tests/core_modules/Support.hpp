@@ -641,9 +641,12 @@ void runJavaReleaseParseTests();
 // ---------------------------------------------------------------------------
 // 补充：Program Files 兜底扫描（GlobalJavaSettings::findJavaInRoots）
 //
-// 只枚举目录、根目录去重、读得到 release 就不起进程、同一路径第二次走缓存 —— 四条都在
-// 临时目录里摆一棵假的 Program Files 树来验。其中的 java.exe 是普通文本文件，所以
-// "谁退回了"每次冷启 JVM"那条老路"这件事，是能被断言出来的，不用靠真机上的 Java。
+// 只枚举目录、根目录去重、读得到 release 就不起进程、同一路径第二次走缓存、不是 PE 映像的
+// java.exe 一次进程都不起、起进程挂住时整趟扫描按时返回 —— 这几条都在临时目录里摆一棵假的
+// Program Files 树来验。要"起进程"的两条各有一种做法：④ 用**真的可执行文件**（测试程序自己
+// 的拷贝，收到 `-version` 就返回非零）；⑥ 用**注入的探针**（`ScanOptions::verify`）。
+// 别拿文本文件当假 exe 去真起进程 —— 那件事的结果跟着机器走（2026-12-05 ci-core 就是那么
+// 卡死的，见那个 .cpp 里 ⑤ 的注释）。
 // ---------------------------------------------------------------------------
 void runJavaCommonLocationsScanTests();
 
@@ -1686,6 +1689,8 @@ void runQuickPlayTests(const QString &metaDir);
 // 是个定值 —— 这一条是整个文件里唯一能钉住"时间那一格长什么样"的办法。
 void runErrorReportTests();
 int runLaunchScriptExportTests();
+/// 启动包装器（wrapper）：拆词 / 校验 / 与控制台命令合成（见 launcher/LaunchWrapper.hpp）。
+void runLaunchWrapperTests(const QString &sandbox);
 
 // =========================================================================
 // ZJ. 「复制实例」和「导入世界 / 世界改名」
@@ -1794,6 +1799,14 @@ void runNativesMarkerTests();
 // T19.15 —— 那边立着真 MainWindow、真 VersionManager。
 // ============================================================================
 void runVersionIntegrityTests();
+
+// ============================================================================
+// ZMC. 文件缺失提示转发给智能体的全量正文（MissingFilesContext）
+//
+// 界面上那句提示只列前 8 条问题、前 10 条失败路径；交给智能体的那一份要全部在，
+// 而且不带下载地址。这一节钉的就是「一条不少」和「不转发地址」这两条。
+// ============================================================================
+void runMissingFilesContextTests();
 
 // ============================================================================
 // ZP. 游戏异常退出那几句话
@@ -2278,6 +2291,7 @@ void runToolboxExtraTests();
 // 轮询间隔由 EndpointOverrides 压到毫秒级，所以整节几百毫秒就够。
 // ---------------------------------------------------------------------------
 void runMicrosoftLoginTests();
+void runAuthlibTests();
 
 // ---------------------------------------------------------------------------
 // ZO. 「同时最多下几个」那几档（并发数预设）
@@ -2498,6 +2512,7 @@ void runStartupDiagnosisTests();
 
 // 「这块盘还在不在」那一句判据：正常卷不许误报，盘没了必须说得出话。
 void runStorageAvailabilityTests();
+void runElevationTests();
 
 void runTransferPlannerTests();
 void runOperationReportTests();

@@ -475,9 +475,24 @@ void AgentLoop::beginRequest(bool isRetry) {
     }
 
     AgentContextReport report;
-    const QList<Agent::Message> context = AgentContextBuilder::build(
+    QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, maxOutput,
         &report, tools, echoReasoning, estimateCalibration());
+    // #389：把附件解析成请求里那一份。`context` 已经是副本，不改 `m_history`；
+    // 读不到的留空，请求构造时降级成占位文本。压缩请求走 `requestMessages()` 的文本转录，不经过这里。
+    if (m_config.resolveAttachment) {
+        for (Agent::Message &message : context) {
+            if (message.attachments.isEmpty()) continue;
+            message.inlinePayloads.clear();
+            message.inlinePayloads.reserve(message.attachments.size());
+            for (const Agent::Attachment &attachment : message.attachments) {
+                QString payload;
+                QString problem;
+                const bool ok = m_config.resolveAttachment(attachment, &payload, &problem);
+                message.inlinePayloads.append(ok ? payload : QString());
+            }
+        }
+    }
 
     // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
     // 自己就放不下，交给下面的 overBudget 判断。
@@ -961,6 +976,12 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
             if (!result.error.isEmpty()) body.insert(QStringLiteral("error"), result.error.toJson());
             content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
         }
+    }
+    // 自动附上的 skill 正文（#317 E1）走 `attachedSkills`：在截断/落 artifact 之后才拼进正文，
+    // 所以超过工具结果上限也不会被截掉，也不会把整份结果挤成 artifact。
+    if (!result.attachedSkills.isEmpty()) {
+        body.insert(QStringLiteral("attachedSkills"), result.attachedSkills);
+        content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
     }
     toolMessage.content = content;
     m_history.append(toolMessage);

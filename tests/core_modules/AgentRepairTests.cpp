@@ -6,12 +6,16 @@
 #include "Support.hpp"
 
 #include "agent/AgentAutoSafe.hpp"
+#include "agent/AgentDiagnosticProjection.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentSkill.hpp"
 #include "agent/AgentTestLaunch.hpp"
+#include "agent/AgentWorkflow.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 
 #include <QDateTime>
@@ -23,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace {
 
@@ -43,10 +48,12 @@ void writeFile(const QString &path, const QByteArray &bytes) {
 class FakeRepairHost final : public AgentRepairHost {
 public:
     bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const AgentRepairBudgetRequest &budget,
                           const BeginCompletion &done, QString *problem) override {
         Q_UNUSED(problem);
         beginInstance = instanceId;
         beginScopes = scopes;
+        beginBudget = budget;
         beginDone = done;
         return true;
     }
@@ -58,10 +65,25 @@ public:
         finishDone = done;
         return true;
     }
+    /// 预检：默认不接（与产品外的宿主一致），打开后按 `measuredScopeBytes` 回范围大小。
+    bool measureTransaction(const QString &instanceId, const QStringList &scopes,
+                            qint64 *scopeBytes, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(scopes);
+        if (!measureSupported) {
+            if (problem != nullptr) *problem = QStringLiteral("宿主不支持预算预检。");
+            return false;
+        }
+        if (scopeBytes != nullptr) *scopeBytes = measuredScopeBytes;
+        return true;
+    }
 
     QString beginInstance;
     QStringList beginScopes;
+    AgentRepairBudgetRequest beginBudget;
     BeginCompletion beginDone;
+    bool measureSupported = false;
+    qint64 measuredScopeBytes = 0;
     QString finishTransactionId;
     bool finishCommit = false;
     FinishCompletion finishDone;
@@ -689,5 +711,334 @@ void runAgentRepairTests() {
                   QFileInfo::exists(store.recordPath(oldFailed)),
               "★ 清理：audit.json 和事务记录都保留");
     }
+
+    // ---------- 预算判定：按实测范围自动批，超自动上限要用户确认，超硬上限不批 ----------
+    {
+        const AgentRepairBudget::Decision autoGrant =
+            AgentRepairBudget::decide(100LL * 1024 * 1024, 0);
+        check(autoGrant.ok && autoGrant.grantedBy == QStringLiteral("auto") &&
+                  !autoGrant.needsUserConfirm &&
+                  autoGrant.grantBytes == AgentRepairBudget::kDefaultBytes,
+              "预算：省略 diskBudgetMb 时按实测自动批（不低于 512 MB）");
+
+        const AgentRepairBudget::Decision raised =
+            AgentRepairBudget::decide(1024LL * 1024 * 1024, 100);
+        check(raised.ok && raised.grantedBy == QStringLiteral("model") &&
+                  raised.grantBytes == 1024LL * 1024 * 1024 + 256LL * 1024 * 1024,
+              "★ 预算：显式预算小于实测时抬到实测（1 GB 范围要 1280 MB）");
+
+        const AgentRepairBudget::Decision overAuto =
+            AgentRepairBudget::decide(100LL * 1024 * 1024, 16384);
+        check(overAuto.ok && overAuto.needsUserConfirm &&
+                  overAuto.grantedBy == QStringLiteral("user") &&
+                  overAuto.grantBytes == 16384LL * 1024 * 1024,
+              "预算：批到的预算超过自动上限时要用户确认");
+
+        const AgentRepairBudget::Decision tooBig =
+            AgentRepairBudget::decide(40LL * 1024 * 1024 * 1024, 0);
+        check(!tooBig.ok && tooBig.errorCode == QStringLiteral("budget_exceeded"),
+              "预算：范围超过硬上限不批");
+    }
+
+    // ---------- 基线预算：按批到的预算判超限，实测范围大小回给调用方 ----------
+    {
+        const QString budgetSource = temp.filePath(QStringLiteral("budget-source"));
+        writeFile(budgetSource + QStringLiteral("/mods/a.jar"), QByteArray(100, 'a'));
+        writeFile(budgetSource + QStringLiteral("/mods/b.jar"), QByteArray(200, 'b'));
+        const QStringList budgetScopes{QStringLiteral("mods")};
+        QString budgetProblem;
+        qint64 measured = 0;
+        check(AgentRepairTransactionStore::measureScope(budgetSource, budgetScopes, &measured,
+                                                        &budgetProblem) &&
+                  measured == 300,
+              "基线预算：measureScope 只 stat 不哈希", budgetProblem);
+        qint64 captured = 0;
+        const QJsonObject overBudget = AgentRepairTransactionStore::captureBaseline(
+            budgetSource, budgetScopes, &budgetProblem, 100, &captured);
+        // 遍历顺序不保证：超限那一次停在哪一个文件之后不确定，只断言它确实超了并回传了实测值。
+        check(overBudget.isEmpty() && !budgetProblem.isEmpty() && captured > 100,
+              "★ 基线预算：范围超过预算时拒绝并回实测大小", budgetProblem);
+        budgetProblem.clear();
+        const QJsonObject withinBudget = AgentRepairTransactionStore::captureBaseline(
+            budgetSource, budgetScopes, &budgetProblem, 1024, &captured);
+        check(!withinBudget.isEmpty() && budgetProblem.isEmpty() && withinBudget.size() == 2 &&
+                  captured == 300,
+              "基线预算：预算够时照常记基线", budgetProblem);
+    }
+
+    // ---------- 失败事务不占实例：没记下基线的 failed 不挡下一个 repair.begin ----------
+    {
+        AgentRepairTransactionStore blockStore(temp.filePath(QStringLiteral("block-transactions")));
+        AgentRepairTransactionRecord legacy;
+        legacy.id = AgentRepairTransactionStore::newId();
+        legacy.instanceId = QStringLiteral("legacy-instance");
+        legacy.workspaceId = QStringLiteral("ws-legacy");
+        legacy.state = QStringLiteral("failed");
+        QString blockProblem;
+        check(blockStore.create(legacy, &blockProblem), "事务：旧版失败记录创建", blockProblem);
+        check(!blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "★ 事务：没记下基线的 failed 不占实例（不必先回滚）");
+        legacy.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        check(blockStore.save(legacy, &blockProblem), "事务：失败记录补上基线", blockProblem);
+        check(blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "事务：记下基线的 failed 仍占实例");
+        check(blockStore.updateState(legacy.id, QStringLiteral("cancelled"), QString(),
+                                     &blockProblem),
+              "事务：失败记录收尾", blockProblem);
+        check(!blockStore.activeForInstance(legacy.instanceId, nullptr, &blockProblem),
+              "事务：cancelled 不占实例");
+    }
+
+    // ---------- 工具：diskBudgetMb 接线、预算失败归码、超自动上限的卡不自动放行 ----------
+    {
+        FakeRepairHost budgetHost;
+        FakeLaunchHost budgetLaunchHost;
+        AgentRepairToolEngine budgetEngine(
+            &budgetHost, &budgetLaunchHost, [](QString *contextProblem) {
+                if (contextProblem != nullptr) contextProblem->clear();
+                AgentToolContext ctx = testContext();
+                ctx.instanceId = QStringLiteral("budget-instance");
+                return ctx;
+            });
+        bool budgetDelivered = false;
+        AgentToolResult budgetResult;
+        budgetEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            budgetDelivered = true;
+            budgetResult = value;
+        });
+
+        const AgentToolResult zero = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}},
+                        {QStringLiteral("diskBudgetMb"), 0}}));
+        check(zero.status == AgentToolResult::Status::Error &&
+                  zero.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "预算：diskBudgetMb 低于下限被拒", zero.summary);
+
+        AgentToolResult wired = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}},
+                        {QStringLiteral("diskBudgetMb"), 2048}}));
+        check(wired.status == AgentToolResult::Status::ApprovalRequired, "预算：begin 先审批");
+        wired = budgetEngine.resolveApproval(
+            wired.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(budgetHost.beginBudget.requestedMb == 2048 && !budgetHost.beginBudget.userConfirmed,
+              "★★ 预算：diskBudgetMb 真的传到了宿主（以前这个参数是空转的）");
+        AgentRepairBeginResult granted;
+        granted.ok = true;
+        granted.transactionId = QStringLiteral("tx-budget");
+        granted.workspaceId = QStringLiteral("ws-budget");
+        granted.scopeBytes = 962572667;
+        granted.budgetBytes = 2048LL * 1024 * 1024;
+        granted.grantedBy = QStringLiteral("model");
+        budgetHost.beginDone(granted);
+        check(budgetDelivered && budgetResult.status == AgentToolResult::Status::Ok &&
+                  budgetResult.data.value(QStringLiteral("budgetBytes")).toDouble() ==
+                      double(2048LL * 1024 * 1024) &&
+                  budgetResult.data.value(QStringLiteral("grantedBy")).toString() ==
+                      QStringLiteral("model"),
+              "预算：begin 结果带上批到的预算与来源");
+
+        budgetDelivered = false;
+        AgentToolResult refused = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        budgetEngine.resolveApproval(
+            refused.approval.value(QStringLiteral("approvalId")).toString(), true);
+        AgentRepairBeginResult overBudget;
+        overBudget.ok = false;
+        overBudget.problem = QStringLiteral("事务范围 918 MB 超过本次预算 512 MB。");
+        overBudget.errorCode = QStringLiteral("budget_exceeded");
+        overBudget.scopeBytes = 962572667;
+        budgetHost.beginDone(overBudget);
+        check(budgetDelivered && budgetResult.status == AgentToolResult::Status::Error &&
+                  budgetResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("budget_exceeded"),
+              "★★ 预算：begin 失败按 budget_exceeded 归类（不再一律报完整性失败）",
+              budgetResult.data.value(QStringLiteral("errorCode")).toString());
+
+        budgetHost.measureSupported = true;
+        budgetHost.measuredScopeBytes = 40LL * 1024 * 1024 * 1024;
+        const AgentToolResult tooBig = budgetEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        check(tooBig.status == AgentToolResult::Status::Error &&
+                  tooBig.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("budget_exceeded") &&
+                  !tooBig.approval.contains(QStringLiteral("approvalId")),
+              "★ 预算：范围超过硬上限直接拒，不弹审批卡", tooBig.summary);
+
+        budgetHost.measuredScopeBytes = 12LL * 1024 * 1024 * 1024;
+        AgentWorkflow budgetWorkflow;
+        budgetWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine budgetComposite;
+        budgetComposite.addEngine(&budgetEngine);
+        budgetComposite.setWorkflow(&budgetWorkflow);
+        budgetComposite.setPermissionMode(AgentPermissionMode::Full);
+        const AgentToolResult confirmCard = budgetComposite.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QString confirmId =
+            confirmCard.approval.value(QStringLiteral("approvalId")).toString();
+        check(confirmCard.status == AgentToolResult::Status::ApprovalRequired &&
+                  confirmCard.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool() &&
+                  !confirmId.isEmpty(),
+              "★★ 预算：超过自动上限的卡不自动放行（完全访问档也留着）", confirmCard.summary);
+        check(!budgetComposite.pendingApprovalAllowsNow(confirmId),
+              "预算：切档重算也不替用户点预算确认卡");
+        budgetComposite.cancelPending();
+    }
+
+
+    // ---------------------------------------------------------------- M1：verify 失败摘要优先给真因
+    {
+        AgentRepairTransactionRecord failureRecord = record;
+        failureRecord.id = AgentRepairTransactionStore::newId();
+        failureRecord.workspaceId = QStringLiteral("ws-verify-failure");
+        failureRecord.state = QStringLiteral("ready");
+        failureRecord.verification = {};
+        check(defaultStore.create(failureRecord, &problem),
+              "事务：验证失败摘要夹具创建", problem);
+
+        FakeRepairHost failureRepairHost;
+        FakeLaunchHost failureLaunchHost;
+        AgentRepairToolEngine failureEngine(&failureRepairHost, &failureLaunchHost,
+                                            [](QString *contextProblem) {
+                                                if (contextProblem != nullptr) contextProblem->clear();
+                                                return testContext();
+                                            });
+        bool failureDelivered = false;
+        AgentToolResult failureResult;
+        failureEngine.setCompletionSink(
+            [&](const Agent::ToolCall &, const AgentToolResult &value) {
+                failureDelivered = true;
+                failureResult = value;
+            });
+        const AgentToolResult failureStart = failureEngine.invoke(
+            callFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"), failureRecord.id}}));
+        check(failureStart.status == AgentToolResult::Status::Pending,
+              "事务：验证失败摘要夹具进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.launchId = QStringLiteral("launch-verify-fail");
+        failed.workspaceId = QStringLiteral("ws-verify-failure");
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult failedRun;
+        failedRun.processStarted = true;
+        failedRun.startupPhase = QStringLiteral("exited");
+        failedRun.logTail = QStringLiteral(
+            "[stderr] java.io.UncheckedIOException: java.io.IOException: Invalid paths argument, "
+            "contained no existing paths: [C:\\game\\libraries\\net\\minecraft\\client\\client-1.20.1-srg.jar]\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings findings =
+            AgentDiagnosticProjection::launchFailureFindings(failedRun.logTail);
+        failedRun.failureSummary = findings.summary;
+        failedRun.failureSignals = findings.failureSignals;
+        failed.runs.append(failedRun);
+        failureLaunchHost.launchDone(failed);
+        check(failureDelivered && failureResult.status == AgentToolResult::Status::Error,
+              "事务：验证失败结果交付");
+        check(failureResult.summary.contains(QStringLiteral("Invalid paths argument")) &&
+                  failureResult.summary.contains(QStringLiteral("client-1.20.1-srg.jar")),
+              "事务：verify 失败摘要直接给出核心库缺失真因", failureResult.summary);
+        check(failureResult.data.value(QStringLiteral("failureSummary")).toString().contains(
+                  QStringLiteral("Invalid paths argument")) &&
+                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "事务：verify 结果 data 带 failureSummary/failureSignals");
+        check(defaultStore.updateState(failureRecord.id, QStringLiteral("rolled_back"), QString(),
+                                       &problem),
+              "事务：验证失败摘要夹具收尾", problem);
+    }
+    // ---------- M7：repair.verify 显式保留工作区（keepWorkspaceOnFailure） ----------
+    {
+        AgentRepairTransactionRecord keepRecord = record;
+        keepRecord.id = AgentRepairTransactionStore::newId();
+        keepRecord.instanceId = QStringLiteral("keep-instance-") +
+                                QUuid::createUuid().toString(QUuid::WithoutBraces);
+        keepRecord.workspaceId = QStringLiteral("ws-keep");
+        keepRecord.state = QStringLiteral("ready");
+        keepRecord.verification = {};
+        AgentRepairTransactionStore keepStore;
+        check(keepStore.create(keepRecord, &problem), "M7 keepWorkspace：事务夹具创建", problem);
+
+        FakeRepairHost keepRepairHost;
+        FakeLaunchHost keepLaunchHost;
+        AgentRepairToolEngine keepEngine(&keepRepairHost, &keepLaunchHost,
+                                         [](QString *contextProblem) {
+                                             if (contextProblem != nullptr) contextProblem->clear();
+                                             AgentToolContext ctx = testContext();
+                                             ctx.instanceId = QStringLiteral("keep-instance");
+                                             return ctx;
+                                         });
+        AgentAutoSafe::Authorizer keepSafe;
+        keepSafe.enable(QStringLiteral("keep-instance"), QStringLiteral("session-keep"),
+                        QDateTime::currentDateTimeUtc());
+        keepEngine.setAutoSafe(&keepSafe);
+        bool keepDelivered = false;
+        AgentToolResult keepResult;
+        keepEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            keepDelivered = true;
+            keepResult = value;
+        });
+        const AgentToolResult keepVerify = keepEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("keepWorkspaceOnFailure"), true}}));
+        check(keepVerify.status == AgentToolResult::Status::Pending,
+              "M7 keepWorkspace：verify 进入等待", keepVerify.summary);
+        AgentTestLaunchSummary keepFailed;
+        keepFailed.ok = false;
+        keepFailed.launchId = QStringLiteral("launch-keep");
+        keepFailed.workspaceId = keepRecord.workspaceId;
+        keepFailed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult keepRun;
+        keepRun.processStarted = true;
+        keepRun.crashed = true;
+        keepFailed.runs.append(keepRun);
+        keepLaunchHost.launchDone(keepFailed);
+
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Error &&
+                  keepResult.data.value(QStringLiteral("workspaceKept")).toBool() &&
+                  keepResult.data.value(QStringLiteral("autoRollback")).toObject()
+                          .value(QStringLiteral("skipped")).toBool() &&
+                  keepResult.data.value(QStringLiteral("autoRollback")).toObject()
+                          .value(QStringLiteral("reason")).toString() ==
+                      QStringLiteral("keepWorkspaceOnFailure") &&
+                  keepResult.data.value(QStringLiteral("transactionState")).toString() ==
+                      QStringLiteral("failed"),
+              "M7 keepWorkspace：失败结果标 workspaceKept 与 skipped 的自动回滚",
+              keepResult.summary);
+        check(keepRepairHost.finishTransactionId.isEmpty(),
+              "M7 keepWorkspace：显式保留工作区时不触发自动回滚",
+              keepRepairHost.finishTransactionId);
+        AgentRepairTransactionRecord keepStored;
+        check(keepStore.load(keepRecord.id, &keepStored, &problem) &&
+                  keepStored.state == QStringLiteral("failed"),
+              "M7 keepWorkspace：事务状态落 failed", keepStored.state);
+
+        // failed 但工作区仍在的事务随后能用 repair.finish(rollback) 收尾。
+        keepDelivered = false;
+        const AgentToolResult keepRollback = keepEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(keepRollback.status == AgentToolResult::Status::Pending &&
+                  keepRepairHost.finishTransactionId == keepRecord.id &&
+                  !keepRepairHost.finishCommit,
+              "M7 keepWorkspace：failed 事务仍可发起 rollback", keepRollback.summary);
+        AgentRepairFinishResult keepFinish;
+        keepFinish.ok = true;
+        keepFinish.committed = false;
+        keepFinish.transactionId = keepRecord.id;
+        keepRepairHost.finishDone(keepFinish);
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Ok &&
+                  keepResult.summary.contains(QStringLiteral("回滚")),
+              "M7 keepWorkspace：rollback 收尾成功", keepResult.summary);
+        check(keepStore.updateState(keepRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "M7 keepWorkspace：夹具收尾", problem);
+    }
+
 
 }

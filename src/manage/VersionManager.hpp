@@ -144,6 +144,10 @@ public:
      */
     static QList<LatestVersion> latestVersions(const QList<MinecraftVersion> &versions);
 
+    /// 「最新版本」里一条的说明（第二行小字）：「最新正式版，发布于 2026-09-15」；
+    /// 清单里没有发布时间就只写类别。
+    static QString latestVersionNote(const LatestVersion &entry);
+
     /// 走 downloadManager 手上那份（界面用的）。
     QList<LatestVersion> availableLatestVersions() const;
 
@@ -209,6 +213,18 @@ public:
      */
     void repairVersionFiles(const QString &versionId,
                             const QStringList &flaggedPaths = QStringList());
+
+    /// 上一次收尾的那一批里**失败的全部作业**（成功的一批是空表）。
+    ///
+    /// 界面那句提示只列前 10 条（见 `onAllDownloadsFinished()`），「询问智能体」要的是全部；
+    /// 下载器自己那一份会被下一批 `beginBatch()` 清空，所以在这里留一份快照。
+    /// @param versionId 非空时只认这一批就是这个版本的清单。补全被早退拦下（磁盘不可用 /
+    ///        下载器忙 / 版本 json 读不出）时压根没有批次，不能把上一批别的实例的清单报成
+    ///        “这一批”的；漏传 = 不按版本过滤。
+    QList<DownloadManager::FailedJob> lastBatchFailures(const QString &versionId = QString()) const {
+        if (!versionId.isEmpty() && versionId != m_lastBatchVersionId) return {};
+        return m_lastBatchFailures;
+    }
 
     /**
      * @brief 预取 GTNH 首启 MCLib / AssetDirector 要的资源（2.1.6b）。
@@ -428,7 +444,7 @@ public:
      * 【Forge / NeoForge】它们装出来的东西里有**二进制补丁**（拿原版的客户端 jar 打出一份
      * srg 名 jar、再打出一份 client jar），不是靠下载能凑出来的，所以这条路是：
      * 1. 拉版本表（Forge 是 promotions_slim.json、NeoForge 是 maven-metadata.xml）→ 挑一个；
-     * 2. 把它们的安装器 jar 下到 <数据目录>/cache/installers/；
+     * 2. 把它们的安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/；
      * 3. **另起一个 Java 进程**跑 `java -jar <安装器> --installClient <游戏目录>`
      * （异步 QProcess + 心跳 + 硬超时，见 runInstaller）；
      * 4. 核对它留下的那份版本 json（目录名与 inheritsFrom，见 checkInstallerResult）；
@@ -443,7 +459,7 @@ public:
      * 1. 拉版本表（下载源是镜像就问 BMCLAPI 的 JSON 接口，否则读官方那 203 KB 的下载页）
      * → 挑一个**正式版**（两边的挑法不一样，见那两个纯函数）；
      * 2. 官方源还多一步：真文件在广告页后面，先把它那条带 token 的地址抠出来；
-     * 3. 安装器 jar 下到 <数据目录>/cache/installers/（和 Forge 共用一个缓存目录）；
+     * 3. 安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/（和 Forge 共用一个缓存目录）；
      * 4. **先把原版补齐** —— 安装器要拿原版的客户端 jar 当输入，这一点和 Forge
      * （装完再补）正好相反；
      * 5. 在系统临时目录里建一个**假的 .minecraft**（原版的 json / jar 各拷一份进去，
@@ -537,14 +553,14 @@ public:
                             const QList<ResourceFile> &instanceFiles = {});
 
     /**
-     * @brief 为实例升级/换版本在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     * @brief 为实例升级/换版本在隔离暂存目录 `versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>/`
      *        准备纯原版扁平核心，全程不在 `versions/` 下新建或改动任何目录。
      */
     void prepareStagedVanillaCore(const QString &stageId, const QString &stageDir,
                                   const QString &gameVersion);
 
     /**
-     * @brief 为实例升级/换加载器在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     * @brief 为实例升级/换加载器在隔离暂存目录 `versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>/`
      *        准备带加载器的扁平核心，全程不在 `versions/` 下新建或改动任何目录。
      */
     void prepareStagedLoaderCore(const QString &stageId, const QString &stageDir,
@@ -669,6 +685,11 @@ public:
     /// NOTE: 装加载器 / 装带名字的实例 / 导入整合包这三条路在"拉版本表、拉 profile"的
     /// 前奏里还没开批次，那几段要靠调用方自己记的实例名（见 installingVersionIds()）。
     QString busyVersionId() const;
+
+    /// 当前这一批资源下载**真正会写**的绝对路径（空 = 不是在资源下载，或者这一批
+    /// 没有登记路径）。实例文件页的启用/禁用拿它做路径级冲突判断：只挡这几个文件，
+    /// 同一个实例里其它模组仍可切换。
+    QSet<QString> activeResourceDownloadPaths() const;
 
     // 下载源：官方 / 镜像。转发给内部的 DownloadManager，界面只跟这一层打交道。
     // 改完立刻对**之后发出的**请求生效：库和客户端 jar 的地址在批次开头一次算完，那部分
@@ -847,12 +868,13 @@ public:
     QString instanceMinecraftVersion(const QString &instanceId) const;
 
     /**
-     * @brief 实例自己那份（**没合并过**的）json 里写的 `clientVersion`；没有就是空串。
+     * @brief 实例的 json（**没合并过**那一份）里写的 `clientVersion`；没有就是空串。
      *
      * PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出它基于哪个原版：
      * 它们的 `id` 是用户起的名字、`inheritsFrom` 是空的。`instanceMinecraftVersion()` 的
      * 最后一档读的就是它；调用方（智能体的实例事实）拿它区分版本是「清单认账的目录名」还是
-     * 「json 自己写的」。**这里不做清单校验**，只原样回读。
+     * 「json 自己写的」。合并型实例有时把这一格写在链中间：这里沿 `inheritsFrom` 往上找。
+     * **不做清单校验**，只原样回读。
      */
     QString instanceClientVersion(const QString &instanceId) const;
 
@@ -908,7 +930,7 @@ public:
      * · 实例设置里「模组」那一页灰着勾不上（用户 报的：`海波篮子` 是
      * Fabric 0.19.5、mods/ 里 48 个 jar 连 litematica 都有，却被判成"没有模组加载器"）；
      * · 实例行前面那个标志画成草方块（见 defaultInstanceMark()）；
-     * · 自动归类把 67 个实例全扔进「原版」组，而「可安装mod」永远是空的
+     * · 自动归类把 67 个实例全扔进「原版」组，而「可装模组」永远是空的
      * （见 defaultGroupIdFor()）—— 和 那个 `type` 的 bug 是同一个形状；
      * · 装模组时"加载器对不上"那一道闸恒不放行（见 MainWindow::instanceModsUsable()）。
      *
@@ -1052,6 +1074,8 @@ public:
     // 缓存，下载路径用的仍是原始的 —— 写进磁盘的必须是原样的 json，不能是我们合并出来的
     // 那一份（加载器的安装器、别的启动器都按原样读它）。见 rawVersionJson()。
     QJsonObject getVersionJson(const QString &versionId) const;
+    /// 合并后的启动清单，包含运行库安全修补。供启动、体检和补全共用。
+    QJsonObject runtimeVersionJson(const QString &versionId) const;
 
     // 把上面说的那**两个按 id 缓存的表**一起丢掉（`versionJsons` / `mergedVersionJsons`）。
     //
@@ -1063,6 +1087,15 @@ public:
     // 全程用的是上一份目录里那份 json（classpath / natives / javaVersion / assetIndex
     // 全按它算），而游戏自己去读新目录的 json。详见 .cpp 里那段。
     void clearVersionJsonCache();
+
+    /// 丢掉**某一个版本**的 json / meta 缓存：有人直接在盘上改了 `versions/<id>/` 里的
+    /// `<id>.json` 或 `wtfml.meta` 之后喊这一句（智能体 `loader.attach` / `loader.rollback`
+    /// 走的就是这条路）。不喊的症状：合并结果与加载器识别仍按旧 json 算，
+    /// 切完加载器之后实例行与启动参数还是旧的。
+    ///
+    /// NOTE: `wtfml.meta` 那张表自己会比修改时刻与字节数，但同长度重写（只改版本号那几位）
+    /// 可能落在同一个时间戳粒度里 —— 这里直接把那格丢掉，不靠那个判据。
+    void invalidateVersionCache(const QString &versionId);
 
     // 这个版本的继承链有没有问题：没问题返回空串，有问题返回给用户看的一句话（父版本
     // 没装 / 链成环 / 链太长）。
@@ -1536,7 +1569,7 @@ private:
         /// 安装器 jar 要下的地址，以及它落在盘上的哪个文件。两条路都在拉完版本表时填好。
         QString installerUrl;
         QString installerPath;
-        /// 它在 cache/installers/ 里叫什么名字。
+        /// 它在 versions/.wtfml/cache/installers/ 里叫什么名字。
         ///
         /// 为什么不从 installerUrl 的最后一段取（Forge/NeoForge 就是那么干的）：OptiFine
         /// 走镜像源时那个地址的最后两段是 `type`/`patch`（`/optifine/1.18.2/HD_U/H9`），
@@ -1563,7 +1596,7 @@ private:
 
         /// 扁平单目录输出目标（空 = 独立调用 installLoaderVersion()，落到 versions/<loaderId>/）。
         /// 整合包 / 命名加载器指定 targetId=实例名、targetDir=versions/<实例名>；
-        /// 实例升级指定 targetId=<uuid>、targetDir=cache/instance-upgrades/core-staging/<uuid>。
+        /// 实例升级指定 targetId=<uuid>、targetDir=versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>。
         QString targetId;
         QString targetDir;
         /// 是否在 finishLoaderInstall() 时写入 wtfml.meta（外层整合包/命名安装/升级自管 meta 时为 false）。
@@ -1572,7 +1605,7 @@ private:
         QJsonObject vanillaJson;
         /// 加载器 profile json（仅保存在内存，用于与 vanillaJson 扁平合并）。
         QJsonObject loaderJson;
-        /// 外部安装器隔离工作区路径（<minecraftDir>/cache/loader-work/<uuid>）。
+        /// 外部安装器隔离工作区路径（<当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>）。
         QString workDir;
 
         bool active() const { return phase != Phase::Idle; }
@@ -1773,7 +1806,7 @@ private:
     /// @return 真的退了（调用方应当直接 return，等下一发回复）返回 true。
     bool retryInstallerListFromOfficial();
     void onInstallerListReply(QNetworkReply *reply, const QString &jobError, bool fromMirror);
-    // 把安装器 jar 下到 cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
+    // 把安装器 jar 下到 versions/.wtfml/cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
     void startInstallerDownload();
     // 前置检查 + 起那个 Java 子进程。**异步**：它不阻塞界面，结果由 onInstallerFinished 收。
     // Forge/NeoForge 会**先**探一次 `--help`（见 probeInstallerOptions），探完才跑真正的安装。
@@ -1823,7 +1856,7 @@ private:
     // （这一点和 Forge 装完再补正好相反）。判据和 startParentOrLoaderFiles() 一样：
     // 版本 json + 客户端 jar 两份文件都在。
     void prepareInstallerParent();
-    // 在 <minecraftDir>/cache/loader-work/<uuid>/ 中为 Forge / NeoForge / OptiFine 建立隔离工作区：
+    // 在 <当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>/ 中为 Forge / NeoForge / OptiFine 建立隔离工作区：
     // 写入最小 launcher_profiles.json、内存原版 json、同卷硬链/复制原版客户端 jar 及已有共享库，
     // 绝不触碰 versions/ 目录，绝不使用 junction。
     bool prepareLoaderWorkDir(QString *errorOut);
@@ -1948,6 +1981,9 @@ private:
         bool running = false;
         bool preserveExisting = false;
         QString label;
+        /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
+        /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
+        QSet<QString> targetPaths;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;
@@ -1970,6 +2006,11 @@ private:
         void reset() { *this = FailedBatch(); }
     };
     FailedBatch m_failedBatch;
+
+    /// 上一次收尾那一批失败作业的快照（见 `lastBatchFailures()`）。
+    QList<DownloadManager::FailedJob> m_lastBatchFailures;
+    /// `m_lastBatchFailures` 属于哪个版本（`onAllDownloadsFinished()` 收尾时记）。
+    QString m_lastBatchVersionId;
 
     /// 正在跑的那一趟「GTNH 首启资源预取」。同一时刻只可能有一趟（开批次前就问过
     /// `downloadManager->isBusy()`），所以一格就够。
@@ -2050,7 +2091,7 @@ private:
     /// 这个安装器认哪些命令行开关（探完 `--help` 才有结论；没探到时按"宁可信其有"）。
     InstallerOptions m_installerOptions;
     // 外部安装器（Forge / NeoForge / OptiFine）的隔离工作区路径与目录锁。
-    // 落在 <minecraftDir>/cache/loader-work/<uuid>/，装完或失败/析构时安全清理。
+    // 落在 <当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>/，装完或失败/析构时安全清理。
     QString m_loaderWorkDir;
     std::unique_ptr<QLockFile> m_loaderWorkLock;
     QTimer *installerTimer = nullptr;

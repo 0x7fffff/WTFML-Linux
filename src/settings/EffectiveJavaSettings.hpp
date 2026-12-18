@@ -2,7 +2,7 @@
  * @file EffectiveJavaSettings.hpp
  * @brief 「每实例设置」的覆盖层，以及把全局设置与覆盖合成一份**有效值**的纯函数。
  * @note 只依赖 QString / QJsonObject / <optional>，没有 QObject、不落盘、不弹窗 ——
- * 「启动五项」两级（跟随全局 / 自定义）的那套判断全在这里，验证工程直接链。
+ * 「启动项」两级（跟随全局 / 自定义）的那套判断全在这里，验证工程直接链。
  *
  * 三个层次，从下往上：
  * JavaSettingsOverride —— 一个实例在 wtfml.meta 里**存下来**的那几项覆盖；
@@ -24,7 +24,7 @@
 #include <optional>
 
 /**
- * @brief 一个实例对启动五项的覆盖。每一项独立：可以只覆盖 Xmx 而不碰别的。
+ * @brief 一个实例对启动项的覆盖。每一项独立：可以只覆盖 Xmx 而不碰别的。
  *
  * NOTE: 空串**也算有值**。「自定义 Java 路径、但还没填」和"跟随全局"必须分得开，
  * 否则用户清了路径框、点确定，再打开对话框时那一项会自己跳回「跟随全局」——
@@ -36,12 +36,16 @@ struct JavaSettingsOverride {
     std::optional<int> xms;
     std::optional<bool> autoMemory;
     std::optional<QString> extraJvmArgs;
+    /// 启动包装器（在 java 前面插的那条命令与参数）。空串**算有值**：这个实例明确
+    /// 不要包装器（全局配了它也不要）。和 javaPath 那条“空串 = 没指定”不同。
+    std::optional<QString> launchWrapper;
 
-    /// 五项一个都没覆盖（= 这个实例完全跟随全局）。启动路径拿它走"与无覆盖层
+    /// 几项一个都没覆盖（= 这个实例完全跟随全局）。启动路径拿它走"与无覆盖层
     /// 逐字节一致"的那条路。
     bool isEmpty() const {
         return !javaPath.has_value() && !xmx.has_value() && !xms.has_value() &&
-               !autoMemory.has_value() && !extraJvmArgs.has_value();
+               !autoMemory.has_value() && !extraJvmArgs.has_value() &&
+               !launchWrapper.has_value();
     }
 };
 
@@ -66,7 +70,33 @@ struct EffectiveJavaSettings {
     bool autoMemory = false;
     /// 给 JVM 的额外参数（空格分隔的一条串，要拆开用）。
     QString extraJvmArgs;
+    /// 垃圾回收器档位（键见 `javaGarbageCollectorKeys()`）。`default` = 不指定。
+    /// 全局那一层默认是 `g1`，和加这个选择器之前的默认 `-XX:+UseG1GC` 一致。
+    QString garbageCollector = QStringLiteral("default");
+    /// 启动包装器：在 java 前面插的命令与参数（一条串，由 `LaunchWrapper::parse()`
+    /// 拆）。空 = 没配，命令行与从前逐字一致。
+    QString launchWrapper;
 };
+
+/**
+ * @brief 垃圾回收器档位的全部键，按界面展示顺序排列。
+ *
+ * 持久化格式只认这几个串：`g1` / `zgc` / `shenandoah` / `parallel` / `serial` /
+ * `default`。`default` 不追加参数，交给 JVM 自己选。
+ */
+QStringList javaGarbageCollectorKeys();
+
+/// 把盘上读到的档位收成合法键；认不出来（含空串）退回 `default`。
+QString normalizeJavaGarbageCollector(const QString &mode);
+
+/**
+ * @brief 把档位翻成 JVM 参数。
+ *
+ * ZGC 从 Java 15 起可用、ShenandoahGC 从 Java 17 起可用；明确给了更老的
+ * 主版本时返回空表，不把一个旧 JVM 不认识的 `-XX:+Use...GC` 发出去导致起不来。
+ * 主版本 <= 0（调用方没给）时照发，调用方自己负责。
+ */
+QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersion);
 
 /**
  * @brief 把全局设置和某个实例的覆盖合成一份有效值。
@@ -90,6 +120,21 @@ struct EffectiveJavaSettings {
  */
 EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override);
+
+/**
+ * @brief 合成一次启动 / 导出要用的 Java 值，并把全局启动包装器接进来。
+ *
+ * 包装器存在 `LauncherSettings`（它和进程优先级同一层），**不在**
+ * `GlobalJavaSettings::effective()` 那份运行时值里。启动与导出两条路都走这一句，
+ * 不然设置页里配的全局包装器永远到不了命令行。
+ *
+ * @param global 全局运行时值（`GlobalJavaSettings::effective()`）。
+ * @param globalLaunchWrapper 全局包装器那一行（`LauncherSettings::launchWrapper()`）。
+ * @param override 这个实例的覆盖。
+ */
+EffectiveJavaSettings resolveLaunchSettings(const EffectiveJavaSettings &global,
+                                            const QString &globalLaunchWrapper,
+                                            const JavaSettingsOverride &override);
 
 /**
  * @brief wtfml.meta 里 javaPath 那个键的名字。
@@ -133,7 +178,7 @@ QJsonObject javaOverrideToJson(const JavaSettingsOverride &override);
  * @brief 一份覆盖 + 追加参数 → 这一次要交给 updateVersionMeta() 的**整批字段**。
  *
  * = javaOverrideToJson(override)，再补上追加参数那个键。写侧（「实例设置…」点确定）
- * 要的就这一份：五项是"跟随全局就删键"，追加参数是"没有就删键"。
+ * 要的就这一份：那些项是"跟随全局就删键"，追加参数是"没有就删键"。
  *
  * 单独抽出来是为了**验得了**：MainWindow::applyInstanceSettings() 收的是一个对话框
  * 引用，验证工程没法按名字驱动它（自定义类型进不了 Q_ARG），于是那半条"值 → 要写什么"

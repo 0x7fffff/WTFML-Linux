@@ -19,6 +19,9 @@ const QString kXmxField = QStringLiteral("xmx");
 const QString kXmsField = QStringLiteral("xms");
 const QString kAutoMemoryField = QStringLiteral("autoMemory");
 const QString kExtraJvmArgsField = QStringLiteral("extraJvmArgs");
+/// 启动包装器那一行（见 LauncherSettings::launchWrapper()：全局那一份在注册表，
+/// 实例覆盖写在这里）。
+const QString kLaunchWrapperField = QStringLiteral("launchWrapper");
 
 /// 下限，和 GlobalJavaSettings::setXmx()/setXms() 里那两个数一致（那边也是唯一出处，
 /// 这里重写一遍是因为那个类在 QObject 那一层、这个文件要能被不带 Qt Widgets 的
@@ -60,6 +63,32 @@ std::optional<int> readInt(const QJsonObject &meta, const QString &key) {
 
 QString javaPathMetaField() { return QStringLiteral("javaPath"); }
 
+QStringList javaGarbageCollectorKeys() {
+    return {QStringLiteral("g1"), QStringLiteral("zgc"), QStringLiteral("shenandoah"),
+            QStringLiteral("parallel"), QStringLiteral("serial"), QStringLiteral("default")};
+}
+
+QString normalizeJavaGarbageCollector(const QString &mode) {
+    const QString key = mode.trimmed().toLower();
+    return javaGarbageCollectorKeys().contains(key) ? key : QStringLiteral("default");
+}
+
+QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersion) {
+    const QString key = normalizeJavaGarbageCollector(mode);
+    if (key == QLatin1String("g1")) return {QStringLiteral("-XX:+UseG1GC")};
+    if (key == QLatin1String("parallel")) return {QStringLiteral("-XX:+UseParallelGC")};
+    if (key == QLatin1String("serial")) return {QStringLiteral("-XX:+UseSerialGC")};
+    if (key == QLatin1String("zgc")) {
+        if (javaMajorVersion > 0 && javaMajorVersion < 15) return {};
+        return {QStringLiteral("-XX:+UseZGC")};
+    }
+    if (key == QLatin1String("shenandoah")) {
+        if (javaMajorVersion > 0 && javaMajorVersion < 17) return {};
+        return {QStringLiteral("-XX:+UseShenandoahGC")};
+    }
+    return {};
+}
+
 EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override) {
     EffectiveJavaSettings result = global;
@@ -69,6 +98,11 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
     }
     if (override.extraJvmArgs.has_value()) {
         result.extraJvmArgs = *override.extraJvmArgs;
+    }
+    if (override.launchWrapper.has_value()) {
+        // 空串算有值（= 这个实例明确不要包装器），所以这里不做 isEmpty() 判断：
+        // 判了的话"实例关掉全局包装器"就会静默退回全局那一份。
+        result.launchWrapper = *override.launchWrapper;
     }
 
     // 内存这两个数要**一起**处理：先定 Xmx（它是 Xms 的上界），再夹 Xms。
@@ -81,12 +115,21 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
     return result;
 }
 
+EffectiveJavaSettings resolveLaunchSettings(const EffectiveJavaSettings &global,
+                                            const QString &globalLaunchWrapper,
+                                            const JavaSettingsOverride &override) {
+    EffectiveJavaSettings mergedGlobal = global;
+    mergedGlobal.launchWrapper = globalLaunchWrapper;
+    return resolveJavaSettings(mergedGlobal, override);
+}
+
 JavaSettingsOverride javaOverrideFromJson(const QJsonObject &meta) {
     JavaSettingsOverride override;
     override.javaPath = readString(meta, javaPathMetaField());
     override.xmx = readInt(meta, kXmxField);
     override.xms = readInt(meta, kXmsField);
     override.extraJvmArgs = readString(meta, kExtraJvmArgsField);
+    override.launchWrapper = readString(meta, kLaunchWrapperField);
 
     const QJsonValue autoMemory = meta.value(kAutoMemoryField);
     if (autoMemory.isBool()) {
@@ -114,6 +157,9 @@ QJsonObject javaOverrideToJson(const JavaSettingsOverride &override) {
     fields.insert(kExtraJvmArgsField, override.extraJvmArgs.has_value()
                                           ? QJsonValue(*override.extraJvmArgs)
                                           : QJsonValue(QJsonValue::Null));
+    fields.insert(kLaunchWrapperField, override.launchWrapper.has_value()
+                                           ? QJsonValue(*override.launchWrapper)
+                                           : QJsonValue(QJsonValue::Null));
     return fields;
 }
 

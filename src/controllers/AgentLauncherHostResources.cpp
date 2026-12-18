@@ -48,7 +48,7 @@ bool readLockedInstance(const QString &sessionId, AgentSessionMeta *meta,
         return false;
     }
     *meta = AgentSessionMeta::fromJson(QJsonDocument::fromJson(file.readAll()).object());
-    if (!meta->instanceLock.isValid() ||
+    if (!meta->instanceLock.isValid() || meta->instanceLock.server ||
         meta->instanceLock.gameRootId !=
             AgentInstanceLocks::gameRootId(AppPaths::minecraftDir()) ||
         !QDir(AppPaths::versionDir(meta->instanceLock.id)).exists()) {
@@ -218,6 +218,8 @@ bool AgentLauncherHostImpl::previewResourceInstall(
             out.errorCode = result.errorCode;
             out.error = result.error;
             out.installedFile = result.installedFile;
+            out.suggestion = result.suggestion;
+            out.unverified = result.unverified;
             if (done) done(out);
             return;
         }

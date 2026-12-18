@@ -34,6 +34,7 @@
 #include <QWizard>
 #include "ConfigFileEditorPage.hpp"
 #include "InstanceFilesPage.hpp"
+#include <QThreadPool>
 #include "ResourcePackPage.hpp"
 #include "ResourceDetailPage.hpp"
 #include "MicrosoftLoginPrompt.hpp"
@@ -865,6 +866,29 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const char *state : {"mod", "mod-sel", "pack", "cfg", "cfg-outline"})
                 list.append({QStringLiteral("i136-%1-%2-960x620.png").arg(QLatin1String(state), theme), theme, {960, 620}, false, manage,
                              QStringLiteral("i136:") + QLatin1String(state)});
+        // 第 58 步（FILTER=i58-）：实例设置子页统一骨架前后对照。每页 960×620 与 1280×800 各一张；
+        // 列表页另在 960×620 拍「选中三项」和「空列表」。空列表那张排在前面：它会清掉那一页的夹具文件。
+        {
+            const QStringList listPages{QStringLiteral("mod"), QStringLiteral("resourcepack"), QStringLiteral("datapack"),
+                                        QStringLiteral("shader"), QStringLiteral("save"), QStringLiteral("schematic"),
+                                        QStringLiteral("config"), QStringLiteral("screenshots"), QStringLiteral("replay"),
+                                        QStringLiteral("structure"), QStringLiteral("logs"), QStringLiteral("crash")};
+            const QStringList otherPages{QStringLiteral("server"), QStringLiteral("diagnosis"), QStringLiteral("operationsmenu"),
+                                         QStringLiteral("migration"), QStringLiteral("upgrade"), QStringLiteral("worldbackup")};
+            const auto add = [&list, &manage](const QString &page, const QString &state, const QSize &size) {
+                const QString suffix = state == QStringLiteral("full") ? QString() : QLatin1Char('-') + state;
+                list.append({QStringLiteral("i58-%1%2-%3x%4.png").arg(page, suffix).arg(size.width()).arg(size.height()),
+                             QStringLiteral("dark"), size, false, manage, QStringLiteral("i58:%1:%2").arg(page, state)});
+            };
+            for (const QSize &size : {QSize(960, 620), QSize(1280, 800)}) {
+                for (const QString &page : listPages + QStringList{QStringLiteral("server")}) add(page, QStringLiteral("empty"), size);
+                for (const QString &page : listPages + otherPages) add(page, QStringLiteral("full"), size);
+                for (const QString &page : listPages + QStringList{QStringLiteral("server")}) add(page, QStringLiteral("sel"), size);
+                // 服务器单选一台（「加入」「编辑」可用）；截图等缩略图全部回来（「full」那张是刚进页的占位块）。
+                add(QStringLiteral("server"), QStringLiteral("one"), size);
+                add(QStringLiteral("screenshots"), QStringLiteral("thumbs"), size);
+            }
+        }
         // #136 批 4（FILTER=i136-agent-）：智能体页抽屉关 / 抽屉开 / 长审批卡收起 / 长审批卡展开 × 浅深 × 960×620 与 1280×800。
         for (const QSize &size : {QSize(960, 620), QSize(1280, 800)})
             for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
@@ -904,19 +928,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                                         std::pair{"settings", MainWindowUI::settingsTabIndex()}})
             list.append({QStringLiteral("i136-tab-%1-emerald-960x620.png").arg(QLatin1String(page)), QStringLiteral("emerald"),
                          {960, 620}, false, tab});
-        // 下载安装页的加载器树行右缘、预设内嵌编辑器游戏选项表的滑条列（同一个 FILTER=i136-）。
+        // 下载安装页的加载器树行右缘（同一个 FILTER=i136-）。
         list.append({QStringLiteral("i136-install-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, download,
                      QStringLiteral("i136p:install")});
-        list.append({QStringLiteral("i136-preset-options-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, manage,
-                     QStringLiteral("i136p:preset")});
         // #194（FILTER=i194-）：主页实例切换弹层，当前实例短名 / 长名各一张，弹层应同宽。
         for (const char *name : {"short", "long"})
             list.append({QStringLiteral("i194-home-picker-%1-emerald-960x620.png").arg(QLatin1String(name)), QStringLiteral("emerald"),
                          {960, 620}, false, home, QStringLiteral("i194:") + QLatin1String(name)});
-        // #195（FILTER=i195-）：预设「游戏选项」里「视场角效果」「受伤抖动效果」一根 99%、一根 100%（两种摆法），圆钮应上下对齐。
-        for (const char *values : {"99-100", "100-99"})
-            list.append({QStringLiteral("i195-preset-sliders-%1-emerald-960x620.png").arg(QLatin1String(values)), QStringLiteral("emerald"),
-                         {960, 620}, false, manage, QStringLiteral("i195:") + QLatin1String(values)});
         // #197（FILTER=i197-）：按钮行放不下换排——补齐框六颗、预设「未保存的修改」四颗（危险统一宽）。
         // 英文另起一趟带 WTFML_SHOT_LANG=en。
         for (const char *box : {"repair", "repair-empty", "preset"})
@@ -1267,50 +1285,6 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         if (shot.page == QStringLiteral("i167:declined")) page->declineFabricApi();
                     }
                 }
-            } else if (shot.page == QStringLiteral("i136p:preset") || shot.page.startsWith(QStringLiteral("i195:"))) {
-                // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
-                // 控制器不建预设页，「预设」下面整片空白。
-                if (QPushButton *mode = window.ui()->getInstanceModeButton(MainWindowUI::InstanceMode::Preset)) mode->click();
-                // 等控制器把（隔离目录里的空）目录读完再摆演示预设，免得读完那一下把它冲掉；最多等 1 秒。
-                auto *poll = new QTimer(&window);
-                poll->setInterval(50);
-                QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, shotPage = shot.page, tries = 0]() mutable {
-                    auto *page = window.findChild<PresetManagePage *>();
-                    if ((page == nullptr || page->isBusy()) && ++tries < 20) return;
-                    poll->deleteLater();
-                    auto *list = page ? page->findChild<QTreeWidget *>(PresetManagePage::presetListName()) : nullptr;
-                    if (list == nullptr) return;
-                    PresetManagePage::PresetItem item;
-                    item.id = QStringLiteral("shot");
-                    item.name = QStringLiteral("日常配置");
-                    page->setPresets({item}, {}, item.id);
-                    if (list->currentItem() == nullptr) return;
-                    emit list->itemClicked(list->currentItem(), 0);
-                    auto *editor = new PresetEditorPage(QJsonObject{{"id", item.id}, {"name", item.name}}, page,
-                                                        PresetEditorPage::Presentation::Embedded);
-                    editor->selectSection(1);
-                    page->embedEditor(editor);
-                    // 左栏高亮跟到「游戏选项」（编辑器分段插在「概览」之后，第 1 段在第 2 行）。
-                    if (auto *nav = page->findChild<QListWidget *>(QStringLiteral("presetDetailNav"))) nav->setCurrentRow(2);
-                    // #195：「视场角效果」「受伤抖动效果」两根条摆成 99% / 100%（i195:<视场角>-<受伤>），滚到那一行。
-                    if (!shotPage.startsWith(QStringLiteral("i195:"))) return;
-                    const QStringList percents = shotPage.mid(5).split(QLatin1Char('-'));
-                    const char *keys[] = {"fovEffectScale", "damageTiltStrength"};
-                    for (int i = 0; i < 2 && i < percents.size(); ++i) {
-                        auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_") + QLatin1String(keys[i]));
-                        if (auto *slider = cell ? cell->findChild<QSlider *>() : nullptr) slider->setValue(percents.at(i).toInt() * 10);
-                    }
-                    if (auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_fovEffectScale")))
-                        for (QWidget *w = cell->parentWidget(); w != nullptr; w = w->parentWidget())
-                            if (auto *table = qobject_cast<QTableWidget *>(w)) {
-                                for (int r = 0; r < table->rowCount(); ++r)
-                                    for (int c = 0; c < table->columnCount(); ++c)
-                                        if (QWidget *host = table->cellWidget(r, c); host != nullptr && host->isAncestorOf(cell))
-                                            table->scrollTo(table->model()->index(r, c), QAbstractItemView::PositionAtCenter);
-                                break;
-                            }
-                });
-                poll->start();
             } else if (shot.page == QStringLiteral("final:expand")) {
                 // 展开态：版本树头一个有孩子的频道展开、选中它下面头一条（看「收起」字与选中淡底）。
                 QTreeWidget *tree = window.ui()->getVersionTree();
@@ -1378,6 +1352,83 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
                                           Q_ARG(QString, shot.page.section(QLatin1Char(':'), 1)));
+            } else if (shot.page.startsWith(QStringLiteral("i58:"))) {
+                // 「机械动力 Create」里给各个文件列表页摆一份夹具；空列表那一档先把那一页的目录清空。
+                const QString key = shot.page.section(QLatin1Char(':'), 1, 1);
+                const bool empty = shot.page.section(QLatin1Char(':'), 2) == QStringLiteral("empty");
+                const QString dir = AppPaths::versionDir(QStringLiteral("create"));
+                const auto touch = [](const QString &path, const QByteArray &bytes = "stub") {
+                    if (QFileInfo::exists(path)) return;
+                    QDir().mkpath(QFileInfo(path).absolutePath());
+                    QFile file(path);
+                    if (file.open(QIODevice::WriteOnly)) file.write(bytes);
+                };
+                const QHash<QString, QString> roots{
+                    {QStringLiteral("mod"), dir + QStringLiteral("/mods")},
+                    {QStringLiteral("resourcepack"), dir + QStringLiteral("/resourcepacks")},
+                    {QStringLiteral("datapack"), dir + QStringLiteral("/datapacks")},
+                    {QStringLiteral("shader"), dir + QStringLiteral("/shaderpacks")},
+                    {QStringLiteral("save"), dir + QStringLiteral("/saves")},
+                    {QStringLiteral("schematic"), dir + QStringLiteral("/schematics")},
+                    {QStringLiteral("config"), dir + QStringLiteral("/config")},
+                    {QStringLiteral("screenshots"), dir + QStringLiteral("/screenshots")},
+                    {QStringLiteral("replay"), AppPaths::replayRecordingsDir()},
+                    {QStringLiteral("logs"), dir + QStringLiteral("/logs")},
+                    {QStringLiteral("crash"), AppPaths::crashReportsDir()}};
+                for (const char *name : {"create-1.20.1-0.5.1.f.jar", "jei-1.20.1-forge-15.3.0.4.jar", "iris-1.8.1+1.20.1.jar",
+                                         "sodium-fabric-0.6.0.jar.disabled", "jade-11.8.0.jar", "waystones-14.1.3.jar"})
+                    touch(roots.value(QStringLiteral("mod")) + QLatin1Char('/') + QLatin1String(name));
+                for (int i = 1; i <= 5; ++i) {
+                    touch(roots.value(QStringLiteral("resourcepack")) + QStringLiteral("/Faithful-32x-%1.zip").arg(i));
+                    touch(roots.value(QStringLiteral("datapack")) + QStringLiteral("/terralith-datapack-%1.zip").arg(i));
+                    touch(roots.value(QStringLiteral("shader")) + QStringLiteral("/ComplementaryReimagined_r5.%1.zip").arg(i));
+                    touch(roots.value(QStringLiteral("schematic")) + QStringLiteral("/redstone-door-%1.litematic").arg(i));
+                    touch(roots.value(QStringLiteral("config")) + QStringLiteral("/mod-config-%1.json").arg(i), "{}\n");
+                    touch(roots.value(QStringLiteral("replay")) + QStringLiteral("/2026-12-0%1_20.15.33.mcpr").arg(i));
+                    touch(roots.value(QStringLiteral("logs")) + QStringLiteral("/2026-12-0%1-1.log.gz").arg(i));
+                    touch(roots.value(QStringLiteral("crash")) + QStringLiteral("/crash-2026-12-0%1_21.04.11-client.txt").arg(i));
+                    const QString shotPath = roots.value(QStringLiteral("screenshots")) + QStringLiteral("/2026-12-0%1_19.30.12.png").arg(i);
+                    if (!QFileInfo::exists(shotPath)) {
+                        QDir().mkpath(QFileInfo(shotPath).absolutePath());
+                        QImage image(320, 180, QImage::Format_RGB32);
+                        image.fill(QColor::fromHsv(40 * i, 120, 200));
+                        image.save(shotPath);
+                    }
+                }
+                touch(roots.value(QStringLiteral("logs")) + QStringLiteral("/latest.log"), "[19:30:12] [main/INFO]: Loading\n");
+                // 版本 json 带快速加入参数：服务器页「加入」、存档页「加入世界」照 1.20 的真实情形露出来。
+                touch(dir + QStringLiteral("/create.json"),
+                      R"({"id":"create","arguments":{"game":["--quickPlayMultiplayer","${quickPlayMultiplayer}",)"
+                      R"("--quickPlaySingleplayer","${quickPlaySingleplayer}"]}})");
+                for (const QString world : {QStringLiteral("生存档"), QStringLiteral("Creative Test"), QStringLiteral("红石实验场")}) {
+                    const QString root = roots.value(QStringLiteral("save")) + QLatin1Char('/') + world;
+                    touch(root + QStringLiteral("/level.dat"));
+                    if (world == QStringLiteral("生存档"))
+                        for (const QString name : {QStringLiteral("house"), QStringLiteral("farm-tower"), QStringLiteral("village-hall"), QStringLiteral("bridge")})
+                            touch(root + QStringLiteral("/generated/minecraft/structures/") + name + QStringLiteral(".nbt"));
+                }
+                {
+                    // 服务器列表：四台（空列表那一档不写）。
+                    const QString dat = ServerListFile::pathFor(QStringLiteral("create"));
+                    QFile::remove(dat);
+                    if (!(empty && key == QStringLiteral("server")))
+                        for (const QPair<QString, QString> &server : {
+                                 qMakePair(QStringLiteral("长地址服务器"), QStringLiteral("survival.very-long-community-network.example.com:25566")),
+                                 qMakePair(QStringLiteral("朋友的服"), QStringLiteral("123.45.67.89")),
+                                 qMakePair(QStringLiteral("IPv6 服务器"), QStringLiteral("[2001:db8::1]:25566")),
+                                 qMakePair(QStringLiteral("Hypixel"), QStringLiteral("mc.hypixel.net"))})
+                            ServerListFile::addEntry(dat, server.first, server.second, nullptr);
+                }
+                if (empty) {
+                    if (key == QStringLiteral("structure")) {
+                        for (const QFileInfo &world : QDir(roots.value(QStringLiteral("save"))).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+                            QDir(world.absoluteFilePath() + QStringLiteral("/generated")).removeRecursively();
+                    } else if (roots.contains(key)) {
+                        QDir(roots.value(key)).removeRecursively();
+                        QDir().mkpath(roots.value(key));
+                    }
+                }
+                QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")), Q_ARG(QString, key));
             } else if (shot.page.startsWith(QStringLiteral("i136a:"))) {
                 if (auto *page = window.findChild<AgentPage *>()) {
                     seedAgentBatch4(*page, shot.page.section(QLatin1Char(':'), 1));
@@ -1812,9 +1863,44 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             }
             if (shot.page.startsWith(QStringLiteral("multi:"))) {
                 // 点「全选」。
-                const QString key = shot.page.section(QLatin1Char(':'), 1);
-                if (auto *all = window.findChild<QPushButton *>(QStringLiteral("instanceLifecycleBatchAll_%1").arg(key))) all->click();
+                for (auto *all : window.findChildren<QPushButton *>(QStringLiteral("instanceFilesSelectionSelectAll")))
+                    if (all->isVisible()) all->click();
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page.startsWith(QStringLiteral("i58:")) && shot.page.endsWith(QStringLiteral(":sel"))) {
+                // 选中当前页列表的前三项（改前改后两套代码都认：挑此刻露着、条目最多的那张可多选列表）。
+                QListWidget *target = nullptr;
+                for (auto *dialog : window.findChildren<InstanceSettingsDialog *>()) {
+                    if (!dialog->isVisible()) continue;
+                    if (shot.page == QStringLiteral("i58:server:sel") && dialog->serverTree() != nullptr) {
+                        QTreeWidget *tree = dialog->serverTree();
+                        for (int row : {0, 2})
+                            if (auto *item = tree->topLevelItem(row)) item->setSelected(true);
+                        continue;
+                    }
+                    for (auto *list : dialog->findChildren<QListWidget *>())
+                        if (list->isVisible() && list->selectionMode() != QAbstractItemView::NoSelection
+                            && (target == nullptr || list->count() > target->count()))
+                            target = list;
+                }
+                if (target != nullptr) {
+                    for (int row = 0; row < 3 && row < target->count(); ++row)
+                        target->selectionModel()->select(target->model()->index(row, 0), QItemSelectionModel::Select);
+                }
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page == QStringLiteral("i58:server:one")) {
+                for (auto *dialog : window.findChildren<InstanceSettingsDialog *>())
+                    if (dialog->isVisible() && dialog->serverTree() != nullptr)
+                        if (auto *item = dialog->serverTree()->topLevelItem(1)) item->setSelected(true);
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page == QStringLiteral("i58:screenshots:thumbs")) {
+                // 缩略图在线程池里解：等它们全回来再拍。
+                for (int i = 0; i < 20; ++i) {
+                    QThreadPool::globalInstance()->waitForDone(100);
+                    QApplication::processEvents();
+                }
             }
             if (shot.page.startsWith(QStringLiteral("i136a:"))) {
                 if (auto *page = window.findChild<AgentPage *>()) {

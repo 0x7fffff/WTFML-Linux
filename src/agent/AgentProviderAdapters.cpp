@@ -146,8 +146,41 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
             if (!message.modelContext.isEmpty()) {
                 content += QStringLiteral("\n\n") + message.modelContext;
             }
-            result.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
-                                      {QStringLiteral("content"), content}});
+            // #389：附件只有图片会变成 content-parts 数组；只带文本附件时仍是字符串，兼容面最宽。
+            // 读不到的附件降级成一句占位文本（模型侧文案，与 modelContext 同一口径），这一轮照发。
+            const bool resolved = message.inlinePayloads.size() == message.attachments.size();
+            QJsonArray images;
+            for (qsizetype i = 0; i < message.attachments.size(); ++i) {
+                const Agent::Attachment &attachment = message.attachments.at(i);
+                const QString payload = resolved ? message.inlinePayloads.at(i) : QString();
+                if (attachment.isText() && !payload.isEmpty()) {
+                    content += QStringLiteral("\n\n[Attached file: %1 (%2 bytes)]\n%3")
+                                   .arg(attachment.fileName)
+                                   .arg(attachment.bytes)
+                                   .arg(payload);
+                } else if (!attachment.isText() && !payload.isEmpty()) {
+                    images.append(QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("image_url")},
+                        {QStringLiteral("image_url"),
+                         QJsonObject{{QStringLiteral("url"), payload}}}});
+                } else {
+                    content += QStringLiteral("\n\n[%1 not sent: %2]")
+                                   .arg(attachment.isText() ? QStringLiteral("Text attachment")
+                                                            : QStringLiteral("Image attachment"),
+                                        attachment.fileName);
+                }
+            }
+            QJsonObject object{{QStringLiteral("role"), QStringLiteral("user")}};
+            if (images.isEmpty()) {
+                object.insert(QStringLiteral("content"), content);
+            } else {
+                if (!content.isEmpty()) {
+                    images.prepend(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                                               {QStringLiteral("text"), content}});
+                }
+                object.insert(QStringLiteral("content"), images);
+            }
+            result.append(object);
             break;
         }
         case Agent::Role::Assistant: {
@@ -221,7 +254,38 @@ PrefixSnapshot snapshotPrefix(const QJsonObject &payload, qsizetype commonPrompt
         return QString::fromLatin1(QCryptographicHash::hash(
             QJsonDocument(array).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
     };
-    const QJsonArray messages = payload.value(QStringLiteral("messages")).toArray();
+    // #389：data URL 动辄几 MB，序列化进哈希既慢又让诊断看不出所以然。
+    // 哈希前把每条消息里的 `image_url.url` 换成 `image:<sha256>`：每张图只多算一次摘要。
+    const auto withImageDigests = [](const QJsonArray &messages) {
+        QJsonArray result;
+        for (const QJsonValue &value : messages) {
+            QJsonObject object = value.toObject();
+            const QJsonValue content = object.value(QStringLiteral("content"));
+            if (!content.isArray()) {
+                result.append(object);
+                continue;
+            }
+            QJsonArray parts;
+            for (const QJsonValue &part : content.toArray()) {
+                QJsonObject item = part.toObject();
+                const QJsonValue url =
+                    item.value(QStringLiteral("image_url")).toObject().value(QStringLiteral("url"));
+                if (url.isString() && url.toString().startsWith(QLatin1String("data:image/"))) {
+                    const QString fingerprint = QString::fromLatin1(
+                        QCryptographicHash::hash(url.toString().toUtf8(), QCryptographicHash::Sha256)
+                            .toHex());
+                    item.insert(QStringLiteral("image_url"),
+                                QJsonObject{{QStringLiteral("url"),
+                                             QStringLiteral("image:%1").arg(fingerprint)}});
+                }
+                parts.append(item);
+            }
+            object.insert(QStringLiteral("content"), parts);
+            result.append(object);
+        }
+        return result;
+    };
+    const QJsonArray messages = withImageDigests(payload.value(QStringLiteral("messages")).toArray());
     QJsonArray system;
     QJsonArray skill;
     qsizetype start = 0;

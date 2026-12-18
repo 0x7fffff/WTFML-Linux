@@ -10,7 +10,7 @@
 #include "InstanceSettingsDialog.hpp"
 #include "InputSizing.hpp"
 #include "ResourcePackPage.hpp"
-#include "WheelSafeComboBox.hpp"
+#include "JavaRuntimeCombo.hpp"
 
 #include "Animations.hpp"
 #include "AutoHeight.hpp"
@@ -51,7 +51,6 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
-#include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QToolButton>
@@ -93,19 +92,6 @@ constexpr int kAppendJvmArgsHeight = 76;
 
 using namespace InstanceSettingsDialogInternals;
 
-namespace {
-class JavaRuntimeChoiceDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-protected:
-    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
-        QStyledItemDelegate::initStyleOption(option, index);
-        option->text = index.data(Qt::UserRole).toString();
-    }
-};
-}
-
 /// 「启动」那一栏（Java 路径 / 内存 / 窗口 / 高级选项 / 两颗按钮）。
 void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const QStringList &appendJvmArgs,
                                              bool warnJavaMismatch,
@@ -127,16 +113,10 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
                                        tr("留空时使用全局 Java。"));
         row += 2;
         auto *choiceRow = choiceRowOf(javaPathField());
-        m_javaRuntimeCombo = new WheelSafeComboBox(cell);
+        m_javaRuntimeCombo = JavaRuntimeCombo::create(cell);
         m_javaRuntimeCombo->setObjectName(javaRuntimeComboName());
-        m_javaRuntimeCombo->setEditable(true);
-        m_javaRuntimeCombo->setInsertPolicy(QComboBox::NoInsert);
         m_javaRuntimeCombo->setAccessibleName(tr("选择本机 Java"));
         m_javaRuntimeCombo->setToolTip(tr("正在检测 Java…"));
-        m_javaRuntimeCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        m_javaRuntimeCombo->setItemDelegate(new JavaRuntimeChoiceDelegate(m_javaRuntimeCombo));
-        m_javaRuntimeCombo->view()->setTextElideMode(Qt::ElideMiddle);
-        InputSizing::longValue(m_javaRuntimeCombo, "java.exe 路径：深度不定");  // i18n-ignore
         m_javaPathEdit = m_javaRuntimeCombo->lineEdit();
         m_javaPathEdit->setObjectName(javaPathEditName());
         InputSizing::longValue(m_javaPathEdit, "java.exe 路径：深度不定");  // i18n-ignore
@@ -364,7 +344,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         grid->addWidget(m_advancedBox, row++, 0, 1, 2);
 
         // 开合动效与设置页「高级」同一份（200ms、每帧排完版面）；窗口缩回去等动画落定后再做。
-        auto *advancedMotion = new SettingsParts::FoldMotion(m_advancedBox);
+        auto *advancedMotion = new SettingsParts::FoldMotion(m_advancedBox, /*fillsSpace=*/false, m_advancedToggle);
         connect(m_advancedToggle, &QAbstractButton::toggled, this, [this, advancedMotion](bool expanded) {
             // 展开前这个窗有多高：折回时按它还原（用户自己拉过的也算数 —— 记的是"展开
             // 那一刻"的高度，不是构造时那个 820x560）。
@@ -422,6 +402,26 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
             InputSizing::longValue(m_extraJvmArgsEdit, "JVM 参数：一串参数，长度不定");  // i18n-ignore
             m_extraJvmArgsEdit->setPlaceholderText(QStringLiteral("-XX:+UseG1GC"));
             choiceRow->addWidget(m_extraJvmArgsEdit, 1);
+        }
+        {
+            // 启动包装器：在 java 前面插一条命令与它的参数。有档位、可跟随全局 ——
+            // 和上面那一格同一个形状。
+            //
+            // NOTE: 这一格的「自定义」+ 空串是**有意义的覆盖**（这个实例明确不要包装器，
+            // 全局配了它也不要）。所以 `override()` 里不能照 javaPath 那条"空的就当你没填"
+            // 处理 —— 那会让"关掉全局包装器"变成一个做不到的动作。
+            QWidget *cell =
+                addOverrideRow(advancedGrid, advancedRow, launchWrapperField(), tr("启动包装器"),
+                               tr("在 Java 命令前插入，留空表示不包装。"));
+            advancedRow += 2;
+            auto *choiceRow = choiceRowOf(launchWrapperField());
+            m_launchWrapperEdit = new QLineEdit(cell);
+            m_launchWrapperEdit->setObjectName(launchWrapperEditName());
+            InputSizing::longValue(m_launchWrapperEdit, "启动包装器：程序与参数，长度不定");  // i18n-ignore
+            m_launchWrapperEdit->setPlaceholderText(QStringLiteral("\"D:/tools/wrapper.exe\" --flag"));
+            m_launchWrapperEdit->setToolTip(
+                tr("含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。"));
+            choiceRow->addWidget(m_launchWrapperEdit, 1);
         }
         {
             // 追加参数**没有**「跟随全局 / 自定义」那一对按钮：它不是覆盖层的一项，
@@ -523,18 +523,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
 
 void InstanceSettingsDialog::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
     if (!m_javaRuntimeCombo) return;
-    const QString pathBeforeScan = m_javaPathEdit->text();
-    const QSignalBlocker block(m_javaRuntimeCombo);
-    m_javaRuntimeCombo->clear();
-    for (auto it = choices.cbegin(); it != choices.cend(); ++it) {
-        for (const QString &path : it.value()) {
-            const QString display = QDir::toNativeSeparators(path);
-            m_javaRuntimeCombo->addItem(path, QStringLiteral("Java %1 · %2").arg(it.key()).arg(display));
-            m_javaRuntimeCombo->setItemData(m_javaRuntimeCombo->count() - 1, display, Qt::ToolTipRole);
-        }
-    }
-    m_javaRuntimeCombo->setCurrentIndex(m_javaRuntimeCombo->findText(pathBeforeScan));
-    m_javaRuntimeCombo->setEditText(pathBeforeScan);
+    JavaRuntimeCombo::fill(m_javaRuntimeCombo, choices);
     m_javaRuntimeCombo->setToolTip(m_javaRuntimeCombo->count() > 0 ? tr("选择本机 Java") : tr("未检测到本机 Java"));
 }
 
@@ -567,6 +556,10 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     setChoiceCustom(extraJvmArgsField(), current.extraJvmArgs.has_value());
     m_extraJvmArgsEdit->setText(current.extraJvmArgs.value_or(global.extraJvmArgs));
     m_extraJvmArgsEdit->setCursorPosition(0);
+
+    setChoiceCustom(launchWrapperField(), current.launchWrapper.has_value());
+    m_launchWrapperEdit->setText(current.launchWrapper.value_or(global.launchWrapper));
+    m_launchWrapperEdit->setCursorPosition(0);
 
     // ---------- 窗口模式 / 窗口大小 ----------
     if (m_windowModeCombo != nullptr) {

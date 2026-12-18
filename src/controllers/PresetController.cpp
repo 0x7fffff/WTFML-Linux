@@ -26,6 +26,7 @@
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/InstanceFilter.hpp"
 #include "presets/PresetManifestLoader.hpp"
 #include "presets/PresetPreviewLoader.hpp"
 #include <QPushButton>
@@ -289,7 +290,6 @@ void PresetController::buildPage() {
                 saveDetails(id, name, description);
             });
     connect(m_page, &PresetManagePage::deleteRequested, this, &PresetController::removePreset);
-    connect(m_page, &PresetManagePage::editOptionsRequested, this, [this](const QString &id) { openEditor(id); });
     connect(m_page, &PresetManagePage::editModsRequested, this, [this](const QString &id) { openEditor(id); });
     connect(m_page, &PresetManagePage::defaultRequested, this,
             &PresetController::setDefaultPreset);
@@ -469,6 +469,21 @@ QList<PresetManagePage::InstanceItem> PresetController::instanceItems() const {
         item.id = id;
         item.name = displayName(id);
         item.running = m_host.isRunning ? m_host.isRunning(id) : false;
+        // 提取 / 应用那个选择器按"实例名、版本号、加载器"搜，不只是显示名。材料与实例页
+        // 同一份（`InstanceFilter::textsFor()`）：目录名 / 自定义名 / 实际游戏版本 /
+        // 加载器名与版本。`instanceDisplayGameVersion()` 补的是合并实例那一格 ——
+        // `displayParts().realVersion` 只有我们的安装器会写。
+        const VersionDisplayParts parts = m_versions->displayParts(id);
+        QString loaderName;
+        QString loaderVersion;
+        m_versions->instanceModLoader(id, &loaderName, &loaderVersion);
+        QStringList searchTexts =
+            InstanceFilter::textsFor(parts, loaderName, loaderVersion,
+                                     m_versions->instanceDisplayGameVersion(id));
+        if (!item.name.isEmpty() && !searchTexts.contains(item.name)) {
+            searchTexts.prepend(item.name);
+        }
+        item.searchText = searchTexts.join(QLatin1Char(' '));
         items.append(item);
     }
     const auto priorities = m_host.pickerPriorities ? m_host.pickerPriorities()
@@ -628,8 +643,6 @@ void PresetController::pushPresetToPage(const QString &id) {
         page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category, composite),
                        sectionItems(manifest));
         if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditModsButton")))
-            edit->hide();
-        if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditOptionsButton")))
             edit->hide();
         page->setCaptureAvailability(captureMaskFor(manifest.category) & kSupportedEditorCapture);
     });

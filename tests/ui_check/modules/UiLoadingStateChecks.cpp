@@ -342,8 +342,36 @@ void pageChecks() {
     {
         ResourceDetailPage page;
         page.resize(760, 560);
+        ResourceDetail::Header header;
+        header.openLabel = QStringLiteral("Modrinth");
+        header.openUrl = QStringLiteral("https://modrinth.com/mod/sodium");
+        header.mcmodUrl = QStringLiteral("https://www.mcmod.cn/class/2785.html");
+        header.mcmodDirect = true;
+        header.platformLinks = {{header.openLabel, header.openUrl},
+                                {QStringLiteral("CurseForge"), QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium")}};
+        page.setHeader(header);
+        page.setVersionSources({{QStringLiteral("modrinth"), QStringLiteral("Modrinth")},
+                                {QStringLiteral("curseforge"), QStringLiteral("CurseForge")}}, QStringLiteral("modrinth"));
+        QString opened;
+        QString picked;
+        QObject::connect(&page, &ResourceDetailPage::openExternalRequested, &page, [&opened](const QString &url) {
+            opened = url;
+        });
+        QObject::connect(&page, &ResourceDetailPage::versionSourceRequested, &page, [&picked](const QString &key) {
+            picked = key;
+        });
         page.show();
         QApplication::processEvents();
+        auto *sources = page.findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+        auto *external = page.findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+        auto *encyclopedia = page.findChild<QPushButton *>(ResourceDetailPage::mcmodButtonName());
+        if (sources != nullptr) sources->activated(1);
+        if (external != nullptr) external->click();
+        check(sources && sources->isVisible() && picked == QStringLiteral("curseforge") && opened == header.openUrl,
+              "Changing the file source leaves the main website action independent");
+        if (encyclopedia != nullptr) encyclopedia->click();
+        check(encyclopedia && encyclopedia->text() == QStringLiteral("转到 MC 百科") && opened == header.mcmodUrl,
+              "A matched encyclopedia entry opens its article");
         page.setLoading(QStringLiteral("正在读取版本列表…"));
         QTreeWidget *list = page.versionList();
         waitShown();
@@ -413,33 +441,6 @@ void pageChecks() {
               "★ R126-5 预设应用：生成计划时计划那一格挂加载态");
         page.setPlanLoading(false);
         check(plan != nullptr && LoadingState::overlay(plan) == nullptr, "R126-5 预设应用：取消 / 生成完就撤");
-    }
-    // ---- 文件详情那一行：字清掉、行高留住、上面一行加载态；答案到了撤 ----
-    {
-        QTemporaryDir dir;
-        QFile file(dir.filePath(QStringLiteral("a.litematic")));
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write("x");
-            file.close();
-        }
-        InstanceFilesPage page;
-        page.resize(700, 500);
-        page.show();
-        page.setDirectory(dir.path());
-        page.setInfoPanelEnabled(true);
-        QApplication::processEvents();
-        page.list()->setCurrentRow(0);
-        QApplication::processEvents();
-        auto *info = page.findChild<QLabel *>(InstanceFilesPage::infoLabelName());
-        check(info != nullptr && info->isVisible() && info->text().isEmpty() && info->height() > 0 &&
-                  LoadingState::overlay(info) != nullptr,
-              "★ R126-4 文件详情：选中一份文件 ⇒ 那一行挂加载态（字清掉，行高留住）");
-        if (info != nullptr && page.list()->count() > 0) {
-            page.setInfoText(page.list()->item(0)->data(InstanceFilesPage::pathRole()).toString(),
-                             QStringLiteral("原理图"));
-        }
-        check(info != nullptr && info->text() == QStringLiteral("原理图") && LoadingState::overlay(info) == nullptr,
-              "R126-4 文件详情：答案到了撤掉加载态、写上说明");
     }
     // ---- 下载页「游戏」：刷新状态那一格在筛选条上，矮（画成一行） ----
     {

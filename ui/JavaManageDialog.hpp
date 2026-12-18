@@ -1,34 +1,7 @@
 /**
  * @file JavaManageDialog.hpp
- * @brief 「Java 管理」整页：主版本一行一个，行尾一颗「下载 / 重新下载」。
- * @note 和 JavaMismatchDialog / GroupDialog / InstanceSettingsDialog 同一条约定：
- * **这一层不认识 Java**。哪些版本装了、下载怎么下、下到哪儿，全在
- * MainWindow 那边（那边才碰得到 GlobalJavaSettings，而它是 src/ 下的东西）。
- * 这一页只做两件事：把外面喂进来的"哪一行有路径"画出来，把用户按的是哪一行
- * **发出去**。
- *
- * 【为什么是整页而不是一个对话框】
- *
- * 支持的主版本列表是固定的，但每一行都要同时摆下一条可能很长的路径和一颗按钮 ——
- * 挤不进设置页那一行里。整页还有一个好处：返回箭头、标题、滚动区都是 OverlayHost 白送的
- * （见 OverlayHost.hpp 那段"每个页面长得一样"）。
- *
- * 【按钮文字是状态，不是身份】
- *
- * 同一颗按钮在"装了"和"没装"两种状态下写着「重新下载」和「下载」。**别拿文字去
- * 认是哪一颗** —— 认 objectName（rowButtonName(major)），理由和 MainWindow 里
- * 底栏那两颗按钮一样：文字跟着状态变，身份不跟着变。
- *
- * 【这一页也是"选哪个 Java"那把钥匙】
- *
- * 这一页只管装与修是不够的：设置页那颗按钮之外，还得有**全局手动指定 Java 的
- * 唯一入口**，否则盘上已经是手动档的配置会变成一个回不去的死档。所以顶上多一条
- * 「自动（按版本选择）」，装了的那几行行尾多一颗「选用」—— 点谁就钉死谁。
- * **每一行都在同一列上**，认的是 useButtonName(major) / autoUseButtonName()。
- *
- * 这几条都只认"扫描认得出来的 Java"。自己装在别处、扫描不进去的那一份（另一个盘上的
- * JDK、GraalVM、别的启动器带的运行时）走底下那颗「手动指定 java.exe…」：这一页仍然
- * 不认识路径，按钮只发 manualPathRequested()，选文件、认主版本、写设置全归外面。
+ * @brief Java 管理。按主版本提供下载，同版本的每条路径可分别选用。
+ * @note 添加和移除只管理登记记录。扫描、验证和保存交给控制器。
  */
 #pragma once
 
@@ -36,7 +9,10 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
+class QComboBox;
+class QGridLayout;
 class QLabel;
 class QPushButton;
 
@@ -77,9 +53,17 @@ public:
     static QString downloadAllText();
     static QString detectText();
 
-    /// 底下那颗「手动指定 java.exe…」。选哪份、认不认得出主版本、写不写设置，
-    /// 全是外面的事 —— 这一页只把"用户要自己挑一份"这句话发出去。
     static QString manualText();
+
+    /// 额外扫描目录的两颗按钮与那行路径。
+    static QString addScanDirText();
+    static QString clearScanDirsText();
+
+    /// 下载来源（adoptium / zulu / graalvm-ce / graalvm-ee）及展示文字。
+    static QStringList downloadSourceKeys();
+    static QString downloadSourceText(const QString &key);
+    /// 该来源是否提供这个主版本（GraalVM 只提供 17 / 21 / 25）。
+    static bool downloadSourceSupportsMajor(const QString &key, int major);
 
     // ---------- 「选哪个 Java」那两颗（见文件头那一段） ----------
 
@@ -107,6 +91,14 @@ public:
     ///
     /// NOTE: 不在 managedMajors() 中的主版本直接忽略，不按扫描结果任意加行。
     void setRuntime(int major, const QString &javaPath);
+    void setInventory(const QMap<int, QStringList> &paths,
+                      const QMap<QString, QString> &details, const QStringList &added);
+
+    /// 额外扫描目录（用户显式添加的）；空则隐藏那行与清除钮。
+    void setExtraScanDirs(const QStringList &dirs);
+    /// 当前选中的下载来源键。
+    QString downloadSource() const;
+    void setDownloadSource(const QString &key);
 
     /// 现在是哪一档在用。@param autoSelect 真 = 自动那一档；假 = 钉死了 javaPath 那条。
     ///
@@ -137,6 +129,10 @@ public:
     static QString downloadAllButtonName() { return QStringLiteral("javaDownloadAllButton"); }
     static QString detectButtonName() { return QStringLiteral("javaDetectButton"); }
     static QString manualButtonName() { return QStringLiteral("javaManualButton"); }
+    static QString addScanDirButtonName() { return QStringLiteral("javaAddScanDirButton"); }
+    static QString clearScanDirsButtonName() { return QStringLiteral("javaClearScanDirsButton"); }
+    static QString scanDirsLabelName() { return QStringLiteral("javaScanDirsLabel"); }
+    static QString downloadSourceComboName() { return QStringLiteral("javaDownloadSourceCombo"); }
     static QString hintLabelName() { return QStringLiteral("javaManageHintLabel"); }
 
 signals:
@@ -152,9 +148,16 @@ signals:
     /// 用户点了「检测已有 Java」。外面要重新扫一遍盘，然后把结果 setRuntime 回来。
     void detectRequested();
 
-    /// 用户点了「手动指定 java.exe…」。外面去问路径、认主版本，成了再 setSelection()。
-    /// **不报路径**：这一页压根不认识路径（见文件头最后一段）。
     void manualPathRequested();
+    void usePathRequested(const QString &path);
+    void removeRequested(const QString &path);
+
+    /// 用户点了「添加扫描目录…」/「清除扫描目录」。
+    void addScanDirRequested();
+    void clearScanDirsRequested();
+
+    /// 下载来源换了。
+    void downloadSourceChanged(const QString &source);
 
     /// 用户点了「自动（按版本选择）」那条上的「选用」。
     void useAutoRequested();
@@ -165,7 +168,11 @@ signals:
 
 private:
     struct Row {
+        int major = 0;
+        QWidget *description = nullptr;
         QLabel *label = nullptr;
+        QLabel *details = nullptr;
+        QPushButton *remove = nullptr;
         /// 「选用」。没装的行上它是**藏起来**的（不是画灰）—— 见 setRuntime()。
         QPushButton *use = nullptr;
         /// 「下载 / 重新下载」。
@@ -177,15 +184,28 @@ private:
 
     /// 按当前 m_rows 重算"底下那颗按钮亮不亮"。
     void refreshDownloadAllState();
+    /// 按下载来源更新每行下载钮的可用性与提示。
+    void refreshRowAvailability();
+    /// 当前来源下是否还有能下载的缺失项。
+    bool hasDownloadableMissing() const;
     /// 按 m_selection 重画那两条"（当前）"记号。
     void refreshUsedMarks();
 
+    Row createRow(int major, bool primary);
+    void placeRow(const Row &entry, int index);
+    QGridLayout *m_grid = nullptr;
     QMap<int, Row> m_rows;
+    QList<Row> m_extraRows;
     QLabel *m_autoLabel = nullptr;
     QPushButton *m_autoUse = nullptr;
     QPushButton *m_downloadAll = nullptr;
     QPushButton *m_detect = nullptr;
     QPushButton *m_manual = nullptr;
+    QPushButton *m_addScanDir = nullptr;
+    QPushButton *m_clearScanDirs = nullptr;
+    QLabel *m_scanDirsLabel = nullptr;
+    QLabel *m_sourceLabel = nullptr;
+    QComboBox *m_sourceCombo = nullptr;
     bool m_busy = false;
     /// 现在用的是哪一档。
     bool m_autoSelect = true;

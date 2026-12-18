@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 
+#include <utility>
+
 /// 假宿主：只记调用，不碰真盘；每个方法的返回值都能逐格摆。
 class AgentLauncherTestHost : public AgentLauncherHost {
 public:
@@ -20,8 +22,18 @@ public:
     QList<AgentHostModEntry> modEntries;
     QList<AgentHostBackupRef> backupEntries;
     QList<AgentHostCrashReport> crashEntries;
+    QList<AgentHostLogSource> extraLogSources;
     QString logPath;
+    QString launcherLogPath;
     QString modsPath;
+    bool useIntegrityReport = false;
+    VersionIntegrity::Report integrityReport;
+    bool loaderVersionsStarts = true;
+    QString loaderVersionsProblem;
+    QString loaderVersionsErrorCode;
+    int selectedJavaMajor = 0;
+    bool selectJavaStarts = true;
+    QString selectJavaProblem;
     QString settingsProblem;
     QJsonObject settingsValues;
 
@@ -91,14 +103,26 @@ public:
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
         items->clear();
-        if (logPath.isEmpty()) return true;
-        AgentHostLogSource source;
-        source.key = QStringLiteral("instance");
-        source.label = QStringLiteral("versions/1.20.1-Fabric/logs/latest.log");
-        source.path = logPath;
-        source.bytes = QFileInfo(logPath).size();
-        source.modifiedAt = QFileInfo(logPath).lastModified();
-        items->append(source);
+        if (logPath.isEmpty() && launcherLogPath.isEmpty() && extraLogSources.isEmpty()) return true;
+        if (!logPath.isEmpty()) {
+            AgentHostLogSource source;
+            source.key = QStringLiteral("instance");
+            source.label = QStringLiteral("versions/1.20.1-Fabric/logs/latest.log");
+            source.path = logPath;
+            source.bytes = QFileInfo(logPath).size();
+            source.modifiedAt = QFileInfo(logPath).lastModified();
+            items->append(source);
+        }
+        if (!launcherLogPath.isEmpty()) {
+            AgentHostLogSource source;
+            source.key = QStringLiteral("launcher");
+            source.label = QStringLiteral("logs/wtfml.log");
+            source.path = launcherLogPath;
+            source.bytes = QFileInfo(launcherLogPath).size();
+            source.modifiedAt = QFileInfo(launcherLogPath).lastModified();
+            items->append(source);
+        }
+        for (const AgentHostLogSource &extra : extraLogSources) items->append(extra);
         return true;
     }
     bool crashReports(const QString &instanceId, QList<AgentHostCrashReport> *items,
@@ -132,6 +156,11 @@ public:
                    QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
+        if (useIntegrityReport) {
+            *report = integrityReport;
+            return true;
+        }
+        *report = VersionIntegrity::Report{};
         report->checked = 100;
         return true;
     }
@@ -169,6 +198,14 @@ public:
     bool javaVersions(QList<int> *majors, QString *problem) override {
         Q_UNUSED(problem);
         *majors = {8, 17, 21};
+        return true;
+    }
+    bool selectJava(int major, QString *problem) override {
+        if (!selectJavaStarts) {
+            if (problem != nullptr) *problem = selectJavaProblem;
+            return false;
+        }
+        selectedJavaMajor = major;
         return true;
     }
     bool backups(QList<AgentHostBackupRef> *items, QString *problem) override {
@@ -213,9 +250,35 @@ public:
     }
     QStringList loaderVersionList{QStringLiteral("0.20.1"), QStringLiteral("0.19.5"),
                                   QStringLiteral("0.18.0")};
+    QStringList forgeLoaderVersionList{QStringLiteral("47.4.10"), QStringLiteral("47.3.22"),
+                                       QStringLiteral("47.3.0")};
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
-        Q_UNUSED(instanceId);
         Q_UNUSED(problem);
+        QString loaderName;
+        QString loaderVersion;
+        QString minecraftVersion;
+        for (const auto &item : std::as_const(instances)) {
+            if (item.instanceId == instanceId || instances.size() == 1) {
+                loaderName = item.loaderName;
+                loaderVersion = item.loaderVersion;
+                minecraftVersion = item.minecraftVersion;
+                break;
+            }
+        }
+        if (loaderName.contains(QStringLiteral("forge"), Qt::CaseInsensitive)) {
+            *data = QJsonObject{
+                {QStringLiteral("loaderId"), QString()},
+                {QStringLiteral("loaderType"), loaderName.toLower()},
+                {QStringLiteral("loaderVersion"),
+                 loaderVersion.isEmpty() ? QStringLiteral("47.3.22") : loaderVersion},
+                {QStringLiteral("minecraftVersion"),
+                 minecraftVersion.isEmpty() ? QStringLiteral("1.20.1") : minecraftVersion},
+                {QStringLiteral("jsonExists"), true},
+                {QStringLiteral("loaderDirExists"), true},
+                {QStringLiteral("layout"), QStringLiteral("flat")},
+                {QStringLiteral("loaderAvailable"), true}};
+            return true;
+        }
         *data = QJsonObject{{QStringLiteral("loaderId"), QStringLiteral("fabric-loader-0.19.5-26.2")},
                             {QStringLiteral("loaderType"), QStringLiteral("fabric")},
                             {QStringLiteral("loaderVersion"), QStringLiteral("0.19.5")},
@@ -249,15 +312,33 @@ public:
     QString loaderInstallProblem;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
-                        QList<bool> *stableOut, QString *problem) override {
-        Q_UNUSED(instanceId);
-        Q_UNUSED(problem);
+                        QList<bool> *stableOut, QString *problem,
+                        QString *errorCode = nullptr) override {
         lastLoaderKind = loader;
         lastLoaderGame = minecraftVersion;
-        if (versionsOut != nullptr) *versionsOut = loaderVersionList;
+        if (!loaderVersionsStarts) {
+            if (problem != nullptr) *problem = loaderVersionsProblem;
+            if (errorCode != nullptr) *errorCode = loaderVersionsErrorCode;
+            return false;
+        }
+        QString kind = loader.trimmed().toLower();
+        if (kind.isEmpty()) {
+            for (const auto &item : std::as_const(instances)) {
+                if (item.instanceId == instanceId || instances.size() == 1) {
+                    kind = item.loaderName.toLower();
+                    break;
+                }
+            }
+        }
+        if (kind.isEmpty()) kind = QStringLiteral("fabric");
+        lastLoaderKind = kind;
+        const QStringList &list = kind.contains(QStringLiteral("forge"))
+                                      ? forgeLoaderVersionList
+                                      : loaderVersionList;
+        if (versionsOut != nullptr) *versionsOut = list;
         if (stableOut != nullptr) {
             stableOut->clear();
-            for (int i = 0; i < loaderVersionList.size(); ++i) stableOut->append(i != 1);
+            for (int i = 0; i < list.size(); ++i) stableOut->append(i != 1);
         }
         return true;
     }
@@ -266,6 +347,8 @@ public:
 
     // ---------- 资源搜索 / 安装（#283 D2-3）----------
     AgentHostResourceSearchResult resourceSearchResult;
+    /// 按 `request.source` 分开摆搜索结果（合并源/单源失败用例）。
+    QHash<QString, AgentHostResourceSearchResult> resourceSearchBySource;
     AgentHostResourcePreviewResult resourcePreviewResult;
     AgentHostResourceInstallResult resourceInstallResult;
     bool searchStarts = true;
@@ -298,7 +381,11 @@ public:
             if (errorCode != nullptr) *errorCode = resourceErrorCode;
             return false;
         }
-        if (done) done(resourceSearchResult);
+        if (done) {
+            done(resourceSearchBySource.contains(request.source)
+                     ? resourceSearchBySource.value(request.source)
+                     : resourceSearchResult);
+        }
         return true;
     }
     bool previewResourceInstall(const QString &sessionId,

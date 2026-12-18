@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
+#include "AuthlibLoginPrompt.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
@@ -68,12 +69,12 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(ui.getTabWidget()->tabText(MainWindowUI::instancesTabIndex()) == QStringLiteral("管理"), "management navigation label");
         auto *launchSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("launch")));
-        auto *warningSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("warn")));
+        auto *downloadSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("download")));
         expect(launchSettings && launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::showGameLogCheckName())) &&
                    launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::processPriorityComboName())),
                "game logs and process priority belong to launch settings");
-        expect(warningSettings && warningSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
-               "dependency warning belongs to safety settings");
+        expect(downloadSettings && downloadSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
+               "dependency warning belongs to download settings");
         // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
         for (const QString &name : {QStringLiteral("homeQuickRecentTab"), QStringLiteral("homeQuickFavoriteTab")}) {
             auto *tab = preview.findChild<QPushButton *>(name);
@@ -258,6 +259,101 @@ int UiUiRefreshCheck(QApplication &app) {
             } else expect(false, "home picker list exists");
             ui.closeHomeInstancePicker();
         }
+        {
+            // #387：实例切换弹层随窗口大小缩放、向上展开，搜索过滤时不改变尺寸与位置。
+            const QSize savedSize = preview.size();
+            QList<MainWindowUI::HomePickerInstance> many;
+            many.reserve(30);
+            for (int i = 0; i < 30; ++i) {
+                MainWindowUI::HomePickerInstance item;
+                item.id = QStringLiteral("resize-inst-%1").arg(i);
+                item.title = i == 17 ? QStringLiteral("UniqueSearchTargetInstance")
+                                     : QStringLiteral("生存整合包实例 %1").arg(i + 1);
+                item.folderPath = QStringLiteral("D:/Games/Minecraft");
+                item.loaderKey = (i % 2 == 0) ? QStringLiteral("fabric") : QStringLiteral("neoforge");
+                item.subtitle = QStringLiteral("1.21.4");
+                item.recent = i < 5;
+                item.recentRank = i < 5 ? i : -1;
+                item.current = (i == 0);
+                many.append(item);
+            }
+            MainWindowUI::HomeQuickItem current;
+            current.key = many.first().id;
+            current.name = many.first().title;
+            current.detail = QStringLiteral("1.21.4 / Fabric");
+            current.current = true;
+            ui.setHomeQuickRows({current}, {}, {});
+            preview.resize(960, 620);
+            app.processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            ui.openHomeInstancePicker({}, many, {}, {});
+            app.processEvents();
+
+            auto *picker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+            auto *anchor = preview.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName());
+            auto *search = picker ? picker->findChild<QLineEdit *>(QStringLiteral("homePickerSearch")) : nullptr;
+            auto *list = picker ? picker->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList")) : nullptr;
+            const auto coversAnchor = [](const QWidget *p, const QWidget *a) {
+                if (!p || !a || !p->parentWidget()) return false;
+                const QRect ar(a->mapTo(p->parentWidget(), QPoint(0, 0)), a->size());
+                return p->geometry().contains(ar);
+            };
+            if (picker && anchor && search && list) {
+                const QRect smallRect = picker->geometry();
+                QWidget *host = picker->parentWidget();
+                expect(smallRect.y() >= 48 && smallRect.y() + smallRect.height() == host->height() - 16 &&
+                           coversAnchor(picker, anchor),
+                       "home picker covers anchor and sits 16px above bottom at 960x620");
+
+                preview.resize(1480, 970);
+                app.processEvents();
+                const QRect largeRect = picker->geometry();
+                expect(largeRect.height() > smallRect.height() && largeRect.width() > smallRect.width(),
+                       "open home picker grows wider and taller when window grows to 1480x970");
+                expect(largeRect.y() >= 48 && largeRect.y() + largeRect.height() == host->height() - 16 &&
+                           coversAnchor(picker, anchor),
+                       "home picker covers anchor and sits 16px above bottom at 1480x970");
+
+                search->setText(QStringLiteral("UniqueSearchTargetInstance"));
+                app.processEvents();
+                expect(list->isVisible() && list->count() == 1 && picker->geometry() == largeRect,
+                       "filtering to 1 instance keeps home picker geometry unchanged");
+
+                preview.resize(960, 620);
+                app.processEvents();
+                expect(picker->geometry() == smallRect,
+                       "resizing window while filtered still uses full-list height");
+                preview.resize(1480, 970);
+                app.processEvents();
+                expect(picker->geometry() == largeRect,
+                       "resizing back while filtered restores large geometry");
+
+                search->setText(QStringLiteral("NoSuchInstanceMatchesThisQuery"));
+                app.processEvents();
+                expect(list->isHidden() && picker->geometry() == largeRect,
+                       "filtering to 0 instances keeps home picker geometry unchanged");
+
+                search->clear();
+                app.processEvents();
+                expect(list->isVisible() && picker->geometry() == largeRect,
+                       "clearing search keeps home picker geometry unchanged");
+            } else {
+                expect(false, "home picker resize fixtures exist");
+            }
+            ui.closeHomeInstancePicker();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+            ui.openHomeInstancePicker({}, {instance}, {}, {});
+            app.processEvents();
+            auto *singlePicker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+            expect(singlePicker != nullptr && singlePicker->height() < qRound(970 * 0.6),
+                   "home picker with 1 instance does not stretch to 60% window height");
+            ui.closeHomeInstancePicker();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+            preview.resize(savedSize);
+            app.processEvents();
+        }
         auto *button = ui.getToolboxButton();
         // 7a：工具箱是左导航轨底部的一项，和导航项一样铺满轨宽（不再按字宽收缩）。
         expect(button->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding &&
@@ -335,7 +431,7 @@ int UiUiRefreshCheck(QApplication &app) {
             account.show();
             app.processEvents();
             auto *header = account.findChild<QWidget *>(QStringLiteral("accountHeaderBar"));
-            // 设计稿：面包屑下面一行大标题（身份副标题 + 右侧「刷新外观」），留在本页顶上。
+            // 设计稿：面包屑下面一行大标题（身份副标题 + 右侧「刷新档案」），留在本页顶上。
             expect(header && header->parentWidget() == &account && header->isVisible() && header->y() <= 16,
                    "embedded account page keeps its title row at the top of the page");
             expect(body && header && body->y() <= header->geometry().bottom() + 16,
@@ -673,9 +769,10 @@ int UiUiRefreshCheck(QApplication &app) {
                 app.processEvents();
                 for (QWidget *control : {static_cast<QWidget *>(filter), static_cast<QWidget *>(search),
                                          static_cast<QWidget *>(clear)}) {
-                    expect(control && control->height() == 36 && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
+                    const int want = control == clear ? Theme::actionHeight() : Theme::inputHeight();
+                    expect(control && control->height() == want && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
                                control->mapTo(crumb, QPoint(0, 0)).y() + control->height() <= crumb->height(),
-                           "36px header control fits inside the breadcrumb row");
+                           "header control (input / button height) fits inside the breadcrumb row");
                 }
                 host->closeOverlay();
                 expect(panel.headerActions()->parentWidget() == &panel, "closing the page returns toolbar ownership safely");
@@ -1489,8 +1586,8 @@ int UiUiRefreshCheck(QApplication &app) {
                        qAbs(transitionPixel.blue() - livePixel.blue()) <= 3;
             if (!matchingPixel) {
                 printf("Scrollbar pixels at handoff: %s, %s\n",
-                       qPrintable(transitionPixel.name(QColor::HexArgb)),
-                       qPrintable(livePixel.name(QColor::HexArgb)));
+                       qUtf8Printable(transitionPixel.name(QColor::HexArgb)),
+                       qUtf8Printable(livePixel.name(QColor::HexArgb)));
             }
             expect(matchingPixel,
                    "the scrollbar looks the same as the management animation hands off to the live page");
@@ -1579,6 +1676,97 @@ int UiUiRefreshCheck(QApplication &app) {
             }
         }
 #endif
+        // #378: AuthlibLoginPrompt hint/status labels must not get inflated by QLabel::sizeHint()
+        // narrow-width wrapping in either step 1 or confirmation step, at default or minimum window size.
+        {
+            for (const QSize winSize : {QSize(MainWindowPageLayout::kMainWindowDefaultWidth,
+                                              MainWindowPageLayout::kMainWindowDefaultHeight),
+                                        QSize(900, 590)}) {
+                preview.resize(winSize);
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                AuthlibLoginPrompt prompt;
+                expect(prompt.show(ui.overlay()), "authlib prompt opens on overlay");
+                prompt.serverEdit()->setText(QStringLiteral("https://littleskin.cn"));
+                prompt.userEdit()->setText(QStringLiteral("alex@example.com"));
+                prompt.passwordEdit()->setText(QStringLiteral("example-password"));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                QWidget *card = ui.overlay()->promptCardWidget();
+                QWidget *content = prompt.box() ? prompt.box()->content() : nullptr;
+                QLabel *status = prompt.statusLabel();
+                QLabel *hint = nullptr;
+                if (content != nullptr) {
+                    for (QLabel *label : content->findChildren<QLabel *>()) {
+                        if (label != status) {
+                            hint = label;
+                            break;
+                        }
+                    }
+                }
+                const auto checkSpacing = [&](bool confirmed) {
+                    if (card == nullptr || content == nullptr || hint == nullptr || status == nullptr) {
+                        expect(false, "authlib prompt geometry widgets exist");
+                        return;
+                    }
+#ifdef Q_OS_LINUX
+                    // 离屏平台上提示卡片刚 show / 刚切到确认步时内容还没过完第一趟布局
+                    // （控件都还在 0,0，量到的间距是负的）：从里到外把这条链上的布局手动
+                    // 激活一遍，再让事件循环走两拍。
+                    for (QWidget *owner = content; owner != nullptr && owner != ui.overlay();
+                         owner = owner->parentWidget()) {
+                        if (owner->layout() != nullptr) owner->layout()->activate();
+                    }
+                    for (int pass = 0; pass < 4; ++pass) app.processEvents();
+#endif
+                    const int spacing = content->layout() ? content->layout()->spacing() : 8;
+                    const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
+                    // Linux 的 CJK 回退字体行高比 14px 的拉丁字体大一档（21px），QLabel 与卡片
+                    // 在高度上各让 1–2px：留出这一档余量，量到的数字写进失败文案里。
+#ifdef Q_OS_LINUX
+                    const int slack = 3;
+#else
+                    const int slack = 1;
+#endif
+                    const bool pwdOk = pwdToHint >= spacing - slack && pwdToHint <= spacing + slack + 1;
+                    if (!pwdOk) {
+                        printf("  pwdToHint=%d spacing=%d\n", pwdToHint, spacing);
+                    }
+                    expect(pwdOk, confirmed ? "authlib confirm step keeps hint tight below password field"
+                                            : "authlib step 1 keeps hint tight below password field");
+                    const bool hintOk = hint->height() <= hint->heightForWidth(hint->width()) + 2;
+                    if (!hintOk) {
+                        printf("  hint height=%d heightForWidth=%d\n", hint->height(),
+                               hint->heightForWidth(hint->width()));
+                    }
+                    expect(hintOk, confirmed ? "authlib confirm step hint height matches heightForWidth"
+                                             : "authlib step 1 hint height matches heightForWidth");
+                    const bool cardOk = card->height() <= card->heightForWidth(card->width()) + 2 + slack;
+                    if (!cardOk) {
+                        printf("  card height=%d heightForWidth=%d\n", card->height(),
+                               card->heightForWidth(card->width()));
+                    }
+                    expect(cardOk, confirmed ? "authlib confirm step card height matches heightForWidth"
+                                             : "authlib step 1 card height matches heightForWidth");
+                    if (confirmed) {
+                        const int hintToStatus = status->geometry().top() - hint->geometry().bottom() - 1;
+                        const bool statusGapOk =
+                            hintToStatus >= spacing - slack && hintToStatus <= spacing + slack + 1;
+                        if (!statusGapOk) {
+                            printf("  hintToStatus=%d spacing=%d\n", hintToStatus, spacing);
+                        }
+                        expect(statusGapOk, "authlib confirm step keeps status tight below hint label");
+                        expect(status->height() <= status->heightForWidth(status->width()) + 2,
+                               "authlib confirm step status height matches heightForWidth");
+                    }
+                };
+                checkSpacing(false);
+                prompt.setConfirmation(QStringLiteral("LittleSkin"),
+                                       QUrl(QStringLiteral("https://littleskin.cn/api/yggdrasil")));
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                checkSpacing(true);
+                prompt.close();
+                for (int i = 0; i < 4; ++i) app.processEvents();
+            }
+        }
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
     

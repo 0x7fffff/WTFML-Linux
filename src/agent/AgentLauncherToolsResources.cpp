@@ -19,7 +19,10 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <QSet>
+#include <algorithm>
 #include <QStringList>
+
+#include <memory>
 
 using namespace AgentLauncherToolsInternals;
 
@@ -38,6 +41,28 @@ QJsonObject sourceField() {
         {QStringLiteral("type"), QStringLiteral("string")},
         {QStringLiteral("enum"), QJsonArray::fromStringList({QStringLiteral("modrinth"),
                                                              QStringLiteral("curseforge")})}};
+}
+
+QJsonObject searchSourceField() {
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("enum"), QJsonArray::fromStringList({QStringLiteral("modrinth"),
+                                                             QStringLiteral("curseforge"),
+                                                             QStringLiteral("all")})}};
+}
+
+QString normalizedTitle(const QString &title) {
+    QString out;
+    out.reserve(title.size());
+    for (const QChar ch : title) {
+        if (ch.isLetterOrNumber()) out.append(ch.toLower());
+    }
+    return out;
+}
+
+QString sourceDisplayName(const QString &key) {
+    return key == QLatin1String("curseforge") ? QStringLiteral("CurseForge")
+                                              : QStringLiteral("Modrinth");
 }
 
 AgentToolSpec resourceSpec(const QString &name, const QString &displayName,
@@ -110,9 +135,11 @@ QJsonObject installEgress() {
  *
  * `resources.install` 没有 `workspaceId`，装下去就是改原实例。修复事务开着时它绕开事务与
  * `repair.diff`、不能整体回滚，模型装完才发现装错了只能另开一轮事务去禁用旧的（#299）。
- * 崩溃急救模式下就算还没开事务也一样：先 `repair.begin`，再在事务里用 `mods.installFix`。
+ * 崩溃处置里装缺失前置本来就该走事务：活动事务那条判断已经挡住了事务内的直装，
+ * 不再按技能 id 另判一道（#317 E3 去模式）。
  */
-QString directInstallRefusal(const AgentToolContext &context) {    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
+QString directInstallRefusal(const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
     AgentRepairTransactionStore transactions;
     AgentRepairTransactionRecord active;
     QString problem;
@@ -122,12 +149,6 @@ QString directInstallRefusal(const AgentToolContext &context) {    if (context.i
                    "修复事务 %1 进行中，不能直接往原实例装资源。"
                    "请在事务里用 mods.installFix 并带 workspaceId。")
             .arg(active.id);
-    }
-    if (context.skillId == QStringLiteral("crash-rescue")) {
-        return QCoreApplication::translate(
-            "AgentLauncherTools",
-            "崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，"
-            "再在事务里用 mods.installFix 并带 workspaceId。");
     }
     return {};
 }
@@ -236,9 +257,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.search"),
         QCoreApplication::translate("AgentLauncherTools", "搜索资源"),
-        QStringLiteral("只按当前会话锁定实例的 Minecraft 版本与加载器，在 Modrinth / CurseForge "  // i18n-ignore
-                       "上搜模组、资源包或光影（不含整合包）；返回项目号、标题、简介、下载量"  // i18n-ignore
-                       "（模组另带是否已装），不返回下载地址。"),  // i18n-ignore
+        QStringLiteral("按锁定实例的游戏版本与加载器，在 Modrinth/CurseForge 搜模组、资源包或光影"  // i18n-ignore
+                       "（不含整合包）；不传 source 时两源都搜并合并，返回项目号、标题、简介、"  // i18n-ignore
+                       "下载量与是否已装，不含下载地址。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
@@ -248,7 +269,7 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
                                  {QStringLiteral("query"),
                                   QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                               {QStringLiteral("maxLength"), 80}}},
-                                 {QStringLiteral("source"), sourceField()},
+                                 {QStringLiteral("source"), searchSourceField()},
                                  {QStringLiteral("limit"),
                                   QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                               {QStringLiteral("minimum"), 1},
@@ -257,11 +278,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.install"),
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
-        QStringLiteral("按 projectId 把模组、资源包或光影装进当前会话锁定的实例（按实例版本与"  // i18n-ignore
-                       "加载器挑兼容版，必需前置一并安装，不收 query）；每次都要玩家确认，"  // i18n-ignore
-                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本。修复事务进行中、或崩溃"  // i18n-ignore
-                       "急救模式下都直接拒绝（修复里补前置或换版本请先 repair.begin，再用事务内的"  // i18n-ignore
-                       "mods.installFix 带 workspaceId）；结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
+        QStringLiteral("按 projectId 往锁定实例装模组、资源包或光影：自动挑兼容版本并装必需前置；"  // i18n-ignore
+                       "只新增文件，不替换已装版本。修复事务进行中会被拒（事务里换版本用 "  // i18n-ignore
+                       "mods.installFix）。结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
         AgentRisk::Write,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
@@ -296,52 +315,158 @@ AgentToolResult AgentLauncherTools::handleResourcesSearch(const Agent::ToolCall 
                            QCoreApplication::translate("AgentLauncherTools", "搜索词不能为空。"),
                            QStringLiteral("invalid_arguments"));
     }
-    AgentHostResourceSearchRequest request;
-    request.kind = call.arguments.value(QStringLiteral("kind")).toString();
-    request.query = query;
-    request.source = call.arguments.value(QStringLiteral("source")).toString();
-    if (request.source.isEmpty()) request.source = QStringLiteral("modrinth");
-    request.limit = call.arguments.value(QStringLiteral("limit")).toInt(5);
-    request.limit = qBound(1, request.limit, 10);
+    const QString requestedSource =
+        call.arguments.value(QStringLiteral("source")).toString().trimmed().toLower();
+    QStringList sources;
+    if (requestedSource.isEmpty() || requestedSource == QStringLiteral("all")) {
+        sources = {QStringLiteral("modrinth"), QStringLiteral("curseforge")};
+    } else if (requestedSource == QStringLiteral("modrinth") ||
+               requestedSource == QStringLiteral("curseforge")) {
+        sources = {requestedSource};
+    } else {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "source 只收 modrinth、curseforge 或 all。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    AgentHostResourceSearchRequest baseRequest;
+    baseRequest.kind = call.arguments.value(QStringLiteral("kind")).toString();
+    baseRequest.query = query;
+    baseRequest.limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(5), 10);
 
-    m_async.insert(call.id, call);
-    const auto done = [this, call, context](const AgentHostResourceSearchResult &result) {
-        if (!m_async.contains(call.id)) return;
-        if (!result.ok) {
-            deliver(call, errorResult(Agent::ErrorKind::ToolError, result.error,
-                                      result.errorCode));
+    struct SearchRound {
+        QList<AgentHostResourceHit> hits;
+        QStringList failedSources;
+        QStringList problems;
+        int started = 0;
+        int pending = 0;
+        bool delivered = false;
+    };
+    auto round = std::make_shared<SearchRound>();
+    const int sourceCount = int(sources.size());
+
+    const auto finish = [this, call, context, baseRequest, round, sourceCount, sources] {
+        if (round->delivered) return;
+        round->delivered = true;
+        if (round->failedSources.size() >= sourceCount) {
+            QString problem = round->problems.isEmpty()
+                                  ? QCoreApplication::translate("AgentLauncherTools",
+                                                                "搜索没有开始。")
+                                  : round->problems.constFirst();
+            AgentToolResult failure =
+                errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("network_error"));
+            failure.data.insert(QStringLiteral("failedSources"),
+                                QJsonArray::fromStringList(round->failedSources));
+            deliver(call, failure);
             return;
         }
+        QList<AgentHostResourceHit> sorted = round->hits;
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const AgentHostResourceHit &left, const AgentHostResourceHit &right) {
+                             return left.downloads > right.downloads;
+                         });
+        QList<AgentHostResourceHit> kept;
+        QList<QStringList> alsoOn;
+        QHash<QString, int> seenTitle;
+        QSet<QString> seenSourceProject;
+        for (const AgentHostResourceHit &hit : std::as_const(sorted)) {
+            const QString sourceProject = hit.source + QLatin1Char('|') + hit.projectId;
+            if (seenSourceProject.contains(sourceProject)) continue;
+            seenSourceProject.insert(sourceProject);
+            const QString title = normalizedTitle(hit.title);
+            const QString key = title.isEmpty()
+                                    ? hit.source + QLatin1Char('|') + hit.projectId
+                                    : title;
+            const auto found = seenTitle.constFind(key);
+            if (found != seenTitle.constEnd()) {
+                if (!alsoOn[found.value()].contains(hit.source)) {
+                    alsoOn[found.value()].append(hit.source);
+                }
+                continue;
+            }
+            seenTitle.insert(key, int(kept.size()));
+            kept.append(hit);
+            alsoOn.append(QStringList());
+        }
         QJsonArray rows;
-        for (const AgentHostResourceHit &hit : result.hits) {
+        for (int i = 0; i < kept.size() && i < baseRequest.limit; ++i) {
+            const AgentHostResourceHit &hit = kept.at(i);
             QJsonObject row{{QStringLiteral("source"), hit.source},
                             {QStringLiteral("projectId"), hit.projectId},
                             {QStringLiteral("title"), hit.title},
                             {QStringLiteral("summary"), hit.summary},
                             {QStringLiteral("downloads"), double(hit.downloads)}};
             if (hit.installedKnown) row.insert(QStringLiteral("installed"), hit.installed);
+            if (!alsoOn.at(i).isEmpty()) {
+                row.insert(QStringLiteral("alsoOn"), QJsonArray::fromStringList(alsoOn.at(i)));
+            }
             rows.append(row);
         }
         QList<AgentDiagnosticProjection::Evidence> evidence;
         addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("resources.search"),
                     QStringLiteral("%1 result(s)").arg(rows.size()));
-        const QJsonObject data{{QStringLiteral("count"), int(rows.size())},
-                               {QStringLiteral("results"), rows},
-                               {QStringLiteral("evidence"), evidenceJson(evidence)}};
+        QJsonObject data{{QStringLiteral("count"), int(rows.size())},
+                         {QStringLiteral("results"), rows},
+                         {QStringLiteral("searchedSources"),
+                          QJsonArray::fromStringList(sources)},
+                         {QStringLiteral("evidence"), evidenceJson(evidence)}};
+        QString summary;
+        if (!round->failedSources.isEmpty()) {
+            QStringList failedLabels;
+            for (const QString &source : round->failedSources) {
+                failedLabels.append(sourceDisplayName(source));
+            }
+            data.insert(QStringLiteral("partial"), true);
+            data.insert(QStringLiteral("failedSources"),
+                        QJsonArray::fromStringList(round->failedSources));
+            summary = QCoreApplication::translate(
+                          "AgentLauncherTools", "共 %1 个结果（%2 未返回）。")
+                          .arg(rows.size())
+                          .arg(failedLabels.join(
+                              QCoreApplication::translate("AgentLauncherTools", "、")));
+        } else {
+            summary = QCoreApplication::translate("AgentLauncherTools", "共 %1 个结果。")
+                          .arg(rows.size());
+        }
         const AgentToolResult out = deliverRead(
             context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
             QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
-            QCoreApplication::translate("AgentLauncherTools", "搜索资源"),
-            QCoreApplication::translate("AgentLauncherTools", "共 %1 个结果。").arg(rows.size()),
-            QString(), data);
+            QCoreApplication::translate("AgentLauncherTools", "搜索资源"), summary, QString(),
+            data);
         deliver(call, out);
     };
-    QString problem;
-    QString errorCode;
-    if (!m_host->searchResources(context.sessionId, request, done, &problem, &errorCode)) {
-        m_async.remove(call.id);
-        return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+
+    m_async.insert(call.id, call);
+    for (const QString &source : sources) {
+        ++round->started;
+        ++round->pending;
+        AgentHostResourceSearchRequest request = baseRequest;
+        request.source = source;
+        const auto done = [round, finish, source, sourceCount](const AgentHostResourceSearchResult &result) {
+            if (!result.ok) {
+                round->failedSources.append(source);
+                if (!result.error.isEmpty()) round->problems.append(result.error);
+            } else {
+                round->hits.append(result.hits);
+                if (round->hits.size() > 200) round->hits = round->hits.mid(0, 200);
+            }
+            --round->pending;
+            if (round->pending == 0 && round->started == sourceCount) finish();
+        };
+        QString problem;
+        QString errorCode;
+        if (!m_host->searchResources(context.sessionId, request, done, &problem, &errorCode)) {
+            --round->pending;
+            round->failedSources.append(source);
+            if (!problem.isEmpty()) {
+                round->problems.append(problem);
+            } else if (!errorCode.isEmpty()) {
+                round->problems.append(errorCode);
+            }
+        }
+        if (!round->delivered && round->pending == 0 && round->started == sourceCount) finish();
     }
+    if (!round->delivered && round->pending == 0 && round->started == sourceCount) finish();
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
     result.summary = QCoreApplication::translate("AgentLauncherTools", "正在搜索资源…");
@@ -388,6 +513,18 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
                 QStringLiteral("errorCode"), standardErrorCode(preview.errorCode)}};
             if (!preview.installedFile.isEmpty()) {
                 out.data.insert(QStringLiteral("installedFile"), preview.installedFile);
+            }
+            if (!preview.suggestion.isEmpty()) {
+                out.data.insert(QStringLiteral("reason"),
+                                preview.error.isEmpty() ? preview.errorCode : preview.error);
+                out.data.insert(QStringLiteral("suggestion"), preview.suggestion);
+                if (!out.summary.isEmpty() && !out.summary.contains(preview.suggestion)) {
+                    out.summary += QLatin1Char(' ') + preview.suggestion;
+                }
+            }
+            if (!preview.unverified.isEmpty()) {
+                out.data.insert(QStringLiteral("unverified"),
+                                QJsonArray::fromStringList(preview.unverified));
             }
             deliver(call, out);
             return;

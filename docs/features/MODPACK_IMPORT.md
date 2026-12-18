@@ -12,7 +12,7 @@
 
 MultiMC / Prism 包优先使用与 `instance.cfg` 同级的 `iconKey` 图标。键可以是图标名称或带扩展名的文件名。找不到或无法解码时，继续查找包内的通用封面。从下载页安装时，平台项目图标排在 `iconKey` 之前。
 
-带加载器的整合包在 `cache/loader-work/<uuid>/` 隔离工作区中运行外部安装器（Forge / NeoForge），运行前按原版版本清单校验客户端 JAR 和所需文件，完成后将运行库同步回共享 `libraries/`、写出扁平版本 JSON 并清理隔离工作区。已有旧继承链实例继续按原样启动，不自动迁移。
+带加载器的整合包在 `versions/.wtfml/cache/loader-work/<uuid>/` 隔离工作区中运行外部安装器（Forge / NeoForge），运行前按原版版本清单校验客户端 JAR 和所需文件，完成后将运行库同步回共享 `libraries/`、写出扁平版本 JSON 并清理隔离工作区。已有旧继承链实例继续按原样启动，不自动迁移。
 
 **安装器 Java（2026-12-04）**：Java 设置为自动时，缺少所需版本就直接下载，「正在下载 Java N…」写在这条安装任务的步骤里，任务中心可取消。下载失败时安装中止并写明原因，不再回到询问。Java 设置为手动时仍然提示选择：可自动下载、指定 `java.exe` 或取消。
 
@@ -35,6 +35,8 @@ MultiMC / Prism 包优先使用与 `instance.cfg` 同级的 `iconKey` 图标。�
 - **简单懒人包**：直接游戏目录、单层包装目录，或启动器旁的 `.minecraft`；必须有可确认的版本及加载器版本。游戏目录导入跳过 `versions/`、`libraries/`、`assets/`、日志及已知启动器账号文件。直接导入单个 `versions/<实例名>/` 子目录时，解压跳过包内同名版本 JSON 和客户端 JAR。核心及加载器由安装器重新生成和校验。
 
 **格式与范围限制**：单个模组、纯 JAR 模组合集、世界存档及服务端包不支持按整合包导入。多个候选实例需用户明确指定，缺失版本信息时拒绝安装。压缩包内含两个及以上各带 `.minecraft/` 的顶层目录时拒绝导入，需解压后分别导入。多实例、依赖自定义脚本或特殊隔离布局的非标准结构暂不自动转换。
+
+拖入 ZIP 后，如果 `level.dat` 位于根目录或唯一一层世界目录，则进入存档导入。选择实例时按存档版本推荐，读取不到版本名时保留存档格式号并提示核对兼容性。发布前重新校验已确认的 `level.dat`，源 ZIP 保持原样。
 
 ## 2. 安全边界
 
@@ -60,7 +62,7 @@ GTNH 2.8.4 首次启动会停在 MCLib 的 AssetDirector（AD）资源下载（�
 - 请求集合**来自模组代码**：模组在 FMLConstructionEvent 里注册 `ADConfig`（`addObject` / `addSoundEvent` / `addJar`），资产名与声音事件名是 Java 字面量，MCLib 只按 modid 存内存（`AssetDirectorAPI.jsons`），**不落盘，也不在包清单里**。
 - 解析：对每个声明的 MC 版本下载版本 JSON（launchermeta）→ 取 `assetIndex.url` → 用索引 name→hash 表。`addObject` 的名字原样查表；`addSoundEvent` 先取索引里的 `minecraft/sounds.json`，把事件展开成 `minecraft/sounds/<name>.ogg`。查不到的名字、sounds.json 里没有的事件只记 warn，不算失败。
 - 下载：对象走 `https://resources.download.minecraft.net/<hash[0:2]>/<hash>`，每次尝试后校验 SHA-1（3 次尝试、连接/读取各 10 秒超时、`.part` 临时文件后改名）；版本 JSON 与资源索引 JSON 各存自己一份，**不走 overlay 复用**，缺了自己下。0.3.7.7 是**单线程**逐个下，大清单会长时间停在进度条上；并发与 `-DassetDirector.downloadThreads` 是 0.4 才有。
-- 目录：`-Dminecraft.sharedDataDir/asset_director` → `$MINECRAFT_SHARED_DATA_DIR/asset_director` → 否则 `<--assetsDir>/asset_director`（只有老官方启动器才退回 `<assets>/../asset_director`）。本启动器传 `--assetsDir <数据目录>/assets`，不传 `minecraft.sharedDataDir`（补丁 `+jvmArgs` 白名单：两个固定 `-D`、`--enable-native-access` 和受限的 `--add-opens` / `--add-exports`），数据根的 `launcher_profiles.json` 也没有 `launcherVersion` 段，所以落点是 `<数据目录>/assets/asset_director`，**所有实例共用一份**（按实例隔离只能用 `MINECRAFT_SHARED_DATA_DIR` 环境变量，那是另一条产品改动）。
+- 目录：`-Dminecraft.sharedDataDir/asset_director` → `$MINECRAFT_SHARED_DATA_DIR/asset_director` → 否则 `<--assetsDir>/asset_director`（只有老官方启动器才退回 `<assets>/../asset_director`）。本启动器传 `--assetsDir <游戏目录>/assets`，不传 `minecraft.sharedDataDir`（补丁 `+jvmArgs` 白名单：两个固定 `-D`、`--enable-native-access` 和受限的 `--add-opens` / `--add-exports`），数据根的 `launcher_profiles.json` 也没有 `launcherVersion` 段，所以落点是 `<游戏目录>/assets/asset_director`，**所有实例共用一份**（按实例隔离只能用 `MINECRAFT_SHARED_DATA_DIR` 环境变量，那是另一条产品改动）。
 - 信任边界：读对象时先找 `<ad>/assets/objects`，再找启动器的 `<assets>/objects`，只写 `<ad>`。**AD 只判"文件存在"，不重算哈希**；索引/版本 JSON 在 0.3.7.7 里损坏后没有重取路径（0.3.7.8 才加）。所以预取方必须自己按官方大小/SHA-1 校验后再发布，否则一个坏对象会被长期当成好的用。
 
 ### 3.2 请求集合怎么得到
@@ -92,8 +94,8 @@ GTNH 2.8.4 首次启动会停在 MCLib 的 AssetDirector（AD）资源下载（�
 
 - **何时跑**：整合包导入成功之后（`MainWindow::maybePrefetchAssetDirector()`；"导入完成"提示关掉后才开始）。不挂在启动前路径上：启动是同步的且含嵌套事件循环，塞入几十 MB 下载会把取消/关窗/重复点击的闸全部重排。
 - **认不认实例**：只看 `versions/<实例>/mods/` 里的**文件名**，按清单里的正则（目前只有 `Et-Futurum-Requiem-2.6.2.25-GTNH.jar` 及其小写/下划线别名）。认不出就什么都不做（不建任务、不置忙、不建目录），不读 jar 的 `mcmod.info`，不"看起来像就猜"。其它 GTNH 版本、其它 MCLib 消费者要各自新增一套。
-- **下什么、跳什么**：对象先看 `<数据目录>/assets/asset_director/assets/objects/<xx>/<hash>`（AD 自己的目录），再看共享的 `<数据目录>/assets/objects/<xx>/<hash>`；命中都要过"字节数 + SHA-1"，只判存在不算数。两份 JSON 也落在 AD 读的两条路径上并同样校验。
-- **写在哪**：只写 `<数据目录>/assets/asset_director/` 下：
+- **下什么、跳什么**：对象先看 `<游戏目录>/assets/asset_director/assets/objects/<xx>/<hash>`（AD 自己的目录），再看共享的 `<游戏目录>/assets/objects/<xx>/<hash>`；命中都要过"字节数 + SHA-1"，只判存在不算数。两份 JSON 也落在 AD 读的两条路径上并同样校验。
+- **写在哪**：只写 `<游戏目录>/assets/asset_director/` 下：
   ```
   asset_director/versions/1.21/1.21.json
   asset_director/assets/indexes/17.json
@@ -109,7 +111,7 @@ GTNH 2.8.4 首次启动会停在 MCLib 的 AssetDirector（AD）资源下载（�
 - 人读的一份：`assets/assetdirector/known-sets.json`（一套 = 消费者文件名正则 + MC 版本 + 版本 JSON/资源索引的 URL/sha1/size + 每对象 name/hash/size + 总量）。编进产品的一份：`src/download/AssetDirectorKnownSetData.cpp`（同样字节，chunk 拼接）。两份**必须逐字节一致**，`AssetDirectorKnownSetTests.cpp` 断言。
 - **重新生成（首选）**：跑一次真包，用那次的 AD 目录反推：
   ```
-  python tools/assetdirector-knownset.py --from-cache --ad-dir <数据根>/assets/asset_director --assets-root <数据根>/assets --tag <EFR tag> --mc-version <MC asset version>
+  python tools/assetdirector-knownset.py --from-cache --ad-dir <游戏目录>/assets/asset_director --assets-root <游戏目录>/assets --tag <EFR tag> --mc-version <MC asset version>
   ```
   再 `--embed`。它枚举 AD 目录里的对象（逐个按官方索引字节数＋SHA-1 核过），加上"上一份清单里被 AD 从共享 `assets/objects` 复用因而没进它自己目录"的那几个；两份 JSON 的地址/哈希取自 launchermeta，并核对盘上两份与官方逐字节一致。
 - **静态解析（交叉核对）**：`--efr-java <EtFuturum.java> --tag <EFR tag> --mc-version <MC>`，从 `EtFuturum.getSounds()` 字面量算一遍，结果必须是缓存反推集合的**子集**。参数读自 EFR 的 `build.gradle`（`injectedTags` 的 `MC_ASSET_VER`）和 `dependencies.gradle`（MCLib 版本）。
@@ -133,7 +135,7 @@ GTNH 2.8.4 首次启动会停在 MCLib 的 AssetDirector（AD）资源下载（�
 复现：
 ```
 mw_check.exe multimc-import-live <包.zip> <实例名> <空数据根>
-verify_instances.exe --launch-main-menu <数据根> <实例名> <数据根>/java/21/bin/java.exe 8192 780 <日志>
+verify_instances.exe --launch-main-menu <游戏目录> <实例名> <启动器目录>/java/21/bin/java.exe 8192 780 <日志>
 ```
 判据看 AD 目录文件数/mtime 有没有变、日志里有没有 `Downloading resources`。两趟启动日志与探针输出留在 `build/gtnh-216c-evidence/`（不随仓库发布）；原包与测试根是临时现场，可清掉，包与 Java 都能重下。2026-10-26 修过 `--launch-main-menu` 的顺序：必须先 `prepareNatives()` 再 `checkPreLaunch()`，与产品启动路一致，否则 1.7.10 首次启动还没有 natives 目录的实例会被探针自己拦下。
 
@@ -148,7 +150,7 @@ verify_instances.exe --launch-main-menu <数据根> <实例名> <数据根>/java
 
 **手动补齐**：把文件放到清单所示位置，再用同一原包和同一实例名重新导入，可继续并重新校验。只对路径安全、非链接、大小和 40 位 SHA-1 均匹配的文件消除缺项；同名同大小但哈希不符不算补齐。接口未提供强校验或目标位置无法确认时不猜，需重查元数据。真正补齐后才写成功 meta、清除未完成标记、更新持久报告。
 
-**补齐窗口**：在「导入整合包」文件选择框切换「继续补齐报告」，选当前数据目录下实例内的 `wtfml.import-report.json`。可选缺项、打开固定官方网页、选本地文件；核对大小和 SHA-1 后原子放入清单路径，已有目标不静默覆盖（选目标文件本身可重新校验），源文件只读，无可信路径或哈希拒绝自动部署。报告读取限制：已知 schema、4 MiB、一万条，不接受越界路径或错误类型，不信任报告里的任意网页地址。
+**补齐窗口**：在「导入整合包」文件选择框切换「继续补齐报告」，选当前游戏目录下实例内的 `wtfml.import-report.json`。可选缺项、打开固定官方网页、选本地文件；核对大小和 SHA-1 后原子放入清单路径，已有目标不静默覆盖（选目标文件本身可重新校验），源文件只读，无可信路径或哈希拒绝自动部署。报告读取限制：已知 schema、4 MiB、一万条，不接受越界路径或错误类型，不信任报告里的任意网页地址。
 - 「批量匹配」：选多个本地文件，按大小筛选、SHA-1 匹配后分别部署，不靠文件名猜，不覆盖已有目标；匹配阶段每源文件读一次，发布时再读校验以防源变化；共用 900 秒截止和取消标记，已完成保留，未匹配和失败项逐个写日志，界面只展示前五条原因。「已校验」标记只表示本次会话，重启后重新核对。
 - 「重新校验」：不重选包或本地源文件，只读核对报告内全部条目的路径、大小和 SHA-1，刷新本次会话标记；取消/超时不把未完成哈希算通过，不复制或删除文件，也不清除 importing。
 - 单文件校验/复制在后台、可取消，900 秒截止在每个 1 MiB 块之间检查；取消或哈希失败清理临时文件、不发布半文件。实例运行或安装繁忙时拒绝补入；沿用数据目录写锁，拒绝目标路径任一层的链接。

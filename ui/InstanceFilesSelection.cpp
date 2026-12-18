@@ -4,14 +4,20 @@
  * Scan results and row construction remain in InstanceFilesPage.cpp.
  */
 #include "InstanceFilesPage.hpp"
+#include "InstanceFilesPageInternals.hpp"
 #include "Animations.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "UpdateGlyph.hpp"
+#include "InlineMessage.hpp"
+#include "OverlayHost.hpp"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
 #include <QStackedWidget>
 #include <QStyle>
@@ -22,6 +28,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QSettings>
 #include <QToolButton>
 #include <QPainter>
 #include <QPainterPath>
@@ -29,8 +36,16 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
-constexpr int kSelectionBarMargin = 12;
+/// 「已选 N 项」按这个数预留宽度（批量行判定带字 / 图标时用）。
+///
+/// 这句话跟着选中数变长，而它就在那条宽度里 —— 按当前文字算的话，选中第 10 个时多出来
+/// 的一位数字会突然把六颗按钮的文字收掉（#363）。四位是按模组目录的量级取的；真选到
+/// 一万条以上时这句话自己会长，判定跟着它走。
+constexpr int kSelectionCountReserve = 9999;
 
 QIcon panelActionIcon(int action, const QColor &color) {
     if (action == 2) return UpdateGlyph::icon(color);
@@ -89,6 +104,23 @@ QIcon panelActionIcon(int action, const QColor &color) {
         path.moveTo(4, 4); path.lineTo(14, 14);
         path.moveTo(14, 4); path.lineTo(4, 14);
         break;
+    case 13:  // 加入（服务器）：播放三角
+        path.moveTo(5, 3); path.lineTo(15, 9); path.lineTo(5, 15); path.closeSubpath();
+        break;
+    case 14:  // 编辑：斜笔
+        path.moveTo(3, 15); path.lineTo(4, 11); path.lineTo(12, 3); path.lineTo(15, 6);
+        path.lineTo(7, 14); path.closeSubpath();
+        path.moveTo(10, 5); path.lineTo(13, 8);
+        break;
+    case 15:  // 收藏：五角星
+        for (int i = 0; i < 10; ++i) {
+            const qreal r = i % 2 == 0 ? 7.5 : 3.2;
+            const qreal a = (-0.5 + i / 5.0) * 3.14159265358979;
+            const QPointF at(9 + r * std::cos(a), 9.5 + r * std::sin(a));
+            if (i == 0) path.moveTo(at); else path.lineTo(at);
+        }
+        path.closeSubpath();
+        break;
     case 11:
         path.moveTo(3, 5); path.lineTo(15, 5);
         path.moveTo(12, 2); path.lineTo(15, 5); path.lineTo(12, 8);
@@ -110,9 +142,12 @@ public:
     QIconEngine *clone() const override { return new PanelActionIconEngine(m_action); }
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
         const auto colors = Theme::tokens();
-        const QColor ink = mode == QIcon::Disabled ? colors.disabled
-            : m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
-            : m_action == 2 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
+        QColor ink = m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
+            : m_action == 2 || m_action == 13 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
+        if (mode == QIcon::Disabled) {
+            ink = colors.text;
+            ink.setAlphaF(0.38);
+        }
         panelActionIcon(m_action, ink).paint(painter, rect, Qt::AlignCenter, QIcon::Normal, state);
     }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override {
@@ -140,13 +175,61 @@ int labeledButtonWidth(const QPushButton *button, const QString &text) {
 
 }
 
-void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
-    // Opt-in only: the other file-management pages retain the floating bar over the list.
-    if (!enabled || m_actionPanelEnabled) return;
+void InstanceFilesPage::markSelectionAction(QPushButton *button, SelectionIcon icon) {
+    const int index = static_cast<int>(icon);
+    button->setProperty("actionLabel", button->text());
+    button->setIcon(QIcon(new PanelActionIconEngine(index)));
+    button->setProperty("wtfmlModAction", true);
+    Theme::markButton(button, icon == SelectionIcon::Delete ? Theme::ButtonKind::Danger
+                              : icon == SelectionIcon::Update || icon == SelectionIcon::Join ? Theme::ButtonKind::Accent
+                                                                                             : Theme::ButtonKind::Neutral);
+    button->setAccessibleName(button->text());
+    button->setIconSize(QSize(18, 18));
+    button->setMinimumWidth(0);
+}
+
+void InstanceFilesPage::setSelectionActionLabel(QPushButton *button, const QString &label) {
+    button->setProperty("actionLabel", label);
+    button->setAccessibleName(label);
+    if (!button->text().isEmpty()) button->setText(label);
+}
+
+bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int reserve) {
+    // 按「带字时」的宽度判，和此刻是哪一档无关：改字之后再排一轮也得出同一个结论，不会来回翻。
+    const auto buttons = bar->findChildren<QPushButton *>();
+    if (bar->layout() != nullptr) bar->layout()->activate();
+    int labeled = bar->sizeHint().width() + reserve;
+    for (auto *button : buttons) {
+        const QVariant label = button->property("actionLabel");
+        if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
+    }
+    const bool compact = labeled > available;
+    for (auto *button : buttons) {
+        const QVariant label = button->property("actionLabel");
+        if (!label.isValid()) continue;
+        const QString text = compact ? QString() : label.toString();
+        if (button->text() != text) button->setText(text);
+    }
+    return compact;
+}
+
+void InstanceFilesPage::setActionPanelEnabled(bool enabled, const QList<QPushButton *> &leadingActions) {
+    // 常用行 / 批量行在构造里就建好了（buildActionPanel）；这里只把本页专属动作插到常用行最前。
+    if (!enabled || m_actionStack == nullptr) return;
+    auto *idleRow = qobject_cast<QHBoxLayout *>(m_actionStack->widget(0)->layout());
+    int at = 0;
+    for (QPushButton *button : leadingActions) {
+        if (button == nullptr) continue;
+        InstanceFilesPageInternals::markPageAction(button);
+        idleRow->insertWidget(at++, button);
+    }
+    repositionSelectionBar();
+}
+
+void InstanceFilesPage::buildActionPanel() {
+    // 列表正上方那一行，没选中时是常用行、选中一项起原地换成批量行（模组页定下来的样子，
+    // 所有文件列表页都用它）。右边常驻「全选 / 反选」。
     m_actionPanelEnabled = true;
-    // 照 PCL 把操作排在列表正上方一行：没选中时是常用操作，选中后原地换成批量操作条。
-    // 两页装在 QStackedWidget 里，换页走全仓统一的换页动效（DesignDefaults）；
-    // 整页只剩列表一条竖滑条（#136）。横向按 Ignored：这一行再长也不顶宽整页。
     m_actionStack = new QStackedWidget(m_selectionTools);
     m_actionStack->setObjectName(QStringLiteral("modActionStack"));
     m_actionStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -156,101 +239,131 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     auto *idleRow = new QHBoxLayout(idle);
     idleRow->setContentsMargins(0, 0, 0, 0);
     idleRow->setSpacing(8);
-    m_pathRow->layout()->removeWidget(m_download);
-    const bool downloadVisible = !m_download->isHidden();
-    idleRow->addWidget(m_download);
-    m_download->setVisible(downloadVisible);
-    m_pathRow->layout()->removeWidget(m_openFolder);
-    m_openFolder->setText(tr("打开文件夹"));
-    Theme::markButton(m_openFolder, Theme::ButtonKind::Neutral);
+    for (QPushButton *button : {m_batch, m_import, m_download}) {
+        const bool visible = !button->isHidden();
+        idleRow->addWidget(button);
+        button->setVisible(visible);
+    }
     idleRow->addWidget(m_openFolder);
-    m_openFolder->show();
     auto *headerMore = new QPushButton(tr("更多"), idle);
     headerMore->setObjectName(QStringLiteral("modHeaderMore"));
+    InstanceFilesPageInternals::markPageAction(headerMore);
     Theme::markButton(headerMore, Theme::ButtonKind::Neutral);
     idleRow->addWidget(headerMore);
     connect(headerMore, &QPushButton::clicked, this, [this, headerMore] {
         QMenu menu(this);
+        Popups::suppressAnchorReplay(&menu, headerMore);
         menu.addAction(VersionIcons::actionIcon(VersionIcons::Action::Refresh), tr("刷新列表"), m_refresh, &QPushButton::click);
         auto *copy = menu.addAction(panelActionIcon(3, Theme::tokens().text), tr("复制文件夹路径"));
         connect(copy, &QAction::triggered, this, [this] {
-            QApplication::clipboard()->setText(m_directory);
+            const QStringList dirs = scanDirectories();
+            QApplication::clipboard()->setText(QDir::toNativeSeparators(dirs.isEmpty() ? m_directory : dirs.first()));
         });
         menu.exec(headerMore->mapToGlobal(QPoint(0, headerMore->height())));
     });
     idleRow->addStretch(1);
     m_selectionSummary = new QLabel(idle);
+    m_selectionSummary->setObjectName(QStringLiteral("instanceFilesSummary"));
     idleRow->addWidget(m_selectionSummary);
 
-    // 选中后那一页：「已选 N 项」+ 批量操作 + 「清除选择」。浮条那份底色不要了（它现在排在行里）。
-    m_selectionBar->setAutoFillBackground(false);
+    // 批量行：「已选 N 项」→ 本页能做的批量动作 →「更多」，右边「清除选择」。
     delete m_selectionBar->layout();
     auto *bar = new QHBoxLayout(m_selectionBar);
     bar->setContentsMargins(0, 0, 0, 0);
     bar->setSpacing(8);
     bar->addWidget(m_selectionCount);
+    // 「已选 N 项」按最大位数预留宽度：数字变长时后面的按钮不跟着挪。
+    {
+        const QString text = m_selectionCount->text();
+        m_selectionCount->setText(selectionCountText(kSelectionCountReserve));
+        m_selectionCountWidth = m_selectionCount->sizeHint().width();
+        m_selectionCount->setText(text);
+        m_selectionCount->setMinimumWidth(m_selectionCountWidth);
+    }
     const auto markAction = [](QPushButton *button, int icon) {
-        button->setProperty("actionLabel", button->text());
-        button->setIcon(QIcon(new PanelActionIconEngine(icon)));
-        button->setProperty("wtfmlModAction", true);
-        Theme::markButton(button, icon == 5 ? Theme::ButtonKind::Danger
-                                  : icon == 2 ? Theme::ButtonKind::Accent : Theme::ButtonKind::Neutral);
-        button->setAccessibleName(button->text());
-        button->setIconSize(QSize(18, 18));
-        button->setMinimumWidth(0);
+        markSelectionAction(button, static_cast<SelectionIcon>(icon));
     };
-    const QList<QPair<SelectionAction, int>> batch = {
-        {SelectionAction::Enable, 0}, {SelectionAction::Disable, 1},
-        {SelectionAction::Update, 2}, {SelectionAction::Delete, 5}};
-    for (const auto &[action, icon] : batch) {
+    for (const auto &[action, icon] : {std::pair{SelectionAction::Enable, 0}, std::pair{SelectionAction::Disable, 1},
+                                       std::pair{SelectionAction::Update, 2}}) {
         auto *button = selectionButtonAt(static_cast<int>(action));
         markAction(button, icon);
         bar->addWidget(button);
     }
+    bar->addWidget(m_join);
+    for (const bool move : {false, true}) {
+        auto *button = new QPushButton(move ? tr("移动到…") : tr("复制到…"), m_selectionBar);
+        button->setObjectName(move ? QStringLiteral("instanceFilesMoveTo") : QStringLiteral("instanceFilesCopyTo"));
+        InstanceFilesPageInternals::markPageAction(button);
+        markAction(button, move ? 4 : 3);
+        button->setVisible(false);
+        connect(button, &QPushButton::clicked, this, [this, move] {
+            const QStringList paths = selectedPathList();
+            if (!paths.isEmpty()) emit transferSelectionRequested(paths, move);
+        });
+        bar->addWidget(button);
+        (move ? m_moveTo : m_copyTo) = button;
+    }
+    auto *remove = selectionButtonAt(static_cast<int>(SelectionAction::Delete));
+    markAction(remove, 5);
+    bar->addWidget(remove);
     auto *more = new QPushButton(tr("更多"), m_selectionBar);
     more->setObjectName(QStringLiteral("modMoreActions"));
+    InstanceFilesPageInternals::markPageAction(more);
     more->setToolTip(more->text());
     markAction(more, 6);
     bar->addWidget(more);
     connect(more, &QPushButton::clicked, this, [this, more] {
         const auto paths = selectedPathList();
         QMenu menu(this);
+        Popups::suppressAnchorReplay(&menu, more);
         const auto menuIcon = [](int action) { return panelActionIcon(action, Theme::tokens().text); };
-        for (bool move : {false, true}) {
-            auto *transfer = menu.addAction(menuIcon(move ? 4 : 3), move ? tr("移动到其它实例") : tr("复制到其它实例"));
-            transfer->setObjectName(move ? QStringLiteral("modMoveSelection") : QStringLiteral("modCopySelection"));
-            connect(transfer, &QAction::triggered, this, [this, paths, move] {
-                emit transferSelectionRequested(paths, move);
-            });
+        if (m_modMenu) {
+            auto *alias = menu.addAction(tr("自定义显示名…"));
+            alias->setObjectName(QStringLiteral("modEditAlias"));
+            alias->setEnabled(paths.size() == 1 && !m_modAliasKey.isEmpty());
+            connect(alias, &QAction::triggered, this, [this, paths] { editModAlias(paths.value(0)); });
+            for (bool move : {false, true}) {
+                auto *transfer = menu.addAction(menuIcon(move ? 4 : 3), move ? tr("移动到其它实例") : tr("复制到其它实例"));
+                transfer->setObjectName(move ? QStringLiteral("modMoveSelection") : QStringLiteral("modCopySelection"));
+                connect(transfer, &QAction::triggered, this, [this, paths, move] {
+                    emit transferSelectionRequested(paths, move);
+                });
+            }
+            menu.addSeparator();
+            auto *inspect = menu.addAction(menuIcon(7), tr("依赖与冲突"));
+            inspect->setObjectName(QStringLiteral("modInspectDependencies"));
+            inspect->setEnabled(!paths.isEmpty());
+            connect(inspect, &QAction::triggered, this, [this, paths] { emit inspectDependenciesRequested(paths); });
         }
-        menu.addSeparator();
-        auto *inspect = menu.addAction(menuIcon(7), tr("依赖与冲突"));
-        inspect->setObjectName(QStringLiteral("modInspectDependencies"));
-        inspect->setEnabled(!paths.isEmpty());
-        connect(inspect, &QAction::triggered, this, [this, paths] { emit inspectDependenciesRequested(paths); });
-        auto *detail = menu.addAction(VersionIcons::actionIcon(VersionIcons::Action::Details), tr("查看详情"));
-        detail->setEnabled(paths.size() == 1 && m_resourceTips.contains(identityPath(paths.value(0))));
-        connect(detail, &QAction::triggered, this, [this, paths] { emit detailRequested(paths.first()); });
-        auto *website = menu.addAction(menuIcon(8), tr("打开项目网页"));
-        website->setEnabled(detail->isEnabled());
-        connect(website, &QAction::triggered, this, [this, paths] { emit projectWebsiteRequested(paths.first()); });
+        if (m_batchMode) {
+            auto *detail = menu.addAction(VersionIcons::actionIcon(VersionIcons::Action::Details), tr("查看详情"));
+            detail->setEnabled(paths.size() == 1 && m_resourceTips.contains(identityPath(paths.value(0))));
+            connect(detail, &QAction::triggered, this, [this, paths] { emit detailRequested(paths.first()); });
+            auto *website = menu.addAction(menuIcon(8), tr("打开项目网页"));
+            website->setEnabled(detail->isEnabled());
+            connect(website, &QAction::triggered, this, [this, paths] { emit projectWebsiteRequested(paths.first()); });
+        }
         auto *location = menu.addAction(menuIcon(9), tr("打开文件位置"));
         connect(location, &QAction::triggered, this, [paths] {
             if (!paths.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(paths.first()).absolutePath()));
         });
-        auto *exportList = menu.addAction(menuIcon(10), tr("复制选中模组清单"));
-        connect(exportList, &QAction::triggered, this, [paths] {
-            QStringList names; for (const auto &path : paths) names.append(QFileInfo(path).fileName());
-            QApplication::clipboard()->setText(names.join(QLatin1Char('\n')));
-        });
-        auto *invert = menu.addAction(menuIcon(11), tr("反转每项启用状态"));
-        connect(invert, &QAction::triggered, this, [this] {
-            // Snapshot both subsets before either operation refreshes/renames rows.
-            const auto disable = selectedTogglePaths(true);
-            const auto enable = selectedTogglePaths(false);
-            if (!disable.isEmpty()) requestToggle(disable, true);
-            if (!enable.isEmpty()) requestToggle(enable, false);
-        });
+        if (m_modMenu) {
+            auto *exportList = menu.addAction(menuIcon(10), tr("复制选中模组清单"));
+            connect(exportList, &QAction::triggered, this, [paths] {
+                QStringList names; for (const auto &path : paths) names.append(QFileInfo(path).fileName());
+                QApplication::clipboard()->setText(names.join(QLatin1Char('\n')));
+            });
+        }
+        if (m_canToggle) {
+            auto *invert = menu.addAction(menuIcon(11), tr("反转每项启用状态"));
+            connect(invert, &QAction::triggered, this, [this] {
+                // 先算好两组再发：第一组发出去后列表会重列，再读选择就晚了。
+                const auto disable = selectedTogglePaths(true);
+                const auto enable = selectedTogglePaths(false);
+                if (!disable.isEmpty()) requestToggle(disable, true);
+                if (!enable.isEmpty()) requestToggle(enable, false);
+            });
+        }
         menu.exec(more->mapToGlobal(QPoint(0, more->height())));
     });
     bar->addStretch(1);
@@ -258,7 +371,6 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     clear->setText(tr("清除选择"));
     markAction(clear, 12);
     bar->addWidget(clear);
-    m_selectionBar->setToolTip(tr("选择仅针对当前筛选结果。删除模组不清理配置。"));
 
     m_actionStack->addWidget(idle);
     m_actionStack->addWidget(m_selectionBar);
@@ -268,13 +380,45 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     tools->addWidget(m_actionStack, 1);
     for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
         tools->addWidget(selectionButtonAt(static_cast<int>(action)));
-    // Esc 先清选择（批量条收回常用操作），没有选择时才交给外层去「返回」。
+    // Esc 清除选择（批量行回到常用行），见 eventFilter。
     m_list->installEventFilter(this);
     m_search->setMinimumWidth(100);
-    m_pathRow->hide();
     m_selectionTools->show();
-    applyState();
     updateSelectionBar();
+}
+
+void InstanceFilesPage::setModNamingScope(const QString &scope) {
+    const QString key = scope.isEmpty() ? QString() : QStringLiteral("Resource/ModAliases/")
+        + QString::fromLatin1(QCryptographicHash::hash(scope.toUtf8(), QCryptographicHash::Sha256).toHex());
+    if (m_modAliasKey == key) return;
+    m_modAliasKey = key;
+    m_modAliases.clear();
+    m_modDisplayNames.clear();
+    if (!key.isEmpty()) {
+        const QVariantMap stored = QSettings().value(key).toMap();
+        for (auto it = stored.cbegin(); it != stored.cend(); ++it)
+            m_modAliases.insert(it.key(), it.value().toString());
+    }
+    if (!m_entries.isEmpty()) rebuildRows();
+}
+
+void InstanceFilesPage::editModAlias(const QString &path) {
+    if (!m_modMenu || m_modAliasKey.isEmpty() || path.isEmpty()) return;
+    const QString scope = m_modAliasKey;
+    const QString file = QFileInfo(identityPath(path)).fileName();
+    bool accepted = false;
+    const QString name = InlineMessage::getText(OverlayHost::forWidget(this), tr("自定义显示名"),
+        tr("留空恢复默认显示名。"), m_modAliases.value(file), &accepted).simplified().left(160);
+    if (!accepted || scope != m_modAliasKey) return;
+    if (name.isEmpty()) m_modAliases.remove(file);
+    else m_modAliases.insert(file, name);
+    QVariantMap stored;
+    for (auto it = m_modAliases.cbegin(); it != m_modAliases.cend(); ++it)
+        stored.insert(it.key(), it.value());
+    QSettings settings;
+    if (stored.isEmpty()) settings.remove(scope);
+    else settings.setValue(scope, stored);
+    rebuildRows();
 }
 
 QStringList InstanceFilesPage::selectedPathList() const {
@@ -314,10 +458,10 @@ void InstanceFilesPage::updateSelectionBar() {
     if (m_selectionBar == nullptr) {
         return;
     }
-    // 露出来的条件**三条一起**：开了批量、选中了至少一条、列表正露着。
+    // 批量行换上来的条件**三条一起**：开了批量、选中了至少一条、列表正露着。
     // 最后那一条不是多余的：目录空 / 这一页用不上时列表整块收起来了，而"选中"这件事
     // 还压在 m_selectedPaths 上（我**不清它** —— 用户切一眼目录再切回来，选择该还在）。
-    const bool show = m_batchMode && !m_selectedPaths.isEmpty() && m_list->isVisibleTo(this);
+    const bool show = !m_selectedPaths.isEmpty() && m_list->isVisibleTo(this);
 
     // Count both target states once. The visible selection is authoritative;
     // hidden/filtered rows and directories must never enter a bulk operation.
@@ -354,12 +498,12 @@ void InstanceFilesPage::updateSelectionBar() {
     // （见 .hpp 里 SelectionAction 那段的 NOTE）。所以这里先按"这一页有没有开关"决定摆不摆，
     // 再决定灰不灰。
     //
-    // 这里的规矩和这一条上其余每一颗**逐字同一条**：摆着，不适用就灰着。
+    // 这里的规矩和批量行上其余每一颗**逐字同一条**：摆着，不适用就灰着。
     // 选中的里面一条禁用着的都没有时，「启用」也仍然摆着（只是灰着）—— 整颗不见会让
     // 用户以为这一页根本没有启用这个功能。
     //
     // NOTE: 判据取的是选中且确实需要改变状态的文件，而不是整页的条数
-    // （`stateFilterCount`，那是顶上那四颗筛选按钮的口径）—— 这条操作条办的一直是
+    // （`stateFilterCount`，那是顶上那四颗筛选按钮的口径）—— 批量行办的一直是
     // "选中的这些"，它上面每一颗的灰化也是同一个口径。
     if (QPushButton *button = buttonFor(SelectionAction::Disable)) {
         const int affected = disableCount;
@@ -377,88 +521,69 @@ void InstanceFilesPage::updateSelectionBar() {
     }
     // 全选 / 反选 / 取消 / 删除四颗恒可用（它们要么只动"选中的集合"，要么在按下去之后
     // 还会问一句 —— 灰着反而让用户以为删不了）。
-    // NOTE: 「删除」也**选中了才在**（它在这条上，而这条只在有选中时露出来）。
+    // NOTE: 「删除」也**选中了才在**（它在批量行上，而批量行只在有选中时换上来）。
 
+    if (QPushButton *remove = buttonFor(SelectionAction::Delete)) {
+        remove->setVisible(m_canDelete || m_batchDelete);
+        remove->setEnabled(!m_selectedPaths.isEmpty());
+    }
+    for (QPushButton *button : {m_copyTo, m_moveTo}) {
+        if (button == nullptr) continue;
+        button->setVisible(button == m_copyTo ? m_transferCopy : m_transferMove);
+        button->setEnabled(!m_selectedPaths.isEmpty());
+    }
+    updateJoinEnabled();
     if (m_selectionCount != nullptr) {
         m_selectionCount->setText(selectionCountText(m_selectedPaths.size()));
     }
-    if (m_actionPanelEnabled) {
-        const int count = m_selectedPaths.size();
-        m_selectionSummary->setText(tr("共 %1 个模组").arg(m_list->count()));
-        setEnabled(SelectionAction::ClearAll, count > 0);
-        QWidget *target = show ? m_selectionBar : m_actionStack->widget(0);
-        if (m_actionStack->currentWidget() != target) {
-            // 焦点在要收起的那一页上（键盘点了「清除选择」「删除」）就交回列表，不丢到窗口上。
-            QWidget *focus = QApplication::focusWidget();
-            const bool refocus = focus != nullptr && m_actionStack->currentWidget()->isAncestorOf(focus);
-            m_actionStack->setCurrentWidget(target);
-            if (refocus) m_list->setFocus(Qt::OtherFocusReason);
-        }
-        repositionSelectionBar();
-        return;
+    // 目录为空（或这一页用不上）时没有可选的：「全选 / 反选」收起（计数见 repositionSelectionBar）。
+    // 筛完一条不剩时照旧露着 —— 目录里有东西，只是这一趟没筛中。
+    for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
+        if (QPushButton *button = buttonFor(action)) button->setVisible(hasListedFiles());
+    if (m_actionStack == nullptr) return;
+    const int count = m_selectedPaths.size();
+    // 有来源筛选片的页按选中的那一类写名词（日志页：「共 N 个日志文件」/「共 N 个崩溃报告」）。
+    const QString summary = m_sourceSummaryFormats.value(m_sourceFilter, m_summaryFormat);
+    m_selectionSummary->setText((summary.isEmpty() ? tr("共 %1 项") : summary).arg(m_list->count()));
+    setEnabled(SelectionAction::ClearAll, count > 0);
+    QWidget *target = show ? m_selectionBar : m_actionStack->widget(0);
+    if (m_actionStack->currentWidget() != target) {
+        // 焦点在换掉的那一行里：交回列表，别让它掉到窗口上。
+        QWidget *focus = QApplication::focusWidget();
+        const bool refocus = focus != nullptr && m_actionStack->currentWidget()->isAncestorOf(focus);
+        m_actionStack->setCurrentWidget(target);
+        if (refocus) m_list->setFocus(Qt::OtherFocusReason);
     }
-    m_selectionBar->setVisible(show);
-    if (show) {
-        m_selectionBar->raise();
-        repositionSelectionBar();
-    }
+    repositionSelectionBar();
 }
 
 void InstanceFilesPage::repositionSelectionBar() {
-    if (m_actionPanelEnabled) {
+    if (m_actionStack == nullptr) return;
+    {
         // 批量操作带字排得下就带字，排不下收成图标。按「带字时」的宽度判，和此刻是哪一档无关，
         // 改字之后再排一轮也得出同一个结论，不会来回翻。
         const int available = m_contentHost->width() - Theme::scrollBarGutterInset();
         int trailing = 0;
         for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
             trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
-        const auto buttons = m_selectionBar->findChildren<QPushButton *>();
-        int labeled = m_selectionBar->sizeHint().width();
-        for (auto *button : buttons) {
-            const QVariant label = button->property("actionLabel");
-            if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
-        }
-        const bool compact = labeled + trailing > available;
-        if (compact != m_actionCompact) {
-            m_actionCompact = compact;
-            for (auto *button : buttons) {
-                const QVariant label = button->property("actionLabel");
-                if (!label.isValid()) continue;
-                button->setText(compact ? QString() : label.toString());
-            }
-        }
+        // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
+        fitSelectionLabels(m_selectionBar, available - trailing,
+                           qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width()));
         // 常用操作那一页窄了先收起「共 N 个模组」（筛选胶囊上已有同一个数）。
         QWidget *idle = m_actionStack->widget(0);
         int idleNeed = idle->sizeHint().width();
         if (m_selectionSummary->isHidden())
             idleNeed += m_selectionSummary->sizeHint().width() + idle->layout()->spacing();
-        m_selectionSummary->setVisible(idleNeed + trailing <= available);
-        return;
-    }
-    if (m_selectionBar == nullptr || m_list == nullptr) {
-        return;
-    }
-    QWidget *viewport = m_list->viewport();
-    if (viewport == nullptr) {
-        return;
-    }
-    // 位置**自己算**：这条操作条不进布局（进了布局就变成"列表下面另起一行"，而用户要
-    // 的是"浮在列表上"，见 .hpp 里 eventFilter 那段）。算的是**居中 + 离下缘
-    // kSelectionBarMargin**：PCL 那一条就在这个位置。
-    // NOTE: 用 `sizeHint()` 而不是 `width()/height()`：它这会儿可能还没被 show 过
-    // （geometry 是 0×0），而 sizeHint 是布局现算的，布局一算出来就是对的。
-    // 文本刚改过时 sizeHint 可能还没按新内容算 —— 先激活内部布局再量，
-    // 否则第一条那一下会先按旧高度摆一次、再被下一次重算拉回来。
-    if (m_selectionBar->layout() != nullptr) m_selectionBar->layout()->activate();
-    const QSize hint = m_selectionBar->sizeHint();
-    const int roomiest = qMax(0, viewport->width() - 2 * kSelectionBarMargin);
-    const int width = roomiest > 0 ? qMin(hint.width(), roomiest) : hint.width();
-    const QPoint origin = viewport->pos();
-    const int x = origin.x() + (viewport->width() - width) / 2;
-    const int y = origin.y() + viewport->height() - hint.height() - kSelectionBarMargin;
-    // 横竖都夹在 [0, …] 里：列表窄/矮的那一档（窗口拉到最小）会算出负数，摆到负坐标上
-    // 就是"这一条被窗口左边切掉半截"。
-    m_selectionBar->setGeometry(qMax(0, x), qMax(0, y), width, hint.height());
+        // 目录为空时「共 0 个」和居中的空状态说的是一回事：只留空状态那一句。
+        m_selectionSummary->setVisible(hasListedFiles() && idleNeed + trailing <= available);
+        }
+}
+
+bool InstanceFilesPage::hasListedFiles() const {
+    if (!m_unavailable.isEmpty() || m_empty) return false;
+    // 来源筛选片选中的那一类一条都没有（日志页的崩溃报告目录是空的）：和目录为空同一回事。
+    return m_sourceButtons.isEmpty() || std::any_of(m_entries.cbegin(), m_entries.cend(),
+                                                    [this](const Entry &entry) { return entry.source == m_sourceFilter; });
 }
 
 int InstanceFilesPage::possibleStatePillsWidth() const {
@@ -474,12 +599,13 @@ int InstanceFilesPage::possibleStatePillsWidth() const {
 }
 
 bool InstanceFilesPage::placeCompactStateRow() {
-    if (!(m_compactHeader || m_actionPanelEnabled) || !m_batchMode || m_worldLayout) return false;
+    if (!m_actionPanelEnabled || !m_batchMode || m_worldLayout) return false;
     auto *search = qobject_cast<QHBoxLayout *>(m_searchRow->layout());
     auto *outer = qobject_cast<QVBoxLayout *>(layout());
     // 搜索框留出它自己 sizeHint 那么宽，剩下的装得下全部胶囊才同排（和模组页计数排同一判据）。
     const int needed = m_search->sizeHint().width() + search->spacing() + possibleStatePillsWidth() + 24;
-    const bool inlineRow = m_contentHost->width() - Theme::scrollBarGutterInset() >= needed;
+    // 按本页宽度判（列表区和本页同宽）：在本页 Resize 里调时列表区还是旧宽度。
+    const bool inlineRow = width() - Theme::scrollBarGutterInset() >= needed;
     if (inlineRow == (m_stateRow->parentWidget() == m_searchRow)) return false;
     if (inlineRow) {
         outer->removeWidget(m_stateRow);
@@ -526,10 +652,6 @@ QPushButton *InstanceFilesPage::selectionButtonAt(int action) const {
         return nullptr;
     }
     return m_selectionButtons.at(action);
-}
-
-QRect InstanceFilesPage::selectionBarGeometry() const {
-    return m_selectionBar != nullptr ? m_selectionBar->geometry() : QRect();
 }
 
 void InstanceFilesPage::requestToggle(const QString &path) {

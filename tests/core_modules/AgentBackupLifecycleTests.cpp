@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSessionStore.hpp"
 #include "util/AppPaths.hpp"
 
@@ -165,8 +166,8 @@ void runAgentBackupLifecycleTests() {
     const BackupFiles::RestoreResult restoredLegacy =
         BackupFiles::restoreFiles(instanceDir, legacyFiles, safety);
     QFile after(instanceDir + QStringLiteral("/options.txt"));
-    after.open(QIODevice::ReadOnly);
-    check(restoredLegacy.ok && after.readAll() == QByteArray("fov:70\n"),
+    const bool legacyReopened = after.open(QIODevice::ReadOnly);
+    check(restoredLegacy.ok && legacyReopened && after.readAll() == QByteArray("fov:70\n"),
           "备份：旧库条目还原成功", restoredLegacy.problem);
     after.close();
     const QList<AgentBackups::Item> afterRestore = AgentBackups::list(QStringLiteral("1.20.1"), &backups);
@@ -183,6 +184,31 @@ void runAgentBackupLifecycleTests() {
               return entry.reason.contains(QStringLiteral("恢复"));  // i18n-ignore
           }),
           "备份：旧库没有新写入");
+
+    {
+        AgentRepairTransactionStore transactions(fixture.filePath(QStringLiteral("transactions")));
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.workspaceId = QStringLiteral("test-workspace");
+        record.instanceId = QStringLiteral("test-instance");
+        record.budgetBytes = 2 * BackupFiles::kMaxFilesBackupBytes;
+        record.backupPath = fixture.filePath(QStringLiteral("recorded-backup"));
+        AgentBackups::Item item;
+        item.path = record.backupPath;
+        item.instanceId = record.instanceId;
+        item.transactionId = record.id;
+        item.trigger = AgentBackups::kTriggerRepair;
+        check(QDir().mkpath(item.path) && transactions.create(record) &&
+                  AgentBackups::safetyBudget(item, transactions) == record.budgetBytes,
+              "修复撤销沿用已登记事务的预算");
+        item.instanceId += QStringLiteral("-other");
+        check(AgentBackups::safetyBudget(item, transactions) == BackupFiles::kMaxFilesBackupBytes,
+              "其他实例不能使用原事务预算");
+        item.instanceId = record.instanceId;
+        item.path += QStringLiteral("-other");
+        check(AgentBackups::safetyBudget(item, transactions) == BackupFiles::kMaxFilesBackupBytes,
+              "不同目录的备份不能使用原事务预算");
+    }
 
     // ---------- C2-3：修复备份的启动设置写回（备份页与 backup.restore 共用这一处） ----------
     {
@@ -308,6 +334,26 @@ void runAgentBackupLifecycleTests() {
                   twice.files.constFirst().item == 1,
               "★ D2-1b 先改后改：放回最早那一份");
 
+        // 对照同一份内的重复、后续 added / paths 两种改写，以及大小写折叠与小写不同的路径。
+        const QString keep = QStringLiteral("config/保留.TOML");
+        const QString sigma = QStringLiteral("config/ς.toml");
+        const QString normalSigma = QStringLiteral("config/σ.toml");
+        AgentBackups::Item first;
+        first.added = {keep, path, sigma, keep.toLower()};
+        first.addedHashes = {{keep, sha1}, {path, sha1}, {sigma, sha1}};
+        first.paths = {keep.toLower()};
+        AgentBackups::Item middle;
+        middle.paths = {normalSigma};
+        AgentBackups::Item last;
+        last.added = {path.toUpper()};
+        last.paths = {normalSigma.toUpper()};
+        const auto mixed = AgentBackups::restorePlan({last, middle, first});
+        check(mixed.removePaths == QStringList{keep, path, sigma} &&
+                  mixed.removeHashes.size() == 1 && mixed.removeHashes.value(keep) == sha1 &&
+                  mixed.files.size() == 1 && mixed.files.constFirst().item == 1 &&
+                  mixed.files.constFirst().path == normalSigma,
+              "D2-1b 同份重复保留摘要，后续改写去掉摘要，放回路径仍按小写判重");
+
         // 整组还原：真造三份备份（新建 → 改写 → 再改写），盘上的文件是最后写进去的那份。
         AppPaths::setMinecraftDir(fixture.path() + QStringLiteral("/game-d21b"));
         const QString instanceId = QStringLiteral("1.20.1-d21b");
@@ -386,8 +432,8 @@ void runAgentBackupLifecycleTests() {
         const BackupFiles::RestoreResult back = BackupFiles::restoreFiles(
             instanceDir, rewriteFiles, safety, rewritePlan.removePaths, rewritePlan.removeHashes);
         QFile after(instanceDir + QLatin1Char('/') + path);
-        after.open(QIODevice::ReadOnly);
-        check(back.ok && rewriteFiles.size() == 1 && after.readAll() == QByteArray("first\n"),
+        const bool reopened = after.open(QIODevice::ReadOnly);
+        check(back.ok && rewriteFiles.size() == 1 && reopened && after.readAll() == QByteArray("first\n"),
               "★ D2-1b 先改后改：放回最早那份内容（原行为不变）", back.problem);
         after.close();
     }

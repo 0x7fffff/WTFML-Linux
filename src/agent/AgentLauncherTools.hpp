@@ -68,6 +68,8 @@ private:
             LoaderRollback,
             /// 往锁定实例里装一份资源（#283 D2-3）：plan 在宿主，这里只存 token。
             ResourceInstall,
+            /// 选择本机已发现的一个 Java 主版本（写入设置，不返回路径）。
+            JavaSelect,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -91,6 +93,7 @@ private:
         QString loaderKind;
         QString loaderVersion;
         QString minecraftVersion;
+        int javaMajor = 0;
         QString recordId;
         QString transactionId;
         // ResourceInstall：宿主里的 plan 凭证；卡片行与按钮文字随这一发走。
@@ -132,6 +135,7 @@ private:
     AgentToolResult handleSettingsSet(const Agent::ToolCall &call,
                                       const AgentToolContext &context);
     AgentToolResult handleJavaList(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleJavaSelect(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleMemorySuggest(const Agent::ToolCall &call,
                                         const AgentToolContext &context);
     AgentToolResult handleBackupList(const Agent::ToolCall &call, const AgentToolContext &context);

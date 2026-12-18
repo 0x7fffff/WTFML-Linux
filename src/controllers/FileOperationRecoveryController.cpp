@@ -108,7 +108,7 @@ bool FileOperationRecoveryController::registerReport(const OperationReport::Repo
         return false;
     }
     const QString dataRoot = contextString(report.context, kContextDataRoot).isEmpty()
-        ? AppPaths::minecraftDir()
+        ? AppPaths::launcherGameDataDir()
         : contextString(report.context, kContextDataRoot);
     OperationReport::Report saved = report;
     saved.updatedAt = QDateTime::currentDateTime();
@@ -120,7 +120,7 @@ bool FileOperationRecoveryController::registerReport(const OperationReport::Repo
         return false;
     }
     // 上一次会话留下的、已经没有报告在用的暂存，这里顺手收掉（只碰本模块自己的目录名）。
-    cleanupStaleStaging(dataRoot);
+    cleanupStaleStaging(dataRoot, AppPaths::minecraftDir());
     m_jobs.insert(saved.id, Job{path, dataRoot, saved});
     log(QCoreApplication::translate("FileOperationRecoveryController", "已登记可续的文件操作：%1（%2）").arg(saved.title, path));
     return true;
@@ -165,8 +165,9 @@ QString FileOperationRecoveryController::writeFailureReport(const QString &token
     return path;
 }
 
-QStringList FileOperationRecoveryController::cleanupStaleStaging(const QString &dataRoot) {
-    return OperationReport::cleanupOwnedStaging(dataRoot);
+QStringList FileOperationRecoveryController::cleanupStaleStaging(const QString &dataRoot,
+                                                                 const QString &gameRoot) {
+    return OperationReport::cleanupOwnedStaging(dataRoot, 30 * 60, gameRoot);
 }
 
 bool FileOperationRecoveryController::resume(const QString &token) {
@@ -273,6 +274,8 @@ bool FileOperationRecoveryController::resumeWorldImport(const Job &job, Tasks::T
     WorldFiles::ImportOptions options;
     options.conflictPolicy = report->conflictPolicy;
     options.stagingDir = report->stagingDir;
+    options.archiveLevelEntry = contextString(context, "archiveLevelEntry");
+    options.expectedLevelSha256 = QByteArray::fromHex(contextString(context, "levelSha256").toLatin1());
     if (options.stagingDir.isEmpty()) {
         // 世界导入的暂存放在 saves 里（同卷改名发布）；报告里没记时才用这条兜底。
         options.stagingDir = savesDir + QStringLiteral("/.wtfml-world-staging/") + token;

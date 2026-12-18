@@ -11,6 +11,7 @@
 // WheelGuard 住在 MainWindowUI.hpp 里（和 InstanceSettingsDialog.cpp 一样，直接引那一份，
 // 不另外抄一个防护类）。它护的是下面那个「模型」下拉框。
 #include "MainWindowUI.hpp"
+#include "Popups.hpp"
 #include "RoundAvatar.hpp"
 #include "SkinModel.hpp"
 #include "Theme.hpp"
@@ -271,7 +272,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     root->setSpacing(12);
     root->setAlignment(Qt::AlignTop);
 
-    // ---------- 顶部（设计稿 .page-head）：大标题 + 一句身份副标题，「刷新外观」在右 ----------
+    // ---------- 顶部（设计稿 .page-head）：大标题 + 一句身份副标题，「刷新档案」在右 ----------
     m_headerBar = new QWidget(this);
     m_headerBar->setObjectName(QStringLiteral("accountHeaderBar"));
     m_headerBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -315,7 +316,6 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     Theme::follow(m_statusErrorLabel, tintError);
     m_retryButton = new QPushButton(retryButtonText(), m_statusErrorRow);
     m_retryButton->setObjectName(retryButtonName());
-    m_retryButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_retryButton, Theme::ButtonKind::Ghost);
     errorLayout->addWidget(m_statusErrorLabel, 0);
     errorLayout->addWidget(m_retryButton, 0);
@@ -379,7 +379,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_removeButton->setAccessibleName(removeButtonText());
     Theme::markButton(m_removeButton, Theme::ButtonKind::Ghost);
     Theme::markIconButton(m_removeButton);
-    m_removeButton->setFixedSize(30, 30);
+    m_removeButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     m_removeButton->setIconSize(QSize(16, 16));
     {
         const auto tint = [b = m_removeButton] {
@@ -396,7 +396,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_copyUuidButton->setAccessibleName(copyUuidText());
     Theme::markButton(m_copyUuidButton, Theme::ButtonKind::Ghost);
     Theme::markIconButton(m_copyUuidButton);
-    m_copyUuidButton->setFixedSize(30, 30);
+    m_copyUuidButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     m_copyUuidButton->setIconSize(QSize(16, 16));
     {
         const auto tint = [b = m_copyUuidButton] {
@@ -419,11 +419,17 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_addAccountButton->setProperty("wtfmlDialogActions", true);
     m_addAccountMenu = new QMenu(m_addAccountButton);
     m_addAccountMenu->setObjectName(addAccountMenuName());
+    Popups::suppressAnchorReplay(m_addAccountMenu, m_addAccountButton);
     m_addAccountMenu->setToolTipsVisible(true);
     m_addMicrosoftAction = m_addAccountMenu->addAction(microsoftAccountText());
     m_addMicrosoftAction->setObjectName(addMicrosoftActionName());
     m_addOfflineAction = m_addAccountMenu->addAction(offlineAccountText());
     m_addOfflineAction->setObjectName(addOfflineActionName());
+    m_addAuthlibAction = m_addAccountMenu->addAction(authlibMenuText());
+    m_addAuthlibAction->setObjectName(addAuthlibActionName());
+    m_addAuthlibAction->setToolTip(
+        tr("用一台第三方认证服务器（Yggdrasil / authlib-injector）上的账号登录。"));
+
     {
         auto *addRow = new QHBoxLayout;
         addRow->setContentsMargins(0, 0, 0, 0);
@@ -467,7 +473,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_refreshButton = new QPushButton(refreshButtonText(), this);
     m_refreshButton->setObjectName(refreshButtonName());
     Theme::markRefreshButton(m_refreshButton);  // F5 认它
-    // 「刷新外观」刷的是**这一整个窗**（账号列表 + 皮肤 + 披风），所以放页头，不放某一栏里。
+    // 「刷新档案」刷的是**这一整个窗**（账号列表 + 皮肤 + 披风），所以放页头，不放某一栏里。
     Theme::markButton(m_refreshButton, Theme::ButtonKind::Neutral);
     {  // 图标颜色跟主题走（构造时上色的话换主题后还是上一套的字色）
         const auto tint = [b = m_refreshButton] { b->setIcon(VersionIcons::line(QStringLiteral("refresh"), 16, Theme::tokens().text)); };
@@ -576,7 +582,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->setContentsMargins(0, 0, 0, 0);
         capeHeader->setSpacing(8);
         capeHeader->addWidget(makeSectionTitle(capeSectionTitle(), this));
-        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新外观时
+        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新档案时
         // 它一出一收，下面的披风格子跟着上下跳。这一行的高由「应用」定，字出来不改行高；
         // 窄栏里放不下就省略（悬停看全句），不把「应用」挤出去。
         auto *capeLoading = new ElidedLabel(this);
@@ -630,10 +636,15 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     // ---------- 接线 ----------
     connect(m_closeButton, &QPushButton::clicked, this, &QDialog::close);
     connect(m_addAccountButton, &QPushButton::clicked, this, [this] {
+        if (m_addAccountMenu->isVisible()) {
+            m_addAccountMenu->close();
+            return;
+        }
         m_addAccountMenu->popup(m_addAccountButton->mapToGlobal(QPoint(0, m_addAccountButton->height() + 4)));
     });
     connect(m_addMicrosoftAction, &QAction::triggered, this, &AccountSkinDialog::loginRequested);
     connect(m_addOfflineAction, &QAction::triggered, this, &AccountSkinDialog::showOfflineAddRow);
+    connect(m_addAuthlibAction, &QAction::triggered, this, &AccountSkinDialog::authlibLoginRequested);
     connect(m_retryButton, &QPushButton::clicked, this, &AccountSkinDialog::refreshRequested);
     connect(m_copyUuidButton, &QPushButton::clicked, this, [this] {
         const QString uuid = selectedUuid();
@@ -812,15 +823,22 @@ void AccountSkinDialog::setAccounts(const QList<AccountRow> &rows) {
     m_accountList->setVisible(m_accountList->count() > 0);
     relayoutNow(m_accountList);
     if (m_accountList->count() > 0) {
-        // 选中"当前"那一条；没有当前账号（凭据被清了）就选第一条。
-        int index = 0;
+        // 选中"当前"那一条，和右侧预览 / 页头显示的是同一个账号。没有当前账号（删掉了当前账号、
+        // 或凭据被清了）就一条都不选：硬选第一条会让强调底色落在一个既不是当前、用户也没点过的
+        // 账号上（issue #326）。
+        int index = -1;
         for (int i = 0; i < m_accountList->count(); ++i) {
             if (m_accountList->item(i)->data(Qt::UserRole + 1).toBool()) {
                 index = i;
                 break;
             }
         }
-        m_accountList->setCurrentRow(index);
+        if (index >= 0) {
+            m_accountList->setCurrentRow(index);
+        } else {
+            m_accountList->setCurrentRow(-1);
+            m_accountList->clearSelection();
+        }
     }
     refreshButtonStates();
     placeRowActions();  // 末尾会顺带摆「重新登录」
@@ -848,10 +866,14 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
     item->setData(kReloginRole, relogin);
     // 名字下面那行小字：账号来源；微软账号后面照旧带「登录取自 …」。
     QString source = row.offline ? offlineAccountText() : microsoftAccountText();
+    if (row.authlib) {
+        source = row.serverName.isEmpty() ? authlibAccountText()
+                                          : authlibAccountText() + QStringLiteral(" · ") + row.serverName;
+    }
     const QDateTime saved = QDateTime::fromString(row.savedAt, Qt::ISODate);
     if (relogin) {
         source = needsReloginText();
-    } else if (!row.offline && saved.isValid()) {
+    } else if (!row.offline && !row.authlib && saved.isValid()) {
         source += QStringLiteral(" · ") + tr("登录于 %1").arg(saved.toLocalTime().toString(tr("M 月 d 日")));
     }
     item->setData(kSourceRole, source);

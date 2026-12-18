@@ -5,7 +5,7 @@
  * 【为什么单独一层】
  *
  * 以前工具失败只回一句中文（`Agent::ErrorKind::ToolError` 一个抽屉），模型分不清"参数写错了，
- * 改一下再来"和"这条路本模式根本没有，换一条"——两种都只能靠提示词里的自觉。这里把分类、
+ * 改一下再来"和"这条路本会话根本没有，换一条"——两种都只能靠提示词里的自觉。这里把分类、
  * 重试语义和终止判据写成一份表，控制器按表判，模型拿到的是同一份结构化字段。
  *
  * 【不变式】
@@ -34,11 +34,19 @@ enum class Code {
     NetworkError,
     NotFound,
     PermissionDenied,
+    /// 写盘被 ACL 拒绝，本程序可以问用户要一次管理员授权（不是永久拒绝）。
+    /// 拿到授权后同一个调用可以重试，所以它和 `PermissionDenied` 不同。
+    ElevationRequired,
     IntegrityFailure,
     /// 验证跑过了但没达到目标：改了东西再验可以，同一份现状重放没意义。
     VerificationFailed,
     Timeout,
     TransactionConflict,
+    /// 事务预算不够：范围比批到的预算大。按提示调大 `diskBudgetMb`（或等用户确认那张卡）
+    /// 可以再来，同一份参数重放没有意义。
+    BudgetExceeded,
+    /// 磁盘空间不够：腾出空间才能再来，与预算、授权都无关。
+    InsufficientSpace,
     /// 兜底：有错误但归不进上面任何一类（仍然按"不可重试"处理）。
     Unknown,
 };

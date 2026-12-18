@@ -16,6 +16,8 @@ inline QString rootFor(const QString &instance) {
     if (InstanceFiles::pathIsSameOrInside(current, path)) return current;
     const QString launcherRoot = InstanceFiles::canonicalPath(AppPaths::defaultMinecraftDir());
     if (InstanceFiles::pathIsSameOrInside(launcherRoot, path)) return launcherRoot;
+    const QString dataRoot = InstanceFiles::canonicalPath(AppPaths::launcherDataDir());
+    if (InstanceFiles::pathIsSameOrInside(dataRoot, path)) return dataRoot;
     QString cursor = path;
     for (;;) {
         const QString parent = QFileInfo(cursor).absolutePath();

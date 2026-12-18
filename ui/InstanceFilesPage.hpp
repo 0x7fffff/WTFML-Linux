@@ -27,7 +27,7 @@
  * 四件事，全由 `setBatchMode(true)` 这一只开关说了算：
  * - 行尾**详情按钮在开关前面**（见下面【行尾三格的次序】①）；
  * - **多选**（`MultiSelection`，照 PCL：单击切换这一条、点别的追加，不用修饰键，没有 Shift 选段；
- *   空格切换当前行、Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
+ *   空格切换当前行、Ctrl+A 全选）+ 选中后列表上方的常用行原地换成批量行（见 m_actionStack）；
  *
  * 开关的判据不在这儿：哪几页该开这套东西由 `InstanceSettingsDialog` 说
  * （`filesNameOpensResource(key)`），这一层不自己猜"哪几页算模组页"。那四页之外
@@ -42,7 +42,7 @@
  * MouseMove / Leave 记，见 m_hoverPath；**占位留着**，所以名字一列不会跟着伸缩）；
  * ③ **右键点一行 = 开这一条的详情页**（`eventFilter` 里 `MouseButtonPress` 那一支），
  * 而且那一发**被吃掉** ⇒ 视图连选中态都不会动（于是保留上一页的选择）；
- * ④ 底下那条操作条上「启用」「禁用」两颗**对称**：摆着、不适用就灰着，
+ * ④ 批量行上「启用」「禁用」两颗**对称**：摆着、不适用就灰着，
  * 见 SelectionAction 那一段的 NOTE。
  *
  * 另外一条是选中账：`m_selectedPaths` 按 `identityPath()` 对（见 m_selectedPaths
@@ -87,15 +87,21 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QList>
+#include <QFontMetrics>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QSize>
+#include <functional>
 #include <QWidget>
 
+#include "UpdateArrowInfo.hpp"
+
 class QAbstractButton;
-class ElidedLabel;
 class QComboBox;
 class QLabel;
 class QScrollArea;
@@ -159,7 +165,7 @@ public:
     /// 数出来没有任何意义，还不如那个破折号。
     void setCanEdit(bool canEdit);
 
-    /// 这套「批量管理」（详情按钮 + 多选 + 悬浮操作条 + 四颗横向筛选按钮）开不开。
+    /// 这套「批量管理」（详情按钮 + 多选 + 批量行 + 四颗横向筛选按钮）开不开。
     /// **默认关**；只有「模组 / 资源包 / 数据包 / 光影」那四页开
     /// （判据在 `InstanceSettingsDialog`，见文件头【批量管理】那段）。
     ///
@@ -168,12 +174,56 @@ public:
     /// 按这一位显隐（见 applyState）。
     void setBatchMode(bool batchMode);
     bool batchMode() const { return m_batchMode; }
-    void setActionPanelEnabled(bool enabled);
-    /// 存档专用布局：操作集中一排，搜索/路径一排，不提供启用状态筛选。
-    void setWorldLayout(QPushButton *backupButton);
-    /// 把一个控件（批量工具条）挪到列表正上方、搜索框之下。
-    void placeAboveList(QWidget *widget);
-    void setCompactHeader(QPushButton *leadingAction = nullptr);
+    /// 列表上方那一行：没选中时是常用行（@p leadingActions → 导入 / 下载 → 打开文件夹 → 更多，
+    /// 右边「共 N 个 X」+ 全选 / 反选），选中一项起原地换成批量行。所有文件列表页都开。
+    void setActionPanelEnabled(bool enabled, const QList<QPushButton *> &leadingActions = {});
+    /// 常用行右边那句计数（`%1` 是条数），如「共 %1 个模组」。
+    void setSummaryText(const QString &format);
+    /// 存档专用：不提供启用状态筛选，「加入世界」只在单选时可用。
+    void setWorldLayout();
+    /// 批量行里的「复制到… / 移动到…」：发 transferSelectionRequested()。
+    void setTransferActions(bool copy, bool move);
+    /// 批量行里的「删除」（行尾不挂删除的页也能整批删）。行尾有删除的页（setCanDelete）自动带上。
+    void setBatchDelete(bool enabled);
+    /// 批量行「更多」里那几条模组专用项（复制到其它实例、依赖与冲突、模组清单）。
+    void setModMenu(bool enabled);
+    /// 行尾「详情」打开这一条的信息（回放、结构、日志、原理图），发 detailRequested()。
+    void setDetailAction(bool enabled);
+    /// 行首图标位的大小。默认见方 `instanceFileIconSize()`；截图页按 16:9 放宽，行高不变。
+    void setIconSlot(const QSize &slot);
+
+    /// 这一页的文件不是"列一个目录"能拿到的（按后缀挑、按时间排、跨多个目录）：
+    /// 调用方给一个列文件的函数，refresh() 改用它。@c note 写在第二行最前（结构所在的世界），
+    /// @c source 是来源筛选片的下标（见 setSourceFilters）。
+    struct ListedFile {
+        QFileInfo info;
+        QString note;
+        int source = 0;
+    };
+    /// 列出实例目录和各存档中的数据包，存档条目的说明为存档目录名。
+    static QList<ListedFile> listDataPacks(const QString &instancePacksDir, const QString &savesDir);
+    void setFileLister(std::function<QList<ListedFile>()> lister);
+    /// 来源筛选片（日志页的「游戏日志 / 崩溃报告」）：每颗带条数，和搜索框同排。
+    /// @p emptyTexts 和 @p labels 一一对应，选中的那一类一条都没有时居中说这一句；
+    /// @p summaryFormats 同样一一对应，是常用行右边的计数（含 `%1`），空着就用 setSummaryText 那一句。
+    void setSourceFilters(const QStringList &labels, const QStringList &emptyTexts,
+                          const QStringList &summaryFormats = {});
+    void setSourceFilter(int source);
+    int sourceFilter() const { return m_sourceFilter; }
+
+    /// 批量行按钮的图标（文件页和服务器列表的批量行共用同一套线稿与按钮档位）。
+    enum class SelectionIcon { Enable = 0, Disable = 1, Update = 2, CopyTo = 3, MoveTo = 4, Delete = 5, More = 6,
+                               Join = 13, Edit = 14, Favorite = 15, ClearSelection = 12 };
+    /// 把一颗按钮摆成批量行的样子：图标 + 字（字记在 `actionLabel` 上，排不下时只留图标），
+    /// 删除是危险档、更新与加入是主题色档、其余一般档。
+    static void markSelectionAction(QPushButton *button, SelectionIcon icon);
+    /// 改一颗批量行按钮的字（只留图标时也记下，排得下时显示的就是它）。
+    static void setSelectionActionLabel(QPushButton *button, const QString &label);
+    /// 这一条批量行按带字时的宽度（另加 @p reserve）排得进 @p available 就带字，排不下全收成图标。
+    /// 返回是否收成了图标。
+    static bool fitSelectionLabels(QWidget *bar, int available, int reserve = 0);
+    QPushButton *sourceButtonAt(int source) const { return m_sourceButtons.value(source); }
+    static QString sourceButtonName(int source) { return QStringLiteral("instanceFilesSourceButton%1").arg(source); }
 
     /// 顶上那颗「导入世界」（只有存档那一页给）。
     ///
@@ -250,16 +300,15 @@ public:
         Update,    ///< 可更新（这一趟更新检测查出来有新版本的那些）
     };
 
-    /// 悬浮操作条上那七颗按钮，**顺序就是它们在条上的顺序**。前三颗是"对选中的这些
-    /// 下手"，后四颗是"改选中的集合"。
+    /// 批量那一套的七颗按钮（「全选 / 反选」摆在常用行右边，「取消」是批量行最右的 ✕）。
+    /// 前三颗是"对选中的这些下手"，后四颗是"改选中的集合"。
     ///
     /// NOTE: 「全选 / 反选 / 取消」只作用于**当前筛出来的那些行** —— 屏幕上看得见的那几条
     /// 才能被选中（见 .cpp 里 rebuildRows 那段把选择收窄到显示集的那一句）。
     /// NOTE: 数据包那一页没有开关（`InstanceSettingsDialog::fileKeyCanToggle` 对它给 false）
-    /// ⇒ 那一页的「禁用 / 启用」两颗**藏着**（不建/不摆会让那一条的宽度跟着变，
-    /// 而这一条是居中的，变宽度就是整条跳一下）。
+    /// ⇒ 那一页的「禁用 / 启用」两颗**藏着**。
     /// 「禁用 / 启用」这两颗**对称**：
-    /// **摆着，不适用就灰着**，和这条上其余每一颗逐字同一条规矩。整颗不见会让用户
+    /// **摆着，不适用就灰着**，和批量行上其余每一颗逐字同一条规矩。整颗不见会让用户
     /// 以为这一页根本没有启用这个功能。
     /// 灰化的判据取的是**选中集**（`anyEnabled` / `anyDisabled`，和这两颗的灰化同一个
     /// 口径），不是整页的条数（`stateFilterCount()` 是顶上那四颗筛选按钮的口径）。
@@ -306,11 +355,13 @@ public:
     /// 禁用着的那条带着 `.disabled`）。这一份是**整份**，不是追加。
     /// @param checked 这个实例查过没有。**「没查过」和「查过、没有」是两件事**：
     /// 前者选「可更新」时显示尚无检查结果，后者该说"都是最新的"。
+    /// @param info 名字后面那颗箭头的悬停提示和右键更新日志要的数据（按路径，整份换掉）。
     ///
     /// NOTE: 这一层只认路径 ⇒ 它在"盘上那一条现在叫什么"这件事上跟 refresh() 同一条口径
     /// （两边都是 `pathRole()`），所以禁用/启用之后路径变了、这一条也就不在表里了
     /// —— 那正是对的：改过名之后上一趟查出来的结论本来就不作数了。
-    void setUpdateResult(const QStringList &outdatedPaths, bool checked);
+    void setUpdateResult(const QStringList &outdatedPaths, bool checked,
+                         const QHash<QString, UpdateArrowInfo> &info = {});
     bool updateChecked() const { return m_updateChecked; }
 
     /// 这一页看哪个目录（绝对路径）。**由调用方算好递进来** —— 目录名是 MC 的约定，
@@ -386,29 +437,6 @@ public:
     /// 「打开文件夹」都容易让人以为里面的东西会有用）。空串 = 恢复正常。
     void setUnavailable(const QString &reason);
 
-    // ---------- 列表下面那条"这一份是什么"（原理图 / 结构）----------
-    //
-    // 原理图要给出元数据与方块统计，并且和实例的版本对一句"可能不兼容"。
-    // 那一份东西**不是这一层算得出来的**：要读 gzip NBT、要认识 Litematica 的位打包，
-    // 而那些都在 src/ 里（这一层不 include src/，见文件头）。所以这一层只做三件事：
-    // 建一格标签、在"选中的那一条换了"时说一声、以及把接的人递回来的话摆上去。
-    //
-    // NOTE: 默认**关着** —— 另外七页一个像素都不变；只有「原理图」那一页的调用方会开。
-    void setInfoPanelEnabled(bool enabled);
-    bool infoPanelEnabled() const { return m_infoPanelEnabled; }
-
-    /// 把那一格的话摆上去（空串 = 收起来）。@p toolTip 走悬停提示（方块排行那种长表）。
-    /// 读失败时也走这儿：接的人把 `SchematicInfo` 给的 `problem` 原样递进来。
-    ///
-    /// @param path 这个答案讲的是**哪一条**（就是 infoRequested() 递出去的那个）。
-    /// 不是当前选中的那一条 ⇒ **整份丢掉**：一次读取要几百毫秒（大投影更久），
-    /// 这段时间里用户完全来得及换行，摆上去就成了"选着 B、写着 A"。
-    void setInfoText(const QString &path, const QString &text, const QString &toolTip = QString());
-
-    static QString infoLabelName() { return QStringLiteral("instanceFilesInfoLabel"); }
-    /// 发出请求到接的人回来之间，那一格挂的加载态写这句（读一份 gzip NBT 要几百毫秒）。
-    static QString infoPendingText() { return QCoreApplication::translate("InstanceFilesPage", "正在读取…"); }
-
     /// 重新列一遍目录。切到这一页时、以及 MainWindow 动过盘之后都会调它。
     void refresh();
 
@@ -450,6 +478,8 @@ public:
     /// NOTE: 这一层**不知道点了会到哪儿**，它只发 detailRequested(path)：去哪一页、
     /// 开不开得成，都由 MainWindow 说了算（"这个文件是哪个资源"那张表在它手上）。
     bool setResourceForPath(const QString &path, const QString &tip);
+    void setModNamingScope(const QString &scope);
+    void setModDisplayName(const QString &path, const QString &name);
 
     // ---------- 给验证工程用的访问器 ----------
     //
@@ -465,8 +495,9 @@ public:
     // 行号会随 refresh() 变，所以别跨 refresh 存着。
     QListWidget *list() const { return m_list; }
 
-    /// 行尾那几格（`[详情][开关][笔][垃圾桶]`，按页开关决定有哪几格）。
-    enum class RowAction { None, Detail, Toggle, Edit, Delete };
+    /// 行尾那几格（`[详情][开关][笔][垃圾桶]`，按页开关决定有哪几格），外加名字后面那颗更新箭头
+    /// （`Update`，只有 `m_outdatedPaths` 里的行有；它跟着名字走，位置由 updateMarkRect() 算）。
+    enum class RowAction { None, Detail, Toggle, Edit, Delete, Update };
     /// 第 row 行各格在**视口坐标**里的矩形（代理画和点击命中都认它）。这一行没有的格子是空矩形。
     /// 「详情」那一格**只在悬停那一行画**，但这里照样给出它的位置（藏着时留着占位，名字一列不抖）。
     struct RowGeometry {
@@ -474,6 +505,11 @@ public:
     };
     RowGeometry rowGeometry(int row) const;
     QRect rowActionRect(int row, RowAction action) const;
+    /// 更新箭头名字后要让出的宽度：一个空格宽的间距 + 箭头 + 点击区域右边多出的那几像素。
+    /// 尺寸全从 @p metrics（画名字用的那套带设备的度量）取，字号变了箭头跟着变。
+    static int updateMarkSpace(const QFontMetrics &metrics);
+    /// 点击区域（rowActionRect(Update) 给的矩形）里真正画出来的那个箭头。
+    static QRect updateGlyphRect(const QRect &hitRect);
     /// 那一格点不点得动：只有「详情」会灰（资源没认出来，`m_resourceTips` 里没有这一条）。
     bool rowActionEnabled(int row, RowAction action) const;
     /// 那一格的悬停提示（开关说「禁用 / 启用所选文件」、垃圾桶说删什么、详情说去哪）。
@@ -529,25 +565,15 @@ public:
     /// 认控件只能认 objectName，这正是不拿文字当判据的理由。
     QPushButton *stateButtonAt(StateFilter filter) const;
 
-    /// 底下那条**悬浮操作条**。★ 父控件是 **`list()` 本身**（理由见 setBatchMode
-    /// 上面那一段：viewport 的孩子会被滚轮一起搬走）—— 它压在列表下缘**浮着**，
-    /// 不是表尾的一行。
-    /// 没选中任何一条时它是藏着的（见 .cpp 里 updateSelectionBar）。
+    /// 批量行（选中一项起原地换掉常用行）。没选中任何一条时它不在眼前。
     QWidget *selectionBar() const { return m_selectionBar; }
-    /// 那条操作条最左边那句「已选 N 项」（`selectionCountText()`）。
+    /// 批量行最左边那句「已选 N 项」（`selectionCountText()`）。
     QLabel *selectionCountLabel() const { return m_selectionCount; }
-    /// 那条操作条上第 @p action 颗按钮（顺序见 `SelectionAction`）。
+    /// 批量行上第 @p action 颗按钮（顺序见 `SelectionAction`）。
     QPushButton *selectionButtonAt(int action) const;
-    /// 那条操作条现在的 `geometry()` —— 验证工程核它"贴在下缘居中、而且滚轮搬不动它"用
-    /// （在**它爹 `list()` 的坐标系**里；offscreen 下也是真的，因为位置是这一层自己算的，
-    /// 不是布局给的。要换成 viewport 坐标系就减掉 `list()->viewport()->pos()`）。
-    QRect selectionBarGeometry() const;
-    /// 上面那一排最左边那格（写的是这一页在看哪个目录）。文字由 refresh() 灌 ——
-    /// 验证工程按它核"切到哪一页、那一格就写哪个目录"这一条。
-    /// NOTE: 定义在 .cpp 里（不在这儿就地写）：它那一格的真身份是 ElidedLabel，
-    /// 就地写就得把 ElidedLabel.hpp 拖进每一个用到这一页的地方 —— 对外仍旧
-    /// 只当它是个 `QLabel`（调用方要的是 setText / text）。
-    QLabel *pathLabel() const;
+    /// 批量行里的「复制到… / 移动到…」（见 setTransferActions）。
+    QPushButton *copyToButton() const { return m_copyTo; }
+    QPushButton *moveToButton() const { return m_moveTo; }
 
     static int pathRole() { return Qt::UserRole; }
     static int disabledRole() { return Qt::UserRole + 1; }
@@ -555,6 +581,8 @@ public:
     static int isDirRole() { return Qt::UserRole + 2; }
     /// 名字底下那行小字（大小 / 时间；目录行先是「正在统计…」，算完换成真数）。
     static int metaRole() { return Qt::UserRole + 3; }
+    /// 行首图标和名字两格的悬停提示（整条路径，本地写法）。
+    static int pathTipRole() { return Qt::UserRole + 4; }
 
     /// 禁用的写法：把后缀**接在完整文件名后面**（`X.jar` → `X.jar.disabled`），
     /// 启用就是把它去掉。**不是**改扩展名也不是移到别的目录 —— 游戏扫 mods 的时候
@@ -584,7 +612,6 @@ public:
 
     // ---------- objectName（验证工程靠它们认控件） ----------
     static QString listName() { return QStringLiteral("instanceFilesList"); }
-    static QString pathLabelName() { return QStringLiteral("instanceFilesPath"); }
     /// 上面那条搜索框、下面那一栏状态选择（+ 它左边那个标签）。各自只有一个。
     static QString searchEditName() { return QStringLiteral("instanceFilesSearchEdit"); }
     static QString stateComboName() { return QStringLiteral("instanceFilesStateCombo"); }
@@ -604,7 +631,7 @@ public:
         }
         return QStringLiteral("instanceFilesStateButtonAll");
     }
-    /// 底下那条悬浮操作条 + 它上面那几颗（一页各一颗 ⇒ 名字各不相同、可以整页 findChild）。
+    /// 批量行 + 它上面那几颗（一页各一颗 ⇒ 名字各不相同、可以整页 findChild）。
     static QString selectionBarName() { return QStringLiteral("instanceFilesSelectionBar"); }
     static QString selectionCountName() { return QStringLiteral("instanceFilesSelectionCount"); }
     static QString selectionButtonName(SelectionAction action) {
@@ -710,7 +737,7 @@ public:
     static QString stateFilterButtonText(StateFilter filter, int count) {
         return QStringLiteral("%1(%2)").arg(stateFilterText(filter)).arg(count);
     }
-    /// 那条悬浮操作条最左边那句（操作面板与旧式悬浮条共用这一处）。
+    /// 批量行最左边那句。
     static QString selectionCountText(int count) {
         return QCoreApplication::translate("InstanceFilesPage", "已选 %1 项").arg(count);
     }
@@ -829,7 +856,7 @@ signals:
     /// 本来就该是纯粹的筛子 —— 点一下筛条件就走网络是两件事挤在一颗按钮上。
     /// 哪一条有新版本由**那一行自己的 ↑**说（见 makeItem 里那个箭头）。
 
-    /// 用户点了悬浮操作条上的**「更新」**：把选中的这些升到最新版。
+    /// 用户点了批量行上的**「更新」**：把选中的这些升到最新版。
     /// @param paths 选中的那些条目的**绝对路径**（现在盘上那个名字）。
     ///
     /// NOTE: 这一层**不知道"最新版"是哪一版** —— 那是 MainWindow 手里那张"这一条对应哪个
@@ -840,7 +867,11 @@ signals:
     /// 只收一批，见 MainWindow::updateInstanceFiles() 里那段）。
     void batchUpdateRequested(const QStringList &paths);
 
-    /// 用户点了悬浮操作条上的**「禁用」/「启用」**：把选中的这些整体改成那个状态。
+    /// 用户右键了名字后面那颗更新箭头，并选定了要看更新日志的那个网站。**这一层不自己开**
+    /// （开浏览器是接的人的事）。两边都有来源时已经问过「要在哪个网站上查看更新日志？」。
+    void updateChangelogRequested(const QString &url);
+
+    /// 用户点了批量行上的**「禁用」/「启用」**：把选中的这些整体改成那个状态。
     /// @param paths 选中且需要改变状态的文件绝对路径（禁用着的那些带 `.disabled`）；不含目录。
     /// @param disable true = 禁用（挂后缀），false = 启用（去后缀）。
     ///
@@ -848,7 +879,7 @@ signals:
     /// 已处于目标状态的条目保持不变，数量在按钮提示中说明；无适用文件时灰化。
     void batchToggleRequested(const QStringList &paths, bool disable);
 
-    /// 用户点了悬浮操作条上的**「删除」**。**这一层不问那句"真的要删吗"**，接的人问
+    /// 用户点了批量行上的**「删除」**。**这一层不问那句"真的要删吗"**，接的人问
     /// —— 而且对**整批**只问一次（见 MainWindow 里那一处）。
     void batchDeleteRequested(const QStringList &paths);
 
@@ -875,15 +906,6 @@ signals:
     /// 用户点了顶上那颗「批量编辑」。**目前是占位**：接的人负责说那句"还没做"。
     void batchEditRequested();
 
-    /// 列表里**刚好选中了一个文件**（不是目录），而且这一页开着信息格（见
-    /// setInfoPanelEnabled）。@param path 这一条的绝对路径。
-    ///
-    /// NOTE: 接的人要**同步**把话算出来、调 `setInfoText()` 递回来 —— 这一层不知道
-    /// "原理图是什么"，也不该等一个异步答案（用户下一页就点走了）。
-    /// NOTE: 选择一变就会发一次（而且合并了 150 ms 内的连点，见 .cpp 里那个节拍器）——
-    /// 读一份大投影要几百毫秒，快速翻行时不该每行都读一遍。
-    void infoRequested(const QString &path);
-    void infoDetailsRequested(const QString &path);
 
     /// 用户点了某一条行尾的「编辑」（那支笔）。@param path 是这一条的绝对路径
     /// （= `item->data(pathRole())`）。
@@ -904,12 +926,8 @@ signals:
     void activateRequested(const QString &path, bool isDir);
 
 protected:
-    /// **列表的 viewport 被 resize 了** ⇒ 重算那条悬浮操作条的位置（见 repositionSelectionBar）。
-    ///
-    /// 为什么非要一个事件过滤器：那条操作条的父控件是 `m_list`，而它**不能进布局** ——
-    /// 进了布局就是"列表下面另起一行"，而不是"浮在列表下缘"。位置只能
-    /// 自己算，而"该重算"的时刻正是**viewport 变大小**这一发（父控件是 `m_list` 不等于
-    /// 该盯 `m_list` 的 resize：贴的是**viewport** 的下缘，算的也全是 viewport 的宽高）。
+    /// **本页 / 列表区 / 列表视口变大小** ⇒ 状态胶囊排挪位置、批量行重判带字还是只留图标
+    /// （见 placeCompactStateRow、repositionSelectionBar）。
     ///
     /// NOTE: 行是代理画的，**行上的鼠标全在 `m_list->viewport()` 这一处**：
     /// · `MouseMove` / `Leave` ⇒ 记下光标压着哪一行、哪一格（悬停底、「详情」露不露、
@@ -932,10 +950,14 @@ private:
         bool disabled = false;
         qint64 size = 0;
         QDateTime modified;
+        QString note;    ///< 第二行最前的那几个字（见 ListedFile::note）
+        int source = 0;  ///< 来源筛选片的下标
     };
 
     /// 一条条目：名字、小字、图标、开关状态都写进 item 的角色里，交给 RowDelegate 画。
     QListWidgetItem *makeItem(const Entry &entry);
+    QString shownFileName(const Entry &entry) const;
+    void editModAlias(const QString &path);
     /// 那几格怎么排（paint 与命中测试共用这一处）：@p rowRect 是条目矩形。
     RowGeometry layoutRow(const QRect &rowRect, bool isDir) const;
     /// @p pos（视口坐标）落在第几行的哪一格上；不在任何一格上 = RowAction::None。
@@ -946,6 +968,16 @@ private:
     bool actionEnabled(const QListWidgetItem *item, RowAction action) const;
     /// 点中一格之后真办的事（发哪个信号）。
     void triggerRowAction(const QString &path, RowAction action);
+    /// 名字后面那颗更新箭头在视口里的位置（空矩形 = 这一行没有）。画和命中都认它，和代理里
+    /// 画名字用同一套省略规则；@p font 是画名字用的字体。
+    QRect updateMarkRect(const QListWidgetItem *item, const RowGeometry &g, const QFont &font) const;
+    /// 点击区域：箭头和字（中文字）一样高、底边和字的底边齐，左边隔一个空格宽，贴不下时靠在名字格右缘；
+    /// 四周比可见箭头各多几像素。@p textRight 是画出来的文字右边界（含）。
+    static QRect updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics);
+    /// 这一条箭头能去的更新日志页（Modrinth 在前）。
+    QStringList changelogUrls(const QString &path) const;
+    /// 右键箭头：两边都有来源时问一句，一边就直接发，没有就不响应。
+    void requestUpdateChangelog(const QString &path);
     /// 按路径找条目（找不到 = 那一行已经不在了，nullptr）。
     QListWidgetItem *itemForPath(const QString &path) const;
     /// 行尾工具按钮的大小（问那颗藏着的探针，跟着样式表走）。
@@ -1033,7 +1065,7 @@ private:
     /// `m_outdatedPaths ∩ m_entries`（和 `entryMatchesFilter()` 同一个口径）。
     ///
     /// 读它的就两处：按钮上的文字、以及 `stateFilterVisible()` —— 别的地方再算一遍就是
-    /// 第二份真相（底下那条操作条上那几颗的灰化数的是**选中的那几条**，另一件事）。
+    /// 第二份真相（批量行上那几颗的灰化数的是**选中的那几条**，另一件事）。
     int stateFilterCount(StateFilter filter) const;
 
     /// 这一档现在**摆不摆得出来**。判据三条，每一条都只有一个出处：
@@ -1053,8 +1085,8 @@ private:
     /// 屏幕上剩的和亮着的那一颗就对不上，而没有别的东西会自己纠正它。
     void ensureStateFilterVisible();
 
-    /// 按 `m_selectedPaths` 把状态栏 + 那条操作条重摆一遍：条上那句「已选 N 项」、
-    /// 七颗按钮各自灰不灰、以及那条**露不露**（没选中任何一条就收起来）。
+    /// 按 `m_selectedPaths` 把批量行重摆一遍：那句「已选 N 项」、各颗按钮灰不灰，
+    /// 以及常用行 / 批量行换哪一行（没选中任何一条就换回常用行）。
     ///
     /// NOTE: 灰化规则：
     /// - 更新：选中的里面**至少一条**在 `m_outdatedPaths` 里；
@@ -1062,11 +1094,13 @@ private:
     /// - 全选 / 反选 / 取消 / 删除：恒可用。
     /// 判据是 `m_entries` 里那一条的 `disabled`（不是条目上画的那颗开关 —— 那个是画出来的）。
     void updateSelectionBar();
+    void buildActionPanel();
+    QSize iconSlot() const;
 
     /// 顶上那颗「加入选中的世界」的**灰/亮**照"现在选没选中一条"重算一次。
     ///
-    /// 和 `m_selectionBar` 那一套**不是一回事**：那条只在批量那四页上活着（这一颗只在
-    /// 存档那一页上活着），而两条的灰化口径也不同（那条看的是"选中的那些里有没有
+    /// 和 `m_selectionBar` 那一套**不是一回事**：批量行只在批量那四页上有（这一颗只在
+    /// 存档那一页上活着），而两边的灰化口径也不同（批量行看的是"选中的那些里有没有
     /// 可更新的"，这一颗看的是"有没有选中一条"）。
     ///
     /// NOTE: 三个地方要喊它 —— `setJoinText()`（接文字的时候顺手定一次初值）、
@@ -1075,8 +1109,8 @@ private:
     /// `itemSelectionChanged`（见 .cpp 里那段 NOTE）。
     void updateJoinEnabled();
 
-    /// 把那条操作条摆到"viewport 下缘、横向居中"那一格。**由 viewport 的 Resize 事件和
-    /// 每一次显隐驱动**（见 eventFilter）。
+    /// 按列表区宽度定批量行带字还是只留图标、常用行右边的计数露不露。**由列表区 / 视口的
+    /// Resize 和每一次换行驱动**（见 eventFilter、updateSelectionBar）。
     void repositionSelectionBar();
     /// 这一页可能露出的全部状态胶囊（不按此刻露着的几颗）加间距的总宽：排法按它定，
     /// 胶囊冒出来 / 收起来时才不换行。
@@ -1086,6 +1120,8 @@ private:
     bool placeCompactStateRow();
     /// 列表之外每一行右边让出滑条那一列（Theme::scrollBarGutterInset），右缘对齐页眉按钮。
     void alignFixedRows();
+    /// 目录里有文件、这一页也用得上（筛完一条不剩也算有）：常用行右边的计数和「全选 / 反选」才露。
+    bool hasListedFiles() const;
 
     /// 按路径取那一份"筛之前"的条目（`m_entries`）。找不到给 nullptr。
     const Entry *entryForPath(const QString &path) const;
@@ -1173,6 +1209,10 @@ private:
     /// 查出来**有新版本**的那些条目的路径（见 setUpdateResult）。在表里 = 这一条可更新。
     /// NOTE: 空表 + `m_updateChecked` 为假 = "还没查过"，那是两件事（见 updateNotCheckedText）。
     QSet<QString> m_outdatedPaths;
+    /// 悬停提示和右键更新日志要的数据（见 UpdateArrowInfo），按路径存，随 setUpdateResult 整份换。
+    QHash<QString, UpdateArrowInfo> m_updateInfo;
+    /// 代理上一次画某一行时**实际**放箭头的位置（路径 → {当时的名字格, 箭头矩形}），命中检测读它。
+    QHash<QString, QPair<QRect, QRect>> m_drawnUpdateMarks;
     /// 这个实例查过更新没有（见 setUpdateResult）。
     bool m_updateChecked = false;
 
@@ -1207,10 +1247,26 @@ private:
     /// 目录本来就空 / 这一页用不上的时候整排收起来（没东西可筛）。
     QWidget *m_searchRow = nullptr;
     QLineEdit *m_search = nullptr;
-    /// 上面那一排（路径 + 两颗按钮）。「用不上」的时候整排一起收起来。
-    QWidget *m_pathRow = nullptr;
     bool m_worldLayout = false;
-    bool m_compactHeader = false;
+    bool m_transferCopy = false;
+    bool m_transferMove = false;
+    bool m_batchDelete = false;
+    bool m_modMenu = false;
+    QString m_modAliasKey;
+    QHash<QString, QString> m_modAliases;
+    QHash<QString, QString> m_modDisplayNames;
+    bool m_modNamesRefreshPending = false;
+    bool m_detailAction = false;
+    QSize m_iconSlot;
+    QString m_summaryFormat;
+    std::function<QList<ListedFile>()> m_lister;
+    QStringList m_sourceEmptyTexts;
+    QStringList m_sourceSummaryFormats;
+    QList<QPushButton *> m_sourceButtons;
+    int m_sourceFilter = 0;
+    /// 批量行里的「复制到… / 移动到…」。
+    QPushButton *m_copyTo = nullptr;
+    QPushButton *m_moveTo = nullptr;
     /// 顶上那几排「来源」下拉框的容器（**只有「结构/原理图」那一页会露**，见
     /// setStructureSources）。摆在路径那一排**之下**、状态那一排之上。
     QWidget *m_structureRows = nullptr;
@@ -1226,9 +1282,6 @@ private:
     /// 四颗横向筛选按钮，**下标就是 `static_cast<int>(StateFilter)`**（四颗都建着，
     /// 不能筛更新的页把最后一颗藏起来 —— 见 stateButtonAt 那段的 NOTE）。
     QList<QPushButton *> m_stateButtons;
-    /// 是 ElidedLabel（从中间省略，见 .cpp 里构造那段的理由）；对外仍旧只当它是个 QLabel
-    /// （见 pathLabel() 为什么定义在 .cpp 里）。
-    ElidedLabel *m_pathLabel = nullptr;
     QPushButton *m_refresh = nullptr;
     QPushButton *m_openFolder = nullptr;
     /// 顶上那颗「下载新 X」（见 setDownloadText()）。**每一页都建**（同一个形状搭出来的），
@@ -1247,22 +1300,6 @@ private:
     QListWidget *m_list = nullptr;
     QLabel *m_notice = nullptr;
 
-    // ---------- 列表下面那条"这一份是什么"----------
-    // / 那一格标签。**每一页都建**（这几页是同一段循环搭的），只有
-    // / `setInfoPanelEnabled(true)` 的页上它才可能露出来。
-    QLabel *m_info = nullptr;
-    QPushButton *m_infoDetails = nullptr;
-    /// 这一页要不要那一格（默认关 —— 别的七页一个像素都不变）。
-    bool m_infoPanelEnabled = false;
-    /// 已经为哪一条发过请求（避免"选中没变、只是列表重列"时又读一遍盘）。
-    QString m_infoPath;
-    /// 连点合并用的单发定时器（150 ms；见 .cpp 里 updateInfoPanel()）。
-    QTimer *m_infoTimer = nullptr;
-
-    /// 按"现在选着哪一条"决定那一格露不露、写什么、要不要发 infoRequested()。
-    /// 选择变化、重列、开/关信息格时都会调它。
-    void updateInfoPanel();
-    void stopInfoLoading();  ///< 撤掉那一格的加载态、放开为它留的行高
 
     // ---------- 批量管理（见文件头那段）----------
 
@@ -1278,7 +1315,7 @@ private:
     /// 禁用 / 启用只是把 `X.jar`
     /// 改成 `X.jar.disabled`，盘上还是同一个文件、用户手里选的就是"这一条"，所以重列出来
     /// 的那一行还得是选着的。而**账上记的仍是盘上真那个名字**（`selectedPathList()` 报出去、
-    /// 底下那条操作条拿去办事的，一律是它）。
+    /// 批量行拿去办事的，一律是它）。
     /// ⚠ `X.jar` 与 `X.jar.disabled` 同时在场时身份撞上 —— 那种情况**一条都不替用户
     /// 选**（见 `m_pendingIdentityMigration` 和 `rebuildRows()` 里那两份准账）。
     /// 重列之后**只认屏幕上真摆出来的那些行**（`syncSelectedPaths()` 一句从列表里现问
@@ -1319,18 +1356,17 @@ private:
     /// 量行尾按钮大小、交给样式画按钮用的那一颗（藏着，一页一颗，不是一行一颗）。
     QToolButton *m_buttonProbe = nullptr;
 
-    /// 底下那条**悬浮操作条**。★ 父控件是 **`m_list`**（为什么不能用 viewport 见
-    /// setBatchMode 上面那一段 —— viewport 的孩子会被滚轮一起搬走），
-    /// **不进任何布局**（进了布局就变成"列表下面另起一行"，不是浮在列表上）—— 位置由
-    /// repositionSelectionBar() 算（算出来的是 viewport 坐标系，摆的时候加 viewport->pos()）。
+    /// 批量行：选中一项起在 `m_actionStack` 里原地换掉常用行（见 buildActionPanel）；
+    /// 带字还是只留图标由 repositionSelectionBar() 按列表区宽度判。
     QWidget *m_selectionBar = nullptr;
     bool m_actionPanelEnabled = false;
     /// 模组页列表上方那一行（`setActionPanelEnabled`）：常用操作 / 批量操作两页原地切换，
     /// 右边常驻「全选 / 反选」。
     QWidget *m_selectionTools = nullptr;
     QStackedWidget *m_actionStack = nullptr;
-    /// 批量操作排不下文字时收成图标（悬停提示和读屏名仍是原字）。
-    bool m_actionCompact = false;
+    /// 「已选 N 项」按最大位数预留出来的宽度（见 .cpp 里 setActionPanelEnabled 那段）。
+    /// 判定「带字还是图标」用它，不跟着当前选中数变 —— 多选一个不该把按钮的文字收掉。
+    int m_selectionCountWidth = 0;
     QWidget *m_contentHost = nullptr;
     QLabel *m_selectionSummary = nullptr;
     QLabel *m_selectionCount = nullptr;

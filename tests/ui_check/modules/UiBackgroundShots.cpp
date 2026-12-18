@@ -162,6 +162,6 @@ int UiBackgroundShots(QApplication &app) {
         if (window.grab().save(settingsShot)) ++saved;
         window.hide();
     }
-    std::printf("background shots: %d saved to %s\n", saved, qPrintable(out));
+    std::printf("background shots: %d saved to %s\n", saved, qUtf8Printable(out));
     return saved == 6 ? 0 : 1;
 }

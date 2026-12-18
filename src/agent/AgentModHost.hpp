@@ -15,6 +15,7 @@
 #pragma once
 
 #include "AgentModCompat.hpp"
+#include "../manage/VersionIntegrity.hpp"
 
 #include <QJsonArray>
 #include <QList>
@@ -36,10 +37,12 @@ struct AgentHostModTarget {
     QString projectId;
     QString versionId;
     QString versionNumber;
+    QString modId;             ///< 平台/调用方知道的 mod id（不知道时为空，随后按 JAR 声明认）
     QString fileName;
     QString url;
     QString sha1;
     qint64 size = -1;
+    QString source = QStringLiteral("modrinth"); ///< modrinth / curseforge
     QStringList requiredProjectIds;
 };
 
@@ -61,15 +64,16 @@ public:
     using VersionListCompletion =
         std::function<void(const QJsonArray &versions, const QString &problem, int httpStatus)>;
     virtual bool listModVersions(const QString &instanceId, const QString &projectId,
-                                 int limit, const VersionListCompletion &done,
-                                 QString *problem) = 0;
+                                 const QString &source, int limit,
+                                 const VersionListCompletion &done, QString *problem) = 0;
 
     /// 按项目号/版本号找下载目标（本地解析出地址、大小、哈希与必需前置）。
     using ResolveCompletion =
         std::function<void(const AgentHostModTarget &target, const QString &problem)>;
     virtual bool resolveModTarget(const QString &instanceId, const QString &projectId,
                                   const QString &versionId, const QString &expectedSha1,
-                                  const ResolveCompletion &done, QString *problem) = 0;
+                                  const QString &source, const ResolveCompletion &done,
+                                  QString *problem) = 0;
 
     struct DownloadOutcome {
         bool ok = false;
@@ -82,10 +86,16 @@ public:
     /// 下载到 @p stagingDir 下，**按目标的大小和 SHA-1 校验**后才回 ok。
     virtual bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                                  const DownloadCompletion &done, QString *problem) = 0;
+    /// 只取消这次安装的下载或后台校验；已排队的回调仍由引擎按代次过滤。
+    virtual void cancelModDownload(const QString &stagingDir) { Q_UNUSED(stagingDir); }
 
     struct RepairOutcome {
         bool ok = false;
         QString problem;
+        /// 实际从缺失/损坏变为完好的文件（相对游戏目录，不含盘符/绝对路径）。
+        QStringList changedFiles;
+        /// 修复结束后的加载器 profile 检查（与 instance.integrity 的 profile 同形）。
+        VersionIntegrity::ProfileReport profile;
     };
     using RepairCompletion = std::function<void(const RepairOutcome &outcome)>;
     /// 复用 `VersionManager::repairVersionFiles()`：客户端 jar、库、资源索引。

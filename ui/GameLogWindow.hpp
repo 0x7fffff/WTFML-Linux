@@ -7,7 +7,7 @@
  *
  * 【为什么是一个独立的窗，而不是主页上的一块面板】
  *
- * 界面里**没有日志面板**：日志走 Qt 的日志系统，落在 <数据目录>/logs/wtfml.log。
+ * 界面里**没有日志面板**：日志走 Qt 的日志系统，落在 <exe 目录>/WTFML/logs/wtfml.log。
  * 那对一个启动器是对的 —— 99% 的时间里日志是噪音。
  * 但"游戏起不来、想知道为什么"是真实需求，而那时候用户要的是**那一份游戏自己的**输出，
  * 不是启动器的。所以做成"按需开一个窗"，而不是把噪音请回主页。
@@ -85,6 +85,7 @@
 #include <QColor>
 #include <QDialog>
 #include <QFont>
+#include <QPlainTextEdit>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -95,13 +96,22 @@
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QAction;
 class QPushButton;
 class QToolButton;
+class QTextCursor;
 class QAbstractButton;
 class WindowChrome;
 class ElidedLabel;
+
+/// 绘制日志正文及各条记录之间的分隔线。
+class RuntimeLogView : public QPlainTextEdit {
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
 
 class GameLogWindow : public QDialog {
     Q_OBJECT
@@ -371,6 +381,8 @@ public:
     /// 这一档的文字用什么墨色。只有 Fatal 有（深红底上再写深灰字是看不清的）。
     /// **不带调色板**：别的档要的就是"不设"，让调色板那一支墨（深色下是浅的）自己生效。
     static QColor levelForeground(LogLevel level);
+    static void formatLogRange(QTextCursor &cursor, LogLevel level, const QPalette &palette,
+                               bool colors);
 
     /**
      * @brief 顶上那颗开关注上这一档时填什么色（**关着**时一律是同一个灰）。

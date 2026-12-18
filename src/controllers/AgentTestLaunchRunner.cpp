@@ -56,6 +56,9 @@ namespace {
 
 constexpr int kPollMs = 500;
 constexpr int kStartTimeoutMs = 5000;
+constexpr int kLaunchLogReadLimit = 512 * 1024;
+constexpr int kLaunchLogTailLines = 60;
+constexpr int kLaunchFailureContextChars = 4000;
 constexpr qint64 kWorkspaceLimitBytes = 16LL * 1024 * 1024 * 1024;
 constexpr qint64 kWorkspaceHeadroomBytes = 1024LL * 1024 * 1024;
 
@@ -466,23 +469,72 @@ void AgentTestLaunchRunner::finishRun(bool ok, const QString &phase, const QStri
                    m_launchId + QStringLiteral(".log")};
     // 把日志尾直接摆进结果里（已脱敏）：模型不必再去猜工作区路径。
     {
-        QFile log(m_logPath);
-        if (log.open(QIODevice::ReadOnly)) {
-            const qint64 limit = 512 * 1024;
-            log.seek(qMax<qint64>(0, log.size() - limit));
-            const QString text =
-                AgentDiagnosticProjection::scrubLogText(QString::fromUtf8(log.readAll()));
-            const QStringList lines = text.split(QChar(10));
-            constexpr int kTailLines = 60;
-            run.logTail =
-                lines.mid(qMax(0, int(lines.size()) - kTailLines)).join(QChar(10));
-            if (!m_sessionId.isEmpty()) {
-                AgentArtifactStore artifacts;
-                QString artifactId;
-                QString artifactProblem;
-                if (artifacts.putModelReadable(m_sessionId, text, &artifactId, &artifactProblem)) {
-                    run.logArtifactId = artifactId;
+        auto readTailText = [](const QString &path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) return QString();
+            file.seek(qMax<qint64>(0, file.size() - kLaunchLogReadLimit));
+            return QString::fromUtf8(file.readAll());
+        };
+        const QString capturedPath =
+            m_store.logsDir(m_workspaceId) + QLatin1Char('/') + m_launchId + QStringLiteral(".log");
+        const QString mergedRaw =
+            mergeTestLaunchLog(readTailText(capturedPath), readTailText(m_logPath));
+        const AgentDiagnosticProjection::LaunchFailureFindings failure =
+            AgentDiagnosticProjection::launchFailureFindings(mergedRaw);
+        run.failureSummary = failure.summary;
+        run.failureSignals = failure.failureSignals;
+        const QString text = AgentDiagnosticProjection::scrubLogText(mergedRaw);
+        const QStringList lines = text.split(QChar(10));
+        const int tailStart = qMax(0, int(lines.size()) - kLaunchLogTailLines);
+        QString logTail = lines.mid(tailStart).join(QChar(10));
+        // 失败原因往往在日志前半段（异常行 + 头 7 行），别让最后 60 行把它盖掉：
+        // 在尾部之外时保留失败行前最多 4000 字符的上下文。
+        if (tailStart > 0 && !failure.failureSignals.isEmpty()) {
+            int anchorLine = -1;
+            for (const QJsonValue &value : failure.failureSignals) {
+                const QString excerpt = value.toObject()
+                                            .value(QStringLiteral("excerpt"))
+                                            .toString()
+                                            .section(QLatin1Char('\n'), 0, 0)
+                                            .trimmed();
+                if (excerpt.size() < 12) continue;
+                const QString needle = excerpt.left(80);
+                for (int i = 0; i < tailStart; ++i) {
+                    if (lines.at(i).contains(needle)) {
+                        anchorLine = i;
+                        break;
+                    }
                 }
+                if (anchorLine >= 0) break;
+            }
+            if (anchorLine < 0) {
+                for (int i = 0; i < tailStart; ++i) {
+                    if (lines.at(i).contains(QStringLiteral("Invalid paths argument"))) {
+                        anchorLine = i;
+                        break;
+                    }
+                }
+            }
+            if (anchorLine >= 0) {
+                int endPos = 0;
+                for (int i = 0; i <= anchorLine && i < lines.size(); ++i) {
+                    endPos += int(lines.at(i).size()) + 1;
+                }
+                endPos = qMin(endPos, int(text.size()));
+                const int startPos = qMax(0, endPos - kLaunchFailureContextChars);
+                const QString context = text.mid(startPos, endPos - startPos).trimmed();
+                if (!context.isEmpty()) {
+                    logTail = context + QStringLiteral("\n...\n") + logTail;
+                }
+            }
+        }
+        run.logTail = logTail;
+        if (!m_sessionId.isEmpty() && !text.isEmpty()) {
+            AgentArtifactStore artifacts;
+            QString artifactId;
+            QString artifactProblem;
+            if (artifacts.putModelReadable(m_sessionId, text, &artifactId, &artifactProblem)) {
+                run.logArtifactId = artifactId;
             }
         }
     }

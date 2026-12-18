@@ -1541,6 +1541,80 @@ void runBackupTests() {
                   "★★ ZQ14 20 MB 的 jar 还原成功", restored.problem);
         }
 
+        // 源文件在清单校验之后变了。已写的前一项要撤回，当前项不能先提交再报错。
+        for (int mode = 0; mode < 3; ++mode) {
+            const QString dir = work + QStringLiteral("/late-digest-%1").arg(mode);
+            const QString source = dir + QStringLiteral("/source");
+            const QString target = dir + QStringLiteral("/target");
+            const QString first = dir + QStringLiteral("/first");
+            writeFileAt(first, "OLD");
+            writeFileAt(source, "GOOD");
+            if (mode != 0) writeFileAt(target, "PREV");
+            const BackupFiles::FilePayload disk{QStringLiteral("target"), {}, source, 4,
+                                                 BackupFiles::sha1OfFile(source)};
+            const auto manifest = repairManifest(QStringLiteral("late-digest"), {});
+            int calls = 0;
+            const auto result = BackupFiles::restoreFiles(
+                dir, {{QStringLiteral("first"), "NEW"}, disk}, manifest, {}, {}, [&] {
+                    if (++calls == 2) writeFileAt(source, mode == 2 ? "SHORT" : "DIFF");
+                    return false;
+                });
+            check(!result.ok && !result.recoveryFailed && calls == 2 && readAll(first) == "OLD" &&
+                      (mode == 0 ? !QFileInfo::exists(target) : readAll(target) == "PREV"),
+                  "ZQ14 写回前来源变化，保留原目标并回滚前一项", result.problem);
+        }
+
+        for (int mode = 0; mode < 4; ++mode) {
+            const QString dir = work + QStringLiteral("/late-edit-%1").arg(mode);
+            const QString key = QStringLiteral("mods/a.jar");
+            const QString actual = mode == 1 ? key + QStringLiteral(".disabled") : key;
+            const QString target = QDir(dir).filePath(actual);
+            writeFileAt(target, "JAR");
+            const auto manifest = repairManifest(QStringLiteral("late-edit"), {});
+            QHash<QString, QString> hashes;
+            if (mode != 2) hashes.insert(key, BackupFiles::sha1Of("JAR"));
+            int calls = 0;
+            const auto result = BackupFiles::restoreFiles(dir, {}, manifest, {key}, hashes, [&] {
+                if (++calls == 2) {
+                    if (mode == 3) QFile::rename(target, target + QStringLiteral(".previous"));
+                    writeFileAt(target, mode == 3 ? "JAR" : "EDIT");
+                }
+                return false;
+            });
+            check(result.ok && result.keptModified.contains(actual) &&
+                      readAll(target) == (mode == 3 ? "JAR" : "EDIT"),
+                  "ZQ14 快照后修改或换掉的文件保留并报告", result.problem);
+        }
+
+        {
+            const QString dir = work + QStringLiteral("/limits-test");
+            const QString key = QStringLiteral("config/file");
+            const QString path = QDir(dir).filePath(key);
+            const auto manifest = repairManifest(QStringLiteral("limits-test"), {});
+            writeFileAt(path, "1234");
+            const QString location = filesRoot + QStringLiteral("/over-limit");
+            const auto exceeded = BackupFiles::writeFilesBackupFromDisk(
+                manifest, dir, {key}, location, [&] { writeFileAt(path, "12345678"); return false; },
+                true, 4);
+            check(!exceeded.ok && exceeded.tooLarge && !QFileInfo::exists(location),
+                  "ZQ14 预检后增长也不发布超限备份", exceeded.problem);
+            const auto refused = BackupFiles::restoreFiles(dir, {}, manifest, {key}, {}, {}, 4);
+            check(!refused.ok && readAll(path) == "12345678",
+                  "ZQ14 安全备份超出授权时保留原文件", refused.problem);
+            const auto exact = BackupFiles::restoreFiles(dir, {}, manifest, {key}, {}, {}, 8);
+            check(exact.ok && !QFileInfo::exists(path) &&
+                      readAll(exact.safetyZip + QStringLiteral("/files/") + key) == "12345678",
+                  "ZQ14 按本次预算创建安全快照，恰好达限可以撤销", exact.problem);
+            const QJsonArray settings{QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                                  {QStringLiteral("old"), 4096}, {QStringLiteral("new"), 8192}}};
+            const auto only = BackupFiles::restoreFiles(dir, {}, manifest, {}, {}, {}, 8, settings);
+            check(only.ok && only.safetyZip.isEmpty() && only.checked == 0 &&
+                      !BackupFiles::restoreFiles(dir, {}, manifest).ok &&
+                      !BackupFiles::restoreFiles(dir, {}, manifest, {}, {}, {}, 8, {QJsonObject{}}).ok &&
+                      !BackupFiles::restoreFiles(dir, {}, manifest, {}, {}, [] { return true; }, 8, settings).ok,
+                  "ZQ14 仅设置可以还原，空计划、残缺设置或取消仍拒绝", only.problem);
+        }
+
         // (d) backup.create（Q15）：读不到的文件列进 skipped；超过 512 MB 整次失败、不留半份。
         {
             const QString instanceDir = work + QStringLiteral("/repair-create-instance");
@@ -1670,17 +1744,19 @@ void runBackupTests() {
                   "★★ D2-1 已经被玩家删掉的新增文件不报错、不记", restored.problem);
         }
 
-        // (f) 旧备份（整份没有 addedHashes）：照 C2-3 的行为全删。
+        // (f) 旧备份（整份没有 addedHashes）：无法确认安装后有没有被改过，保留并报告。
         {
             const QString instanceDir = work + QStringLiteral("/d21-legacy");
             writeFileAt(instanceDir + QStringLiteral("/mods/a.jar"), "JAR+PLAYER");
             BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-legacy"));
             manifest.added = QStringList{QStringLiteral("mods/a.jar")};
             const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
-                instanceDir, {}, manifest, manifest.added);
-            check(restored.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar")) &&
+                instanceDir, {}, manifest, manifest.added, {}, {}, BackupFiles::kMaxFilesBackupBytes, {},
+                QSet<QString>{QStringLiteral("mods/a.jar")});
+            check(restored.ok && QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar")) &&
+                      restored.keptModified == QStringList{QStringLiteral("mods/a.jar")} &&
                       !restored.safetyZip.isEmpty(),
-                  "★★ D2-1 没有 addedHashes 的旧备份照旧全删（先进安全备份）", restored.problem);
+                  "★★ D2-1 没有 addedHashes 的旧备份保留并报告，不能当成未改动删除", restored.problem);
         }
 
         // (g) files 不比 hash：覆盖过的原文件玩家后来又改过，仍放回原文件。
@@ -1711,7 +1787,7 @@ void runBackupTests() {
             check(restored.ok && restored.checked == 0 && restored.keptModified.size() == 2,
                   "★★ D2-1 全部被改过 ⇒ 按成功返回，只列保留的文件", restored.problem);
             const QString line = BackupFiles::keptModifiedLine(restored.keptModified);
-            check(line.startsWith(QStringLiteral("以下文件在安装或修复后被改动过，已保留：")),
+            check(line.startsWith(QStringLiteral("以下文件在安装或修复后被改动过或无法确认，已保留：")),
                   "★ D2-1 保留清单那一句是定稿措辞", line);
         }
 

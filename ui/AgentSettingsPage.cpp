@@ -15,6 +15,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -24,6 +25,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <optional>
 
 using SettingsParts::ExpandSection;
 using SettingsParts::Placement;
@@ -112,7 +115,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     };
     const auto row = [](SettingsGroup *group, const QString &label, QWidget *control, Placement placement,
                         const QString &help = QString(), const QString &tip = QString()) {
-        return group->addRow(RowSpec{label, help, tip, placement}, control);
+        return group->addRow(RowSpec{label, help, tip, placement, QString()}, control);
     };
     const auto toggle = [&](const char *name, bool on) {
         auto *sw = new ToggleSwitch(content);
@@ -167,11 +170,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_modelEdit->hide();
     m_refreshModels = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "重新获取"), content);
     m_refreshModels->setObjectName(QStringLiteral("agentRefreshModelsButton"));
-    m_refreshModels->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_refreshModels, Theme::ButtonKind::Ghost);
     m_manualToggle = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "手动填写"), content);
     m_manualToggle->setObjectName(QStringLiteral("agentManualModelButton"));
-    m_manualToggle->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_manualToggle, Theme::ButtonKind::Ghost);
     m_modelNote = captionLabel(content, QStringLiteral("agentModelListNote"));
     m_modelInfo = captionLabel(content, QStringLiteral("agentModelInfo"));
@@ -213,7 +214,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_storage = captionLabel(content, QStringLiteral("agentStorageStatus"));
     m_clearKeyButton = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "清除已存密钥"), content);
     m_clearKeyButton->setObjectName(QStringLiteral("agentClearKeyButton"));
-    m_clearKeyButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_clearKeyButton, Theme::ButtonKind::Ghost);
     row(service, QStringLiteral("API Key"), fieldWithNote(content, m_secret, m_storage, m_clearKeyButton),
         Placement::Wide);
@@ -234,6 +234,21 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         QCoreApplication::translate("AgentSettingsPage",
                                     "适用于支持推理的模型（如 o3、o4-mini、deepseek-reasoner），"
                                     "其他模型请选择「不发送」。"));
+
+    // #389：图片输入。自动 = 向接口要结论（模型列表自己声明的，或发一张 2×2 像素图实测一次）；
+    // 用户声明优先。内置目录的标记只当提示，不拿它拦人。
+    m_imageInput = new QComboBox(content);
+    m_imageInput->setObjectName(QStringLiteral("agentImageInputCombo"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "自动"), QStringLiteral("auto"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "支持"), QStringLiteral("yes"));
+    m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "不支持"), QStringLiteral("no"));
+    m_imageSupportNote = captionLabel(content, QStringLiteral("agentImageSupportNote"));
+    m_imageSupportNote->hide();
+    row(generation, QCoreApplication::translate("AgentSettingsPage", "图片输入"),
+        fieldWithNote(content, m_imageInput, m_imageSupportNote), Placement::Column, QString(),
+        QCoreApplication::translate("AgentSettingsPage",
+                                    "「自动」会向接口确认这个模型收不收图片（模型列表里声明的，"
+                                    "或发一张小图实测一次）；也可以在这里直接指定。"));
 
     // ---------- 隐私 ----------
     SettingsGroup *privacy = addGroup(QCoreApplication::translate("AgentSettingsPage", "隐私"));
@@ -347,7 +362,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     SettingsGroup *manage = addGroup(QCoreApplication::translate("AgentSettingsPage", "当前配置"));
     m_deleteProfile = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "删除"), content);
     m_deleteProfile->setObjectName(QStringLiteral("agentDeleteProfileButton"));
-    m_deleteProfile->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_deleteProfile, Theme::ButtonKind::Danger);
     row(manage, QCoreApplication::translate("AgentSettingsPage", "删除此配置"), m_deleteProfile, Placement::Natural,
         QCoreApplication::translate("AgentSettingsPage", "连同已保存的密钥一并删除；会话记录保留。"));
@@ -406,6 +420,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         m_manualModel = false;
         m_modelCombo->setCurrentIndex(-1);
         applyProviderDefaults(m_provider->currentData().toString(), true);
+        // 地址没变（重选同一家、或手填的地址恰好一样）时 textChanged 不会响：
+        // 这里显式排一次，保证换厂商之后一定去接口拉最新的模型列表。
+        m_modelsDebounce->start();
     });
     connect(m_modelCombo, &QComboBox::currentIndexChanged, this,
             [this](int) { applyModelDefaults(m_modelCombo->currentData().toString()); });
@@ -436,11 +453,33 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_modelsDebounce->setSingleShot(true);
     m_modelsDebounce->setInterval(600);
     connect(m_modelsDebounce, &QTimer::timeout, this, [this] {
-        if (autoFetchReady()) emit modelsRequested();
+        if (autoFetchReady()) {
+            emit modelsRequested();
+            return;
+        }
+        // 拉不了就把原因写出来：否则用户只看到一份内置清单，以为「模型列表不全」。
+        // 只在「云端 https + 没密钥」这一种情况下说；地址不合法、或已经有一份拉到的列表时不插嘴。
+        if (!m_availableModels.isEmpty()) return;
+        const QUrl url(m_baseUrl->text().trimmed(), QUrl::StrictMode);
+        if (!url.isValid() || url.host().isEmpty() || url.scheme() != QLatin1String("https")) return;
+        if (m_secret->text().trimmed().isEmpty() && !m_secret->hasStoredKey()) {
+            setModelsNote(QCoreApplication::translate("AgentSettingsPage",
+                                                      "尚未填写 API Key，先显示内置清单；填好密钥后会自动获取最新模型列表。"),
+                          false);
+        }
     });
     connect(m_baseUrl, &QLineEdit::textChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
     connect(m_secret, &AgentSecretEdit::textChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
     connect(m_authMode, &QComboBox::currentIndexChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
+    // 图片输入实测：模型换得快（在下拉里连点）时只在停手后测一次；
+    // 能不能测由控制器说了算（要地址合法、有密钥），页面只负责把「当前选中的模型变了」告诉它。
+    m_probeDebounce = new QTimer(this);
+    m_probeDebounce->setSingleShot(true);
+    m_probeDebounce->setInterval(800);
+    connect(m_probeDebounce, &QTimer::timeout, this, [this] {
+        if (currentModelId().trimmed().isEmpty()) return;
+        emit imageProbeRequested();
+    });
     // 手改了地址：不再认这一家的清单，让用户自己拉或自己填。
     connect(m_baseUrl, &QLineEdit::editingFinished, this, [this] {
         const AgentCatalogProvider matched = AgentProviderCatalog::matchBaseUrl(m_baseUrl->text());
@@ -536,6 +575,7 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
         refreshModelCombo();
     }
     m_reasoningEffort->setCurrentIndex(qMax(0, m_reasoningEffort->findData(profile.reasoningEffort)));
+    m_imageInput->setCurrentIndex(qMax(0, m_imageInput->findData(profile.imageInput)));
     m_authMode->setCurrentIndex(qMax(0, m_authMode->findData(profile.authMode)));
     m_stream->setChecked(profile.stream);
     m_maxTokensField->setCurrentIndex(qMax(0, m_maxTokensField->findData(profile.maxTokensField)));
@@ -563,6 +603,7 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     updateKeyNote();
     updateUrlPreview();
     m_modelsDebounce->start();  // 打开已配好的设置页也拉一次
+    if (m_probeDebounce != nullptr) m_probeDebounce->start();  // 图片输入也去接口问一次
 }
 
 AgentView::ProviderDraft AgentSettingsPage::profile() const {
@@ -580,6 +621,8 @@ AgentView::ProviderDraft AgentSettingsPage::profile() const {
     profile.timeoutSec = m_timeout->value();
     profile.providerId = m_provider->currentData().toString();
     profile.reasoningEffort = m_reasoningEffort->currentData().toString();
+    profile.imageInput = m_imageInput != nullptr ? m_imageInput->currentData().toString()
+                                                 : QStringLiteral("auto");
     profile.authMode = m_authMode->currentData().toString();
     profile.stream = m_stream->isChecked();
     profile.maxTokensField = m_maxTokensField->currentData().toString();
@@ -607,6 +650,10 @@ void AgentSettingsPage::applyProviderDefaults(const QString &providerId, bool fi
 
 QString AgentSettingsPage::currentModelId() const {
     return m_manualModel ? m_modelEdit->text().trimmed() : m_modelCombo->currentData().toString();
+}
+
+std::optional<bool> AgentSettingsPage::declaredImageSupport(const QString &modelId) const {
+    return liveModel(modelId).supportsImages;
 }
 
 void AgentSettingsPage::setManualModel(bool manual) {
@@ -640,6 +687,9 @@ void AgentSettingsPage::refreshModelCombo() {
     QStringList ids;
     if (!m_availableModels.isEmpty()) {
         for (const AgentView::ModelInfo &model : m_availableModels) ids.append(model.id);
+        // 正在用的模型如果接口没列出来（列表变了、或者网关只列了一部分），补一条进去：
+        // 选中的东西不能因为一次刷新就从下拉里消失。手填模式不补 —— 那是在用户自己打字。
+        if (!m_manualModel && !target.isEmpty() && !ids.contains(target)) ids.prepend(target);
     } else {
         for (const AgentCatalogModel &model : AgentProviderCatalog::find(providerId).models) {
             ids.append(model.id);
@@ -647,13 +697,18 @@ void AgentSettingsPage::refreshModelCombo() {
     }
     for (const QString &id : ids) {
         const AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, id);
+        const AgentView::ModelInfo live = liveModel(id);
         const int contextWindow = limitsFor(id).contextWindow;
-        const QString label = entry.name.isEmpty()
-                                  ? (contextWindow > 0
-                                         ? QStringLiteral("%1 · %2K").arg(id, QString::number(
-                                                                              contextWindow / 1024))
-                                         : id)
-                                  : QStringLiteral("%1 · %2").arg(entry.name, id);
+        QString label;
+        if (!live.name.isEmpty()) {
+            label = QStringLiteral("%1 · %2").arg(live.name, id);
+        } else if (!entry.name.isEmpty()) {
+            label = QStringLiteral("%1 · %2").arg(entry.name, id);
+        } else if (contextWindow > 0) {
+            label = QStringLiteral("%1 · %2K").arg(id, QString::number(contextWindow / 1024));
+        } else {
+            label = id;
+        }
         m_modelCombo->addItem(label, id);
     }
     const int index = target.isEmpty() ? -1 : m_modelCombo->findData(target);
@@ -708,6 +763,8 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
         m_modelInfo->hide();
         return;
     }
+    // 选中的模型变了：排一次图片输入实测（控制器自己决定要不要真发、结果缓存在它那边）。
+    if (m_probeDebounce != nullptr) m_probeDebounce->start();
     const QString providerId = m_provider->currentData().toString();
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
@@ -849,3 +906,18 @@ bool AgentSettingsPage::repairCases() const {
 
 void AgentSettingsPage::setStrictEgress(bool strict) { m_strict->setChecked(strict); }
 bool AgentSettingsPage::strictEgress() const { return m_strict->isChecked(); }
+
+QString AgentSettingsPage::imageInput() const {
+    return m_imageInput != nullptr ? m_imageInput->currentData().toString() : QStringLiteral("auto");
+}
+
+void AgentSettingsPage::setImageInput(const QString &value) {
+    if (m_imageInput == nullptr) return;
+    m_imageInput->setCurrentIndex(qMax(0, m_imageInput->findData(value)));
+}
+
+void AgentSettingsPage::setImageSupportNote(const QString &text) {
+    if (m_imageSupportNote == nullptr) return;
+    m_imageSupportNote->setText(text);
+    m_imageSupportNote->setVisible(!text.isEmpty());
+}

@@ -40,6 +40,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -126,11 +127,11 @@ QByteArray manifestToJson(const Manifest &manifest);
 /// 格式对不上是两句不同的错）。
 Manifest manifestFromJson(const QByteArray &bytes, bool *ok = nullptr);
 
-/// 备份根：`<当前游戏文件夹>/cache/backups`（= `AppPaths::backupDir()`，那边写了为什么
+/// 备份根：`<当前游戏目录>/versions/.wtfml/cache/backups`（= `AppPaths::backupDir()`，那边写了为什么
 /// 是 `cache/` 底下而不是实例里面）。
 QString backupRoot();
-/// 备份落在哪个子目录：世界 `cache/backups/worlds`、实例 `cache/backups/instances`、
-/// 文件 `cache/backups/files`。
+/// 备份落在哪个子目录：世界 `versions/.wtfml/cache/backups/worlds`、实例 `versions/.wtfml/cache/backups/instances`、
+/// 文件 `versions/.wtfml/cache/backups/files`。
 QString backupDir(Kind kind);
 /// 某个 label 的备份文件名**都**以它开头（`<换了非法字符的 label>-`）。
 ///
@@ -162,8 +163,8 @@ QString sha1OfFile(const QString &path, const std::function<bool()> &cancelled =
 /// 一段字节的 sha1（小写十六进制）。
 QString sha1Of(const QByteArray &bytes);
 
-/// 「以下文件在安装或修复后被改动过，已保留：…」这一句（备份页收尾与 `backup.restore`
-/// 共用一处措辞）。超过 5 个只列前 5 个，后面写「等 N 个文件」。
+/// 「以下文件在安装或修复后被改动过或无法确认，已保留：…」这一句（备份页收尾与
+/// `backup.restore` 共用一处措辞）。超过 5 个只列前 5 个，后面写「等 N 个文件」。
 QString keptModifiedLine(const QStringList &paths);
 
 /// 一份备份在那一列里怎么写大小（「12.4 MB」）。
@@ -283,6 +284,8 @@ QStringList recoverInterruptedRestores(const QString &gameDir);
 /// 还原这一份备份大约要占多少字节 = 清单里各文件大小之和 + 一点余量（余量见 .cpp）。
 /// 纯函数（不碰盘）：`restoreBackup()` 拿它对着空闲空间判，验证工程拿它钉判据。
 qint64 restoreSpaceNeeded(const Manifest &manifest);
+/// 目标卷只为 @p bytes 的快照至少需要多少空间（快照本身 + 与写入相同的余量）。
+qint64 backupSpaceNeeded(qint64 bytes);
 
 /// @p freeBytes 够不够放 @p neededBytes。
 /// @p freeBytes < 0 = **问不出来**（卷没准备好 / 认不出文件系统）⇒ 回 `true`（**不拦**）：
@@ -316,13 +319,15 @@ WriteResult writeFilesBackup(const Manifest &manifest, const QList<FilePayload> 
                              const QString &targetDir);
 
 /// 从盘上把 @p sourceRoot 底下的 @p relativePaths 逐个**流式**拷成一份 Files 备份：
-/// 边拷边算 sha1，写完清单再改名发布；单次 512 MB 上限加空间预检，超出时一份都不发布。
+/// 边拷边算 sha1，写完清单再改名发布；单次 @p maxBytes 上限加空间预检，超出时一份都不发布。
 /// @param skipUnreadable 读不到的源文件记进 `skipped` 继续（`backup.create` 用）；
 ///        为假时整次失败（提交路径用：少一份原文件就回不到修复前）。
+/// @param maxBytes 单次上限；缺省 512 MB，修复提交按事务批到的预算放宽。
 WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &sourceRoot,
                                      const QStringList &relativePaths, const QString &targetDir,
                                      const std::function<bool()> &cancelled = {},
-                                     bool skipUnreadable = false);
+                                     bool skipUnreadable = false,
+                                     qint64 maxBytes = kMaxFilesBackupBytes);
 
 /// 读回一份 Files 备份的内容，逐个核对大小与 sha1；任何一份对不上整份不认。
 bool readFilesPayload(const QString &backupDir, QList<FilePayload> *files, QString *problemOut);
@@ -347,17 +352,24 @@ QList<FilesBackup> listFilesBackups(const QString &instanceId = QString());
  * （回滚要放得回）。**只删内容没变过的**：`addedHashes` 记了的那条与现值 sha1 相同才删；
  * 不同（玩家后来又改过）就留着，记进 `keptModified`。文件不在了但同目录有
  * `<文件名>.disabled` 且 sha1 相同，删那个（玩家在模组页停用过）。两个都不在 = 当作已删。
- * `addedHashes` 里没有某条（C2-3 时期写的旧备份整份都没有）时，那一条照旧直接删。
+ * `addedHashes` 里没有某条（C2-3 时期写的旧备份整份都没有）时，无法判断安装后是否
+ * 被玩家改过，保留并记进 `keptModified`，不能当作内容没变直接删除。
  * 有 `sourcePath` 的文件流式写回；`data` 的照旧。
  *
  * @param safetyTemplate 安全备份的描述（来源实例、会话）；其余字段由这一趟填。
- * @param addedHashes `removePaths` → 新增时的 sha1；空 = 旧备份，全删。
+ * @param safetyBudget 还原前备份允许的总字节数，由调用方核实原事务授权。
+ * @param settings 仅设置的还原也要检查实例和占用；设置由调用方在文件阶段成功后应用。
+ * @param addedHashes `removePaths` → 新增时的 sha1；旧备份缺摘要时保留并报告。
+ * @param removeUnverified `removePaths` 中没有新增摘要、无法确认是否被改过的路径。
  * @return `safetyZip` 是安全备份的目录（这些文件原先都不存在时为空）。
  */
 RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> &files,
                            const Manifest &safetyTemplate, const QStringList &removePaths = {},
                            const QHash<QString, QString> &addedHashes = {},
-                           const std::function<bool()> &cancelled = {});
+                           const std::function<bool()> &cancelled = {},
+                           qint64 safetyBudget = kMaxFilesBackupBytes,
+                           const QJsonArray &settings = {},
+                           const QSet<QString> &removeUnverified = {});
 
 /// Files 备份的保留策略（按实例）：最多 @p maxCount 份、合计不超过 @p maxBytes，
 /// 从最旧的删；最新 @p exemptNewest 份不受大小限制；@p protectedSessionId 那个会话的一份都不删。

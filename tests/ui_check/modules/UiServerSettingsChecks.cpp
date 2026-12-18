@@ -83,6 +83,13 @@ int UiServerSettingsChecks() {
                                                           &page, [&requests] { ++requests; });
             start->click();
             check(requests == 1, "server start action emits one request");
+            page.setRunButtons(false, false, MainWindowUI::serverRepairText(), QStringLiteral("Missing server.jar"));
+            check(start->text() == MainWindowUI::serverRepairText() && start->isEnabled() &&
+                      start->toolTip() == QStringLiteral("Missing server.jar"),
+                  "server with missing files offers repair from settings");
+            start->click();
+            check(requests == 2, "repair uses the same entry point as the server list and start");
+            page.setRunButtons(false, false);
             page.markRawEdited();
             check(!start->isEnabled(), "unsaved edits require saving before server launch");
             page.setRawText(QString());

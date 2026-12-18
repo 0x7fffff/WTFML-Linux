@@ -19,6 +19,7 @@
 
 #include <QDateTime>
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
@@ -134,6 +135,9 @@ struct AgentHostResourcePreviewResult {
     int skippedFileCount = 0;
     QString errorCode;
     QString error;
+    /// `dependency_unverified` 时无法确认的前置与降级建议。
+    QStringList unverified;
+    QString suggestion;
     /// `already_installed` 时盘上那一份的文件名。
     QString installedFile;
 };
@@ -199,6 +203,27 @@ public:
     virtual bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                               QString *problem) = 0;
     virtual bool javaVersions(QList<int> *majors, QString *problem) = 0;
+    /// `java.list` 的逐项详情：`[{major, available, autoSelected}]`。默认按 majors 拼一份。
+    virtual bool javaListDetails(QJsonArray *details, QString *problem) {
+        if (details == nullptr) return false;
+        *details = QJsonArray{};
+        QList<int> majors;
+        if (!javaVersions(&majors, problem)) return false;
+        for (int major : majors) {
+            details->append(QJsonObject{{QStringLiteral("major"), major},
+                                        {QStringLiteral("available"), true},
+                                        {QStringLiteral("autoSelected"), false}});
+        }
+        return true;
+    }
+    /// `java.select({major})`：只接受本机已发现的主版本，成功后写入设置。
+    virtual bool selectJava(int major, QString *problem) {
+        Q_UNUSED(major);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "当前宿主不支持选择 Java。");
+        }
+        return false;
+    }
     /// 本机系统内存（`memory.suggest` 用）。默认实现就是 `SystemMemory::read()`；评测夹具覆盖它
     /// 给固定值，否则同一份用例换一台机器就换一个建议值。读到 0 也算读到了，按真实值回。
     virtual SystemMemory::Usage systemMemory() const { return SystemMemory::read(); }
@@ -212,7 +237,7 @@ public:
                               const AgentHostBackupPlan &plan, QString *backupId,
                               QString *problem, QStringList *skipped = nullptr) = 0;
     /// @param skippedSettings 修复备份里「修复后被改过、未还原」的设置键。
-    /// @param keptModified 安装/修复后又被改过、因此留着没删的新增文件（相对路径）。
+    /// @param keptModified 安装/修复后被改过或无法确认、因此留着没删的新增文件（相对路径）。
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
                                QString *preRestoreBackupId, QString *problem,
                                QStringList *skippedSettings = nullptr,
@@ -222,9 +247,12 @@ public:
     /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。
     /// @param loader 加载器键（fabric / forge / neoforge / quilt）；空 = 用实例当前那个。
     /// @param versionsOut 载器版本号，新到旧；@p stableOut 同一顺序的稳定档标。
+    /// @param errorCode 可选：`invalid_arguments` / `missing_required_context` /
+    ///        `not_found` / `timeout` / `network_error` / `unsupported_operation`。
     virtual bool loaderVersions(const QString &instanceId, const QString &loader,
                                 const QString &minecraftVersion, QStringList *versionsOut,
-                                QList<bool> *stableOut, QString *problem) = 0;
+                                QList<bool> *stableOut, QString *problem,
+                                QString *errorCode = nullptr) = 0;
 
     /// 装一个**独立的**加载器版本目录（`versions/<loaderId>/`），不碰任何实例的 json。
     /// @param loaderVersion 钉死的加载器版本号（不是频道键）。
@@ -237,6 +265,11 @@ public:
     virtual bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                                       const QString &loaderVersion,
                                       const LoaderInstallCompletion &done, QString *problem) = 0;
+
+    /// 盘上的 `versions/<instanceId>/` 被智能体直接改过（`loader.attach` / `loader.rollback`）之后，
+    /// 让宿主丢掉那一个版本的 json / meta 缓存。不实现就是“什么都不用做”（测试夹具与
+    /// 不带缓存的宿主）；产品实现必须实现，否则切完加载器界面与启动参数还按旧 json 算。
+    virtual void invalidateVersionCache(const QString &instanceId) { Q_UNUSED(instanceId); }
 
     // ---------- 资源搜索与安装 ----------
     // 三个方法都不收实例 id：只认 @p sessionId 锁定的那个实例（没锁回 `no_instance`）。

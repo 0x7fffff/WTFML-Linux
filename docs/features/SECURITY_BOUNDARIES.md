@@ -4,6 +4,12 @@
 
 ---
 
+## 网络响应大小和消息边界
+
+- 同步 HTTP 请求按实际读取的正文累计，默认最多 16 MiB。第三方认证元数据最多 512 KiB，认证 POST 回复最多 2 MiB，注入器 JAR 最多 8 MiB。超限停止读取并丢弃部分正文。二进制包跳过 JSON 解析。
+- 已知长度的下载按文件或分段限制写入量。限速、切换限速状态和收尾共用写入检查。正文超长时取消临时文件，仍可按策略切换来源。未提供长度的请求沿用摘要或格式校验。
+- 服务器状态查询只解析首个完整帧。包号和 JSON 长度都必须在该帧内，帧外字节不参与判断。
+
 ## 1. 外部输入名称到盘上路径的转换
 
 对于所有从外部清单、网络接口或归档中读取并拼装为本地路径的字符串，统一实施前置安全校验：
@@ -47,6 +53,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 - **归档解压防护**：`ZipUtil` 逐项拦截 `..`、前导斜杠及盘符冒号；整合包清单由 `ModpackImport::isSafeRelativePath()` 逐段校验。
 - **动态库与 Native 路径**：由 `LibraryRules::libraryRelativePathIsSafe()` 统一管控 artifact 与 natives 的相对路径。
+- **Minecraft2Shell**：Windows x64 的实例运行清单将 `lwjgl-freetype` 3.4.1、3.4.3 绑定与 Windows 原生库替换为 Mojang 修复构建。启动、导出启动脚本、文件体检和补全使用同一替换规则。补全按内置大小和 SHA-1 备齐依赖，实例的版本清单保留原样。直接使用导出的脚本前，需要先补齐运行库。Minecraft 1.20.5–1.21.11 的 3.3.3 缺少对应的 Mojang 修复构建，仍由原清单提供。[Mojang 26.2 清单](https://piston-meta.mojang.com/v1/packages/b8e468c898065999058a254550f4bfd8266ffa89/26.2.json) · [Mojang 26.3 清单](https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json)
 - **PowerShell 执行安全**：
   - 启动参数一律采用 `-EncodedCommand` 与 `psQuote()` 拼接；
   - 程序路径强制使用绝对系统路径 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`（由 `PowerShell::executable()` 提供解析并缓存），防止当前工作目录或 PATH 劫持；
@@ -59,10 +66,10 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 ### 4.1 网络与凭据
 
-- 公网模型 API 要求 HTTPS。本机与局域网地址按 [智能体 API 规则](AGENT.md#51-provider-与模型)识别，可使用 HTTP 和无认证。拒绝 URL 中的用户名、密码、片段和查询参数。
-- 拒绝重定向和 TLS 证书错误。API Key 仅进入认证头，不写入 URL、日志、会话或错误。
-- Linux 通过系统密钥环保存加密密钥，API Key 加密后写入配置；Windows 优先使用凭据管理器并以 DPAPI 后备。加密存储不可用时拒绝保存并保留旧值。
-- 界面默认使用星号遮挡密钥。换用户或设备导致凭据不可读时需要重新输入。
+- 模型 API 只允许 `https://`；本机与局域网地址（回环、10/8、172.16/12、192.168/16、100.64/10、fc00::/7、169.254/16、fe80::/10，以及单段主机名或 `.local` / `.lan` / `.home.arpa` / `.internal` / `.ts.net` 域名）允许 `http://` 与不认证模式，按地址自动判定；拒绝 userinfo、片段、查询串。完整规则见 [智能体 API 规则](AGENT.md#51-provider-与模型)。
+- 不跟随重定向，不忽略 TLS 证书错误；API Key 只进认证头，不进 URL、日志、会话或错误。
+- Linux 通过系统密钥环保存加密密钥，API Key 加密后写入配置；密钥环不可用时拒绝保存并保留旧值，不降级为明文或 QSettings 明文。
+- 界面默认星号遮挡，不主动回显；换用户或换机器后凭据读不到，需要重新输入。
 
 ### 4.2 外发与脱敏
 
@@ -89,18 +96,18 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 诊断结果先过 `AgentDiagnosticProjection` 再进模型上下文：只留 severity/code/title/hint、计数、Java 主版本、退出码、OOM/缺前置等布尔事实；Java 可执行文件路径、数据根、日志/崩溃报告绝对路径、账户与环境变量、原始 stack trace 一律不进模型。
 - 日志与崩溃报告片段在发送前把本机绝对路径替换成 `<path>`（`AgentDiagnosticProjection::scrubPaths`），再遮凭据形态内容。
 - 崩溃快照只返回类型名、阶段、行数、计数与脱敏后的摘录，不含原始 stack trace；mixin 归属只读 JAR 声明，读不到标 `unknown`。`crash.readFull` 的原文先换掉本机路径再进模型可读 artifact，模型每次读都要重新脱敏。
-- Auto-safe（D12）只把"同一事务工作区里的写入与测试启动、开事务、建备份"从逐次确认换成自动：`java.path`、`args.extraJvm`、`saves/`、删除、恢复备份、核心文件修复始终逐次确认（决定 2 的逐次清单，Auto-safe 也不覆盖）；没有计划覆盖的提交仍确认一次；跨工作区与直写原实例的操作回到逐次确认，写路径带 `..` 照旧拒绝；外发确认不受影响；不设时长与启动次数上限；每次工具调用前复核会话与实例，换模式/换会话/换实例/关窗即失效，事务结束不关（下一个 `repair.begin` 换绑），事务结束写审计。
-- 每个模式都有显式工具白名单：主入口 `general` 与崩溃急救 `crash-rescue` 拿到除 `play.*` 外的全部内置工具，启动游戏 `play` 只有 `play.*`。白名单只决定模型看得见哪些工具，拦不住写；拦写靠审批规则（计划覆盖只认工具名加整份参数，计划外逐次确认）。提示词是模型输入，不携带凭据，也不背崩溃签名清单。
+- 权限档（`Agent/PermissionMode`：`ask` / `auto` / `full`，默认 `auto`）与事务工作区自动授权（D12）：`auto` 与 `full` 档自动放行「同一事务工作区里的写入与测试启动、开事务、建备份」，`full` 档另自动放行提交修复、安装资源、新建实例、加载器操作与联网读写，并在落盘前备份或留快照、产出可还原的「已自动执行」卡。底线 6 项（`saves/` 下的 `fs.write`、`instance.repairCore`、`settings.set` 改 `java.path` / `args.extraJvm` / `launch.wrapper`、`mcp__*`、`command.diagnose`、`backup.restore`）三档都逐次确认，计划批准不覆盖；跨工作区与直写原实例的操作不走工作区放行，写路径带 `..` 硬阻断；外发硬阻断与严格外发确认不受权限档覆盖；每次工具调用前复核会话与实例，换会话/换实例/关窗失效，事务结束清事务绑定并写 `audit.json`。
+- 只有一种会话，工具清单为全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具，其中 `command.diagnose` 仅在开启「允许诊断命令」时下发、`web.*` 仅在配置了 SearXNG 地址时下发。工具清单只决定模型看得见哪些工具，拦写靠审批规则（硬阻断、底线 6 项、权限档与计划步骤参数匹配）。提示词是模型输入，不携带凭据，也不背崩溃签名清单。
 - 依赖感知二分只在事务工作区里启停模组并启动游戏：不下载、不改世界、不写原实例，结束后恢复启停与配置；进程树用 Job Object 清理，取消即停。
 - 模组平台查询只接 Modrinth、只发 SHA-1（不发文件名）；首次按实例确认，严格模式每次，`offline=true` 不发。修复只写事务工作区：下载先落 `agent/staging/` 并校验大小与 SHA-1，失败撤销本次复制；下载地址与哈希只取平台记录，不接受模型给的任意 URL。
 - 完整实例清单、完整模组文件名、设置写、模组启停、备份创建与恢复逐次审批；`settings.get` 不返回 `java.path`，路径类字段从结果里剔除。
-- 工作流只读模式拒绝一切写工具；写操作只要不是**已批准计划的当前一步**（工具名与整份参数都对得上）就逐次确认，跳步或参数不符不推进步号；某一步失败后写工具全部锁住。
+- 写操作在已批准计划的当前一步（工具名与整份参数都对得上，且不在底线 6 项内）由计划批准覆盖，跳步或参数不符不推进步号并回退当前权限档判定；某一步失败后，除 `play.*` 外的写工具全部锁住。
 - `workflow.finish` 本地核对计划/验证步/证据，缺一项就拒绝；模型不能靠自然语言声称完成。
 - 维护备份路径全部是实例目录内的相对路径；恢复前先做快照，恢复时拒绝绝对路径与 `..`；只恢复 `owner=agent` 的备份。
 
 ### 4.4.1 测试启动（Stage 5.1）
 
-- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<游戏根>/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
+- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
 - 不改原实例：启动参数复用 `LauncherManager::generateJvmArguments()`，但 `--gameDir` 指工作区；`assets`/`libraries` 只读共享；`options.txt`/`natives` 写在工作区。
 - 离线测试身份 `WTFML-Test`，不刷新令牌、不连服务器、不下载 Java；`quickPlay.world` 只接受工作区 `saves/` 里已有的世界。
 - 拒绝 `-javaagent`、`-agentlib`、`-agentpath`、`-Xbootclasspath` 等能加载本地代码的 JVM 参数；不静默剔除。
@@ -165,3 +172,15 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 整条链的失败话术在 `AuthManager` 里：拒绝授权、代码过期、账号安全拦截、账号被封、连不上服务各一句。打开验证页失败按「无法打开默认浏览器」处理。
 - Linux 通过系统密钥环保护微软令牌和账号列表。新网页登录直接申请设备代码；授权和游戏档案验证成功后，才在一次设置提交中保存新账号和无法读取的旧凭据备份。授权失败或取消保留当前账号和原凭据。后台读取只访问已解锁的密钥，「解锁已保存账号」可主动请求系统解锁并合并可读取的备份。
 - 本地离线账号只保存名称、UUID、时间和选中状态。切换、退出或删除离线账号时保留原微软令牌密文。旧加密列表可读时，启动器提取其中的离线账号资料。
+
+
+## 8. 第三方认证登录（Yggdrasil / authlib-injector）
+
+- 只接受 HTTPS 的 API 根。地址缺协议按 `https://` 补，拒绝 userinfo、query、fragment，不降级到 HTTP。
+- 服务器发现按 `X-Authlib-Injector-API-Location` 逐跳跟，最多 3 跳，每跳重新校验。最终 API 根与用户填写的不一致时，先在登录表单里摆出最终地址，用户再点一次「确认登录」才把密码发出去。登录前会再解析一遍（为了重过元数据门槛），那一遍再跳到别的地址就停手，不发密码。
+- 元数据必须有 PEM 签名公钥，并且必须声明 `feature.enable_mojang_anti_features: true`。没有这个声明的服务器本程序不登录、不启动：authlib-injector 在服务器没声明它时会在本地代答 Minecraft 的多人游戏 / Realms 权限并关掉 Mojang 服务器黑名单，本程序不替 Mojang 回答这些问题。每次启动都要重新校验一遍这个门槛，不缓存登录那一刻的结论。
+- 密码只存在于登录表单和那一发 `/authserver/authenticate` 请求里，不落盘、不写日志、不进智能体上下文；表单收起时随控件一起释放。
+- 盘上只存 `access_token` / `client_token` / 角色 UUID 与名字 / `api_root` / `server_name`，和微软凭据一样交给系统密钥环加密。活动槽里 `kind: authlib` 是它和微软账号的分界。
+- 令牌只对该认证服务器有效：披风、皮肤上传、换披风这几条官方接口按账号类型分流，第三方账号不向 `api.minecraftservices.com` 发送任何请求。
+- 启动时追加 `-javaagent:<jar>=<apiRoot>`。JAR 按固定版本从上游下载，SHA-256 不符不落盘；已存在且哈希正确就直接复用。不随安装包分发该 JAR。
+- 边界：第三方认证只证明该认证服务器上的角色身份，不作为游戏购买凭证，也不用于 Realms 或要求正版验证的服务器。界面文案不暗示 Mojang / Microsoft 认可。

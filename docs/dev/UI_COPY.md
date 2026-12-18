@@ -103,6 +103,9 @@
 | **日志、报告** | Log / Logs，Report / Reports | 单份记录用单数，页面集合、目录和导出选项按实际数量选用单复数。 | — |
 | **工具箱** | Toolbox | 启动器内置的辅助工具集合页面。各工具统一使用规范短名（附魔助手、彩色文本、坐标换算、延迟测试、信标计算、酿造助手、旗帜设计、纹饰搭配、高速下载）。 | 严禁叫「常用工具」「实用工具」「辅助工具」，各工具禁止使用带有「生成器」「检测」的长名称 |
 | **智能体** | Agent | 启动器内置的 AI 维护与对话交互功能。导航与页面标题统一叫「智能体」，对话流中助手的角色标签统一叫「助手」。 | 严禁在界面用户可见文案中直接暴露英文「Agent」或叫「AI 机器人」 |
+| **附件** | Attachment | 用户显式附加给模型的图片与文本。输入框上方的附件条、预检弹窗与导出里都用它。 | 严禁叫「上传文件」「夹带」 |
+| **图片输入** | Image input | 设置页里「这个模型收不收图片」那一格。 | 严禁叫「视觉能力」「多模态」 |
+| **用户协议** | User Agreement | 「设置 → 关于」里那一份，发送前不弹。 | 严禁叫「使用条款」「EULA」 |
 
 ### 英文对照词表
 
@@ -169,7 +172,7 @@
 | 检查更新 | Check for updates | 各处都用这句 |
 | 恢复默认（按钮）| Reset | 全部恢复写 Reset all |
 | …失败（弹窗标题、状态）| Couldn't sign in / Couldn't update / Couldn't export | 单独一个「失败」状态才写 Failed |
-| 可安装mod（分组、筛选）/ 置顶 | Modded / Pinned | |
+| 可装模组（分组、筛选）/ 置顶 | Modded / Pinned | |
 | 跟随全局 / 自定义 | Global / Custom | 实例设置 |
 | 打开目录 / 打开文件夹 | Open folder | |
 | 启动前 / 启动后 / 下载时 | Before launch / After launch / On download | |
@@ -248,7 +251,7 @@
 | 依赖感知二分 | Dependency-aware bisect | 智能体模组排查 |
 | 事务工作区 | Transaction workspace | 智能体隔离修复工作区 |
 | 修复病例 | Repair cases | 智能体本机记忆（记住修复病例 → Remember repair cases） |
-| 自由对话 / 实例诊断 / 版本升级 / 移植 | Free chat / Instance diagnostics / Upgrade / migrate | 智能体技能模式名（与 Crash rescue / Mod maintenance 同套，均用 sentence case） |
+| 智能体 | Assistant | 智能体会话名（原来是「自由对话」，E3 去模式后改名） |
 | 修复事务 / 修复计划 / 完成报告 | Repair transaction / Repair plan / Completion report | 智能体工作流术语 |
 | 维护备份 / 恢复快照 | Maintenance backup / Recovery snapshot | 智能体备份与会话恢复 |
 | 诊断命令 / 允许诊断命令 | Diagnostic command / Allow diagnostic commands | 智能体固定诊断命令工具与设置项 |
@@ -267,6 +270,12 @@
 | 智能体备份 / 智能体写入前备份 / 智能体还原前备份 | Agent backup / Agent pre-write backup / Agent pre-restore backup | 备份选择列表项 |
 | 无 IPv6 网络 | No IPv6 network | 延迟测试状态 |
 | HUD / 完整界面 | HUD / Full window | 中英文都直接写 HUD；用在「启动时打开」「切换到 HUD」「打开完整界面」 |
+| 第三方认证 / 第三方认证登录 / 第三方账号 | Third-party auth / Third-party sign-in / third-party account | Yggdrasil / authlib-injector 账号体系；句首按 sentence case 大写 |
+| 认证服务器 | auth server | Yggdrasil / authlib-injector 认证端点，句首写 Auth server |
+| 角色（Yggdrasil / 游戏档案） | profile | 与微软账号的 Minecraft profile 统一，不用 character |
+| 严格外发模式 / 严格外发已开 | Strict egress mode / Strict egress on | 智能体页胶囊与审批提示；设置页开关名沿用「严格模式」Strict mode |
+| 扁平目录 / 扁平版本目录 / 扁平实例 / 继承型实例 | flat folder / flat version folder / flat instance / inherited instance | 智能体加载器安装与切换 |
+| 嵌套模组声明 | nested mod metadata | ZipUtil 嵌套 JAR 声明批量读取（短称「嵌套声明」写 nested metadata） |
 
 ### 英文写法
 

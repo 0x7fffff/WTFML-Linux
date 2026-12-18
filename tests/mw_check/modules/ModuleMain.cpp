@@ -11,6 +11,7 @@
 #include "RangeChecks.hpp"
 int main(int argc, char **argv) {
  QApplication app(argc, argv);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  // A private fixture marker is required before this executable can impersonate Java.
  // The real installer controller still launches/kills/retries an OS process.
  if (app.arguments().value(1) == "-jar") {
@@ -66,6 +67,7 @@ int main(int argc, char **argv) {
  QTemporaryDir processSandbox(sandboxParent + QStringLiteral("/mw-module-XXXXXX"));
  if (!processSandbox.isValid()) return 2;
  app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral("minecraft")));
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
  AppPaths::setMinecraftDir(QString());
  app.setOrganizationName(QStringLiteral("WTFML-check"));

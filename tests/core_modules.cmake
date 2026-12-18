@@ -4,7 +4,7 @@ add_library(wtfml_core_runtime STATIC ${PROJECT_SOURCES})
 target_include_directories(wtfml_core_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests)
 target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent)
 if(WIN32)
- target_link_libraries(wtfml_core_runtime PUBLIC crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid)
+ target_link_libraries(wtfml_core_runtime PUBLIC crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid advapi32)
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  target_compile_options(wtfml_core_runtime PRIVATE -O0)
@@ -80,6 +80,7 @@ core_modules/UpgradeOptionsTests.cpp
  core_modules/ImageDecodeTests.cpp
  core_modules/CopyInstanceAndWorldTests.cpp
  core_modules/VersionIntegrityTests.cpp
+ core_modules/MissingFilesContextTests.cpp
  core_modules/BackupTests.cpp
  core_modules/InstanceFilterTests.cpp
  core_modules/PinyinSearchTests.cpp
@@ -118,6 +119,7 @@ add_library(core_cases_accounts OBJECT
  core_modules/DefaultSkinTests.cpp
  core_modules/AccountSkinTests.cpp
  core_modules/MicrosoftLoginTests.cpp
+ core_modules/AuthlibTests.cpp
  core_modules/SettingsSyncRetryTests.cpp
 )
 wtfml_core_compile(core_cases_accounts)
@@ -160,11 +162,13 @@ add_library(core_cases_launch OBJECT
  core_modules/ProcessPathLimitTests.cpp
  core_modules/QuickPlayTests.cpp core_modules/ErrorReportTests.cpp
  core_modules/LaunchScriptExportTests.cpp
+ core_modules/LaunchWrapperTests.cpp
  core_modules/NativesMarkerTests.cpp
  core_modules/GameExitDiagnosisTests.cpp
  core_modules/LaunchHistoryTests.cpp
  core_modules/StartupDiagnosisTests.cpp
  core_modules/StorageAvailabilityTests.cpp
+ core_modules/ElevationTests.cpp
  # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
  core_modules/HudInstanceOrderTests.cpp
 )
@@ -257,6 +261,8 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentCompactionTests.cpp
  core_modules/AgentLoopTests.cpp
  core_modules/AgentSkillsTests.cpp
+ core_modules/AgentSkillLibraryTests.cpp
+ core_modules/AgentSkillAttachTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
  core_modules/AgentPlayToolsTests.cpp
@@ -299,6 +305,9 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentReliabilityTests.cpp
  core_modules/AgentTaskStateTests.cpp
  core_modules/AgentIntelligenceTests.cpp
+ core_modules/AgentRescueRegressionTests.cpp
+ core_modules/AgentAttachmentStoreTests.cpp
+ core_modules/AgentAttachmentPolicyTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)
@@ -311,6 +320,3 @@ add_executable(verify_baseline main.cpp)
 target_compile_definitions(verify_baseline PRIVATE WTFML_CORE_BASELINE)
 wtfml_core_compile(verify_baseline)
 add_custom_target(core_modules DEPENDS verify_baseline ${WTFML_CORE_MODULE_TARGETS})
-
-
-

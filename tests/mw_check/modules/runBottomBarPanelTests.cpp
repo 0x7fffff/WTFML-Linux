@@ -831,11 +831,11 @@ void runBottomBarPanelTests() {
                 QApplication::processEvents();
             }
             auto *consolePage = w.findChild<ServerConsolePage *>();
-            check(consolePage != nullptr && consolePage->isVisible(),
-                  "★★ AH6b 点服务端行的控制台图标打开了 ServerConsolePage");
-            if (w.ui() != nullptr && w.ui()->overlay() != nullptr && w.ui()->overlay()->isOpen()) {
-                w.ui()->overlay()->evict();
-                QApplication::processEvents();
+            check(consolePage && consolePage->isVisible() && consolePage->isWindow() &&
+                      !w.ui()->overlay()->isOpen(),
+                  "AH6b 服务端控制台打开独立窗口，主窗口未进入覆盖页");
+            if (consolePage) {
+                consolePage->close();
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             }
 
@@ -1135,14 +1135,13 @@ void runBottomBarPanelTests() {
                   "AH7 三行 = 按 saved_at 倒序的**最后三个**（Bob 最新，然后是 Carol、Alex）",
                   QStringLiteral("[%1] [%2] [%3]")
                       .arg(rowTitle(panel, 0), rowTitle(panel, 1), rowTitle(panel, 2)));
-            check(rowTitle(panel, 3) == MainWindowUI::accountAddText() &&
-                      rowTitle(panel, 4) == MainWindowUI::accountSkinButtonText() &&
-                      rowTitle(panel, 5) == MainWindowUI::accountLogoutText() &&
-                      accountRow(panel, 6) == nullptr,
-                  "AH7 三个最近账号之后是菜单区「添加账号」「管理账号与皮肤」「退出登录」"
-                  "（Alice 和 Steve 不在最近账号列表里）",
-                  QStringLiteral("[%1] [%2] [%3]")
-                      .arg(rowTitle(panel, 3), rowTitle(panel, 4), rowTitle(panel, 5)));
+            check(rowTitle(panel, 3) == MainWindowUI::accountSkinButtonText() &&
+                      rowTitle(panel, 4) == MainWindowUI::accountLogoutText() &&
+                      accountRow(panel, 5) == nullptr,
+                  "AH7 三个最近账号之后是菜单区「管理账号与皮肤」「退出登录」"
+                  "（不再有「添加账号」；Alice 和 Steve 不在最近账号列表里）",
+                  QStringLiteral("[%1] [%2]")
+                      .arg(rowTitle(panel, 3), rowTitle(panel, 4)));
             check(rowSubtitle(panel, 0) == MainWindowUI::bottomBarPanelOnlineAccountText() &&
                       rowSubtitle(panel, 1) == MainWindowUI::bottomBarPanelOnlineAccountText() &&
                       rowSubtitle(panel, 2) == MainWindowUI::bottomBarPanelOfflineAccountText(),
@@ -1965,6 +1964,44 @@ void runBottomBarPanelTests() {
                       auth->playerUuid() == AuthManager::dashedUuid(bobUuid) &&
                       auth->savedAccessToken() == QStringLiteral("mc-offline-kept"),
                   "AH13 离线游玩不清掉正版身份，保留本地名字、UUID 和现有令牌");
+        }
+
+        // 3c) 没有任何登录信息时启动（issue #325）：「登录缺失」提示里有「确定」「去登录」两颗，
+        // 点「去登录」打开「管理账号与皮肤」页；点「确定」只收掉提示。
+        {
+            check(AccountStore::logout(), "AH13 3c 登出，造出没有登录信息的状态");
+            auth->reloadStoredAccount();
+            if (auto *accountPage = w.findChild<AccountSkinDialog *>()) {
+                if (accountPage->isVisible()) w.ui()->overlay()->closeOverlay();
+            }
+            for (const int pick : {0, 1}) {
+                PromptAnswerer answerer({pick});
+                answerer.start();
+                QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+                pumpUntil([&] { return !answerer.answered.isEmpty(); }, 5000);
+                answerer.stop();
+                pumpUntil([&] {
+                    auto *page = w.findChild<AccountSkinDialog *>();
+                    return page != nullptr && page->isVisible();
+                }, pick == 1 ? 3000 : 600);
+                check(!answerer.answered.isEmpty() &&
+                          answerer.answered.at(0).title == QStringLiteral("登录缺失") &&
+                          answerer.answered.at(0).buttons ==
+                              QStringList({QStringLiteral("确定"), QStringLiteral("去登录")}),
+                      "AH13 3c 没有登录信息启动：弹「登录缺失」，按钮是「确定」「去登录」",
+                      answerer.answered.isEmpty() ? QStringLiteral("未弹框")
+                                                  : answerer.answered.at(0).buttons.join(QStringLiteral(",")));
+                auto *page = w.findChild<AccountSkinDialog *>();
+                const bool pageOpen = page != nullptr && page->isVisible();
+                check(pageOpen == (pick == 1),
+                      pick == 1 ? "AH13 3c 点「去登录」打开「管理账号与皮肤」页"
+                                : "AH13 3c 点「确定」只收掉提示，不打开账号页",
+                      QString::number(pageOpen));
+                if (pageOpen) w.ui()->overlay()->closeOverlay();
+                QApplication::processEvents();
+            }
+            AccountStore::activate(bobUuid);  // 还原：后面的小节仍按登录着 Bob 往下走
+            auth->reloadStoredAccount();
         }
 
         SkinApi::setBaseUrlOverride(QString());

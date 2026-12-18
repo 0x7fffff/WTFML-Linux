@@ -72,7 +72,6 @@ class PopRow final : public QAbstractButton {
 public:
     explicit PopRow(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     void setOn(bool on) { m_on = on; }
@@ -232,17 +231,14 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false)
-        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection) {
+                       bool confirmSelection = false, bool groupRecent = true)
+        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection),
+          m_groupRecent(groupRecent) {
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
-        m_search = new QLineEdit(this);
-        m_search->setObjectName(QStringLiteral("homePickerSearch"));
-        m_search->setPlaceholderText(QCoreApplication::translate("MainWindowUI", "搜索实例"));
-        m_search->setClearButtonEnabled(true);
-        m_search->setFixedHeight(34);
-        addSearchIcon(m_search);
+        m_search = makeSearchEdit(this, QStringLiteral("homePickerSearch"),
+                                  QCoreApplication::translate("MainWindowUI", "搜索实例"));
         box->addWidget(m_search);
         m_list = new QListWidget(this);
         m_list->setObjectName(QStringLiteral("homePickerInstanceList"));
@@ -298,15 +294,11 @@ public:
     void focusSearch() { m_search->setFocus(Qt::PopupFocusReason); }
     QString selectedId() const { return m_selectedId; }
     int contentHeight() const {
-        int height = m_search->height() + layout()->spacing();
-        if (m_list->isHidden()) return height + m_empty->minimumHeight();
-        for (int row = 0; row < m_list->count(); ++row) height += m_list->sizeHintForRow(row);
-        return height;
+        return m_search->sizeHint().height() + layout()->spacing() + m_fullListHeight;
     }
 
     MainWindowUI::HomePickerInstanceHandler onActivate;
     std::function<void()> onSelectionChanged;
-    std::function<void()> onRebuilt;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
@@ -363,6 +355,8 @@ private:
     QList<MainWindowUI::HomePickerInstance> m_instances;
     bool m_confirmSelection;
     QString m_selectedId;
+    bool m_groupRecent;
+    int m_fullListHeight = 0;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_empty = nullptr;
@@ -384,7 +378,6 @@ public:
             close();
             if (onPick) onPick(folder, id);
         };
-        m_content->onRebuilt = [this]() { if (isVisible()) place(); };
         // 底部一行：上面一道细线（设计稿 .foot box-shadow 0 -1px 0 line）。
         auto *line = new QWidget(this);
         line->setFixedHeight(1);
@@ -403,7 +396,6 @@ public:
                                              std::function<void()> fn) {
             auto *b = new QPushButton(text, this);
             b->setObjectName(name);
-            b->setCursor(Qt::PointingHandCursor);
             Theme::markButton(b, Theme::ButtonKind::Ghost);
             QFont f = b->font();
             f.setPixelSize(Theme::textSize(Theme::TextRole::Body));
@@ -432,19 +424,29 @@ protected:
         markAnchorOpen(m_anchor, false);
         GlassPopover::closeEvent(e);
     }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // 窗口缩放时锚点由外层布局稍后挪位，跟着重摆免得弹层留在旧位置。
+        if (isVisible() && watched == m_anchor &&
+            (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
+            place();
+        }
+        return GlassPopover::eventFilter(watched, event);
+    }
     void place() override {
         QWidget *host = parentWidget();
         if (host == nullptr || m_anchor == nullptr) return;
         const QPoint a = m_anchor->mapTo(host, QPoint(0, 0));
-        // 定宽：不随当前实例名变（#194）；锚点那块由 kHomeInstancePickerWidth - 12 封顶，盖得住。
-        const int width = qMin(kPickerWidth, host->width() - 16);
-        const int top = qMax(48, a.y() - 6);
+        // 宽随窗宽在 [kPickerWidth, 760] 按 45% 扩，不随实例名变（#194）；名字块由 kPickerWidth - 12 封顶。
+        const int width = qMin(qBound(kPickerWidth, qRound(host->width() * 0.45), 760), host->width() - 16);
         const int x = qBound(8, a.x() - 6, qMax(8, host->width() - width - 8));
-        // 想要的高 = 搜索 + 列表全部行 + 底栏；下面放不下就收到窗底留 16。
+        // 想要的高 = 搜索 + 全部行 + 底栏；往下放不下时上限扩到窗高 60% 并向上长，底边留 16、顶边不小于 48。
         const QMargins m = layout()->contentsMargins();
         const int chrome = m.top() + m.bottom() + 6 + 1 + 6 + 32;
         const int wanted = chrome + m_content->contentHeight() + 2;
-        const int height = qMax(160, qMin(wanted, host->height() - top - 16));
+        const int anchorTop = qMax(48, a.y() - 6);
+        const int maxHeight = qMax(host->height() - anchorTop - 16, qRound(host->height() * 0.6));
+        const int height = qMax(160, qMin(wanted, maxHeight));
+        const int top = qMax(48, qMin(a.y() - 6, host->height() - 16 - height));
         setGeometry(x, top, width, height);
         raise();
     }
@@ -464,8 +466,7 @@ void InstancePickerList::rebuild() {
         m_list->clear();
         const QStringList terms =
             m_search->text().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (!terms.isEmpty()) {
-            // 搜的时候只列结果（不分段）。
+        if (!terms.isEmpty() || !m_groupRecent) {
             for (const auto &instance : m_instances)
                 if (matches(instance, terms)) addRow(instance);
         } else {
@@ -496,16 +497,24 @@ void InstancePickerList::rebuild() {
         const bool any = firstInstance() != nullptr;
         m_empty->setVisible(!any);
         m_list->setVisible(any);
+        if (terms.isEmpty()) {
+            if (!any) {
+                m_fullListHeight = m_empty->minimumHeight();
+            } else {
+                int rowsHeight = 0;
+                for (int row = 0; row < m_list->count(); ++row) rowsHeight += m_list->sizeHintForRow(row);
+                m_fullListHeight = rowsHeight;
+            }
+        }
     }
     if (onSelectionChanged) onSelectionChanged();
-    if (onRebuilt) onRebuilt();
 }
 
 // ---------------------------------------------------------------------------
 // 账号弹层（设计稿 .acpop）
 // ---------------------------------------------------------------------------
 
-/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「添加账号」「管理账号与皮肤」。
+/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「管理账号与皮肤」「退出登录」。
 /// 一个账号都没有：居中一块占位头像 48 +「未登录」+ 一颗「登录」主按钮。
 /// 从锚点（主页右上那颗账号胶囊）下面 8 弹出，右边和它对齐（窄窗时夹在窗口里）。
 class AccountPopover final : public GlassPopover {
@@ -533,7 +542,6 @@ public:
             for (int i = 1; i < rows.size(); ++i) {
                 auto *login = new QPushButton(rows.at(i).title, this);
                 login->setObjectName(QStringLiteral("accountPopoverRow%1").arg(i));
-                login->setCursor(Qt::PointingHandCursor);
                 Theme::markButton(login, Theme::ButtonKind::Primary);
                 connectAction(login, rows.at(i).key);
                 box->addSpacing(4);
@@ -662,6 +670,22 @@ T *openPopover(QWidget *anchor, const QString &name) {
     return nullptr;
 }
 
+QString execInstancePicker(OverlayHost *host, InlineMessageBox &box,
+                           const QList<MainWindowUI::HomePickerInstance> &instances,
+                           bool groupRecent = true) {
+    auto *content = new InstancePickerList(instances, &box, true, groupRecent);
+    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
+    box.setContent(content);
+    auto *confirm = box.buttonAt(0);
+    content->onSelectionChanged = [content, confirm]() {
+        confirm->setEnabled(!content->selectedId().isEmpty());
+    };
+    content->onSelectionChanged();
+    content->onActivate = [confirm](const QString &, const QString &) { confirm->click(); };
+    host->execPrompt(&box);
+    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+}
+
 }  // namespace
 
 QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
@@ -675,18 +699,18 @@ QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInsta
                          {action, QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
                           QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
     box.setObjectName(resourceDownloadInstancePickerName());
-    auto *content = new InstancePickerList(instances, &box, true);
-    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
-    box.setContent(content);
-    auto *download = box.buttonAt(0);
-    content->onSelectionChanged = [content, download]() {
-        download->setEnabled(!content->selectedId().isEmpty());
-    };
-    content->onSelectionChanged();
-    content->onActivate = [download](const QString &, const QString &) { download->click(); };
-    overlay()->execPrompt(&box);
+    const QString selected = execInstancePicker(overlay(), box, instances);
     *otherFolder = box.clickedIndex() == 1;
-    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+    return selected;
+}
+
+QString MainWindowUI::chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note) {
+    InlineMessageBox box(MessageKind::Question, QCoreApplication::translate("MainWindowUI", "选择导入实例"),
+                         note,
+                         {QCoreApplication::translate("MainWindowUI", "继续"),
+                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
+    box.setObjectName(QStringLiteral("worldImportInstancePicker"));
+    return execInstancePicker(overlay(), box, instances, false);
 }
 
 void MainWindowUI::openHomeInstancePicker(const QList<HomePickerFolder> &folders,
