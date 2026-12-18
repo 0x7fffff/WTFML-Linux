@@ -199,6 +199,7 @@ int main(int argc, char *argv[]) {
     {
         QString grantRoot;
         QString grantSid;
+        QString grantParent;
         for (int index = 1; index < argc; ++index) {
             const QString argument = QString::fromLocal8Bit(argv[index]);
             const auto valueOf = [&argument](const char *prefix) {
@@ -213,9 +214,13 @@ int main(int argc, char *argv[]) {
             };
             if (grantRoot.isEmpty()) grantRoot = valueOf("--fs-grant-acl=");
             if (grantSid.isEmpty()) grantSid = valueOf("--fs-grant-sid=");
+            if (grantParent.isEmpty()) grantParent = valueOf("--fs-grant-parent=");
         }
         if (!grantRoot.isEmpty() && !grantSid.isEmpty()) {
-            return Elevation::runGrantAclChild(grantRoot, grantSid);
+            bool parentOk = false;
+            const quint32 parentPid = grantParent.toUInt(&parentOk);
+            if (!parentOk || parentPid == 0) return 15;
+            return Elevation::runGrantAclChild(grantRoot, grantSid, parentPid);
         }
     }
 
