@@ -21787,6 +21787,22 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation type="unfinished"></translation>
         </message>
