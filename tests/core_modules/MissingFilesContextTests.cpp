@@ -39,13 +39,15 @@ void runMissingFilesContextTests() {
     bool allProblems = true;
     bool allFailures = true;
     for (int i = 0; i < 96; ++i) {
-        if (!text.contains(QStringLiteral("D:/game/libraries/lib%1.jar").arg(i))) allProblems = false;
-        if (!text.contains(QStringLiteral("D:/game/libraries/lib%1.jar — HTTP 403").arg(i))) allFailures = false;
+        if (!text.contains(QStringLiteral("libraries/lib%1.jar").arg(i))) allProblems = false;
+        if (!text.contains(QStringLiteral("libraries/lib%1.jar — HTTP 403").arg(i))) allFailures = false;
     }
     check(allProblems, "★ ZMC1 96 条问题一条不少（界面上只列前 8 条）");
     check(allFailures, "★ ZMC1 96 条下载失败一条不少，每条带原因（界面上只列前 10 条）");
     check(!text.contains(QStringLiteral("还有")),
           "★ ZMC1 没有「……还有 N 个」那种截断尾巴");
+    check(!text.contains(QStringLiteral("D:/game")) && !text.contains(QStringLiteral("D:\\game")),
+          "★ ZMC1 绝对游戏目录不进模型上下文");
     check(!text.contains(QStringLiteral("example.invalid")) && !text.contains(QStringLiteral("token=secret")),
           "★ ZMC1 下载地址不转发");
 
