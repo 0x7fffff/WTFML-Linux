@@ -19,6 +19,7 @@
 #include "controllers/AgentModPlatform.hpp"
 #include "operations/ModDeclarations.hpp"
 #include "operations/ModVersionDeclaration.hpp"
+#include "util/ZipUtil.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -3419,4 +3420,41 @@ version="1.0.0"
             check(!sawMissing, "★★★★ 嵌套深度 2：第二层模块算提供，不再报假缺前置");
         }
     }
+
+#ifdef Q_OS_LINUX
+    // ---------------------------------------------------------------- 嵌套 JAR：同路径的两份库都要读到
+    {
+        QTemporaryDir twinTemp;
+        check(twinTemp.isValid(), "双分支嵌套夹具：临时目录可建");
+        if (twinTemp.isValid()) {
+            const QByteArray libraryA = zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-library-a","version":"1.0.0"})")}});
+            const QByteArray libraryB = zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-library-b","version":"1.0.0"})")}});
+            const QByteArray childA = zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-child-a","version":"1.0.0","jars":[{"file":"META-INF/jars/library.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/library.jar"), libraryA}});
+            const QByteArray childB = zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-child-b","version":"1.0.0","jars":[{"file":"META-INF/jars/library.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/library.jar"), libraryB}});
+            const QByteArray outer = zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-outer","version":"1.0.0","jars":[{"file":"META-INF/jars/child-a.jar"},{"file":"META-INF/jars/child-b.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/child-a.jar"), childA},
+                 {QByteArrayLiteral("META-INF/jars/child-b.jar"), childB}});
+            const QString outerPath = twinTemp.filePath(QStringLiteral("twin-outer.jar"));
+            check(writeJarBytes(outerPath, outer), "双分支嵌套夹具：外层包可写");
+            const auto rows = ZipUtil::readNestedModIdsBatch({outerPath}, 100, 1024 * 1024, nullptr);
+            const ZipUtil::NestedModIds row = rows.value(outerPath);
+            check(row.ids.contains(QStringLiteral("twin-library-a")) &&
+                      row.ids.contains(QStringLiteral("twin-library-b")),
+                  "双分支嵌套 JAR：两个子包里的同名 META-INF/jars/library.jar 都要读到",
+                  row.ids.join(QLatin1Char(',')));
+        }
+    }
+#endif
 }

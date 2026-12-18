@@ -467,11 +467,12 @@ QHash<QString, NestedModIds> readNestedModIdsBatch(const QStringList &archives, 
             continue;
         }
         int read = 0;
+        int nextArchiveId = 0;
         QSet<QString> seen;
         // 深度 1 → 2：外层声明的嵌套 JAR，以及嵌套自己再声明的。用显式递归（和上游
         // 「同步递归、不开队列」那一条同因：嵌套归档析构后再读会读不到）。
-        std::function<void(zip_t *, const QString &, int)> walk;
-        walk = [&](zip_t *parent, const QString &entryName, int depth) {
+        std::function<void(zip_t *, int, const QString &, int)> walk;
+        walk = [&](zip_t *parent, int parentId, const QString &entryName, int depth) {
             if (depth > 2 || row.truncated) return;
             if (read >= maxJars) {
                 row.truncated = true;
@@ -482,29 +483,33 @@ QHash<QString, NestedModIds> readNestedModIdsBatch(const QStringList &archives, 
                 row.problem = QCoreApplication::translate("ZipUtil", "未读完：本轮读取预算已用完");
                 return;
             }
-            if (seen.contains(QStringLiteral("%1|%2").arg(depth).arg(entryName))) return;
+            // 去重按父归档分开：两个子 JAR 各自带 META-INF/jars/library.jar
+            // 是两份不同的库，不能把第二个当成同一个路径跳过。
+            const QString seenKey = QStringLiteral("%1|%2|%3").arg(parentId).arg(depth).arg(entryName);
+            if (seen.contains(seenKey)) return;
             const QByteArray bytes = readNestedEntry(parent, entryName, maxEntryBytes);
             if (bytes.isEmpty()) return;
-            seen.insert(QStringLiteral("%1|%2").arg(depth).arg(entryName));
+            seen.insert(seenKey);
             zip_error_t error;
             zip_error_init(&error);
             Archive nested = openMemoryArchive(bytes, &error);
             zip_error_fini(&error);
             if (!nested) return;
+            const int nestedId = ++nextArchiveId;
             ++read;
             const QJsonObject json = readDeclarationJson(nested.get());
             if (json.isEmpty()) return;
             collectDeclaration(json, &row);
             if (depth < 2) {
                 for (const QString &deeper : declaredNestedJars(json)) {
-                    walk(nested.get(), deeper, depth + 1);
+                    walk(nested.get(), nestedId, deeper, depth + 1);
                     if (row.truncated) break;
                 }
             }
         };
         const QJsonObject outerJson = readDeclarationJson(zip.get());
         for (const QString &name : declaredNestedJars(outerJson)) {
-            walk(zip.get(), name, 1);
+            walk(zip.get(), 0, name, 1);
             if (row.truncated) break;
         }
         if (!row.ids.isEmpty() || !row.providedIds.isEmpty() || !row.problem.isEmpty() ||
