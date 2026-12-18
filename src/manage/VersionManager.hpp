@@ -1427,7 +1427,8 @@ public:
      */
     bool downloadResourceFiles(const QString &destinationDir, const QString &busyInstanceId,
                                const QString &label, const QList<ResourceFile> &files,
-                               bool preserveExisting = false);
+                               bool preserveExisting = false,
+                               const QJsonObject &continuation = QJsonObject());
 
 signals:
     void versionsFetched(const QStringList &versions);
@@ -1994,6 +1995,8 @@ private:
         bool running = false;
         bool preserveExisting = false;
         QString label;
+        /// 无界面智能体安装的续传意图（重启后补安装记录/撤销备份）；普通资源下载为空。
+        QJsonObject continuation;
         /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
         /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
         QSet<QString> targetPaths;

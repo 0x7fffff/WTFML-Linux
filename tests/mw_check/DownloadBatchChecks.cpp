@@ -292,6 +292,48 @@ int runDownloadBatchChecks(QApplication &app) {
         else expect(requests == before && DownloadCheckpoint::fingerprint(target) == original, "rejected file recovery preserves original without network");
     }
     {
+        // 无界面智能体安装的续传：文件补齐后直接在收尾里补记录，不第二次等待安装器。
+        const auto root = fixture.filePath("resource-install-continuation");
+        QDir().mkpath(root + "/download-batches");
+        const auto target = root + "/mod.bin";
+        expect(write(target, payload), "resource-install continuation fixture written");
+        ActivityCenterController activity;
+        activity.tasks()->setHistoryPath(root + "/tasks.json");
+        const auto id = activity.begin(Tasks::TaskKind::Install, "resource continuation");
+        const auto receiptPath = root + "/download-batches/one.receipt";
+        DownloadCheckpoint receipt;
+        receipt.path = receiptPath;
+        receipt.context = {
+            {"title", QStringLiteral("resource continuation")},
+            {"task", QString::number(id)},
+            {"continuation", QJsonObject{{"kind", "resource-install"},
+                                         {"root", root},
+                                         {"instance", "example"}}}};
+        const auto original = DownloadCheckpoint::fingerprint(target);
+        expect(receipt.add({url, target, sha1, {}, payload.size(), original}) && receipt.save(),
+               "resource-install continuation receipt saved");
+        receipt.lock.reset();
+        activity.finish(id, false, QStringLiteral("模拟上一进程退出"), false);
+        DownloadManager downloads;
+        downloads.setSegmentedDownloadEnabled(false);
+        auto batches = std::make_unique<DownloadBatchController>(
+            &activity, &downloads, [] { return Tasks::invalidTaskId(); });
+        int continued = 0;
+        batches->setContinuation({}, [&](Tasks::TaskId task, const QJsonObject &intent) {
+            if (intent.value("kind") != QLatin1String("resource-install")) return false;
+            ++continued;
+            return true;
+        });
+        batches->load();
+        const bool resumed = batches->resume(id);
+        expect(resumed && batches->isRestoring(), "resource-install continuation enters recovery");
+        expect(wait([&] { return !batches->isRestoring(); }), "resource-install continuation finishes");
+        expect(continued == 1 &&
+                   activity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded &&
+                   !QFileInfo::exists(receiptPath),
+               "resource-install continuation invokes finalization once and clears the receipt");
+    }
+    {
         const auto root = fixture.filePath("cancel-live-validation"); QDir().mkpath(root);
         ActivityCenterController activity; activity.tasks()->setHistoryPath(root + "/tasks.json");
         const auto id = activity.begin(Tasks::TaskKind::Download, "cancel live validation");
