@@ -22,7 +22,7 @@
 
 | 渠道 | 调用点 | 每次尝试截止 | 正文上限 | 没回复时 |
 | --- | --- | --- | --- | --- |
-| 加载器版本 | `VersionManager` 五类加载器版本查询 | 30 秒；NeoForge 镜像回退是新一次尝试 | 2 MiB | 同一句"拿不到……检查网络后重试" |
+| 加载器版本 | `VersionManager` 五类加载器版本查询 | 30 秒；NeoForge 与（选了镜像源的）Forge 的镜像回退是并发的一发 | 2 MiB | 同一句"拿不到……检查网络后重试" |
 | 加载器安装 | `VersionManagerLoaderInstall`：Fabric/Quilt 版本表与 profile、Forge/NeoForge 版本表（镜像↔官方双向兜底）、OptiFine 版本表与广告页 token | 30 秒 | 2 MiB | `replyReason()`；换源判据 `transientJobFailure()`，镜像回退只退一次 |
 | 服务端安装 | `ServerInstallController`：Paper 构建列表、版本清单、版本 json（含镜像失败退官方） | 15 秒（`HttpClient::kDefaultTimeoutMs`） | 2 MiB | `unansweredText()`，界面文案与超时相同 |
 | Java 管理 | `GlobalJavaSettings::downloadJavaFromMojang` 的 Adoptium 列表 | 30 秒 | 2 MiB | 同步返回 `bool`（嵌套事件循环里等作业收尾） |

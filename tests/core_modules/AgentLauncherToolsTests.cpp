@@ -859,6 +859,52 @@ void runAgentLauncherToolsTests() {
         AppPaths::setMinecraftDir(previousDir);
     }
 
+    // ---------- 钉死版本的 loader.install 不查可用列表 ----------
+    //
+    // 起因是一次真机会话：官方 maven 连不上，`loader.inspect` / `loader.listVersions` /
+    // `loader.install` 四发全部 30 秒超时，而修复本身（装一个钉死版本的加载器目录）并不需要
+    // 那份列表。现在钉死版本直接进安装，列表只留给「列版本 / 比新旧」。
+    {
+        AgentLauncherTestHost pinnedHost;
+        AgentDiagnosticProjection::InstanceFacts pinned;
+        pinned.instanceId = QStringLiteral("1.20.1-forge-flat");
+        pinned.instanceName = QStringLiteral("扁平 Forge");
+        pinned.minecraftVersion = QStringLiteral("1.20.1");
+        pinned.loaderName = QStringLiteral("Forge");
+        pinned.loaderVersion = QStringLiteral("47.3.22");
+        pinnedHost.instances.append(pinned);
+        AgentLauncherTools pinnedTools(&pinnedHost, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("1.20.1-forge-flat");
+            context.instanceName = QStringLiteral("扁平 Forge");
+            return context;
+        });
+        // 列表拉不到时照常出卡，而且一次都没问列表（`lastLoaderKind` 只在 loaderVersions 里写）。
+        pinnedHost.loaderVersionsStarts = false;
+        pinnedHost.loaderVersionsProblem =
+            QStringLiteral("无法获取 Forge 1.20.1 的版本列表（Operation canceled）。");
+        pinnedHost.loaderVersionsErrorCode = QStringLiteral("network_error");
+        const AgentToolResult card = pinnedTools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("forge")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("47.3.22")}}));
+        check(card.status == AgentToolResult::Status::ApprovalRequired &&
+                  pinnedHost.lastLoaderKind.isEmpty(),
+              "★★★★ loader.install：可用列表拉不到也照常出卡，且一次都没问列表", card.summary);
+
+        // 版本号会落成目录名（`versions/1.20.1-forge-<版本号>/`）：带路径分隔符的必须在这里
+        // 就挡住，不出卡、不碰盘。
+        const AgentToolResult bad = pinnedTools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("forge")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("../../evil")}}));
+        check(bad.status == AgentToolResult::Status::Error &&
+                  bad.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  approvalIdOf(bad).isEmpty(),
+              "★★★★ loader.install：版本号带路径分隔符时报 invalid_arguments，不出卡", bad.summary);
+    }
+
     // ---------- 扁平实例切加载器：整份换核心 + 同步 meta + 回滚整份还原 ----------
     {
         const QString previousDir = AppPaths::minecraftDir();

@@ -2989,6 +2989,10 @@ Location: %4
             <source>正在安装…</source>
             <translation>Installing…</translation>
         </message>
+        <message>
+            <source>加载器版本号 %1 不可用：%2</source>
+            <translation>Loader version %1 cannot be used: %2</translation>
+        </message>
     </context>
     <context>
         <name>AgentLoaderInstall</name>
