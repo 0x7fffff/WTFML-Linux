@@ -389,7 +389,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
   - 客户端和服务端可以单独选择已发现的 Java 或输入路径。自动选择也会考虑手动添加的 Java，优先复用游戏目录中符合要求的运行时。
   - 「移除」只取消手动登记。移除全局正在选用的 Java 时恢复自动选择，实例单独填写的路径保持不变。系统仍能扫描到的 Java 仍会列出。
   - 「检测已有 Java」重新扫描自管目录、原版运行时、额外扫描目录、常见安装位置、`JAVA_HOME` / `JDK_HOME` 与 `PATH`，并递归发现各磁盘根目录下名字含 Java/JDK/GraalVM/Zulu 等关键词的顶层目录（带深度、数量与耗时上限）；「添加扫描目录…」把指定目录保存到 `Java/ScanDirs` 后纳入扫描，「清除扫描目录」清空列表。
-  - 支持「下载所有缺少的 Java」与逐行下载，可选下载来源：Temurin（Adoptium，默认）、Azul Zulu、GraalVM CE、Oracle GraalVM（EE）；运行时统一装到启动器目录的 `WTFML/java/<主版本>`，先解压到临时目录、校验主版本通过后再替换旧目录。GraalVM 来源只提供 17 / 21 / 25，其他主版本按钮置灰且批量下载跳过。
+  - 支持「下载所有缺少的 Java」与逐行下载，可选下载来源：Temurin（Adoptium，默认）、Azul Zulu、GraalVM CE、Oracle GraalVM（EE）；运行时统一装到启动器目录的 `WTFML/java/<主版本>`，先核对官方 SHA-256 并通过受限 zip 解压到临时目录、校验主版本通过后再替换旧目录。GraalVM 来源只提供 17 / 21 / 25，其他主版本按钮置灰且批量下载跳过。
   - 启动设置「高级 → JVM 参数」提供垃圾回收器下拉框：G1GC（默认）、ZGC、ShenandoahGC、ParallelGC、SerialGC、由 JVM 决定；选择存 `Java/GcMode`，ZGC 在低于 Java 15、ShenandoahGC 在低于 Java 17 时跳过。全局额外参数默认空，排在回收器参数之后，实例追加参数排在最后。
 - **内存**：
   - 手动分配：调节 `MemorySlider` 或数字框，数值直接对应 `-Xmx`，`-Xms` 由启动器结合策略维护；

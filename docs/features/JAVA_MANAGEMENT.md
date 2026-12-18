@@ -24,8 +24,10 @@
 - Oracle GraalVM（EE）：取 Oracle 官方 `download.oracle.com/graalvm/<主版本>/latest/` 归档。
 
 运行时统一装到 `<启动器目录>/WTFML/java/<主版本>`，先解压到同目录下的临时暂存目录、核过主版本后再替换旧目录；
-下载、解压失败或取消都不会留下半套运行时。GraalVM 两档只提供 17 / 21 / 25，其他主版本的下载钮会置灰，
-批量下载也跳过它们。下载来源选择存在 `Java/DownloadSource`。
+下载、解压失败或取消都不会留下半套运行时。整包在解压前核对官方 SHA-256（Temurin 元数据、Microsoft
+`.sha256sum.txt`、Oracle/GraalVM `.sha256`、Azul API 等），压缩包经 `ZipUtil::extractArchives` 的受限
+解压路径处理；没有可信校验和或校验不通过的包不安装，也不执行其中任何二进制。GraalVM 两档只提供
+17 / 21 / 25，其他主版本的下载钮会置灰，批量下载也跳过它们。下载来源选择存在 `Java/DownloadSource`。
 
 ## 垃圾回收器与 JVM 参数
 

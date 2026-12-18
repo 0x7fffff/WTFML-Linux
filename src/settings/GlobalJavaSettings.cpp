@@ -8,6 +8,7 @@
 
 #include <QMutex>
 #include <QMutexLocker>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -37,6 +38,7 @@
 #include "../util/MemoryBudget.hpp"
 #include "../util/SettingsSyncRetry.hpp"
 #include "../util/WriteDirectoryGuard.hpp"
+#include "../util/ZipUtil.hpp"
 
 namespace {
 static constexpr const char kAddedPaths[] = "Java/AddedPaths";
@@ -515,37 +517,6 @@ QMap<QString, VanillaRuntime> scanVanillaRuntimeComponents() {
     return components;
 }
 
-/// 把一个值放进 PowerShell 的**单引号**字符串里：单引号在单引号串里靠写两个来转义。
-/// NOTE: 两个路径都要过这一道。原样塞进 `'%1'` 的话，路径里只要有一个 `'`
-/// （数据目录或 exe 放在这种目录下），那条命令就不是我们想发的那条了 ——
-/// PowerShell 会把它切成别的参数（甚至别的命令），而这里只看"解压成功没有"。
-QString psSingleQuoted(const QString &value) {
-    QString escaped = value;
-    escaped.replace(QLatin1Char('\''), QLatin1String("''"));
-    return QLatin1Char('\'') + escaped + QLatin1Char('\'');
-}
-
-bool extractZipWithPowerShell(const QString &zipFile, const QString &targetDir) {
-    // `-LiteralPath`：`-Path` 认通配符，路径里带个 `[` / `*` 就会被当成模式去展开
-    // （数据目录在 `[备份]` 这种名字下面时就解不开，甚至解到别的文件上）。
-    QString command = QStringLiteral("Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
-                          .arg(psSingleQuoted(zipFile), psSingleQuoted(targetDir));
-    QString stdOut, stdErr;
-    bool ok = runProcess(PowerShell::executable(),
-                         {QStringLiteral("-NoProfile"), QStringLiteral("-Command"), command},
-                         &stdOut, &stdErr, 60000);
-    if (!ok) {
-        // 解压失败必须留下**为什么**（Expand-Archive 会把它说得很清楚：空间不够、
-        // 压缩包坏了、路径太长……）。不读 stderr 的话，用户看到的只有
-        // 后面那句"找不到也下载不到 Java"。
-        const QString detail = QStringLiteral("解压 Java 运行时失败：%1（zip:%2）")  // i18n-ignore
-                                   .arg(stdErr.trimmed(), zipFile);
-        qWarning().noquote() << detail;
-    }
-    Q_UNUSED(stdOut);
-    return ok;
-}
-
 QString findExtractedJava(const QString &rootDir) {
     QDirIterator it(rootDir, QStringList() << "java.exe", QDir::Files,
                     QDirIterator::Subdirectories);
@@ -740,6 +711,71 @@ bool downloadFileToLocal(const QUrl &url, const QString &destinationPath,
  * 解压成功但没找到 java.exe 的会继续试下一个 URL，全都如此就返回 false。
  */
 namespace {
+QByteArray fetchSmallText(const QUrl &url);
+
+QString checksumFromText(const QByteArray &body) {
+    static const QRegularExpression hex(QStringLiteral("\\b[0-9a-fA-F]{64}\\b"));
+    const auto match = hex.match(QString::fromUtf8(body));
+    return match.hasMatch() ? match.captured(0).toLower() : QString();
+}
+
+QString checksumForAdoptiumFilename(const QString &filename) {
+    static const QRegularExpression majorPattern(QStringLiteral("^OpenJDK(\\d+)U-"));
+    const auto majorMatch = majorPattern.match(filename);
+    if (!majorMatch.hasMatch()) return {};
+    const QString api = QStringLiteral("https://api.adoptium.net/v3/assets/latest/%1/hotspot")
+                            .arg(majorMatch.captured(1));
+    const QByteArray body = fetchSmallText(QUrl(api));
+    if (body.isEmpty()) return {};
+    const QJsonArray assets = QJsonDocument::fromJson(body).array();
+    for (const QJsonValue &asset : assets) {
+        const QJsonObject package =
+            asset.toObject().value(QStringLiteral("binary")).toObject()
+                .value(QStringLiteral("package")).toObject();
+        if (package.value(QStringLiteral("name")).toString() == filename) {
+            return package.value(QStringLiteral("checksum")).toString().toLower();
+        }
+    }
+    return {};
+}
+
+QString checksumForArchiveUrl(const QUrl &url) {
+    const QString host = url.host().toLower();
+    if (host == QLatin1String("mirrors.tuna.tsinghua.edu.cn")) {
+        return checksumForAdoptiumFilename(QFileInfo(url.path()).fileName());
+    }
+    const QString encoded = url.toString(QUrl::FullyEncoded);
+    if (host == QLatin1String("github.com") && url.path().contains(QStringLiteral("/adoptium/"))) {
+        // Adoptium 的 .json 元数据带 sha256；sidecar 作为旧资产的后备。
+        const QJsonObject metadata =
+            QJsonDocument::fromJson(fetchSmallText(QUrl(encoded + QStringLiteral(".json")))).object();
+        const QString fromMetadata = metadata.value(QStringLiteral("sha256")).toString().toLower();
+        if (!fromMetadata.isEmpty()) return fromMetadata;
+        return checksumFromText(fetchSmallText(QUrl(encoded + QStringLiteral(".sha256.txt"))));
+    }
+    QString suffix;
+    if (host == QLatin1String("github.com") && url.path().contains(QStringLiteral("/graalvm/")))
+        suffix = QStringLiteral(".sha256");
+    else if (host == QLatin1String("download.oracle.com"))
+        suffix = QStringLiteral(".sha256");
+    else if (host == QLatin1String("aka.ms") || host.endsWith(QStringLiteral("microsoft.com")))
+        suffix = QStringLiteral(".sha256sum.txt");
+    if (suffix.isEmpty()) return {};
+    return checksumFromText(fetchSmallText(QUrl(encoded + suffix)));
+}
+
+QString sha256OfFile(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty()) break;
+        hash.addData(chunk);
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
 /// 从一份"整包 zip"的 JDK 装到 dir 里，解压后必须能跑且主版本对得上。
 ///
 /// 存在的理由：Adoptium API 在很多国内网络下连不上（`Connection closed`），而同一台机器上
@@ -747,7 +783,8 @@ namespace {
 /// `java/<major>/bin/java.exe`，扫描本地 Java 时不用为来源分叉。
 bool installZipRuntime(const QUrl &url, const QString &dir, int expectMajor, QString *javaPathOut,
                        const std::function<void(qint64 done, qint64 total)> &progress = {},
-                       const std::atomic_bool *cancel = nullptr) {
+                       const std::atomic_bool *cancel = nullptr,
+                       const QString &explicitSha256 = QString()) {
     if (!url.isValid() || dir.isEmpty() || cancelRequested(cancel)) return false;
     {
         QString lockProblem;
@@ -762,13 +799,29 @@ bool installZipRuntime(const QUrl &url, const QString &dir, int expectMajor, QSt
         QFile::remove(tempZip);
         QDir(staging).removeRecursively();
     };
+    const QString expectedSha256 =
+        explicitSha256.isEmpty() ? checksumForArchiveUrl(url) : explicitSha256.toLower();
+    if (expectedSha256.isEmpty()) {
+        qWarning().noquote() << "Java runtime archive has no verified checksum:" << url.toString();
+        cleanup();
+        return false;
+    }
     if (!downloadFileToLocal(url, tempZip, progress, cancel)) {
         if (progress) progress(0, 0);
         cleanup();
         return false;
     }
+    if (sha256OfFile(tempZip).compare(expectedSha256, Qt::CaseInsensitive) != 0) {
+        qWarning().noquote() << "Java runtime archive checksum mismatch:" << url.toString();
+        cleanup();
+        return false;
+    }
     if (progress) progress(0, 0);  // 解压阶段无法按条目计数，切回不确定态
-    if (!QDir().mkpath(staging) || !extractZipWithPowerShell(tempZip, staging)) {
+    QString extractError;
+    if (!QDir().mkpath(staging) ||
+        !ZipUtil::extractArchives({tempZip}, staging, {}, &extractError)) {
+        if (!extractError.isEmpty())
+            qWarning().noquote() << "Java runtime archive extraction rejected:" << extractError;
         cleanup();
         return false;
     }
@@ -878,28 +931,42 @@ bool downloadMicrosoftRuntime(int major, QString *javaPathOut,
 }
 
 /// Azul Zulu：Metadata API 返回最新稳定 JDK 包，挑一个不带 CRaC/JavaFX 的常规包。
-QUrl zuluJdkUrl(int major) {
+QUrl zuluJdkUrl(int major, QString *sha256Out) {
     const QUrl api(QStringLiteral("https://api.azul.com/metadata/v1/zulu/packages/?java_version=%1&os=windows&arch=x64&archive_type=zip&java_package_type=jdk&javafx_bundled=false&release_status=ga&availability_types=CA&page_size=50").arg(major));
     const QByteArray body = fetchSmallText(api);
     if (body.isEmpty()) return {};
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (!doc.isArray()) return {};
+    const auto checksumFor = [](const QJsonObject &object) {
+        const QString uuid = object.value(QStringLiteral("package_uuid")).toString();
+        if (uuid.isEmpty()) return QString();
+        const QByteArray detail = fetchSmallText(
+            QUrl(QStringLiteral("https://api.azul.com/metadata/v1/zulu/packages/") + uuid));
+        return QJsonDocument::fromJson(detail).object()
+            .value(QStringLiteral("sha256_hash")).toString().toLower();
+    };
     QUrl fallback;
+    QString fallbackChecksum;
     for (const QJsonValue &value : doc.array()) {
         const QJsonObject object = value.toObject();
         const QString url = object.value(QStringLiteral("download_url")).toString();
         if (url.isEmpty()) continue;
         const QString name = object.value(QStringLiteral("name")).toString();
         if (!name.contains(QStringLiteral("-fx-")) && !name.contains(QStringLiteral("-crac-"))) {
+            if (sha256Out != nullptr) *sha256Out = checksumFor(object);
             return QUrl(url);
         }
-        if (!fallback.isValid()) fallback = QUrl(url);
+        if (!fallback.isValid()) {
+            fallback = QUrl(url);
+            fallbackChecksum = checksumFor(object);
+        }
     }
+    if (sha256Out != nullptr) *sha256Out = fallbackChecksum;
     return fallback;
 }
 
 /// GraalVM Community：GitHub releases 里按主版本找 Windows x64 JDK 包，API 不可用时退回已知版本。
-QUrl graalCommunityUrl(int major) {
+QUrl graalCommunityUrl(int major, QString *sha256Out) {
     const QByteArray body = fetchSmallText(QUrl(QStringLiteral("https://api.github.com/repos/graalvm/graalvm-ce-builds/releases?per_page=100")));
     if (!body.isEmpty()) {
         const QJsonDocument doc = QJsonDocument::fromJson(body);
@@ -915,6 +982,12 @@ QUrl graalCommunityUrl(int major) {
                     const QJsonObject asset = assetValue.toObject();
                     const QString name = asset.value(QStringLiteral("name")).toString();
                     if (name.startsWith(prefix) && name.endsWith(QStringLiteral("_windows-x64_bin.zip"))) {
+                        if (sha256Out != nullptr) {
+                            QString digest = asset.value(QStringLiteral("digest")).toString();
+                            if (digest.startsWith(QStringLiteral("sha256:"), Qt::CaseInsensitive))
+                                digest = digest.mid(7);
+                            *sha256Out = digest.toLower();
+                        }
                         return QUrl(asset.value(QStringLiteral("browser_download_url")).toString());
                     }
                 }
@@ -985,71 +1058,27 @@ bool downloadJavaRuntime(const QString &destinationDir, const QString &component
             QUrl("https://download.bell-sw.com/java/21.0.4+7/bellsoft-jre21.0.4+7-win-amd64.zip")};
     }
 
+    int major = 21;
+    if (component == "java-runtime-epsilon") major = 25;
+    else if (component == "java-runtime-delta") major = 21;
+    else if (component == "java-runtime-beta" || component == "java-runtime-gamma") major = 17;
+    else if (component == "java-runtime-alpha") major = 16;
+    else if (component == "jre-legacy") major = 8;
+
     // 国内网络下 Adoptium API / GitHub release 常常连不上：先试清华 TUNA 镜像，
-    // 它能通就直接用（镜像里是同一批 Temurin 资产）。
+    // 它能通就直接用（镜像里是同一批 Temurin 资产，校验和会去 Adoptium API 对）。
     {
-        int major = 21;
-        if (component == "java-runtime-epsilon") major = 25;
-        else if (component == "java-runtime-delta") major = 21;
-        else if (component == "java-runtime-beta" || component == "java-runtime-gamma") major = 17;
-        else if (component == "java-runtime-alpha") major = 16;
-        else if (component == "jre-legacy") major = 8;
         const QUrl mirror = tunaJdkUrl(major);
         if (mirror.isValid()) urls.prepend(mirror);
     }
 
-    // 以 component 名为子文件夹，下载和解压内容都放进去
+    // 以 component 名为子文件夹；每个来路都先校验整包 SHA-256，再用 ZipUtil 的受限解压。
     const QString subDir = QDir(destinationDir).absoluteFilePath(component);
-    // 这一路要建目录、往里解压几百 MB 的运行时。和其余写入口同一把数据根锁：另一份启动器
-    // 持着这个目录时一个字节都不写 —— 半套运行时留在那儿，`findExtractedJava` 下一次还会
-    // 把它当成可用的一份，比"这次没装上"更难收拾。
-    {
-        QString lockProblem;
-        if (!WriteDirectoryGuard::acquire(subDir, &lockProblem)) {
-            return false;
-        }
-    }
-    QDir().mkpath(subDir);
-    const QString tempZip = QDir(subDir).absoluteFilePath("java_runtime.zip");
-
     for (const QUrl &url : urls) {
         if (cancelRequested(cancel)) break;
-        if (!downloadFileToLocal(url, tempZip, progress, cancel)) {
-            if (progress) progress(0, 0);
-            // 取消：不再换源重试，也不留半截压缩包 / 半套解压结果。
-            if (cancelRequested(cancel)) break;
-            continue;
-        }
-
-        // 解压到子文件夹
+        if (installZipRuntime(url, subDir, major, javaPathOut, progress, cancel)) return true;
         if (progress) progress(0, 0);
-        if (!extractZipWithPowerShell(tempZip, subDir)) {
-            continue;
-        }
-        QFile::remove(tempZip);
-        if (cancelRequested(cancel)) {
-            // 解压那一小段不打断，解完再看一眼：取消了就把这一份解出来的收干净。
-            break;
-        }
-
-        // 压平压缩包自带的那层版本号根目录，得到 <component>/bin/java.exe
-        flattenSingleRootDir(subDir);
-
-        // NOTE: 必须在刚解压的子目录里找。搜索父目录会命中别的 component
-        // 之前解压好的 java.exe，导致版本看起来"匹配"其实不是这一份。
-        const QString javaPath = findExtractedJava(subDir);
-        if (!javaPath.isEmpty()) {
-            if (javaPathOut) {
-                *javaPathOut = javaPath;
-            }
-            return true;
-        }
-    }
-
-    if (cancelRequested(cancel)) {
-        // 这一趟没装成，别留半个运行时（下一次启动的 findExtractedJava 会把它当可用的一份）。
-        QFile::remove(tempZip);
-        QDir(subDir).removeRecursively();
+        if (cancelRequested(cancel)) break;
     }
     return false;
 }
@@ -2059,8 +2088,11 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
 
     // 在 Windows x64 的包里挑一个：优先 JRE，没有 JRE 才退到 JDK（见下面的 downloadUrl 选取）
     QString downloadUrl;
+    QString downloadChecksum;
     QString jreUrl;
+    QString jreChecksum;
     QString jdkUrl;
+    QString jdkChecksum;
     for (const QJsonValue &asset : assets) {
         QJsonObject assetObj = asset.toObject();
         QJsonObject binary = assetObj["binary"].toObject();
@@ -2075,17 +2107,21 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
             if (link.isEmpty()) {
                 continue;
             }
+            const QString checksum = package["checksum"].toString();
             // Adoptium 对较新的 Java（25+）未必发布 JRE 构建，所以优先取 JRE，
             // 没有 JRE 时退回 JDK —— 两者都能跑游戏，JDK 只是体积大一些。
             if (imageType == "jre" && jreUrl.isEmpty()) {
                 jreUrl = link;
+                jreChecksum = checksum;
             } else if (imageType == "jdk" && jdkUrl.isEmpty()) {
                 jdkUrl = link;
+                jdkChecksum = checksum;
             }
         }
     }
 
     downloadUrl = jreUrl.isEmpty() ? jdkUrl : jreUrl;
+    downloadChecksum = jreUrl.isEmpty() ? jdkChecksum : jreChecksum;
     if (downloadUrl.isEmpty()) {
         qDebug() << "No suitable Windows x64 JRE/JDK found in Adoptium API response";
         if (cancelRequested(cancel)) return false;
@@ -2095,7 +2131,7 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
 
     const QString downloadDir = AppPaths::javaVersionDir(majorVersion);
     if (installZipRuntime(QUrl(downloadUrl), downloadDir, majorVersion, javaPathOut, progress,
-                          cancel)) {
+                          cancel, downloadChecksum)) {
         return true;
     }
     if (cancelRequested(cancel)) return false;
@@ -2119,10 +2155,11 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
         }
     }
     QUrl url;
+    QString checksum;
     if (normalized == QLatin1String("zulu")) {
-        url = zuluJdkUrl(majorVersion);
+        url = zuluJdkUrl(majorVersion, &checksum);
     } else if (normalized == QLatin1String("graalvm-ce")) {
-        url = graalCommunityUrl(majorVersion);
+        url = graalCommunityUrl(majorVersion, &checksum);
     } else if (normalized == QLatin1String("graalvm-ee")) {
         url = graalEnterpriseUrl(majorVersion);
     }
@@ -2132,7 +2169,7 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
     }
     if (cancelRequested(cancel)) return false;
     return installZipRuntime(url, AppPaths::javaVersionDir(majorVersion), majorVersion, javaPathOut,
-                             progress, cancel);
+                             progress, cancel, checksum);
 }
 /**
  * @brief Ensures the correct Java version is available for the specified Minecraft version.
