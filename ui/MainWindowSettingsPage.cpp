@@ -397,7 +397,9 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     gameWindowModeCombo = new QComboBox(form);
     gameWindowModeCombo->setObjectName(gameWindowModeComboName());
     WheelGuard::install(gameWindowModeCombo);
-    addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口模式"), gameWindowModeCombo);
+    addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口模式"), gameWindowModeCombo,
+           Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage", "只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。"));
     {
         gameWindowWidthSpin = new QSpinBox(form);
         gameWindowWidthSpin->setObjectName(gameWindowWidthSpinName());
@@ -405,6 +407,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         gameWindowWidthSpin->setSingleStep(windowSizeStep());
         gameWindowWidthSpin->setSuffix(QStringLiteral(" px"));
         gameWindowWidthSpin->setFixedWidth(kWindowSizeSpinWidth + 22);
+        gameWindowWidthSpin->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "宽度（像素）"));
         WheelGuard::install(gameWindowWidthSpin);
         gameWindowSizeTimesLabel = new QLabel(QStringLiteral("×"), form);
         gameWindowSizeTimesLabel->setObjectName(gameWindowSizeTimesLabelName());
@@ -414,6 +417,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         gameWindowHeightSpin->setSingleStep(windowSizeStep());
         gameWindowHeightSpin->setSuffix(QStringLiteral(" px"));
         gameWindowHeightSpin->setFixedWidth(kWindowSizeSpinWidth + 22);
+        gameWindowHeightSpin->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "高度（像素）"));
         WheelGuard::install(gameWindowHeightSpin);
         // 「恢复默认」（UI 问题 #11）：回到出厂的那一对 854×480。风格、尺寸照 155 那颗
         // （设置·个性化·外观里的「启动器窗口大小 · 恢复默认」），摆在这一行最右边。
@@ -434,7 +438,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口大小"),
                hbox(form, {gameWindowWidthSpin, gameWindowSizeTimesLabel, gameWindowHeightSpin,
                            gameWindowSizeResetButton}, kWindowSizeRowSpacing),
-               Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "游戏可能沿用自身保存的尺寸。"),
+               Placement::Natural,
+               QCoreApplication::translate("MainWindowSettingsPage", "可直接输入像素数值；游戏可能沿用自身保存的尺寸。"),
                QCoreApplication::translate("MainWindowSettingsPage", "退出全屏后使用此尺寸。"));
         syncGameWindowSizeResetButton();
     }
@@ -481,7 +486,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
     warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
     addSwitch(beforeLaunch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
+              QCoreApplication::translate("MainWindowSettingsPage", "再次启动同一实例时询问。"));
     warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
     warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
     addSwitch(beforeLaunch, warnWorldLossCheck, warnWorldLossRowText(),

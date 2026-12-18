@@ -224,27 +224,6 @@ public:
     void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
 
     /**
-     * @brief **给验证工程摆现场用**：把"上一次点启动是什么时刻"直接摆成某个值。
-     * @param identity 身份键（`launchIdentityKey()` 那个规矩：正版是 uuid、离线是账号名）。
-     * @param versionId 实例（= versions/ 下面那个目录名）。
-     * @param ms 毫秒时间戳（`QDateTime::currentMSecsSinceEpoch()`）；**0 或负数 = 抹掉这一格**。
-     *
-     * 「十秒内重复启动」那个窗口只有两种量法：真等十秒（验证工程每一跑多花十秒），或者把
-     * 这一格的输入直接摆出来。判据的**全部**输入就是这一个时刻，所以摆它 == 摆现场；而
-     * "窗口外那一侧"和"时钟被往回拨"这两档，只有摆得出来才验得到（等是等不出来的）。
-     *
-     * NOTE: 产品代码里**不要**调它 —— 真正的写点只有 confirmLaunchWhileRunning() 末尾
-     * 那一处（写在"两条都放行了之后"，见那里的说明）。
-     */
-    void seedLastLaunchAttemptForTest(const QString &identity, const QString &versionId, qint64 ms) {
-        if (ms <= 0) {
-            m_lastLaunchAttempts[identity].remove(versionId);
-            return;
-        }
-        m_lastLaunchAttempts[identity][versionId] = ms;
-    }
-
-    /**
      * @brief **给验证工程量"忙"用**：这一份实例现在在不在"谁都不许启动 / 不许删 /
      * 不许再开一份搬文件"的名单上。
      *
@@ -1980,9 +1959,7 @@ private:
     /// 设置页「每日一言」那个开关：立刻落盘，开着就按当前日期取一句（关着不发任何请求）。
     void onDailyQuoteChanged();
     // ---------- 「启动提醒」那两条（设置页里同一组） ----------
-    // / 十秒内重复启动同一实例时要不要先问一句。改了这一项**不影响已经开着的那些游戏**，
-    // / 也不清 m_lastLaunchAttempts —— 那个表只是"上次点启动是什么时候"，关掉开关不该
-    // / 把它抹掉（再打开时那十秒窗口可能正好还没过）。
+    // / 再次启动同一实例时要不要先问一句。改了这一项**不影响已经开着的那些游戏**。
     void onWarnDuplicateLaunchChanged();
     /// 同一实例已经在跑时要不要提醒可能丢进度。
     void onWarnWorldLossChanged();
@@ -2258,30 +2235,26 @@ private:
     // （后保存的那一份盖掉先保存的），所以只有"点在启动上那一下"挡得住才算数 ——
     // 两条都在 onStartButtonClicked() 里、**在换令牌之前**（见那里的调用点）。
 
-    /// 「十秒内重复启动同一实例」那个十秒（毫秒）。**唯一出处**：判据在这里、
-    /// 验证工程摆边界也读这里。
-    static int duplicateLaunchWindowMs() { return 10000; }
-
     /**
      * @brief 这一下点启动要不要继续（false = 用户在提示里选了「取消」）。
      * @param versionId 正要启动的那个实例。
      *
      * 按顺序问两条，各自受设置页里那个开关管：
-     * ① 「重复启动」：这个实例**已经有一份是我开的**（同一个身份），而且我上一次点启动
-     * 就在十秒之内 ⇒ 手快连点的形状。标题说"已经有一个相同的运行中游戏进程了"，
-     * 前提是那一份真的在跑 —— 所以判据里带着"确实有那么一份"，不会报一句假话。
+     * ① 「重复启动」：这个实例**已经有一份是我开的**（同一个身份）⇒ 标题说
+     * "已经有一个相同的运行中游戏进程了"。前提是那一份真的在跑 —— 所以判据里带着
+     * "确实有那么一份"，不会报一句假话。
      * ② 「进度提醒」：这个实例**已经有任何一份在跑**（我开的、别人开的、上一问刚放行的）
      * ⇒ 单人存档可能被两份游戏同时打开。
      *
      * 两条**都在**这个函数里，不是"二选一"：上一问选了『仍要启动』之后接着问下一问。
      * 所以同一个实例上连点两下、两条都开着时，框是前后两个，不是一个。
-     *
-     * NOTE: 两条都过了之后这里**记一笔时间**（m_lastLaunchAttempts）—— ① 那个十秒窗口
-     * 读的就是它。记在"过了之后"而不是"启动成功之后"是刻意的：这一笔记的是
-     * **点下去的意图**，而下一步（换令牌 / 挑 Java / 起进程）失败与否和"用户现在
-     * 想不想再点一下"没关系。
      */
     bool confirmLaunchWhileRunning(const QString &versionId);
+
+    /// 启动任务还在进行时禁用主页当前实例的启动入口和「最近 / 收藏」的播放钮；
+    /// 任务结束后恢复。判据唯一出处是 `LaunchController::launchInProgress()`，
+    /// 由启动流程的开头 / 收尾和任务账本的 `taskChanged` 调用。
+    void syncLaunchAvailability();
 
     /**
      * @brief 当前账号的身份键（跨账号区分"是不是同一个人"用）。
@@ -2344,11 +2317,6 @@ private:
     /// 闭环的接线台**（构造页、灌数据、接信号、跳页），那些拆出去只是把 connect() 换个地方
     /// 写、不是架构改善。而这一位接管的是**状态和判断**本身。
     InstanceSettingsController *m_instanceSettings = nullptr;
-
-    /// 上一次点启动的时刻，按 **身份 → 版本 → 毫秒**（`QDateTime::currentMSecsSinceEpoch()`）。
-    /// 只增不减（没人清它）：条目数 = 这台机器上"点过启动的 (身份, 实例) 组合"数，
-    /// 几十项封顶，清不清都一样。
-    QHash<QString, QHash<QString, qint64>> m_lastLaunchAttempts;
 
     /// 「加入选中的世界 / 加入服务器」排上的那一发。
     ///

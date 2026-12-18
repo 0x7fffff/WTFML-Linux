@@ -20497,7 +20497,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
+            <source>启动任务正在进行中，请稍候。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21787,6 +21787,22 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation type="unfinished"></translation>
         </message>
@@ -21855,7 +21871,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
+            <source>再次启动同一实例时询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

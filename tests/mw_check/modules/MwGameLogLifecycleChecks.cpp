@@ -162,6 +162,68 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
                   QString("%1×%2").arg(probe.gameWindowWidth()).arg(probe.gameWindowHeight()));
         }
 
+        // ---- ②b 直接填数值 + 重开窗口读回（#429）----
+        {
+            auto *widthEdit = windowWidthSpin->findChild<QLineEdit *>(
+                QString(), Qt::FindDirectChildrenOnly);
+            check(widthEdit != nullptr && !widthEdit->isReadOnly(),
+                  "AE2b 宽度数字框内嵌可编辑输入框（能直接填数值）");
+            if (widthEdit != nullptr) {
+                widthEdit->setText(QStringLiteral("1366 px"));
+                windowWidthSpin->interpretText();
+                QApplication::processEvents();
+                check(windowWidthSpin->value() == 1366,
+                      "AE2b 在宽度框里直接填 1366 后数值就是 1366",
+                      QString::number(windowWidthSpin->value()));
+                LauncherSettings probe;
+                check(probe.gameWindowWidth() == 1366,
+                      "AE2b 直接填进去的宽度立刻落盘",
+                      QString::number(probe.gameWindowWidth()));
+            }
+
+            windowModeCombo->setCurrentIndex(
+                windowModeCombo->findData(int(GameWindowMode::Fullscreen)));
+            QApplication::processEvents();
+            {
+                MainWindow reopened;
+                QApplication::processEvents();
+                auto *modeAgain = byObjectName<QComboBox>(
+                    &reopened, MainWindowUI::gameWindowModeComboName());
+                auto *widthAgain = byObjectName<QSpinBox>(
+                    &reopened, MainWindowUI::gameWindowWidthSpinName());
+                auto *heightAgain = byObjectName<QSpinBox>(
+                    &reopened, MainWindowUI::gameWindowHeightSpinName());
+                check(modeAgain != nullptr && widthAgain != nullptr && heightAgain != nullptr,
+                      "AE2b 重开窗口后三颗控件都找得回来");
+                if (modeAgain != nullptr && widthAgain != nullptr && heightAgain != nullptr) {
+                    check(modeAgain->count() == 3 &&
+                              modeAgain->currentData().toInt() ==
+                                  int(GameWindowMode::Fullscreen),
+                          "AE2b 重开窗口后「窗口模式」还是盘上存的全屏（开窗灌值没把它打回窗口）",
+                          QStringLiteral("count=%1 data=%2")
+                              .arg(modeAgain->count())
+                              .arg(modeAgain->currentData().toInt()));
+                    check(widthAgain->value() == 1366 && heightAgain->value() == 900,
+                          "AE2b 重开窗口后窗口大小框里仍是盘上那一对",
+                          QStringLiteral("%1×%2")
+                              .arg(widthAgain->value())
+                              .arg(heightAgain->value()));
+                }
+                LauncherSettings probe;
+                check(probe.gameWindowMode() == GameWindowMode::Fullscreen &&
+                          probe.gameWindowWidth() == 1366 &&
+                          probe.gameWindowHeight() == 900,
+                      "AE2b 开窗灌值后盘上的模式与大小都没有被覆盖",
+                      QStringLiteral("%1 %2×%3")
+                          .arg(gameWindowModeToken(probe.gameWindowMode()))
+                          .arg(probe.gameWindowWidth())
+                          .arg(probe.gameWindowHeight()));
+            }
+            windowModeCombo->setCurrentIndex(
+                windowModeCombo->findData(int(GameWindowMode::Windowed)));
+            QApplication::processEvents();
+        }
+
         // ---- ③ 两个端点：界面允许的值读回来必须一模一样 ----
         // 这一条盯的是"界面允许的范围 ⊆ 盘上钳位的范围"。界面放行一个后端会改掉的值，
         // 症状就是用户填了 320、下次打开变成 256 —— 这一组里最容易被忽略的那种错。

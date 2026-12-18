@@ -20852,8 +20852,8 @@ This game directory and other instances won't be affected.</translation>
             <translation>Launching</translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
-            <translation>Launch is in progress (verifying account and Java runtime).</translation>
+            <source>启动任务正在进行中，请稍候。</source>
+            <translation>A launch task is in progress. Wait for it to finish.</translation>
         </message>
         <message>
             <source>实例未找到</source>
@@ -22190,6 +22190,22 @@ Exit details: %4
             <translation>Game window</translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation>Applies to the game window only, not the launcher window; takes effect on the next game launch.</translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation>Type pixel values directly; the game may use its own saved window size.</translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation>Width (pixels)</translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation>Height (pixels)</translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation>Window mode</translation>
         </message>
@@ -22258,8 +22274,8 @@ Exit details: %4
             <translation>When off, incompatible Java versions may still cause launch failures.</translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
-            <translation>Ask when relaunching the same instance within 10 seconds.</translation>
+            <source>再次启动同一实例时询问。</source>
+            <translation>Ask when launching the same instance again.</translation>
         </message>
         <message>
             <source>同时运行可能损坏存档。</source>
