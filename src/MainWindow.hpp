@@ -1399,6 +1399,12 @@ private:
     friend class DownloadQueueController;
     friend class ServerMenuController;
     void setupConnections();
+    /// 只在窗口正常且落在某块屏内时更新最后一次正常尺寸缓存；最小化/离屏污染不覆盖。
+    void rememberWindowSizeIfUsable();
+    /// 用最后一次正常尺寸落盘（最小化关窗也用它，不信任污染后的当前几何）。
+    void saveWindowSizeNow();
+    /// 还原/显示后把落在所有屏幕外的窗口拉回当前屏（见 MainWindowUI::ensureWindowOnScreen）。
+    void ensureMainWindowOnScreen();
 
     /// 键盘入口（实现在 MainWindowEventFilter.cpp）：主页回车启动。
     /// 返回 true = 这一发归窗口处理掉了（调用方把事件吃掉）。
@@ -3105,6 +3111,8 @@ private:
     QTimer *m_taskSummaryTimer = nullptr;
     /// 主窗口改大小后节流落盘（单发 400 ms；关窗时 closeEvent 再补一次）。
     QTimer *m_windowSizeSaveTimer = nullptr;
+    /// 最后一次正常（非最小化、未离屏）的窗口大小；最小化/离屏/关窗落盘只认它。
+    QSize m_lastGoodWindowSize;
     /// 关窗合雾走到哪（`WindowMotion::interceptClose()`）：Done 时 closeEvent 直接放行，不再问第二遍。
     WindowMotion::CloseFog m_closeFog = WindowMotion::CloseFog::Idle;
     /// 任务详情页那一页。**页对象和这一页上的决定**

@@ -1955,15 +1955,25 @@ public:
     static QSize fittedWindowSize(QSize wanted, QSize available);
     /// 同上，可用区取 @p window 所在的屏幕。
     static QSize fittedWindowSize(const QWidget *window, QSize wanted);
-    /// 该记住的窗口大小：取 `normalGeometry()`，最小化期间也是还原后的大小。
+    /// 该记住的窗口大小：取 `normalGeometry()`。
+    /// 注意：Qt 在最小化时也返回当前 `geometry()`；最小化、离屏或全屏期间要用
+    /// 最后一次正常尺寸，不能直接把当前几何写盘。
     static QSize rememberedWindowSize(const QWidget *window) { return window->normalGeometry().size(); }
+    /// 可落盘的窗口大小：窗口可见、非最小化/全屏，且尺寸不小于最小尺寸并落在某块屏的
+    /// 可用区里时取 `normalGeometry()`；否则退回 @p fallback。
+    static QSize rememberedWindowSize(const QWidget *window, const QSize &fallback);
+    /// 窗口当前几何是否与某块屏的可用区相交（最小化/离屏污染检测用）。
+    static bool windowOnSomeScreen(const QWidget *window);
+    /// 窗口已经落在所有屏幕可用区之外时，按 @p fallbackSize 夹到当前屏可用区并居中；
+    /// 返回 true = 做了搬动。最小化 / 全屏 / 不可见时不动。
+    static bool ensureWindowOnScreen(QWidget *window, QSize fallbackSize = QSize());
     /// 启动时套用上次记住的大小；@p saved 为空 = 没记过，按默认开。
     static void restoreWindowSize(QWidget *window, QSize saved);
     /// 「恢复默认」：全屏时先还原，再改成默认大小、在当前屏幕可用区居中。
     static void resetWindowSize(QWidget *window);
     /// 已经是默认大小且没全屏（「恢复默认」这时置灰）。
     static bool isDefaultWindowSize(const QWidget *window);
-    /// 窗口大小一变（改大小、最小化 / 还原）就叫一次 handler（MainWindow 节流落盘 `rememberedWindowSize()`）。
+    /// 窗口大小一变（改大小、最小化 / 还原）就叫一次 handler（MainWindow 节流落盘最后一次正常尺寸）。
     void setWindowSizeHandler(const std::function<void()> &handler) { m_windowSizeHandler = handler; }
     static QString windowSizeResetButtonName() { return QStringLiteral("windowSizeResetButton"); }
     /// 设置·外观「窗口大小」那一行的「恢复默认」（点了做什么由 MainWindow 接：要顺手存盘）。

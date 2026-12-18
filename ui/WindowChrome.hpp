@@ -95,6 +95,7 @@ private:
     QMargins m_appliedMargins;
     bool m_marginsApplied = false;
     bool m_retryPending = false;  // 平台窗口还没建好，已排了下一拍重贴
+    bool m_frameApplyPending = false;  // 最小化期间跳过了 applyFrame，还原后再贴
     QElapsedTimer m_blankClock;  // 上一次空白处按下的时刻，认双击用
     QPoint m_blankPos;
     bool m_ownMove = false;

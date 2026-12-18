@@ -1297,6 +1297,43 @@ QSize MainWindowUI::fittedWindowSize(const QWidget *window, QSize wanted) {
     return fittedWindowSize(wanted, screen != nullptr ? screen->availableGeometry().size() : QSize());
 }
 
+QSize MainWindowUI::rememberedWindowSize(const QWidget *window, const QSize &fallback) {
+    if (window == nullptr) return fallback;
+    const QSize current = window->normalGeometry().size();
+    const bool usableState = !window->isMinimized() && !window->isFullScreen();
+    const bool usableSize = current.isValid() && !current.isEmpty() &&
+                            current.width() >= window->minimumWidth() &&
+                            current.height() >= window->minimumHeight();
+    if (usableState && usableSize && windowOnSomeScreen(window)) return current;
+    return fallback.isValid() ? fallback : current;
+}
+
+bool MainWindowUI::windowOnSomeScreen(const QWidget *window) {
+    if (window == nullptr) return false;
+    const QRect frame = window->frameGeometry();
+    if (!frame.isValid() || frame.isEmpty()) return false;
+    const auto screens = QGuiApplication::screens();
+    return std::any_of(screens.cbegin(), screens.cend(), [&frame](const QScreen *screen) {
+        return screen != nullptr && screen->availableGeometry().intersects(frame);
+    });
+}
+
+bool MainWindowUI::ensureWindowOnScreen(QWidget *window, QSize fallbackSize) {
+    if (window == nullptr || !window->isVisible() || window->isMinimized() || window->isFullScreen()) return false;
+    if (windowOnSomeScreen(window)) return false;
+    const QScreen *target = window->screen();
+    if (target == nullptr) target = QGuiApplication::primaryScreen();
+    if (target == nullptr) return false;
+    if (fallbackSize.isEmpty()) fallbackSize = QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight);
+    const QSize size = fittedWindowSize(fallbackSize, target->availableGeometry().size());
+    const QSize extra = window->frameGeometry().size() - window->geometry().size();
+    QRect frame(QPoint(), size + extra);
+    frame.moveCenter(target->availableGeometry().center());
+    window->resize(size);
+    window->move(frame.topLeft());
+    return true;
+}
+
 void MainWindowUI::restoreWindowSize(QWidget *window, QSize saved) {
     if (saved.isEmpty()) saved = QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight);
     window->resize(fittedWindowSize(window, saved));

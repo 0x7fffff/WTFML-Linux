@@ -124,8 +124,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         return;
     }
     // 窗口大小先落盘（节流那一发可能还没到点）；关窗被取消也无妨，值本来就该是这个。
-    if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
-    m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
+    // 最小化关窗时用最后一次正常尺寸，避免把 Qt 当前几何写进设置。
+    saveWindowSizeNow();
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
     if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
