@@ -518,3 +518,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-19｜修复资源详情「全部」列表漏出周快照｜core-resources 1154/1154，文档链接、仓库布局与翻译检查通过｜用 25w46a 复现旧行为，验证关闭时隐藏纯快照文件，并保留同时支持正式版的文件。
 2026-12-19｜校正批量操作栏的图标展开测试基准｜本地独立模组操作栏测试通过｜复现 CI 原用例失败，改为测量带字按钮宽度后验证隐藏动作不影响展开。
 2026-12-19｜修复 HTTP 200 响应正文中途断开后被当成成功｜core-agent、core-resources、core-accounts、core-downloads 和凭据保护故障验证 5/5 通过，静态 EXE 从 ZIP 解压后隔离启动通过｜本机接口由单次半截响应误报无版本，变为两次请求并成功读取版本。
+2026-12-19｜把主仓库 v0.7.0（2b72deff..cdba1724）合进 Linux 分支，并把分支整理成 main 跟随上游 main、开发分支改名 Linux｜Windows 上 MinGW 构建主程序通过（441 个构建步骤），check-repo-layout、check-doc-links、check-test-modules、check-i18n 全 PASS；Linux 侧的编译与测试交给 Linux CI 复核｜105 处冲突里 8 处在代码（Java 运行时、文件页右键菜单、弹层背景、提权判据等）、其余在文档与译文；上游删掉的 PowerShell 解包实现按上游删除。
