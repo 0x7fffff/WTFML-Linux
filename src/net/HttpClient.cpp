@@ -188,60 +188,6 @@ HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const
     return result;
 }
 
-bool HttpClient::transientError(int errorCode, int status) {
-    if (status >= 400) {
-        return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 ||
-               status == 504;
-    }
-    const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
-    return error == QNetworkReply::TimeoutError ||
-           error == QNetworkReply::TemporaryNetworkFailureError ||
-           error == QNetworkReply::RemoteHostClosedError ||
-           error == QNetworkReply::ConnectionRefusedError ||
-           error == QNetworkReply::HostNotFoundError ||
-           error == QNetworkReply::NetworkSessionFailedError ||
-           error == QNetworkReply::ProxyConnectionClosedError ||
-           error == QNetworkReply::ProxyTimeoutError ||
-           error == QNetworkReply::ProtocolFailure;
-}
-
-bool HttpClient::sslHandshakeTransient(const QByteArray &errorString) {
-    const QByteArray text = errorString.toLower();
-    for (const char *hint : {"wrong version number", "unexpected eof", "unexpected message",
-                             "connection reset", "connection closed"}) {
-        if (text.contains(hint)) return true;
-    }
-    return false;
-}
-
-bool HttpClient::transientReply(const QNetworkReply *reply) {
-    if (reply == nullptr) return false;
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (transientError(int(reply->error()), status)) return true;
-    return reply->error() == QNetworkReply::SslHandshakeFailedError &&
-           sslHandshakeTransient(reply->errorString().toUtf8());
-}
-
-int HttpClient::retryDelayMs(int attempts, const QByteArray &retryAfter) {
-    if (attempts >= 3) return -1;
-    bool ok = false;
-    const auto seconds = retryAfter.trimmed().toLongLong(&ok);
-    if (ok && seconds >= 0) {
-        return int(std::clamp<qint64>(std::min<qint64>(seconds, 60) * 1000, 500, 60000));
-    }
-    const auto date = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
-    if (date.isValid()) {
-        return int(std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(date), 500, 60000));
-    }
-    return 500 * (1 << attempts);
-}
-
-int HttpClient::throttleDelayMs(int attempts, const QByteArray &retryAfter) {
-    if (attempts >= 3) return -1;
-    if (!retryAfter.trimmed().isEmpty()) return retryDelayMs(attempts, retryAfter);
-    return int(std::min<qint64>(8000, 2000LL << std::min(attempts, 2)));
-}
-
 QString HttpClient::throttledText(const QString &what) {
     // NOTE: 官方 429 的正文长这样：
     // {"path":"…","errorType":"TOO_MANY_REQUESTS","error":"TOO_MANY_REQUESTS","status":429}

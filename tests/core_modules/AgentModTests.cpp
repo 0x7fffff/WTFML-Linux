@@ -1116,9 +1116,12 @@ version="1.0.0"
               "双平台解析：本机假接口起来了");
         QList<QByteArray> requestLines;
         bool sawApiKey = false;
-        int closeNext = 0;
         bool failSingleFile = false;
         bool failAll = false;
+        bool dropAll = false;
+        bool dropping = false;
+        bool dropClockStarted = false;
+        QElapsedTimer dropClock;
         const QByteArray entry = QByteArrayLiteral(
             "{\"id\":12345,\"displayName\":\"7.2.9\","
             "\"fileName\":\"etf-7.2.9.jar\",\"fileLength\":123,\"releaseType\":1,"
@@ -1145,10 +1148,19 @@ version="1.0.0"
                     const QByteArray line = head.split('\n').value(0).trimmed();
                     requestLines.append(line);
                     sawApiKey = sawApiKey || head.toLower().contains("x-api-key: test-key");
-                    if (closeNext > 0) {
-                        --closeNext;
+                    if (dropAll) {
                         socket->abort();
                         return;
+                    }
+                    if (dropping) {
+                        if (!dropClockStarted) {
+                            dropClock.start();
+                            dropClockStarted = true;
+                        }
+                        if (dropClock.elapsed() < 300) {
+                            socket->abort();
+                            return;
+                        }
                     }
                     const QByteArray target = line.split(' ').value(1);
                     int status = 200;
@@ -1178,13 +1190,15 @@ version="1.0.0"
         const QString listUrl =
             base + QStringLiteral("/mods/1380105/files?gameVersion=1.20.1&modLoaderType=4");
 
-        // 断连错误码与重试：第一发只回「连接被关掉」，第二次才给版本列表。
+        // 断连错误码与重试：对端持续关闭连接时拿到 RemoteHostClosedError；
+        // 300ms 窗口内拒绝后恢复，验证发送层自己等 500ms 后再试成功。
         {
             QNetworkAccessManager direct;
-            closeNext = 1;
+            dropAll = true;
             requestLines.clear();
             const HttpClient::Reply closed = HttpClient::send(
                 &direct, QUrl(listUrl), HttpClient::Verb::Get, {}, {}, {}, 5000);
+            dropAll = false;
             check(!closed.ok() && closed.status == 0 &&
                       closed.errorCode == int(QNetworkReply::RemoteHostClosedError),
                   "双平台解析：Connection closed 保留 Qt 错误码",
@@ -1202,17 +1216,22 @@ version="1.0.0"
         versionQuery.apiBase = base;
         versionQuery.apiKey = QStringLiteral("test-key");
         versionQuery.limit = 10;
-        closeNext = 1;
+        dropping = true;
+        dropClockStarted = false;
         requestLines.clear();
         sawApiKey = false;
+        QElapsedTimer retryClock;
+        retryClock.start();
         const AgentModPlatform::VersionListResult listed =
             AgentModPlatform::listVersions(versionQuery);
+        dropping = false;
+        const qint64 retryElapsed = retryClock.elapsed();
         check(listed.problem.isEmpty() && listed.source == QStringLiteral("curseforge") &&
                   listed.versions.size() == 1 &&
                   listed.versions.constFirst().versionNumber == QStringLiteral("7.2.9"),
               "双平台解析：CurseForge 版本列表按 source 解析",
               listed.problem);
-        bool pathOk = requestLines.size() == 2;
+        bool pathOk = requestLines.size() >= 2 && retryElapsed >= 350;
         for (const QByteArray &line : requestLines) {
             if (!line.contains("/mods/1380105/files") ||
                 !line.contains("gameVersion=1.20.1") || !line.contains("modLoaderType=4")) {
@@ -1220,8 +1239,12 @@ version="1.0.0"
             }
         }
         check(pathOk && sawApiKey,
-              "双平台解析：断连后重试一次，请求路径、加载器参数与 x-api-key 保持",
-              QString::fromLatin1(requestLines.isEmpty() ? QByteArray() : requestLines.last()));
+              "双平台解析：断连后发送层退避重试成功，请求路径、加载器参数与 x-api-key 保持",
+              QStringLiteral("requests=%1 elapsed=%2ms last=%3")
+                  .arg(requestLines.size())
+                  .arg(retryElapsed)
+                  .arg(QString::fromLatin1(requestLines.isEmpty() ? QByteArray()
+                                                                  : requestLines.last())));
 
         AgentModPlatform::TargetQuery targetQuery;
         targetQuery.projectId = QStringLiteral("1380105");

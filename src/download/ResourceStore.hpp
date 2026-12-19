@@ -419,7 +419,8 @@ signals:
 
 private:
     void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
-                          RequestBudget::ControlGet::Completion finished);
+                          RequestBudget::ControlGet::Completion finished,
+                          bool fallbackAttempt = false);
     void searchNext(const QString &requestKey, ResourceCatalog::Source source,
                     QList<QNetworkRequest> requests, ResourceCatalog::SearchResult result);
     /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在

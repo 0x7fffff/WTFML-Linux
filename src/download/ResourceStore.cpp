@@ -357,15 +357,19 @@ void ResourceStore::cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::So
 }
 
 void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRequest &request,
-                                     RequestBudget::ControlGet::Completion finished) {
+                                     RequestBudget::ControlGet::Completion finished,
+                                     bool fallbackAttempt) {
     QUrl fallback;
     const QUrl url = request.url();
-    if (m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
+    if (!fallbackAttempt && m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
         url.host() == QLatin1String("api.modrinth.com") && url.path().startsWith(QLatin1String("/v2/"))) {
         fallback = url;
         fallback.setHost(QStringLiteral("mod.mcimirror.top"));
         fallback.setPath(QStringLiteral("/modrinth") + url.path(QUrl::FullyEncoded), QUrl::StrictMode);
     }
+    // Modrinth 本来就有 MCIM 备用入口：官方那条只试一次就切，备用那条也不重试，
+    // 保持“切换一次”的旧行为；CurseForge 默认已在镜像上、没有第二发可退，才用重试。
+    const int attempts = (!fallback.isEmpty() || fallbackAttempt) ? 1 : kMetadataAttempts;
     auto *job = RequestBudget::ControlGet::start(
         this, m_net, request, HttpClient::kDefaultTimeoutMs,
         [this, requestKey, url, fallback, finished = std::move(finished)](QNetworkReply *reply,
@@ -378,12 +382,12 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
                  DownloadRetryPolicy::transient(reply->error(), status) ||
                  reply->property(RequestBudget::kDeadlineExpiredProperty).toBool())) {
                 startResourceGet(requestKey, resourceRequest(fallback.toString(QUrl::FullyEncoded)),
-                                 std::move(finished));
+                                 std::move(finished), true);
                 return;
             }
             finished(reply, jobError);
         },
-        RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
+        RequestBudget::kDefaultBodyLimit, attempts);
     m_replies.insert(requestKey, job);
 }
 
