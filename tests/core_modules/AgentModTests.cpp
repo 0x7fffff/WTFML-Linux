@@ -1116,7 +1116,7 @@ version="1.0.0"
               "双平台解析：本机假接口起来了");
         QList<QByteArray> requestLines;
         bool sawApiKey = false;
-        bool failSingleFile = false;
+        int singleFileStatus = 0;
         bool failAll = false;
         bool dropAll = false;
         bool dropping = false;
@@ -1166,8 +1166,8 @@ version="1.0.0"
                     int status = 200;
                     QByteArray reply = QByteArrayLiteral("{\"error\":\"missing\"}");
                     if (!failAll && target.contains("/mods/1380105/files/12345")) {
-                        if (failSingleFile) {
-                            status = 404;
+                        if (singleFileStatus > 0) {
+                            status = singleFileStatus;
                         } else {
                             reply = singleBody;
                         }
@@ -1177,7 +1177,7 @@ version="1.0.0"
                         status = 404;
                     }
                     socket->write("HTTP/1.1 " + QByteArray::number(status) +
-                                  (status == 200 ? " OK" : " Not Found") +
+                                  (status == 200 ? " OK" : " Error") +
                                   "\r\nContent-Type: application/json\r\nContent-Length: " +
                                   QByteArray::number(reply.size()) +
                                   "\r\nConnection: close\r\n\r\n" + reply);
@@ -1272,17 +1272,30 @@ version="1.0.0"
               target.problem);
 
         // 单文件接口 404 时退回版本列表；404 不算瞬时错误，不会重试 404 本身。
-        failSingleFile = true;
+        singleFileStatus = 404;
         requestLines.clear();
         const AgentModPlatform::TargetResult fallback =
             AgentModPlatform::resolveTarget(targetQuery);
-        failSingleFile = false;
+        singleFileStatus = 0;
         check(fallback.problem.isEmpty() && fallback.target.fileName == QStringLiteral("etf-7.2.9.jar") &&
                   requestLines.size() == 2 &&
                   requestLines.constFirst().contains("/mods/1380105/files/12345") &&
                   requestLines.constLast().contains("/mods/1380105/files?gameVersion=1.20.1"),
               "双平台解析：单文件接口 404 退回完整版本列表",
               fallback.problem);
+
+        // 429 不是"接口没实现"，不退回完整版本列表（否则等于绕过限流再打一发）。
+        singleFileStatus = 429;
+        requestLines.clear();
+        const AgentModPlatform::TargetResult throttled =
+            AgentModPlatform::resolveTarget(targetQuery);
+        singleFileStatus = 0;
+        check(!throttled.problem.isEmpty() &&
+                  throttled.problem.contains(QStringLiteral("429")) &&
+                  requestLines.size() == 1 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345"),
+              "双平台解析：单文件接口 429 不退回版本列表",
+              throttled.problem);
 
         failAll = true;
         requestLines.clear();
@@ -2444,6 +2457,19 @@ version="1.0.0"
                   collector.result.data.value(QStringLiteral("errorCode")) ==
                       QLatin1String("invalid_arguments"),
               "模组工具：平台 404 提示更正项目参数", collector.result.summary);
+        modHost.versionListStatus = 503;
+        modHost.versionListProblem = QStringLiteral("HTTP 503");
+        collector.done = false;
+        const auto unavailableApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("unavailable-project")}}));
+        engine.resolveApproval(approvalIdOf(unavailableApproval), true);
+        check(waitFor(collector) &&
+                  collector.result.data.value(QStringLiteral("errorCode")) ==
+                      QLatin1String("network_error") &&
+                  collector.result.data.value(QStringLiteral("retryable")).toBool() &&
+                  collector.result.error.retryable,
+              "模组工具：平台 5xx 失败标为可重试", collector.result.summary);
         modHost.versionListStatus = 200;
         modHost.versionListProblem.clear();
 
@@ -2672,8 +2698,10 @@ version="1.0.0"
                     {QStringLiteral("workspaceId"), workspace.id}}));
     engine.resolveApproval(approvalIdOf(result), true);
     check(waitFor(collector), "模组工具：前置缺失时在时限内交付失败");
-    check(collector.result.status == AgentToolResult::Status::Error,
-          "模组工具：前置缺失整批失败", collector.result.summary);
+    check(collector.result.status == AgentToolResult::Status::Error &&
+              collector.result.error.retryable &&
+              collector.result.data.value(QStringLiteral("retryable")).toBool(),
+          "模组工具：前置缺失整批失败并标可重试", collector.result.summary);
     check(!QFileInfo::exists(workspace.rootPath + QStringLiteral("/versions/") +
                              workspace.versionId +
                              QStringLiteral("/mods/fixedmod-1.2.1.jar")),

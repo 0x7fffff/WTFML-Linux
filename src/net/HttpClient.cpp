@@ -32,6 +32,14 @@ QByteArray headerValue(const QList<QPair<QByteArray, QByteArray>> &headers,
 }
 
 bool transientHttpReply(const HttpClient::Reply &reply) {
+    // 没有 HTTP 响应时的超时/取消不重试：别的调用方（下载策略）把 TimeoutError 当
+    // 瞬时错误，这里按发送层的约定排除。408/5xx 一律交给 transientError，不误伤
+    // 可能被 Qt 归到 TimeoutError 的 504。
+    if (reply.status <= 0 &&
+        (reply.errorCode == QNetworkReply::TimeoutError ||
+         reply.errorCode == QNetworkReply::OperationCanceledError)) {
+        return false;
+    }
     if (HttpClient::transientError(reply.errorCode, reply.status)) return true;
     return reply.errorCode == QNetworkReply::SslHandshakeFailedError &&
            HttpClient::sslHandshakeTransient(reply.networkError.toUtf8());

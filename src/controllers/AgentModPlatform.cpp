@@ -233,6 +233,12 @@ TargetResult resolveTarget(const TargetQuery &query) {
             if (versions.size() != 1 || versions.constFirst().id != query.versionId) {
                 versions.clear();
             }
+        } else if (fileReply.status != 404) {
+            // 只有 404（镜像可能没实现单文件接口）或答复解析不合格才退回完整版本列表；
+            // 429/401/5xx/断连已经用尽重试预算，再换接口重发只会放大失败。
+            logQueryFailure("resolve-target", fileUrl, fileReply);
+            result.problem = requestProblem(source, fileReply, hasKey);
+            return result;
         }
     }
     if (versions.isEmpty()) {

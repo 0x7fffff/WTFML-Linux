@@ -121,11 +121,16 @@ private:
     }
     void finish(QNetworkReply *reply, const QString &error) {
         if (m_done) return;
+        const int httpStatus =
+            reply != nullptr && reply == m_reply
+                ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()
+                : 0;
         if (reply != nullptr && reply == m_reply && error.isEmpty() &&
             !reply->property(kDeadlineExpiredProperty).toBool() &&
+            reply->error() != QNetworkReply::OperationCanceledError &&
+            (reply->error() != QNetworkReply::TimeoutError || httpStatus >= 400) &&
             m_attempts < m_maxAttempts && m_elapsed.elapsed() < m_timeout &&
-            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() !=
-                HttpClient::kStatusTooManyRequests &&
+            httpStatus != HttpClient::kStatusTooManyRequests &&
             HttpClient::transientReply(reply)) {
             const int remaining = m_timeout - int(m_elapsed.elapsed());
             const int delay = HttpClient::retryDelayMs(

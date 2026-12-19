@@ -570,7 +570,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `mods.listIssues` | 不查平台，只列目录核对清单指纹（不解析 jar） | 不写 | 自动 |
 | `instance.repairCore` | 官方源重下；返回 `changedFiles` 与 `profile` 检查 | 写共享 `libraries/`、`assets/`、客户端 jar | 每次 |
 
-平台查询的边界：兼容分析按哈希只把 SHA-1 发给 Modrinth（**不发文件名**），每批 ≤100、每次 ≤2000 个哈希、总时限 180 s；`mods.listVersions` / `mods.installFix` 按 `source`（`modrinth` / `curseforge`）向对应平台查项目版本与下载地址，CurseForge 的接口根和 key 走 `ModpackImport::curseForgeApiBase()` 与 `LauncherSettings`，不把 key 发往其它域名。元数据请求遇瞬时断连或 5xx 在 15 秒整项预算内自动重试最多 3 次，429 与 4xx 不重试；指定 `versionId` 的 CurseForge `installFix` 先走单文件接口 `/mods/{id}/files/{fileId}`，404 或解析不合格才退回完整版本列表。失败时日志记脱敏 URL（去用户信息与片段）、HTTP 状态与 Qt 错误码；未填 key 时连接失败（含状态 0）的提示带 `ModpackImport::curseForgeKeyHint()`。严格外发下每次确认；非严格外发时，「自动审批」与「完全访问」自动放行，「逐项确认」同一实例在同一会话里确认一次。必要前置在所选平台找不到时整批停止，不按名称搜索替代品。
+平台查询的边界：兼容分析按哈希只把 SHA-1 发给 Modrinth（**不发文件名**），每批 ≤100、每次 ≤2000 个哈希、总时限 180 s；`mods.listVersions` / `mods.installFix` 按 `source`（`modrinth` / `curseforge`）向对应平台查项目版本与下载地址，CurseForge 的接口根和 key 走 `ModpackImport::curseForgeApiBase()` 与 `LauncherSettings`，不把 key 发往其它域名。元数据请求遇瞬时断连、408 或 5xx 在 15 秒整项预算内自动重试最多 3 次，429 与其余 4xx 不重试；指定 `versionId` 的 CurseForge `installFix` 先走单文件接口 `/mods/{id}/files/{fileId}`，404 或解析不合格才退回完整版本列表。失败时日志记脱敏 URL（去用户信息与片段）、HTTP 状态与 Qt 错误码；未填 key 时连接失败（含状态 0）的提示带 `ModpackImport::curseForgeKeyHint()`。严格外发下每次确认；非严格外发时，「自动审批」与「完全访问」自动放行，「逐项确认」同一实例在同一会话里确认一次。必要前置在所选平台找不到时整批停止，不按名称搜索替代品。
 
 问题类型：
 

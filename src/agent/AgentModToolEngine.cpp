@@ -275,8 +275,10 @@ AgentToolResult AgentModToolEngine::errorResult(Agent::ErrorKind kind,
     result.error.message = message;
     if (!errorCode.isEmpty()) {
         result.data.insert(QStringLiteral("errorCode"), errorCode);
-        result.error.retryable =
-            AgentToolError::infoFor(AgentToolError::codeFromKey(errorCode)).retryable;
+        const AgentToolError::Info info =
+            AgentToolError::infoFor(AgentToolError::codeFromKey(errorCode));
+        result.error.retryable = info.retryable;
+        result.data.insert(QStringLiteral("retryable"), info.retryable);
     }
     return result;
 }
