@@ -56,7 +56,7 @@ void InstanceFilesPage::applyState() {
     // 那一排里**下拉框和四颗按钮互相显隐**（见 .hpp 里 m_stateRow 那段）：
     // 开了批量的页摆那四颗（连「显示」那个标签一起收掉 —— 那四颗自己就写着「全部(352)」），
     // 没开的页一丝不变。
-    // 非批量页没有启用状态可筛（能开关的只有模组和光影，都是批量页）：下拉框不露。
+    // 非批量页没有启用状态可筛（能开关的只有模组，是批量页）：下拉框不露。
     if (m_stateLabel != nullptr) {
         m_stateLabel->setVisible(false);
     }

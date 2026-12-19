@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QListWidget>
+#include <QHBoxLayout>
 #include <QPushButton>
 #include <QFile>
 #include <QDir>
@@ -370,6 +371,27 @@ int runModActionPanelChecks() {
         const bool twelveShown = labelsShown();
         check(oneShown && twelveShown && countedList->selectedItems().size() == 12,
               "selection count does not fold batch labels: 1 and 12 keep text at the label threshold");
+
+        // 藏起来的按钮不参与「带字时排不排得下」：否则模组页的复制/移动（这一页用不上）
+        // 会把展开阈值抬高，造成收着时拉很宽才展开、展开后又提前收回去的死区。
+        {
+            QWidget bar;
+            auto *layout = new QHBoxLayout(&bar);
+            QPushButton visible(&bar);
+            QPushButton hidden(&bar);
+            InstanceFilesPage::markSelectionAction(&visible, InstanceFilesPage::SelectionIcon::Enable);
+            InstanceFilesPage::setSelectionActionLabel(&visible, QStringLiteral("启用"));
+            InstanceFilesPage::markSelectionAction(&hidden, InstanceFilesPage::SelectionIcon::CopyTo);
+            InstanceFilesPage::setSelectionActionLabel(&hidden, QString(80, QLatin1Char('x')));
+            layout->addWidget(&visible);
+            layout->addWidget(&hidden);
+            hidden.hide();
+            bar.show();
+            QApplication::processEvents();
+            const int needed = bar.sizeHint().width() + 4;
+            check(!InstanceFilesPage::fitSelectionLabels(&bar, needed),
+                  "hidden batch actions do not raise the icon-to-label threshold");
+        }
     }
     QFile::remove(renamed);
     page.refresh(); QApplication::processEvents();

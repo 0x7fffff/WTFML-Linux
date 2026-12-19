@@ -327,7 +327,9 @@ public:
         };
         // 键盘走到这一行时同样露出（鼠标悬停之外的另一条路）。
         const int glyphSide = MainWindowUI::instanceFileActionGlyphSize();
-        if (hovered || Theme::isKeyboardCurrentRow(option, index)) {
+        // 认不出资源的那一行没有可展示的详情：不要画一颗按下去没反应的灰按钮。
+        if ((hovered || Theme::isKeyboardCurrentRow(option, index)) &&
+            m_page->actionEnabled(item, RowAction::Detail)) {
             drawButton(g.detail, RowAction::Detail, VersionIcons::actionIcon(VersionIcons::Action::Details),
                        glyphSide);
         }
@@ -510,8 +512,8 @@ InstanceFilesPage::RowAction InstanceFilesPage::actionAt(const QPoint &pos, int 
     if (g.toggle.contains(pos)) return RowAction::Toggle;
     if (g.edit.contains(pos)) return RowAction::Edit;
     if (g.remove.contains(pos)) return RowAction::Delete;
-    // 「详情」藏着的时候不是鼠标目标；按得到它的时候光标一定已经压在这一行上了。
-    if (g.detail.contains(pos)) return RowAction::Detail;
+    // 「详情」藏着 / 认不出资源的时候不是鼠标目标；那一格按下去等于按在行身上。
+    if (g.detail.contains(pos) && actionEnabled(item, RowAction::Detail)) return RowAction::Detail;
     return RowAction::None;
 }
 
@@ -660,7 +662,12 @@ QString InstanceFilesPage::rowActionToolTip(int row, RowAction action) const {
 
 bool InstanceFilesPage::rowDetailShown(int row) const {
     const QListWidgetItem *item = m_list != nullptr ? m_list->item(row) : nullptr;
-    return (m_batchMode || m_detailAction) && item != nullptr && item->data(pathRole()).toString() == m_hoverPath;
+    if (item == nullptr || !(m_batchMode || m_detailAction)) return false;
+    // 和 paint() 的露出条件同一条：鼠标悬停，或键盘/选中把这一行设为当前行；
+    // 没被悬停但当前行也画着那格时，按下不能被当成按在行身上。
+    const bool keyboardCurrent = Theme::itemViewKeyboardFocus(m_list) && m_list->currentItem() == item;
+    const bool visible = item->data(pathRole()).toString() == m_hoverPath || keyboardCurrent;
+    return visible && actionEnabled(item, RowAction::Detail);
 }
 
 bool InstanceFilesPage::rowNameElided(int row) const {
@@ -996,6 +1003,8 @@ bool InstanceFilesPage::setResourceForPath(const QString &path, const QString &t
         return false;
     }
     m_list->viewport()->update(m_list->visualItemRect(item));
+    // 详情按钮和操作条上的直接动作都看这张身份表；身份异步回来要同步一次可用性。
+    updateSelectionBar();
     return true;
 }
 

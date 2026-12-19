@@ -10048,10 +10048,12 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此数据目录已被另一个启动器占用，请先关闭该窗口。
+            <source>此数据目录已被另一个启动器占用。
 %1
 
-如确认没有其他启动器在运行（上次为崩溃或强制结束），请删除此文件后重试：
+找不到启动器窗口时，请在任务栏右下角的系统托盘（含隐藏图标）找到 WTFML，右键选择「打开完整界面」。
+
+若确认启动器已退出，且上次因崩溃或强制结束留下了锁文件，可删除此文件后重试：
 %2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22215,6 +22217,14 @@ Minecraft 版本：%3
             <translation>模组显示名</translation>
         </message>
         <message>
+            <source>中文名 · 原名（仅搜索结果）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>垃圾回收器</source>
             <translation type="unfinished"></translation>
         </message>
@@ -32991,6 +33001,10 @@ Minecraft %2 / %3
     </context>
     <context>
         <name>ResourcePageController</name>
+        <message>
+            <source>此资源仅支持快照版，勾选「显示快照版」查看。</source>
+            <translation>此资源仅支持快照版，勾选「显示快照版」查看。</translation>
+        </message>
         <message>
             <source>正在打开 %1。</source>
             <translation type="unfinished"></translation>

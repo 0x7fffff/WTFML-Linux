@@ -471,6 +471,15 @@ void runServerSettingsTests() {
                   && none.first().detail.contains(QStringLiteral("MB")),
               "★ ZV5 那条说明把世界名和**它多大**都写出来", none.isEmpty() ? none.first().detail
                                                                           : QString());
+        {
+            ServerCheck::Facts tiny = good;
+            tiny.worldBytes = 1332;
+            const auto small = ServerCheck::inspect(tiny);
+            check(!small.isEmpty() && small.first().detail.contains(QStringLiteral("KB")) &&
+                      small.first().detail.contains(QStringLiteral("1.3")),
+                  "★ ZV5 很小的世界按 KB 显示，不再四舍五入成 0.0 MB",
+                  small.isEmpty() ? QString() : small.first().detail);
+        }
         check(ServerCheck::summaryText(none) == QStringLiteral("1 项说明"),
               "★ ZV5 那一档有点东西时，空的那两档一个字都不出现",
               ServerCheck::summaryText(none));

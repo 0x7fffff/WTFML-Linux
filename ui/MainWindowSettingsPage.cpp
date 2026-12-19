@@ -909,14 +909,19 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
 
     auto *mode = new QComboBox(form);
     mode->setObjectName(QStringLiteral("modNameModeCombo"));
-    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "默认"), QStringLiteral("default"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名 · 原名（仅搜索结果）"),
+                  QStringLiteral("default"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "模组原名"), QStringLiteral("original"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名"), QStringLiteral("chinese"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名（原名）"), QStringLiteral("both"));
     const QString nameModeKey = QStringLiteral("Resource/ModNameMode");
     mode->setCurrentIndex(qMax(0, mode->findData(QSettings().value(nameModeKey))));
     WheelGuard::install(mode);
-    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"), mode, Placement::Column);
+    const QString nameModeHelp = QCoreApplication::translate(
+        "MainWindowSettingsPage", "控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。");
+    mode->setAccessibleDescription(nameModeHelp);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"),
+           mode, Placement::Column, nameModeHelp);
     QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [mode, nameModeKey] {
         QSettings().setValue(nameModeKey, mode->currentData());
     });

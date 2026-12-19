@@ -80,12 +80,14 @@
 
 /// 「文件管理」里哪几页有「启用 / 禁用」。
 ///
-/// 文件改名开关仅用于模组和光影；资源包通过专用页面修改 options.txt。
+/// 文件改名开关仅用于模组；资源包通过专用页面修改 options.txt。
 /// 另外三页给
 /// 了也没用 —— 数据包要自己搬进存档，原理图要 Litematica 主动去读，存档干脆不是一个文件；
 /// 给它们一颗"禁用"只会让用户以为改名就等于不生效了。
 bool fileKeyCanToggle(const QString &key) {
-    return key == QStringLiteral("mod") || key == QStringLiteral("shader");
+    // 只有模组靠改名 `.disabled` 表达启停。资源包走「启用与顺序」，数据包不归这个开关管；
+    // 光影包一次只能启用一个，行尾再挂一颗启用/禁用会误导成可以同时开好几份。
+    return key == QStringLiteral("mod");
 }
 
 #include "InstanceSettingsDialogInternals.hpp"
@@ -276,8 +278,6 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                         this, &InstanceSettingsDialog::modCheckSelectedUpdatesRequested);
                 connect(files, &InstanceFilesPage::updateChangelogRequested, this,
                         [](const QString &url) { QDesktopServices::openUrl(QUrl(url)); });
-                connect(files, &InstanceFilesPage::projectWebsiteRequested,
-                        this, &InstanceSettingsDialog::modWebsiteRequested);
                 connect(files, &InstanceFilesPage::inspectDependenciesRequested,
                         this, &InstanceSettingsDialog::modInspectDependenciesRequested);
             }
@@ -334,6 +334,8 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             if (batch) {
                 connect(files, &InstanceFilesPage::detailRequested, this,
                         [this, key](const QString &path) { emit fileResourceRequested(key, path); });
+                connect(files, &InstanceFilesPage::projectWebsiteRequested, this,
+                        [this, key](const QString &path) { emit fileProjectWebsiteRequested(key, path); });
                 if (key == QStringLiteral("mod")) {
                     connect(files, &InstanceFilesPage::batchUpdateRequested, this,
                             [this, key](const QStringList &paths) {

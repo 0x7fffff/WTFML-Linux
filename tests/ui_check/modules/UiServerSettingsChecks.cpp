@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "DesignDefaults.hpp"
 #include <QCheckBox>
 #include <QMouseEvent>
 int UiServerSettingsChecks() {
@@ -33,6 +34,9 @@ int UiServerSettingsChecks() {
         check(game && loader && installer && build && game->count() == 2 && !game->isEditable()
                   && page.upgradeVersion() == QStringLiteral("1.21.4"),
               "Server upgrade fields offer clickable dropdowns and seed the current version");
+        check(game && game->placeholderText() == MainWindowUI::loaderVersionFetchingText(),
+              "Upgrade target placeholder reads as loading before the catalog arrives",
+              game ? game->placeholderText() : QString());
         if (game && loader && installer && build) {
             int opened = 0;
             QObject::connect(&page, &ServerSettingsPage::upgradeSectionOpened, &page, [&opened] { ++opened; });
@@ -63,8 +67,9 @@ int UiServerSettingsChecks() {
             const auto changed = QObject::connect(&page, &ServerSettingsPage::upgradeVersionEdited,
                                                   &page, [&changes] { ++changes; });
             page.setUpgradeGameVersions({QStringLiteral("1.21.6")});
-            check(page.upgradeVersion().isEmpty() && changes == 1,
-                  "A filtered-out server target is cleared and notifies the controller");
+            check(page.upgradeVersion().isEmpty() && changes == 1 &&
+                      game->placeholderText() == ServerSettingsPage::upgradeGamePromptText(),
+                  "A filtered-out server target is cleared and asks the user to pick from the arrived list");
             QObject::disconnect(changed);
             page.setSection(ServerSettingsPage::Section::Overview);
         }
@@ -727,6 +732,9 @@ int UiServerSettingsChecks() {
                               MainWindowUI::serverSettingsContentColumns().size(),
                           "★ U37.16 表是三列（名字 / 大小 / 状态）",
                           QString::number(contentTree->columnCount()));
+                    check(contentTree->property(DesignDefaults::fileRowBlockProperty()).toBool() &&
+                              DesignDefaults::isRowDelegate(contentTree->itemDelegate()),
+                          "★ U37.16 服务端内容列表选中行复用客户端文件行的整行圆角代理");
 
                     // 程序摆的那一下**不发** `contentKindChanged`（用户点才发）。
                     int kindSignals = 0;

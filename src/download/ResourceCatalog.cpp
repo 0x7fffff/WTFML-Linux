@@ -1060,6 +1060,11 @@ SnapshotShape snapshotShapeOf(const QString &version) {
     return shape;
 }
 
+bool isUnmappedSnapshot(const QString &version) {
+    const SnapshotShape shape = snapshotShapeOf(version);
+    return shape.snapshot && shape.stem.isEmpty();
+}
+
 }  // namespace
 
 bool isSnapshotGameVersion(const QString &version) {
@@ -1116,15 +1121,10 @@ QStringList gameVersionChoices(const QStringList &declaredGameVersions, bool sho
             out.append(declared);
             continue;
         }
-        // 不显示快照版：折到大版本上。
-        const QString folded = majorGameVersionOf(declared);
-        // 折完**还是快照** = 这一条折不动（`24w14a` 这种读不出属于哪个大版本）⇒ 不摆它。
-        // 勾选框叫「显示快照版」，不勾的时候就不该有快照版露在外面（它们照样在「全部」里
-        // 看得到）。**判据就是这个**（Z8h 钉着）：写成 `folded != declared && …` 是错的 ——
-        // 折不动的那一条恰恰是"折完跟没折一样"，那个写法会把它原样摆出来。
-        if (isSnapshotGameVersion(folded)) {
+        if (isUnmappedSnapshot(declared)) {
             continue;
         }
+        const QString folded = majorGameVersionOf(declared);
         // 同一个大版本下声明过几个快照（26.2-rc1、26.2-rc2）时只留一颗。**去重在这里做**：
         // 上面是倒着走的（新的在前），所以留下的是先遇到的那一颗，而几颗折出来的字是同一个。
         if (!out.contains(folded)) {
@@ -1323,16 +1323,15 @@ int loaderOrderIndex(const QString &loader) {
     return index < 0 ? order.size() : index;
 }
 
-/// 一条版本声明的**最新**那个游戏版本（组头里要用的那个）。一个都没有回空串。
-///
-/// 比法走 compareVersionText（`1.9` < `1.10` 那一套，也是"旧的在前"那个方向），
-/// 取最大的那个。**不按接口给的顺序取第一个**：CF 那条 `gameVersions` 的顺序是随机的
-/// （见文件里那段），照抄第一个会把一条 1.21 的版本分到 1.7.10 那一组去。
-QString newestGameVersionOf(const VersionEntry &entry) {
-    QString best;
+/// 忽略接口的排列顺序，选出分组可用的最新游戏版本。
+static const QString *newestVisibleGameVersion(const VersionEntry &entry, bool showSnapshots) {
+    const QString *best = nullptr;
     for (const QString &candidate : entry.gameVersions) {
-        if (best.isEmpty() || compareVersionText(best, candidate) < 0) {
-            best = candidate;
+        if (!showSnapshots && isUnmappedSnapshot(candidate)) {
+            continue;
+        }
+        if (best == nullptr || best->isEmpty() || compareVersionText(*best, candidate) < 0) {
+            best = &candidate;
         }
     }
     return best;
@@ -1503,21 +1502,27 @@ QList<VersionEntry> versionsForGameVersion(const QList<VersionEntry> &versions,
 
 QList<VersionEntry> versionsForSeries(const QList<VersionEntry> &versions, const QString &series,
                                       bool showSnapshots) {
-    if (series.isEmpty()) {
+    if (series.isEmpty() && showSnapshots) {
         return versions;
     }
     QList<VersionEntry> out;
     for (const VersionEntry &version : versions) {
+        if (series.isEmpty() && version.gameVersions.isEmpty()) {
+            out.append(version);
+            continue;
+        }
         for (const QString &declared : version.gameVersions) {
-            // 不勾时折不出大版本的周快照不算（它们不在顶排的任何一组里）。
-            if (!showSnapshots && isSnapshotGameVersion(majorGameVersionOf(declared))) {
+            if (!showSnapshots && isUnmappedSnapshot(declared)) {
                 continue;
             }
-            const QString own = gameVersionSeriesOf(declared);
-            if ((own.isEmpty() ? otherSeriesKey() : own) == series) {
-                out.append(version);
-                break;
+            if (!series.isEmpty()) {
+                const QString own = gameVersionSeriesOf(declared);
+                if ((own.isEmpty() ? otherSeriesKey() : own) != series) {
+                    continue;
+                }
             }
+            out.append(version);
+            break;
         }
     }
     return out;
@@ -1566,7 +1571,11 @@ QList<VersionGroup> groupVersions(const QList<VersionEntry> &versions, bool show
         // 不勾「显示快照版」时组头也归到大版本（一条只声明到 26.2-rc1 的版本落在
         // 「Fabric 26.2」那一组）—— 和那一排 chip 折的是同一个东西，见头文件那段。
         // **先取最新再折**：折完再比大小的话，"最新"就变成按折过的那串排的了。
-        const QString declared = newestGameVersionOf(version);
+        const QString *newest = newestVisibleGameVersion(version, showSnapshots);
+        if (newest == nullptr && !version.gameVersions.isEmpty()) {
+            continue;
+        }
+        const QString declared = newest != nullptr ? *newest : QString();
         const QString gameVersion = showSnapshots ? declared : majorGameVersionOf(declared);
         const QString loader = primaryLoaderOf(version);
         int found = -1;
