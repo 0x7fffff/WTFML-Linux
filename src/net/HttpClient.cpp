@@ -6,6 +6,7 @@
 #include "HttpClient.hpp"
 #include "RequestBudget.hpp"
 
+#include <QDateTime>
 #include <QEventLoop>
 #include <QElapsedTimer>
 #include <QPointer>
@@ -13,7 +14,29 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QThread>
 #include <QTimer>
+
+#include <algorithm>
+
+namespace {
+QByteArray headerValue(const QList<QPair<QByteArray, QByteArray>> &headers,
+                       const char *name) {
+    const QByteArray wanted(name);
+    for (const auto &header : headers) {
+        if (header.first.trimmed().compare(wanted, Qt::CaseInsensitive) == 0) {
+            return header.second.trimmed();
+        }
+    }
+    return QByteArray();
+}
+
+bool transientHttpReply(const HttpClient::Reply &reply) {
+    if (HttpClient::transientError(reply.errorCode, reply.status)) return true;
+    return reply.errorCode == QNetworkReply::SslHandshakeFailedError &&
+           HttpClient::sslHandshakeTransient(reply.networkError.toUtf8());
+}
+} // namespace
 
 HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
                                    const QByteArray &body, const QByteArray &contentType,
@@ -124,6 +147,7 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     // 原始响应头。第三方认证（`X-Authlib-Injector-API-Location`）要按头做发现，
     // 而这里原本只有状态码和正文 —— 加这一行比在别处再写一套 GET 省一份超时与预算的重复。
     result.headers = reply->rawHeaderPairs();
+    result.errorCode = int(reply->error());
     if (format == ResponseFormat::Json) result.json = QJsonDocument::fromJson(result.raw).object();
     // 拿到 HTTP 响应（哪怕 4xx/5xx）就不算网络错误，只看有没有状态码
     if (result.status <= 0) {
@@ -131,6 +155,91 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     }
     reply->deleteLater();
     return result;
+}
+
+HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const QUrl &url,
+                                          Verb verb, const QByteArray &body,
+                                          const QByteArray &contentType, const QByteArray &bearer,
+                                          int timeoutMs,
+                                          const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
+                                          int maxBodyBytes, ResponseFormat format,
+                                          int maxAttempts) {
+    Reply result;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const int attempts = qMax(1, maxAttempts);
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        const int remaining = timeoutMs > 0 ? timeoutMs - int(elapsed.elapsed()) : timeoutMs;
+        if (timeoutMs > 0 && remaining <= 0) {
+            if (result.networkError.isEmpty()) {
+                result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+            }
+            return result;
+        }
+        result = send(manager, url, verb, body, contentType, bearer, remaining, extraHeaders,
+                      maxBodyBytes, format);
+        if (result.ok() || attempt + 1 >= attempts) return result;
+        if (result.status == kStatusTooManyRequests || !transientHttpReply(result)) return result;
+        const int delay = retryDelayMs(attempt, headerValue(result.headers, "Retry-After"));
+        if (delay < 0) return result;
+        if (timeoutMs > 0 && timeoutMs - int(elapsed.elapsed()) <= delay + 100) return result;
+        QThread::msleep(static_cast<unsigned long>(delay));
+    }
+    return result;
+}
+
+bool HttpClient::transientError(int errorCode, int status) {
+    if (status >= 400) {
+        return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 ||
+               status == 504;
+    }
+    const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
+    return error == QNetworkReply::TimeoutError ||
+           error == QNetworkReply::TemporaryNetworkFailureError ||
+           error == QNetworkReply::RemoteHostClosedError ||
+           error == QNetworkReply::ConnectionRefusedError ||
+           error == QNetworkReply::HostNotFoundError ||
+           error == QNetworkReply::NetworkSessionFailedError ||
+           error == QNetworkReply::ProxyConnectionClosedError ||
+           error == QNetworkReply::ProxyTimeoutError ||
+           error == QNetworkReply::ProtocolFailure;
+}
+
+bool HttpClient::sslHandshakeTransient(const QByteArray &errorString) {
+    const QByteArray text = errorString.toLower();
+    for (const char *hint : {"wrong version number", "unexpected eof", "unexpected message",
+                             "connection reset", "connection closed"}) {
+        if (text.contains(hint)) return true;
+    }
+    return false;
+}
+
+bool HttpClient::transientReply(const QNetworkReply *reply) {
+    if (reply == nullptr) return false;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (transientError(int(reply->error()), status)) return true;
+    return reply->error() == QNetworkReply::SslHandshakeFailedError &&
+           sslHandshakeTransient(reply->errorString().toUtf8());
+}
+
+int HttpClient::retryDelayMs(int attempts, const QByteArray &retryAfter) {
+    if (attempts >= 3) return -1;
+    bool ok = false;
+    const auto seconds = retryAfter.trimmed().toLongLong(&ok);
+    if (ok && seconds >= 0) {
+        return int(std::clamp<qint64>(std::min<qint64>(seconds, 60) * 1000, 500, 60000));
+    }
+    const auto date = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
+    if (date.isValid()) {
+        return int(std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(date), 500, 60000));
+    }
+    return 500 * (1 << attempts);
+}
+
+int HttpClient::throttleDelayMs(int attempts, const QByteArray &retryAfter) {
+    if (attempts >= 3) return -1;
+    if (!retryAfter.trimmed().isEmpty()) return retryDelayMs(attempts, retryAfter);
+    return int(std::min<qint64>(8000, 2000LL << std::min(attempts, 2)));
 }
 
 QString HttpClient::throttledText(const QString &what) {

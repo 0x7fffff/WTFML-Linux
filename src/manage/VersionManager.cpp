@@ -760,7 +760,7 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
 
     /// 这一发没成时那句话（**必须给出一条用户自己能走的路**：镜像是别人的服务）。
     const auto failureText = [hasKey](const HttpClient::Reply &reply) {
-        const QString hint = curseForgeKeyHint(hasKey);
+        const QString hint = ModpackImport::curseForgeKeyHint(hasKey);
         if (!reply.networkError.isEmpty()) {
             return tr("向 CurseForge 请求文件清单时连接失败：%1\n\n%2").arg(reply.networkError, hint);
         }

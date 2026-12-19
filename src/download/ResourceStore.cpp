@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -39,6 +40,9 @@ namespace {
 /// 一个 295 个模组的整合包 = 3 发，而不是 295 发（295 发会直接撞上限流，
 /// 见 .hpp 里 fetchLatestVersions 那段）。
 constexpr int kLatestChunk = 100;
+
+/// 元数据请求遇到瞬时断连/5xx 时最多发几次（共用一个 15 秒整项截止）。
+constexpr int kMetadataAttempts = 3;
 
 /// CurseForge 那条路要额外带的头：`x-api-key`（**只有用户自己填了 key 才有**）。
 ///
@@ -145,6 +149,24 @@ int statusOf(QNetworkReply *reply) {
 
 /// 状态码在 2xx（真的拿到了东西，而不是"拿到了一个错误页"）。
 bool okStatus(int status) { return status >= 200 && status < 300; }
+
+void logRequestFailure(const QUrl &url, QNetworkReply *reply, const QString &jobError) {
+    if (reply != nullptr && okStatus(statusOf(reply)) && reply->error() == QNetworkReply::NoError) {
+        return;
+    }
+    const QUrl safe = url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment);
+    const int status = reply != nullptr ? statusOf(reply) : 0;
+    const int errorCode = reply != nullptr ? int(reply->error()) : 0;
+    const QString error = reply != nullptr
+                              ? DownloadRetryPolicy::displayError(reply->error(), reply->errorString())
+                              : jobError;
+    qWarning().noquote()
+        << QStringLiteral("resource request failed: url=%1 http=%2 errorCode=%3 error=%4")
+               .arg(QString::fromUtf8(safe.toEncoded()))
+               .arg(status)
+               .arg(errorCode)
+               .arg(error);
+}
 
 /// 没拿到回复（排队到点 / 被掐 / 管理器先没）时那句原因。
 ///
@@ -271,7 +293,7 @@ void ResourceStore::fetchLatestVersions(const QString &requestKey, const QString
                 LatestRun finished = std::move(*it);
                 m_latestRuns.erase(it);
                 emit latestVersionsFinished(requestKey, finished.merged, finished.problem);
-            });
+            }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
         m_latestRuns[requestKey].replies.append(job);
     }
 }
@@ -309,10 +331,9 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
     if (source == ResourceCatalog::Source::CurseForge &&
-        (status == 401 || status == 403 || (!hasKey && status == 429))) {
-        hint = !hasKey
-                   ? QCoreApplication::translate("ResourceStore", "\n\n公共接口连接受限。可在设置页「下载」中配置个人 CurseForge API Key。")
-                   : QCoreApplication::translate("ResourceStore", "\n\nCurseForge API Key 无效或已过期，请重新配置。");
+        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429)) ||
+         (hasKey && (status == 401 || status == 403)))) {
+        hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(hasKey);
     }
 
     if (status > 0 && !okStatus(status) &&
@@ -347,10 +368,11 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
     }
     auto *job = RequestBudget::ControlGet::start(
         this, m_net, request, HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, fallback, finished = std::move(finished)](QNetworkReply *reply,
-                                                                   const QString &jobError) mutable {
+        [this, requestKey, url, fallback, finished = std::move(finished)](QNetworkReply *reply,
+                                                                         const QString &jobError) mutable {
             m_replies.remove(requestKey);
             const int status = reply ? statusOf(reply) : 0;
+            logRequestFailure(url, reply, jobError);
             if (!fallback.isEmpty() && reply &&
                 (status == 0 || status >= 500 ||
                  DownloadRetryPolicy::transient(reply->error(), status) ||
@@ -360,7 +382,8 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
                 return;
             }
             finished(reply, jobError);
-        });
+        },
+        RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -525,7 +548,7 @@ void ResourceStore::fetchModrinthFiles(const QString &requestKey, const QStringL
             versions.insert(sha, parsed.first());
         }
         emit modrinthFilesFinished(requestKey, projects, versions, problem);
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -562,7 +585,7 @@ void ResourceStore::fetchModrinthVersion(const QString &requestKey, const QStrin
             return;
         }
         emit modrinthVersionFinished(requestKey, project, parsed.first(), {});
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -601,7 +624,7 @@ void ResourceStore::fetchCurseForgeVersion(const QString &requestKey, const QStr
             return;
         }
         emit curseForgeVersionFinished(requestKey, QString::number(project), parsed.first(), {});
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -812,7 +835,8 @@ void ResourceStore::fetchProjects(const QString &requestKey, const QStringList &
             this, m_net,
             resourceRequest(curseForgeApiBase() + QStringLiteral("/mods"), headers,
                             QByteArrayLiteral("application/json")),
-            body, HttpClient::kDefaultTimeoutMs, completion);
+            body, HttpClient::kDefaultTimeoutMs, completion, RequestBudget::kDefaultBodyLimit,
+            kMetadataAttempts);
     } else {
         // 根地址走**同一个 override**（见 search() 那段）：不加这一格的话，详情页那一行
         // 前置的名字在验证工程里会打到真接口上 —— 而它回来得慢、回什么都看不出来。
@@ -820,7 +844,8 @@ void ResourceStore::fetchProjects(const QString &requestKey, const QStringList &
             this, m_net,
             resourceRequest(ResourceCatalog::projectsRequestUrl(projectIds, m_modrinthApiBaseOverride),
                             headers),
-            HttpClient::kDefaultTimeoutMs, completion);
+            HttpClient::kDefaultTimeoutMs, completion, RequestBudget::kDefaultBodyLimit,
+            kMetadataAttempts);
     }
     m_replies.insert(requestKey, job);
 }

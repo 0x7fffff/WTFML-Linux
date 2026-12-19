@@ -17,6 +17,7 @@
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "controllers/AgentModPlatform.hpp"
+#include "net/HttpClient.hpp"
 #include "operations/ModDeclarations.hpp"
 #include "operations/ModVersionDeclaration.hpp"
 
@@ -33,6 +34,8 @@
 #include <QJsonDocument>
 #include <QHostAddress>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -1113,14 +1116,19 @@ version="1.0.0"
               "双平台解析：本机假接口起来了");
         QList<QByteArray> requestLines;
         bool sawApiKey = false;
-        const QByteArray body = QByteArrayLiteral(
-            "{\"data\":[{\"id\":12345,\"displayName\":\"7.2.9\","
+        int closeNext = 0;
+        bool failSingleFile = false;
+        bool failAll = false;
+        const QByteArray entry = QByteArrayLiteral(
+            "{\"id\":12345,\"displayName\":\"7.2.9\","
             "\"fileName\":\"etf-7.2.9.jar\",\"fileLength\":123,\"releaseType\":1,"
             "\"fileDate\":\"2026-01-01T00:00:00Z\","
             "\"downloadUrl\":\"https://media.forgecdn.net/files/etf.jar\","
             "\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
             "\"hashes\":[{\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"algo\":1}],"
-            "\"dependencies\":[{\"modId\":456,\"relationType\":3}]}]}");
+            "\"dependencies\":[{\"modId\":456,\"relationType\":3}]}");
+        const QByteArray listBody = QByteArrayLiteral("{\"data\":[") + entry + "]}";
+        const QByteArray singleBody = QByteArrayLiteral("{\"data\":") + entry + "}";
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             while (auto *socket = server.nextPendingConnection()) {
                 QObject::connect(socket, &QTcpSocket::disconnected, socket,
@@ -1134,17 +1142,58 @@ version="1.0.0"
                     if (end < 0) return;
                     socket->setProperty("answered", true);
                     const QByteArray head = input.left(end);
-                    requestLines.append(head.split('\n').value(0).trimmed());
+                    const QByteArray line = head.split('\n').value(0).trimmed();
+                    requestLines.append(line);
                     sawApiKey = sawApiKey || head.toLower().contains("x-api-key: test-key");
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                                  "Content-Length: " + QByteArray::number(body.size()) +
-                                  "\r\nConnection: close\r\n\r\n" + body);
+                    if (closeNext > 0) {
+                        --closeNext;
+                        socket->abort();
+                        return;
+                    }
+                    const QByteArray target = line.split(' ').value(1);
+                    int status = 200;
+                    QByteArray reply = QByteArrayLiteral("{\"error\":\"missing\"}");
+                    if (!failAll && target.contains("/mods/1380105/files/12345")) {
+                        if (failSingleFile) {
+                            status = 404;
+                        } else {
+                            reply = singleBody;
+                        }
+                    } else if (!failAll && target.contains("/mods/1380105/files")) {
+                        reply = listBody;
+                    } else {
+                        status = 404;
+                    }
+                    socket->write("HTTP/1.1 " + QByteArray::number(status) +
+                                  (status == 200 ? " OK" : " Not Found") +
+                                  "\r\nContent-Type: application/json\r\nContent-Length: " +
+                                  QByteArray::number(reply.size()) +
+                                  "\r\nConnection: close\r\n\r\n" + reply);
                     socket->disconnectFromHost();
                 });
             }
         });
         const QString base =
             QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        const QString listUrl =
+            base + QStringLiteral("/mods/1380105/files?gameVersion=1.20.1&modLoaderType=4");
+
+        // 断连错误码与重试：第一发只回「连接被关掉」，第二次才给版本列表。
+        {
+            QNetworkAccessManager direct;
+            closeNext = 1;
+            requestLines.clear();
+            const HttpClient::Reply closed = HttpClient::send(
+                &direct, QUrl(listUrl), HttpClient::Verb::Get, {}, {}, {}, 5000);
+            check(!closed.ok() && closed.status == 0 &&
+                      closed.errorCode == int(QNetworkReply::RemoteHostClosedError),
+                  "双平台解析：Connection closed 保留 Qt 错误码",
+                  QStringLiteral("status=%1 errorCode=%2 error=%3")
+                      .arg(closed.status)
+                      .arg(closed.errorCode)
+                      .arg(closed.networkError));
+        }
+
         AgentModPlatform::VersionQuery versionQuery;
         versionQuery.projectId = QStringLiteral("1380105");
         versionQuery.gameVersion = QStringLiteral("1.20.1");
@@ -1153,6 +1202,9 @@ version="1.0.0"
         versionQuery.apiBase = base;
         versionQuery.apiKey = QStringLiteral("test-key");
         versionQuery.limit = 10;
+        closeNext = 1;
+        requestLines.clear();
+        sawApiKey = false;
         const AgentModPlatform::VersionListResult listed =
             AgentModPlatform::listVersions(versionQuery);
         check(listed.problem.isEmpty() && listed.source == QStringLiteral("curseforge") &&
@@ -1160,15 +1212,15 @@ version="1.0.0"
                   listed.versions.constFirst().versionNumber == QStringLiteral("7.2.9"),
               "双平台解析：CurseForge 版本列表按 source 解析",
               listed.problem);
-        bool pathOk = false;
+        bool pathOk = requestLines.size() == 2;
         for (const QByteArray &line : requestLines) {
-            if (line.contains("/mods/1380105/files") &&
-                line.contains("gameVersion=1.20.1") && line.contains("modLoaderType=4")) {
-                pathOk = true;
+            if (!line.contains("/mods/1380105/files") ||
+                !line.contains("gameVersion=1.20.1") || !line.contains("modLoaderType=4")) {
+                pathOk = false;
             }
         }
         check(pathOk && sawApiKey,
-              "双平台解析：CurseForge 请求走对路径、加载器参数与 x-api-key",
+              "双平台解析：断连后重试一次，请求路径、加载器参数与 x-api-key 保持",
               QString::fromLatin1(requestLines.isEmpty() ? QByteArray() : requestLines.last()));
 
         AgentModPlatform::TargetQuery targetQuery;
@@ -1180,6 +1232,8 @@ version="1.0.0"
         targetQuery.source = QStringLiteral("curseforge");
         targetQuery.apiBase = base;
         targetQuery.apiKey = QStringLiteral("test-key");
+        requestLines.clear();
+        sawApiKey = false;
         const AgentModPlatform::TargetResult target =
             AgentModPlatform::resolveTarget(targetQuery);
         check(target.problem.isEmpty() &&
@@ -1187,9 +1241,37 @@ version="1.0.0"
                   target.target.fileName == QStringLiteral("etf-7.2.9.jar") &&
                   target.target.sha1.size() == 40 &&
                   target.target.url.contains(QStringLiteral("media.forgecdn.net")) &&
-                  target.target.requiredProjectIds == QStringList{QStringLiteral("456")},
-              "双平台解析：CurseForge 解析下载目标、来源与必需前置",
+                  target.target.requiredProjectIds == QStringList{QStringLiteral("456")} &&
+                  requestLines.size() == 1 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345") &&
+                  sawApiKey,
+              "双平台解析：指定 versionId 走单文件接口，不再拉整张版本列表",
               target.problem);
+
+        // 单文件接口 404 时退回版本列表；404 不算瞬时错误，不会重试 404 本身。
+        failSingleFile = true;
+        requestLines.clear();
+        const AgentModPlatform::TargetResult fallback =
+            AgentModPlatform::resolveTarget(targetQuery);
+        failSingleFile = false;
+        check(fallback.problem.isEmpty() && fallback.target.fileName == QStringLiteral("etf-7.2.9.jar") &&
+                  requestLines.size() == 2 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345") &&
+                  requestLines.constLast().contains("/mods/1380105/files?gameVersion=1.20.1"),
+              "双平台解析：单文件接口 404 退回完整版本列表",
+              fallback.problem);
+
+        failAll = true;
+        requestLines.clear();
+        AgentModPlatform::VersionQuery missingQuery = versionQuery;
+        missingQuery.projectId = QStringLiteral("999999");
+        const AgentModPlatform::VersionListResult missing =
+            AgentModPlatform::listVersions(missingQuery);
+        failAll = false;
+        check(!missing.problem.isEmpty() && missing.httpStatus == 404 &&
+                  requestLines.size() == 1,
+              "双平台解析：HTTP 404 不重试，保持原错误",
+              missing.problem);
     }
 
     // ---------------------------------------------------------------- 工具：假宿主

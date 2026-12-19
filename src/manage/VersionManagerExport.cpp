@@ -964,7 +964,7 @@ QString VersionManager::lookupCurseForgeFingerprints(
         if (!reply.ok()) {
             if (!reply.networkError.isEmpty()) {
                 return tr("向 CurseForge 请求文件信息时连接失败：%1\n\n%2")
-                    .arg(reply.networkError, curseForgeKeyHint(hasKey));
+                    .arg(reply.networkError, ModpackImport::curseForgeKeyHint(hasKey));
             }
             if (reply.status == HttpClient::kStatusTooManyRequests) {
                 return HttpClient::throttledText(tr("向 CurseForge 请求文件信息"));
@@ -972,7 +972,7 @@ QString VersionManager::lookupCurseForgeFingerprints(
             const QString apiError = reply.json.value(QStringLiteral("error")).toString().trimmed();
             return tr("CurseForge 接口返回 HTTP %1%2\n\n%3")
                 .arg(reply.status)
-                .arg(apiError.isEmpty() ? QString() : tr("（%1）").arg(apiError), curseForgeKeyHint(hasKey));
+                .arg(apiError.isEmpty() ? QString() : tr("（%1）").arg(apiError), ModpackImport::curseForgeKeyHint(hasKey));
         }
         QString problem;
         const QHash<quint32, ModpackExport::CurseForgeHit> part =

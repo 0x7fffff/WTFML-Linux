@@ -13,6 +13,8 @@
 #include <QRegularExpression>
 #include <algorithm>
 
+#include "net/HttpClient.hpp"
+
 namespace DownloadRetryPolicy {
 // UI text must not depend on whether Qt's translation catalogue was deployed.
 // A network abort does not prove that the user cancelled the task.
@@ -73,13 +75,7 @@ inline bool recovering(const QUrl &url) {
 }
 // 只重试暂时性的网络/服务器故障；权限、404、证书与用户取消不重试。
 inline bool transient(QNetworkReply::NetworkError error, int status) {
-    if (status >= 400) return status == 408 || status == 429 || status == 500 ||
-                            status == 502 || status == 503 || status == 504;
-    return error == QNetworkReply::TimeoutError || error == QNetworkReply::TemporaryNetworkFailureError ||
-           error == QNetworkReply::RemoteHostClosedError || error == QNetworkReply::ConnectionRefusedError ||
-           error == QNetworkReply::HostNotFoundError || error == QNetworkReply::NetworkSessionFailedError ||
-           error == QNetworkReply::ProxyConnectionClosedError || error == QNetworkReply::ProxyTimeoutError ||
-           error == QNetworkReply::ProtocolFailure; // HTTP/2 连接中断也会以协议错误返回。
+    return HttpClient::transientError(int(error), status);
 }
 /// 这一次 SSL 握手失败是不是"换一条连接再试一次就可能好"的那一类。
 ///
@@ -88,12 +84,7 @@ inline bool transient(QNetworkReply::NetworkError error, int status) {
 /// 死连接都会长这样）。它不是证书判断失败（不是过期、主机名不对、自签名），重试一次
 /// 大概率就换到一条正常连接；而真正的证书问题重试一万次也一样，所以**不在这一档**。
 inline bool sslHandshakeTransient(const QByteArray &errorString) {
-    const QByteArray text = errorString.toLower();
-    for (const char *hint : {"wrong version number", "unexpected eof", "unexpected message",
-                             "connection reset", "connection closed"}) {
-        if (text.contains(hint)) return true;
-    }
-    return false;
+    return HttpClient::sslHandshakeTransient(errorString);
 }
 
 /// 带回复的版本：`transient()` 管不到 SSL 握手，这里补上上面那一档。
@@ -102,21 +93,11 @@ inline bool sslHandshakeTransient(const QByteArray &errorString) {
 /// 判据，把证书失败也一并变成可重试，等于悄悄放宽了一条安全边界（verify 的 V6 那一带
 /// 钉着 `transient(SslHandshakeFailedError, 0) == false`）。
 inline bool transientReply(const QNetworkReply *reply) {
-    if (reply == nullptr) return false;
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (transient(reply->error(), status)) return true;
-    return reply->error() == QNetworkReply::SslHandshakeFailedError &&
-           sslHandshakeTransient(reply->errorString().toUtf8());
+    return HttpClient::transientReply(reply);
 }
 
 inline int delayMs(int attempts, const QByteArray &retryAfter) {
-    if (attempts >= 3) return -1;
-    bool ok = false;
-    const auto seconds = retryAfter.trimmed().toLongLong(&ok);
-    if (ok && seconds >= 0) return int(std::clamp<qint64>(std::min<qint64>(seconds, 60) * 1000, 500, 60000));
-    const auto date = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
-    if (date.isValid()) return int(std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(date), 500, 60000));
-    return 500 * (1 << attempts);
+    return HttpClient::retryDelayMs(attempts, retryAfter);
 }
 
 /// 429（Too Many Requests）专用的退避。
@@ -128,8 +109,6 @@ inline int delayMs(int attempts, const QByteArray &retryAfter) {
 ///
 /// 单独开一个函数而不是改 `delayMs()`：其它错误码的退避节奏没有理由跟着变。
 inline int throttleDelayMs(int attempts, const QByteArray &retryAfter) {
-    if (attempts >= 3) return -1;
-    if (!retryAfter.trimmed().isEmpty()) return delayMs(attempts, retryAfter);
-    return int(std::min<qint64>(8000, 2000LL << std::min(attempts, 2)));
+    return HttpClient::throttleDelayMs(attempts, retryAfter);
 }
 } // namespace DownloadRetryPolicy

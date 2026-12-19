@@ -706,6 +706,11 @@ QString versionsUrl(const QString &projectId, const QString &gameVersion,
                     Source source = Source::Modrinth, const QString &apiBase = QString(),
                     int index = -1, int pageSize = -1);
 
+/// CurseForge 单文件接口：`GET {base}/mods/{id}/files/{fileId}`。
+/// 已经知道 `versionId` 时用它直接取那一条，不要拉整张版本列表。
+QString curseForgeFileUrl(const QString &projectId, const QString &fileId,
+                          const QString &apiBase = QString());
+
 /// 「这一串文件各自该换成哪一版」—— `POST {base}/version_files/update`。
 ///
 /// 这个接口就是为它准备的：**一次带一串 sha1**，回"每个 sha1 它那个项目在
@@ -780,6 +785,10 @@ QList<VersionEntry> parseVersions(const QByteArray &json);
 /// 那一发没成的话形状根本不对（错误正文是个对象），`parseVersions` 就是把这一条当"这份不是
 /// 版本清单"处理的。单独有个函数是为了能拿真响应当夹具离线钉住那三处翻译（见 parseVersions）。
 QList<VersionEntry> parseCurseForgeVersions(const QByteArray &json);
+
+/// 解析 CurseForge 单文件接口的答复（`{"data":{...}}`，不是数组）。
+/// 读不懂、没有 `data` 对象或 `data` 不是对象时回空表。
+QList<VersionEntry> parseCurseForgeFile(const QByteArray &json);
 
 /// 按发布日期（`VersionEntry::datePublished`）稳定降序排一份版本列表。
 ///

@@ -23,6 +23,7 @@
 #include <QUrl>
 
 class QNetworkAccessManager;
+class QNetworkReply;
 
 class HttpClient {
 public:
@@ -42,6 +43,9 @@ public:
         QList<QPair<QByteArray, QByteArray>> headers;
         QString networkError;
         bool bodyTooLarge = false;
+        /// Qt 的 `QNetworkReply::NetworkError` 数值（0 = NoError）。诊断只认这个数，
+        /// 不靠被本地化的错误字符串猜是哪一类断连。
+        int errorCode = 0;
         bool ok() const { return status >= 200 && status < 300; }
     };
 
@@ -96,4 +100,24 @@ public:
                       const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
                       int maxBodyBytes = kDefaultMaxBodyBytes,
                       ResponseFormat format = ResponseFormat::Json);
+
+    /// 对瞬时网络失败自动重试的 `send()`：`timeoutMs` 是**整趟**的预算（含排队、
+    /// 每次尝试和退避等待），不会把 15 秒乘成 45 秒。最多 `maxAttempts` 次；
+    /// 4xx、证书失败、超限和取消不重试，429 也不自动重试（限流窗口要等下一次用户动作）。
+    static Reply sendRetrying(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
+                              const QByteArray &body = QByteArray(),
+                              const QByteArray &contentType = QByteArray(),
+                              const QByteArray &bearer = QByteArray(),
+                              int timeoutMs = kDefaultTimeoutMs,
+                              const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
+                              int maxBodyBytes = kDefaultMaxBodyBytes,
+                              ResponseFormat format = ResponseFormat::Json,
+                              int maxAttempts = 3);
+
+    /// HTTP 重试判据的唯一出处（下载重试与限流退避共用）。
+    static bool transientError(int errorCode, int status);
+    static bool sslHandshakeTransient(const QByteArray &errorString);
+    static bool transientReply(const QNetworkReply *reply);
+    static int retryDelayMs(int attempts, const QByteArray &retryAfter);
+    static int throttleDelayMs(int attempts, const QByteArray &retryAfter);
 };
