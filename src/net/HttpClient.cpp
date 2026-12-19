@@ -32,12 +32,9 @@ QByteArray headerValue(const QList<QPair<QByteArray, QByteArray>> &headers,
 }
 
 bool transientHttpReply(const HttpClient::Reply &reply) {
-    // 没有 HTTP 响应时的超时/取消不重试：别的调用方（下载策略）把 TimeoutError 当
-    // 瞬时错误，这里按发送层的约定排除。408/5xx 一律交给 transientError，不误伤
-    // 可能被 Qt 归到 TimeoutError 的 504。
-    if (reply.status <= 0 &&
-        (reply.errorCode == QNetworkReply::TimeoutError ||
-         reply.errorCode == QNetworkReply::OperationCanceledError)) {
+    // 取消及传输超时停在当前尝试。HTTP 408/504 仍按服务端状态码处理。
+    if (reply.errorCode == QNetworkReply::OperationCanceledError ||
+        (reply.status < 400 && reply.errorCode == QNetworkReply::TimeoutError)) {
         return false;
     }
     if (HttpClient::transientError(reply.errorCode, reply.status)) return true;
@@ -156,9 +153,11 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     // 而这里原本只有状态码和正文 —— 加这一行比在别处再写一套 GET 省一份超时与预算的重复。
     result.headers = reply->rawHeaderPairs();
     result.errorCode = int(reply->error());
+    const bool incomplete = result.status >= 200 && result.status < 300 && !result.ok();
+    if (incomplete) result.raw.clear();
     if (format == ResponseFormat::Json) result.json = QJsonDocument::fromJson(result.raw).object();
-    // 拿到 HTTP 响应（哪怕 4xx/5xx）就不算网络错误，只看有没有状态码
-    if (result.status <= 0) {
+    // 保留 HTTP 失败响应的正文。成功状态也可能在正文收完前断开。
+    if (result.status <= 0 || incomplete) {
         result.networkError = reply->errorString();
     }
     reply->deleteLater();

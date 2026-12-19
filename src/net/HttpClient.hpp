@@ -52,7 +52,7 @@ public:
         /// Qt 的 `QNetworkReply::NetworkError` 数值（0 = NoError）。诊断只认这个数，
         /// 不靠被本地化的错误字符串猜是哪一类断连。
         int errorCode = 0;
-        bool ok() const { return status >= 200 && status < 300; }
+        bool ok() const { return status >= 200 && status < 300 && errorCode == QNetworkReply::NoError; }
     };
 
     /// 请求超时。**唯一出处**：登录链和外观接口都用它（15 秒）。

@@ -121,3 +121,4 @@
 2026-12-19｜设置页 Java 版本入口收口｜删掉右上角「Java 管理…」按钮，把 Java 版本改为右侧下拉框（自动选择 / Java 8/11/17/21/25 / 手动路径），下拉框末尾保留管理页入口；选项直接写 `AutoSelect` / `Java/Path`。`mw_check` 全量、`ui_check` 中新增布局断言和截图模块构建通过｜`ui_check` 全量仍在与本次无关的实例列表第二行图标缩进断言上失败。
 2026-12-18｜处理 #217 与 #284｜#217 增加已知写操作后的工具域复用与 `newInformation=false` 提示，评测器增加 `reusedEvidence` / `reusedRepeat` 统计；#284 把无界面安装的 install id、实例、会话、文件清单一并写入下载续传意图，重启后可在补齐文件后补写安装记录与 `resources.install` 撤销备份。core-agent、instances、downloads 与 headless install 用例通过｜#217 的 31 例真实模型基线仍需 API 密钥复跑；#284 的跨进程 UI 续传只用下载检查点与续传收尾用例覆盖。
 2026-12-18｜自查 PR #439（钉死版本的加载器安装不再查可用列表，Forge 版本列表在镜像源档加镜像回退）｜实现与用例无问题，远程 7 项检查全绿后合入 dev；版本号新增路径段校验，镜像回退判据抽成纯函数并有断言｜镜像那份 maven-metadata.xml 与官方逐字节相同（214,390 B、5123 条、sha1 c5595f70…），早先「镜像那份停在 1.18-38.0.17」的前提已不成立；loader.install 不再拦「列表里没有的版本」，不存在的版本由安装器下载 404 报错。
+2026-12-19｜复核 #441 合入 dev 的 CurseForge 请求处理｜Windows CI 四分片覆盖全量非 visual 用例，64/64 通过｜本机假接口返回 HTTP 200 后提前断开，Qt 报 RemoteHostClosedError，智能体仅发一次请求并误报没有可用版本。

@@ -1121,6 +1121,7 @@ version="1.0.0"
         bool dropAll = false;
         bool dropping = false;
         bool dropClockStarted = false;
+        bool truncateNextResponse = false;
         QElapsedTimer dropClock;
         const QByteArray entry = QByteArrayLiteral(
             "{\"id\":12345,\"displayName\":\"7.2.9\","
@@ -1176,10 +1177,15 @@ version="1.0.0"
                     } else {
                         status = 404;
                     }
+                    const qsizetype contentLength = reply.size();
+                    if (truncateNextResponse) {
+                        truncateNextResponse = false;
+                        reply.chop(2);
+                    }
                     socket->write("HTTP/1.1 " + QByteArray::number(status) +
                                   (status == 200 ? " OK" : " Error") +
                                   "\r\nContent-Type: application/json\r\nContent-Length: " +
-                                  QByteArray::number(reply.size()) +
+                                  QByteArray::number(contentLength) +
                                   "\r\nConnection: close\r\n\r\n" + reply);
                     socket->disconnectFromHost();
                 });
@@ -1245,6 +1251,14 @@ version="1.0.0"
                   .arg(retryElapsed)
                   .arg(QString::fromLatin1(requestLines.isEmpty() ? QByteArray()
                                                                   : requestLines.last())));
+
+        requestLines.clear();
+        truncateNextResponse = true;
+        const AgentModPlatform::VersionListResult recovered =
+            AgentModPlatform::listVersions(versionQuery);
+        check(requestLines.size() == 2 && recovered.problem.isEmpty() &&
+                  recovered.versions.size() == 1,
+              "双平台解析：HTTP 200 正文中途断开后重试并读取完整列表", recovered.problem);
 
         AgentModPlatform::TargetQuery targetQuery;
         targetQuery.projectId = QStringLiteral("1380105");
