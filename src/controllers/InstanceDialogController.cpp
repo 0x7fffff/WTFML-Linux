@@ -2244,18 +2244,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 report->setMinimumHeight(180); report->setMaximumHeight(300); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
             });
-    connect(&dialog, &InstanceSettingsDialog::modWebsiteRequested, &dialog,
-            [this](const QString &path) {
-                QString key;
-                if (!m_owner->m_instanceIconController->fileResourceIconKey(path, &key)) return;
-                const auto hit = m_owner->m_resourceHits.value(key);
-                const QUrl url(ResourceCatalog::projectPageUrl(hit.source, ResourceCatalog::Kind::Mod, hit.slug));
-                if (url.scheme() == QStringLiteral("https") && !url.host().isEmpty())
-                    QDesktopServices::openUrl(url);
-                else InlineMessage::information(m_owner->m_ui->overlay(), tr("项目网页"),
-                                                tr("当前资源无可用的项目网址。"));
-            });
-
     // 「更新中心」：紧挨着「检查更新」的那一颗。
     //
     // **和上面那一条相反，这一颗不收页**：它开的那一页（更新中心）自己就是盖在内容区上
@@ -3168,6 +3156,23 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     m_owner->m_instanceReturn = origin;
                 }
                 m_owner->openInstanceFileResource(targetId, pageKey, path);
+            });
+
+    // 「打开项目网页」和详情页走同一张资源身份表；项目 URL 的种类必须跟着那一页走
+    // （资源包/数据包/光影包不能一律按模组拼，否则会打开错的资源页）。
+    connect(&dialog, &InstanceSettingsDialog::fileProjectWebsiteRequested, &dialog,
+            [this](const QString &pageKey, const QString &path) {
+                QString key;
+                if (!m_owner->m_instanceIconController->fileResourceIconKey(path, &key)) return;
+                ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
+                const QString categoryKey = InstanceSettingsDialog::filesDownloadCategoryKey(pageKey);
+                if (categoryKey.isEmpty() || !ResourceCatalog::kindFromCategoryKey(categoryKey, &kind)) return;
+                const auto hit = m_owner->m_resourceHits.value(key);
+                const QUrl url(ResourceCatalog::projectPageUrl(hit.source, kind, hit.slug));
+                if (url.scheme() == QStringLiteral("https") && !url.host().isEmpty())
+                    QDesktopServices::openUrl(url);
+                else InlineMessage::information(m_owner->m_ui->overlay(), tr("项目网页"),
+                                                tr("当前资源无可用的项目网址。"));
             });
 
     // 右键菜单「复制地址」⇒ 把**完整的**地址放进剪贴板（和「隐藏服务器地址」开不开无关），

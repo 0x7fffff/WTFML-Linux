@@ -10095,15 +10095,19 @@ Reports may not exist if the process was force-stopped or exited before generati
             <translation>No data directory specified; operation didn't continue.</translation>
         </message>
         <message>
-            <source>此数据目录已被另一个启动器占用，请先关闭该窗口。
+            <source>此数据目录已被另一个启动器占用。
 %1
 
-如确认没有其他启动器在运行（上次为崩溃或强制结束），请删除此文件后重试：
+找不到启动器窗口时，请在任务栏右下角的系统托盘（含隐藏图标）找到 WTFML，右键选择「打开完整界面」。
+
+若确认启动器已退出，且上次因崩溃或强制结束留下了锁文件，可删除此文件后重试：
 %2</source>
-            <translation>This data directory is in use by another launcher. Close that window first.
+            <translation>This data directory is in use by another launcher.
 %1
 
-If you're sure no other launcher is running (the previous one crashed or was force-stopped), delete this file and try again:
+If you can't find the launcher window, look for WTFML in the Windows system tray, including hidden icons. Right-click WTFML and select Open full window.
+
+If the launcher has closed and left a lock file after a crash or forced exit, you can delete this file and try again.
 %2</translation>
         </message>
         <message>
@@ -20260,8 +20264,8 @@ Delete it?</translation>
             <translation>This server requires Java %1; using %2 on launch.</translation>
         </message>
         <message>
-            <source>启动服务端 %1：%2 个模组、存档 %3 MB，停止时最多等待 %4 秒。</source>
-            <translation>Starting server %1: %2 mods, world %3 MB, stop timeout %4 s.</translation>
+            <source>启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。</source>
+            <translation>Starting server %1: %2 mods, world %3, stop timeout %4 s.</translation>
         </message>
         <message>
             <source>正在等待服务端就绪…</source>
@@ -22696,6 +22700,14 @@ Exit details: %4
         <message>
             <source>模组显示名</source>
             <translation>Mod display name</translation>
+        </message>
+        <message>
+            <source>中文名 · 原名（仅搜索结果）</source>
+            <translation>Chinese · Original (search results only)</translation>
+        </message>
+        <message>
+            <source>控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。</source>
+            <translation>Sets mod names in search results, on detail pages, and in instance lists. The first option keeps the original name on detail pages and the filename in instance lists.</translation>
         </message>
         <message>
             <source>垃圾回收器</source>
@@ -33588,6 +33600,10 @@ Wait a minute or two and retry.</translation>
     <context>
         <name>ResourcePageController</name>
         <message>
+            <source>此资源仅支持快照版，勾选「显示快照版」查看。</source>
+            <translation>This project only supports snapshots. Select “Show snapshots” to view them.</translation>
+        </message>
+        <message>
             <source>正在打开 %1。</source>
             <translation>Opening %1.</translation>
         </message>
@@ -34145,8 +34161,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>The world folder is created on first launch.</translation>
         </message>
         <message>
-            <source>目录：%1/（%2 MB）。</source>
-            <translation>Folder: %1/ (%2 MB).</translation>
+            <source>目录：%1/（%2）。</source>
+            <translation>Folder: %1/ (%2).</translation>
         </message>
         <message>
             <source>目录：%1/。</source>
@@ -35369,6 +35385,10 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>ServerSettingsPage</name>
+        <message>
+            <source>请选择版本</source>
+            <translation>Choose a version</translation>
+        </message>
         <message>
             <source>添加世界</source>
             <translation>Add world</translation>

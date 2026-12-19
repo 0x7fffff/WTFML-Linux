@@ -276,6 +276,13 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setSection(ServerSettingsPage::Section::Overview);
     refresh();
     const auto info = ServerRegistry::readMeta(serverId);
+    // 头部和体检用的是 `ServerRegistry::describe()` 扫出来的事实（目录里能认出来的类型 /
+    // 版本也算）；升级页原来只读原始 meta，迁移进来、没有 meta 的服务端因此拿不到加载器
+    // token，版本列表永远停在空白。这里统一用扫盘后的那一份，meta 只补 Java/内存等设置。
+    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
+    const QString upgradeGame = entry.gameVersion.isEmpty() ? info.gameVersion : entry.gameVersion;
+    const QString upgradeLoader = entry.loaderVersion.isEmpty() ? info.loaderVersion : entry.loaderVersion;
+    const QString upgradeBuild = entry.buildId.isEmpty() ? info.buildId : entry.buildId;
     m_page->setJavaRuntimeChoices({});
     m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole});
     m_page->setWorlds({}, {}, {});
@@ -284,12 +291,12 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_owner.refreshServerPlayers();
     m_owner.refreshServerContent();
     if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
-    const auto defaultTargets = m_owner.m_versionManager->upgradeGameVersions({info.gameVersion}, false);
+    const auto defaultTargets = m_owner.m_versionManager->upgradeGameVersions({upgradeGame}, false);
     const QString defaultTarget = defaultTargets.value(0);
-    m_upgradePicker->resetUpgrade(info.flavorKnown ? ServerInstall::flavorToken(info.flavor) : QString(), defaultTarget);
-    m_page->setUpgradeFields(defaultTarget, defaultTarget.isEmpty() ? QString() : info.loaderVersion,
-                             info.installerVersion, defaultTarget.isEmpty() ? QString() : info.buildId,
-                             info.flavorKnown && !info.gameVersion.isEmpty());
+    m_upgradePicker->resetUpgrade(ServerInstall::flavorToken(entry.flavor), defaultTarget);
+    m_page->setUpgradeFields(defaultTarget, defaultTarget.isEmpty() ? QString() : upgradeLoader,
+                             info.installerVersion, defaultTarget.isEmpty() ? QString() : upgradeBuild,
+                             entry.installed && !upgradeGame.isEmpty());
 
     // 开页要说清 `ownerTab`、并且**先切过去**（见 `OverlayHost::showPage` 那段）：这一页
     // 是从服务端列表上开出来的，那一位就是"实例"这一颗。
@@ -371,7 +378,7 @@ void ServerSettingsPageController::refresh() {
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     QString identity = ServerInstall::flavorName(entry.flavor);
     if (!entry.gameVersion.isEmpty()) identity += QStringLiteral(" · Minecraft ") + entry.gameVersion;
-    if (!entry.loaderVersion.isEmpty()) identity += QLatin1String(" · ") + entry.loaderVersion;
+    if (!entry.loaderVersion.isEmpty()) identity += QStringLiteral(" · ") + entry.loaderVersion;
     page->setServerIdentity(entry.name.isEmpty() ? serverId : entry.name,
                             serverHeaderIcon(serverId, entry.iconPath), identity);
     using Flavor = ServerInstall::Flavor;
@@ -897,12 +904,20 @@ void ServerSettingsPageController::createUpgradeCopy() {
     const auto entry = ServerRegistry::describe(id);
     QString problem;
     auto info = ServerRegistry::readMeta(id, &problem);
-    if (!problem.isEmpty() || !info.flavorKnown || !ServerWriteGuard::acquire(id, &problem)) {
+    if (!problem.isEmpty() || !entry.installed) {
+        if (problem.isEmpty()) problem = entry.note;
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"), problem);
         return;
     }
+    if (!ServerWriteGuard::acquire(id, &problem)) {
+        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"), problem);
+        return;
+    }
+    // 用户这次升级就是按当前能认出来的类型建的副本；把类型写实，不把"猜的"带进新服务端。
+    info.flavor = entry.flavor;
+    info.flavorKnown = true;
     ServerInstall::Request request;
-    request.flavor = info.flavor;
+    request.flavor = entry.flavor;
     request.gameVersion = m_page->upgradeVersion();
     request.loaderVersion = m_page->upgradeLoader();
     request.installerVersion = m_page->upgradeInstaller();

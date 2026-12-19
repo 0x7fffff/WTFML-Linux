@@ -24,6 +24,7 @@
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tools/FileHash.hpp"
 #include "util/SecretRedactor.hpp"
 #include "agent/AgentInstanceLock.hpp"
 #include "util/AppPaths.hpp"
@@ -178,10 +179,10 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const int mods = m_owner.countServerMods(entry.dirPath);
     const qint64 worldBytes = m_owner.serverWorldBytes(entry.dirPath);
     const int gracefulMs = ServerRun::gracefulStopMs(mods, worldBytes);
-    m_owner.appendLog(MainWindow::tr("启动服务端 %1：%2 个模组、存档 %3 MB，停止时最多等待 %4 秒。")
+    m_owner.appendLog(MainWindow::tr("启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。")
                   .arg(shown)
                   .arg(mods)
-                  .arg(worldBytes / (1024 * 1024))
+                  .arg(FileHash::fileSizeText(worldBytes))
                   .arg(gracefulMs / 1000));
     if (!plan.note.isEmpty()) {
         // 那一档自己的补充说明（"第一趟要联网""入口是两张参数文件"…）——**唯一出处**，

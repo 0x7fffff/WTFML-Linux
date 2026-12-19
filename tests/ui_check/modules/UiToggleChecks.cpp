@@ -36,8 +36,8 @@ int UiToggleChecks(InstanceSettingsDialog &dialog, const QString &modsDir) {
             return rowsWith(key, false) > 0;
         };
         check(hasToggle(QStringLiteral("mod")) && !hasToggle(QStringLiteral("resourcepack")) &&
-                  hasToggle(QStringLiteral("shader")),
-              "★ U10d 文件改名开关仅用于模组和光影；资源包改用 options.txt 启用顺序管理");
+                  !hasToggle(QStringLiteral("shader")),
+              "★ U10d 文件改名开关仅用于模组；资源包走 options.txt，光影一次只能启用一个");
         check(!hasToggle(QStringLiteral("datapack")) &&
                   !hasToggle(QStringLiteral("schematic")) && !hasToggle(QStringLiteral("save")),
               "★ U10d 数据包 / 原理图 / 存档**没有**「启用·禁用」（改了名也不会生效，"

@@ -30,6 +30,7 @@
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
+#include "DesignDefaults.hpp"
 #include "MainWindowUI.hpp"
 #include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
@@ -360,6 +361,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_contentTree->setAllColumnsShowFocus(true);
         m_contentTree->setSelectionMode(QAbstractItemView::SingleSelection);
         m_contentTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        // 和客户端文件列表同一套选中行：整行一块内缩圆角淡底（不是按列断开的矩形）。
+        m_contentTree->setItemDelegate(new DesignDefaults::RowDelegate(m_contentTree));
+        m_contentTree->setProperty(DesignDefaults::fileRowBlockProperty(), true);
+        m_contentTree->setMouseTracking(true);
         m_contentTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         m_contentTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         m_contentTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -831,7 +836,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_upgradeShowSnapshots->setObjectName(QStringLiteral("serverUpgradeShowSnapshots"));
         connect(m_upgradeShowSnapshots, &QCheckBox::toggled, this, &ServerSettingsPage::upgradeSnapshotVisibilityChanged);
         m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"), m_upgradeShowSnapshots);
-        m_upgradeVersion->setPlaceholderText(QCoreApplication::translate("QObject", "请选择 Minecraft 版本"));
+        m_upgradeVersion->setPlaceholderText(MainWindowUI::loaderVersionFetchingText());
         m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
         m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
         m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
@@ -1063,7 +1068,16 @@ void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bo
 void ServerSettingsPage::setUpgradeGameVersions(const QStringList &values) {
     const QString previous = upgradeVersion();
     setUpgradeChoices(UpgradeField::Game, values);
+    if (!values.isEmpty()) setUpgradeGamePlaceholder(upgradeGamePromptText());
     if (upgradeVersion() != previous) emit upgradeVersionEdited();
+}
+
+void ServerSettingsPage::setUpgradeGamePlaceholder(const QString &text) {
+    if (m_upgradeVersion != nullptr) m_upgradeVersion->setPlaceholderText(text);
+}
+
+QString ServerSettingsPage::upgradeGamePromptText() {
+    return QCoreApplication::translate("ServerSettingsPage", "请选择版本");
 }
 
 void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
