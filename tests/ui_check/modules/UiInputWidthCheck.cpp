@@ -182,6 +182,10 @@ int UiInputWidthCheck(QApplication &app) {
             auto *displayNames = download ? download->findChild<QComboBox *>(QStringLiteral("modNameModeCombo")) : nullptr;
             check(fileNames && fileNames->count() == 5 && displayNames && displayNames->count() == 4,
                   "Download settings contain both mod naming controls", tag);
+            check(displayNames && displayNames->itemData(0) == QStringLiteral("default") &&
+                      displayNames->itemText(0).contains(QChar(0x00b7)) &&
+                      !displayNames->accessibleDescription().isEmpty(),
+                  "Mod names explain their default display style and keep the stored option", tag);
             if (fileNames) {
                 reveal(fileNames);
                 pump();

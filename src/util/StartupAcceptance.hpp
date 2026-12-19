@@ -109,7 +109,10 @@ inline void dismissRefusal(const Context &context) {
         const bool shown = dialog != nullptr;
         const bool shot = shown && dialog->grab().save(context.root + "/refusal-" + QString::number(QCoreApplication::applicationPid()) + ".png");
         record(context, {{"refused", true}, {"dialogShown", shown}, {"screenshot", shot}});
-        if (auto *ok = dialog ? dialog->findChild<QAbstractButton *>(QStringLiteral("inlineMessageButton0")) : nullptr) ok->click();
+        // 退出提示窗，保留占用该目录的测试进程及其锁文件。
+        if (auto *exitButton = dialog ? dialog->findChild<QAbstractButton *>(QStringLiteral("inlineMessageButton1")) : nullptr) {
+            exitButton->click();
+        }
     });
 }
 inline void attach(const Context &context, QWidget &window) {
