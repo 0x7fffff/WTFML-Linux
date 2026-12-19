@@ -201,7 +201,7 @@ public:
                 button->setMinimumWidth(kPanelActionTextWidth);
             } else {
                 button->setIcon(QIcon(action.icon));
-                button->setIconSize(action.icon.size());
+                button->setIconSize(action.icon.deviceIndependentSize().toSize());
                 button->setFixedSize(MainWindowUI::bottomBarPanelActionSize(),
                                      MainWindowUI::bottomBarPanelActionSize());
                 // 只有图标那几颗是**自己的边长**（22）—— 得报一句，不然会被
@@ -1236,7 +1236,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskSummaryButton->setToolTip(MainWindowUI::taskSummaryTip());
     applyBottomBarButtonStyle(taskSummaryButton, bottomBar->palette());
 
-    // 里面一列两样：上面"标题 + 右边那句小字 + 箭头"，下面那根进度条。
     // 左边是任务中心图标（进度环），和导航项 / 运行状态 / 工具箱同一套 20 / 14 的间距。
     auto *taskCard = new QHBoxLayout(taskSummaryButton);
     taskCard->setContentsMargins(MainWindowUI::bottomBarRailRowInset(), 8,
@@ -1247,12 +1246,11 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     auto *taskTextBox = new QWidget(taskSummaryButton);
     taskTextBox->setObjectName(QStringLiteral("taskSummaryText"));
     taskTextBox->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    QVBoxLayout *taskLayout = new QVBoxLayout(taskTextBox);
+    auto *taskLayout = new QGridLayout(taskTextBox);
     taskLayout->setContentsMargins(0, 0, 0, 0);
-    taskLayout->setSpacing(0);
-    QHBoxLayout *taskTextRow = new QHBoxLayout();
-    taskTextRow->setContentsMargins(0, 0, 0, 0);
-    taskTextRow->setSpacing(MainWindowUI::bottomBarChevronSpacing());
+    taskLayout->setVerticalSpacing(0);
+    taskLayout->setHorizontalSpacing(MainWindowUI::bottomBarChevronSpacing());
+    taskLayout->setColumnStretch(1, 1);
 
     // 「还没看过的一次失败」那颗红点：**收起来的**（布局里宽度是 0，所以不显示的时候
     // 右边那几样不会跟着挪）。它是个真控件，不是拼进文字里的字符 —— 图的颜色得能跟着
@@ -1262,7 +1260,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskFailureDot->setFixedSize(MainWindowUI::taskCenterPanelFailureDotSize(),
                                  MainWindowUI::taskCenterPanelFailureDotSize());
     taskFailureDot->hide();
-    taskTextRow->addWidget(taskFailureDot, 0, Qt::AlignVCenter);
+    taskLayout->addWidget(taskFailureDot, 0, 0, Qt::AlignVCenter);
 
     statusLabel = new ElidedLabel(taskSummaryButton);
     statusLabel->setObjectName(statusLabelName());
@@ -1276,11 +1274,8 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // NOTE: 它是 ElidedLabel（**不是**普通 QLabel）：中间那格比这句长的时候（任务标题长、
     // 窗口窄）普通 QLabel 是**硬裁**的 —— 最后一个字被切掉一半就杵在那儿。
     // 超出去的部分由它自己截成省略号。上下两个宽度一夹，布局就钉死了。
-    taskTextRow->addWidget(statusLabel, 0, Qt::AlignVCenter);
-
-    // 弹簧摆在**标题和小字之间**（不是小字右边）：要的是「在**右侧**写'另有 2 项'」，
-    // 而标题那一格有自己的上限（320），弹簧在中间才把那句小字推到右边去。
-    taskTextRow->addStretch(1);
+    statusLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    taskLayout->addWidget(statusLabel, 0, 1, 1, 2);
 
     // 「另有 N 项」那句小字。宽度封顶（`taskExtraTextWidth()`）—— 它要是能被一句长话顶宽，
     // 中间那格就会把旁边那颗按钮挤走（E5 那一段量的就是这件事）。
@@ -1299,16 +1294,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     }
     // 这一格不再挂朝上的小箭头：它离那句状态隔了大半条底栏，看上去是一个不知所指的「^」。
     // 整格本身就是按钮（悬停有底色、有提示），点开任务中心不靠那颗箭头提示。
-    taskLayout->addLayout(taskTextRow);
-
-    // 下面那一行：自绘的细轨道 + 右边一格百分比（底栏 / 面板 / 详情页三处统一到
-    // 同一条自绘组件上）。条**不自己画数**（`TaskProgressBar` 只管画轨道）—— 所以数挪到
-    // 它右边这一格里，和任务详情页那一行（条在左、数在右）同构。
-    auto *taskProgressRow = new QHBoxLayout();
-    taskProgressRow->setContentsMargins(0, 0, 0, 0);
-    taskProgressRow->setSpacing(8);
-    taskProgressRow->addWidget(taskExtraLabel, 0, Qt::AlignVCenter);
-    taskProgressRow->addStretch(1);
+    taskLayout->addWidget(taskExtraLabel, 1, 2, Qt::AlignRight | Qt::AlignVCenter);
     progressBar = new TaskProgressBar(taskSummaryButton);
     progressBar->setObjectName(progressBarName());
     progressBar->setRange(0, 100);
@@ -1334,15 +1320,12 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
         pctFont = Theme::textFont(pctFont, Theme::TextRole::Caption);
         taskPercentLabel->setFont(pctFont);
     }
-    // 等宽数字、按「100%」定宽右对齐：数字跳的时候这一格不伸缩。
+    // 标题与百分比共用起始列，未读失败圆点出现时两行一起让位。
     Theme::tabularDigits(taskPercentLabel);
-    taskPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    taskPercentLabel->setFixedWidth(
-        taskPercentLabel->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
-    taskProgressRow->addWidget(taskPercentLabel, 0, Qt::AlignVCenter);
-    taskLayout->addLayout(taskProgressRow);
+    taskPercentLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    taskLayout->addWidget(taskPercentLabel, 1, 1);
 
-    // 一开始一项任务都没有：那一句占位话「任务中心」+ 那枚环（图标轨里它就是任务中心
+    // 一开始一项任务都没有：占位文字「无任务」和进度环（图标轨里它就是任务中心
     // 图标，展开态也留着，和另外两颗入口对齐）。
     // 产品里 MainWindow 每次重画底栏都会摆一份真的进来（updateBottomBar()），
     // 这里这个初值管的是**还没被谁摆过**的时候（独立构造 MainWindowUI 的地方吃它）。
@@ -2142,7 +2125,7 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
     const bool attention = MainWindowUI::taskSummaryShowsAttentionCount(summary);
     // ---------- 那一行字 ----------
     // 占位那一档（一项任务都没有）用调色板里的 PlaceholderText：要的是**低强调度**
-    // 的一句「任务中心」，和"真有一件事在跑"的标题不能长成一个样子。有需要处理的
+    // 的一句「无任务」，和"真有一件事在跑"的标题不能长成一个样子。有需要处理的
     // 任务时那句不再是占位话，改用正文色。
     //
     // NOTE: 色的底取 `QApplication::palette()`，不取这个标签自己的 —— 它装在一颗挂了
@@ -2200,8 +2183,8 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
         }
     }
 
-    // ---------- 下面那一行（条 + 右边那个数） ----------
-    // 右边那格百分比是**低强调度**的（和那句「另有 N 项」一个待遇），色的底取应用那一份
+    // ---------- 第二行的进度 ----------
+    // 百分比与「另有 N 项」同样使用低强调度文字色，色的底取应用那一份
     // （理由同上面 statusLabel 那段：这一格装在一颗挂着 QSS 的按钮里）。
     if (taskPercentLabel != nullptr) {
         QPalette pctPalette = QApplication::palette();
@@ -2289,7 +2272,7 @@ void MainWindowUI::setRunPanelAvailable(bool available) {
         return;
     }
     m_runPanelAvailable = available;
-    // 点不动的那一格仍收鼠标：悬停要能显示「无任务」（图标轨里这一格没有字，靠它说明状态）。
+    // 点不动的那一格仍收鼠标，便于在图标轨里悬停查看「未运行」。
     // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉悬停 / 按下底色。
     // 不用 setEnabled：那会让里面的字跟着变灰；焦点策略也不随状态变。
     runStateButton->setProperty("wtfmlIdle", !available);

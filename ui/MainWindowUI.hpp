@@ -1913,9 +1913,9 @@ public:
     /// NOTE: 判据里**"正在启动"也算有** —— 那一段里会话已经在 `runningGames()` 里了
     /// （见 MainWindow::updateBottomBar() 里三态那段注释），所以黄灯那一档点得开。
     ///
-    /// NOTE: "点不开"不是 `setEnabled(false)`：那一格里「无任务」是给人看的状态，按钮一
+    /// NOTE: "点不开"不是 `setEnabled(false)`：那一格里「未运行」是给人看的状态，按钮一
     /// 灰，装在它里面的字会跟着进 Disabled 调色板一起变暗。做法是 toggleBottomBarPanel() 里
-    /// 把住、指针不变手型、悬停 / 按下不换底色；悬停提示写「无任务」。
+    /// 把住、指针不变手型、悬停 / 按下不换底色；悬停提示写「未运行」。
     void setRunPanelAvailable(bool available);
     bool runPanelAvailable() const { return m_runPanelAvailable; }
     /// 轨底运行状态那一格里的进程数（客户端、服务端合计，0 = 空闲）。**由 MainWindow 每次重画底栏时给。**
@@ -2074,18 +2074,14 @@ public:
     static int bottomBarPanelTextWidth() { return 180; }
     /// 行首那个图标的边长（像素）。和底栏头像一个量级，比字大一号。
     static int bottomBarPanelIconSize() { return 24; }
-    /// 行尾**图标按钮**的边长（像素）：里面装着下面那个图形，剩下的是点击范围 ——
-    /// 点不中的按钮等于没有（22 减 14 剩下的 8 px 就是那一圈）。
+    /// 行尾图标按钮的边长，包含图形和周围的点击范围。
     static int bottomBarPanelActionSize() { return 22; }
-    /// 行尾图标按钮里那个图形的边长（像素）。**唯一出处**：MainWindow 按它去要字形
-    /// （VersionIcons::power() / gear()），按钮再按图形的实际大小设 iconSize ——
-    /// 两边各写一个数字的结果是"图标被拉变形"或者"按钮里空一圈"。
-    static int bottomBarPanelActionIconSize() { return 14; }
+    /// 行尾线条图标的逻辑边长。
+    static int bottomBarPanelActionIconSize() { return 16; }
     static QString runStateLabelName() { return QStringLiteral("runStateLabel"); }
     static QString runStateDetailLabelName() { return QStringLiteral("runStateDetailLabel"); }
     static QString progressBarName() { return QStringLiteral("progressBar"); }
-    /// 那根条右边那一格里的百分比（「42%」）：条自绘、不自己画数，数在
-    /// 条右边这一格。
+    /// 任务标题下方的百分比（「42%」）。
     static QString taskPercentLabelName() { return QStringLiteral("taskPercentLabel"); }
     static QString statusLabelName() { return QStringLiteral("statusLabel"); }
 
@@ -2140,7 +2136,7 @@ public:
     void setBottomBarTaskSummary(const BottomBarTaskSummary &summary);
 
     /// 一项任务都没有时那一格写什么。
-    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "任务中心"); }
+    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "无任务"); }
     /// 有需要处理的任务、又没有活动任务可显示时那一格写什么。
     static QString taskSummaryAttentionText(int count) {
         return QCoreApplication::translate("MainWindowUI", "%1 个任务需要处理").arg(count);
@@ -3366,7 +3362,7 @@ public:
     /// NOTE: 这句话**不写死「实例」**：服务端也住在同一台机器上，说「暂无运行实例」会让
     /// 起了服务端的人以为那句在说"什么也没在跑"。字宽也只到 `bottomBarRunStateTextWidth()`
     /// 那一档（再长就被截成省略号）。
-    static QString runStateNotRunningText() { return QCoreApplication::translate("MainWindowUI", "无任务"); }
+    static QString runStateNotRunningText() { return QCoreApplication::translate("MainWindowUI", "未运行"); }
     /// 有实例异常退出、而且账上那一项还没处理掉时那一行写什么。
     static QString runStateErrorText() { return QCoreApplication::translate("MainWindowUI", "异常退出"); }
     /// 正在启动时那一行：`<实例名>启动中...`。
@@ -3909,7 +3905,7 @@ public:
     QLabel *getAccountTypeLabel() const { return accountTypeLabel; }
     // 进度只出现在底栏中间那一格，不进日志
     QProgressBar *getProgressBar() const { return progressBar; }
-    /// 那根条右边那一格里的百分比（「42%」）。测不出百分比时它是**藏着的**（和条一起）。
+    /// 任务标题下方的百分比，测不出总量时隐藏。
     QLabel *getTaskPercentLabel() const { return taskPercentLabel; }
     QLabel *getStatusLabel() const { return statusLabel; }
     // 底栏左侧：第一行是状态正文（它左边还有一枚运行图标），第二行是实例名
@@ -4234,7 +4230,7 @@ private:
     /// 自绘进度条（`ui/TaskProgressBar`）。**声明成基类指针**：`getProgressBar()` 照旧回
     /// `QProgressBar *`，测试那边按那个类型找。
     TaskProgressBar *progressBar = nullptr;
-    /// 那根条右边那一格里的百分比（「42%」）—— 条自己不画数（见 `TaskProgressBar.hpp`）。
+    /// 任务标题下方的百分比。
     QLabel *taskPercentLabel = nullptr;
     QLabel *statusLabel = nullptr;
     /// 最近一次摆进底栏的任务摘要：换主题时按它重染一遍（那几样字色取的是当时的调色板）。

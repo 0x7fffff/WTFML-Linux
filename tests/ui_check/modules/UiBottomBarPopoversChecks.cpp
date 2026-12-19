@@ -90,8 +90,15 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                     game.subtitle = QStringLiteral("已运行 12 分钟");
                     const QColor ink(Qt::black);
                     MainWindowUI::PanelAction power;
-                    power.icon = VersionIcons::power(MainWindowUI::bottomBarPanelActionIconSize(),
-                                                     ink);
+                    const int iconSide = MainWindowUI::bottomBarPanelActionIconSize();
+                    power.icon = QPixmap(iconSide * 2, iconSide * 2);
+                    power.icon.fill(Qt::transparent);
+                    power.icon.setDevicePixelRatio(2);
+                    {
+                        QPainter painter(&power.icon);
+                        VersionIcons::paintLine(painter, QStringLiteral("process-power"),
+                                                QRectF(0, 0, iconSide, iconSide), ink, 2.0);
+                    }
                     power.tooltip = QStringLiteral("关闭这个实例");
                     MainWindowUI::PanelAction gear;
                     gear.icon = VersionIcons::gear(MainWindowUI::bottomBarPanelActionIconSize(),
@@ -215,6 +222,9 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 check(powerBtn != nullptr && powerBtn->text().isEmpty() &&
                           !powerBtn->icon().isNull(),
                       "I4 行尾画的是**图标**不是字（给了 icon 就不画 text）");
+                const int iconSide = MainWindowUI::bottomBarPanelActionIconSize();
+                check(powerBtn != nullptr && powerBtn->iconSize() == QSize(iconSide, iconSide),
+                      "I4 二倍像素密度下图标仍使用统一的逻辑边长");
                 check(powerBtn != nullptr && !powerBtn->toolTip().isEmpty(),
                       "I4 电源那颗带一句能看懂的说明（一个电源符号说不清点了会把游戏杀掉）",
                       powerBtn != nullptr ? powerBtn->toolTip() : QStringLiteral("<没找到>"));
@@ -654,7 +664,7 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 check(!ui.runPanelAvailable() &&
                           runBtn->toolTip() == MainWindowUI::runStateNotRunningText(),
                       "I4 被告知「没有实例在跑」之后：这一格点不开、"
-                      "悬停提示换成「无任务」",
+                      "悬停提示换成「未运行」",
                       describe());
 
                 runBtn->click();

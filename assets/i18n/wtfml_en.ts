@@ -24101,6 +24101,10 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>No tasks</translation>
         </message>
         <message>
+            <source>未运行</source>
+            <translation>Not running</translation>
+        </message>
+        <message>
             <source>异常退出</source>
             <translation>Crashed</translation>
         </message>

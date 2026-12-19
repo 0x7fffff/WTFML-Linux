@@ -23,8 +23,7 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
         check(status != nullptr && extra != nullptr && progress != nullptr && cell != nullptr,
               "E4 中间那格的几块控件都在（那句话 / 「另有 N 项」 / 进度条 / 整格那颗按钮）");
         check(percent != nullptr,
-              "E4 底下那一行右边那一格百分比在（那根条自己不再画数了 —— 画上去的话它会顶着"
-              "「另有 N 项」的位置，而且缩起来的时候比条还长）");
+              "E4 标题下方有独立的百分比标签");
         // 这一处必须是**自绘的那一支**：按 objectName 找得到基类不代表换过 ——
         // 原生的 `QProgressBar` 也找得到，画出来是 Fusion 那个方块头 + 默认那圈描边。
         check(progressSelfDrawn != nullptr,
@@ -77,18 +76,17 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                   MainWindowUI::taskSummaryNoTaskText() + QStringLiteral(" / ") +
                       MainWindowUI::taskSummaryTip());
 
-            // ---- ② 一项都没有：占位话「任务中心」+ 环留着当图标 ----
+            // ---- ② 一项都没有：占位文字与进度环 ----
             ui.setBottomBarTaskSummary(Summary());
             QApplication::processEvents();
-            check(status->text() == MainWindowUI::taskSummaryNoTaskText(),
-                  "E4 一项任务都没有：摆那句「任务中心」", status->text());
+            check(status->text() == QStringLiteral("无任务")
+                      && MainWindowUI::runStateNotRunningText() == QStringLiteral("未运行"),
+                  "E4 任务和进程使用各自的空状态文案", status->text());
             check(progress->isVisible() && progress->minimum() == 0 && progress->maximum() == 100,
                   "E4 一项任务都没有：那枚环留着当任务中心图标，停在不转的空环上");
             check(!extra->isVisible(), "E4 一项任务都没有：右边那句「另有 N 项」也不占地方");
-            // 要求是"不显示空进度条" —— 那一行右边那个数**跟着一起收**，不是把它
-            // 清成空串还占着地方（占着地方 = 那一行的高度还在，底下那根条却没了）。
             check(percent != nullptr && !percent->isVisible() && percent->text().isEmpty(),
-                  "★ E4 一项任务都没有：右边那格百分比也收起来（整行都不留）",
+                  "★ E4 一项任务都没有时隐藏百分比",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
 
             // ---- ③ 有一件事在跑：标题原样 + 进度条是**确定态** ----
@@ -107,8 +105,17 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
             // 两边各拼一遍的话，同一件事在这两处会写出不一样的写法来。
             check(percent != nullptr && percent->isVisible() &&
                       percent->text() == MainWindowUI::taskCenterPercentText(42),
-                  "★ E4 有百分比时右边那格写着那个数（和面板那一行同一个出处）",
+                  "★ E4 第二行显示百分比（和面板里的文案相同）",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
+            const auto percentUnderTitle = [cell, status, percent] {
+                if (!percent || !percent->isVisible() || !percent->alignment().testFlag(Qt::AlignLeft)) {
+                    return false;
+                }
+                const QPoint titleAt = status->mapTo(cell, status->contentsRect().topLeft());
+                const QPoint percentAt = percent->mapTo(cell, percent->contentsRect().topLeft());
+                return percentAt.x() == titleAt.x() && percentAt.y() > titleAt.y();
+            };
+            check(percentUnderTitle(), "E4 百分比位于任务标题下方，两行左边线一致");
 
             // ---- ④ 测不出百分比：不确定态（绝不编一个数出来） ----
             Summary unknown;
@@ -122,7 +129,7 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                   QStringLiteral("%1..%2").arg(progress->minimum()).arg(progress->maximum()));
             // 测不出总量时**一个数都不许写**：编一个"0%"比不写更坏。
             check(percent != nullptr && !percent->isVisible() && percent->text().isEmpty(),
-                  "★ E4 测不出百分比时右边那格**空着**（绝不编一个 0%）",
+                  "★ E4 测不出百分比时隐藏标签",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
 
             // ---- ⑤ 「另有 N 项」 ----
@@ -133,6 +140,7 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
             check(extra->isVisible() && extra->text() == MainWindowUI::taskSummaryMoreText(2),
                   "E4 除了正显示的这项还有别的在跑时，右边写「另有 2 项」",
                   extra->text());
+            check(percentUnderTitle(), "E4 显示额外任务数量时百分比仍和标题左对齐");
 
             // ---- ⑥ 进度环 / 摘要按钮悬停提示（展开 & 导航轨折叠） ----
             Summary detailed;

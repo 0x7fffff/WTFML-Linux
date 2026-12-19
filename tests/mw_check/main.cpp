@@ -2789,12 +2789,12 @@ int main(int argc, char *argv[]) {
 
         QLabel *runMark = window.findChild<QLabel *>(MainWindowUI::runStateMarkName());
         if (runState != nullptr && runDetail != nullptr && runMark != nullptr) {
-            // 这个进程里没起过游戏：轨底那一格常驻（进程起停时轨上不增减元素），写「无任务」。
+            // 这个进程里没起过游戏：轨底那一格常驻（进程起停时轨上不增减元素），写「未运行」。
             QPushButton *runButton =
                 window.findChild<QPushButton *>(MainWindowUI::runStateButtonName());
             check(runButton != nullptr && !runButton->isHidden() &&
                       runState->text() == MainWindowUI::runStateNotRunningText(),
-                  "没有进程在跑时轨底运行状态那一格照旧在，写「无任务」", runState->text());
+                  "没有进程在跑时轨底运行状态那一格照旧在，写「未运行」", runState->text());
             check(runState->text() != MainWindowUI::runStateRunningCountText(1) &&
                       runState->text() != MainWindowUI::runStateRunningCountText(2),
                   "（不会说成「%1 个进程运行中」）",

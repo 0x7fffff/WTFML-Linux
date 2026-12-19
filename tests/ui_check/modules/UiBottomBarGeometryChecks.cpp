@@ -125,12 +125,13 @@ int UiBottomBarGeometryChecks(MainWindowUI &ui, QFrame * &bar) {
                       .arg(runDetail->mapTo(bar, runDetail->rect().center()).y()));
             // 第二行按图标那一段**实际**宽度缩进，两行文字的左边对齐。
             const int markBand = runLeft - markLeft;
-            check(runDetail->mapTo(bar, QPoint(0, 0)).x() == runLeft &&
+            const int runDetailTextLeft = runDetail->mapTo(bar, runDetail->contentsRect().topLeft()).x();
+            check(runDetailTextLeft == runState->mapTo(bar, runState->contentsRect().topLeft()).x() &&
                       runDetail->contentsMargins().left() == markBand,
                   "第二行按图标那一段实际宽度缩进，两行文字的左边对齐",
                   QStringLiteral("第一行 x=%1 / 第二行 x=%2 / 缩进 %3 px / 图标段 %4 px")
                       .arg(runLeft)
-                      .arg(runDetail->mapTo(bar, QPoint(0, 0)).x())
+                      .arg(runDetailTextLeft)
                       .arg(runDetail->contentsMargins().left())
                       .arg(markBand));
             // 这一格的宽度预算要**对得上**：左边内边距 + 图标段 + 文字宽 + 右边内边距 = 整格。

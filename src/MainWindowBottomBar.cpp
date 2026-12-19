@@ -245,7 +245,7 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
 }
 
 /// 底栏左下那一格（运行状态）整个重画一遍 —— 运行图标的颜色、第一行、第二行。
-/// 只显示两种状态：「无任务」（灰）与「%1 个进程运行中」（绿，客户端与服务端合计）；
+/// 只显示两种状态：「未运行」（灰）与「%1 个进程运行中」（绿，客户端与服务端合计）；
 /// 启动与崩溃提示交由任务中心处理。
 void MainWindow::updateBottomBarRunState() {
     // 与底栏使用同一份进程事实；队列刷新避免删除正在发 clicked 的行内按钮。

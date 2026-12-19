@@ -1927,9 +1927,8 @@ int main(int argc, char *argv[]) {
                   MainWindowUI::runStateRunningCountText(3),
               "个数不一样，那句话就不一样（不是写死的常量）");
 
-        check(MainWindowUI::runStateNotRunningText() == QStringLiteral("无任务"),
-              "一个都没在跑时那句是「无任务」（服务端也算）："
-              "字宽还要落在 bottomBarRunStateTextWidth() 那一档里，再长就被截成省略号",
+        check(MainWindowUI::runStateNotRunningText() == QStringLiteral("未运行"),
+              "没有客户端或服务端进程时显示「未运行」",
               MainWindowUI::runStateNotRunningText());
         check(MainWindowUI::runStateNotRunningText() != MainWindowUI::runStateRunningCountText(1)
                   && MainWindowUI::runStateNotRunningText() !=

@@ -552,29 +552,31 @@ GameWindowOverride toWindowOverride(const InstanceSettingsDialog::Override &from
 // 底栏那两块上拉面板（左：正在跑的实例 · 右：最近用过的账号）
 // ---------------------------------------------------------------------------
 
-/// 左面板 / 任务中心运行中进程行行尾的三颗按钮（客户端和服务端位置、图标一致）：
+static QPixmap runningActionIcon(const QString &name, const QColor &ink) {
+    return VersionIcons::line(name, MainWindowUI::bottomBarPanelActionIconSize(), ink, 2.0);
+}
+
+/// 运行中进程行尾的三颗按钮（客户端和服务端位置、图标一致）：
 /// 电源（0）= 结束/停止，齿轮（1）= 实例或服务端设置，日志图标（2）= 打开日志窗/控制台。
 /// @param ink 图标那一档颜色（和底栏那几行字同一个墨色 —— 画的图标不带自己的颜色）。
 QList<MainWindowUI::PanelAction> runningPanelActions(const QColor &ink) {
-    const int iconSize = MainWindowUI::bottomBarPanelActionIconSize();
     MainWindowUI::PanelAction stop;
-    stop.icon = VersionIcons::power(iconSize, ink);
+    stop.icon = runningActionIcon(QStringLiteral("process-power"), ink);
     // 图标按钮**必须**有 tooltip：一个电源符号说明不了"点了会把游戏直接杀掉、不会存档"。
     stop.tooltip = QObject::tr("关闭此实例（直接结束游戏进程，不会保存游戏进度）");
     MainWindowUI::PanelAction settings;
-    settings.icon = VersionIcons::gear(iconSize, Theme::tokens().primary);
+    settings.icon = runningActionIcon(QStringLiteral("gear"), ink);
     settings.tooltip = QObject::tr("打开此实例的设置");
     MainWindowUI::PanelAction log;
-    log.icon = VersionIcons::line(QStringLiteral("log"), iconSize, ink);
+    log.icon = runningActionIcon(QStringLiteral("process-log"), ink);
     log.tooltip = QObject::tr("打开本次游戏的日志窗口");
     return {stop, settings, log};
 }
 
 QList<MainWindowUI::PanelAction> runningServerPanelActions(const QColor &ink, bool stopping,
                                                            bool forceKillAllowed) {
-    const int iconSize = MainWindowUI::bottomBarPanelActionIconSize();
     MainWindowUI::PanelAction stop;
-    stop.icon = VersionIcons::power(iconSize, ink);
+    stop.icon = runningActionIcon(QStringLiteral("process-power"), ink);
     if (!stopping) {
         stop.enabled = true;
         stop.tooltip = QObject::tr("停止此服务端（先保存存档并正常退出）");
@@ -586,10 +588,10 @@ QList<MainWindowUI::PanelAction> runningServerPanelActions(const QColor &ink, bo
         stop.tooltip = QObject::tr("正在发送停服指令，等待存档保存并退出…");
     }
     MainWindowUI::PanelAction settings;
-    settings.icon = VersionIcons::gear(iconSize, Theme::tokens().primary);
+    settings.icon = runningActionIcon(QStringLiteral("gear"), ink);
     settings.tooltip = QObject::tr("打开此服务端的设置");
     MainWindowUI::PanelAction console;
-    console.icon = VersionIcons::line(QStringLiteral("log"), iconSize, ink);
+    console.icon = runningActionIcon(QStringLiteral("process-log"), ink);
     console.tooltip = QObject::tr("打开服务端控制台");
     return {stop, settings, console};
 }

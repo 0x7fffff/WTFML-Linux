@@ -23612,6 +23612,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>未运行</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>异常退出</source>
             <translation type="unfinished"></translation>
         </message>
