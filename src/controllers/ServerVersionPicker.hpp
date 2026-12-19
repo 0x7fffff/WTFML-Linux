@@ -97,6 +97,7 @@ public:
         delete m_buildRequest.data();
         m_status.clear();
         m_upgradePage->setUpgradeChoiceStatus({});
+        m_upgradePage->setUpgradeGamePlaceholder(MainWindowUI::loaderVersionFetchingText());
         m_upgradePage->setUpgradeFieldsVisible(needsLoader(token), needsInstaller(token), hasBuilds());
     }
 
@@ -142,7 +143,7 @@ private:
         for (const auto &value : std::as_const(m_status)) {
             if (!value.isEmpty() && !messages.contains(value)) messages.append(value);
         }
-        m_upgradePage->setUpgradeChoiceStatus(messages.join(QLatin1String(" · ")));
+        m_upgradePage->setUpgradeChoiceStatus(messages.join(QStringLiteral(" · ")));
     }
 
     void setChoices(bool installer, const QStringList &list, const QString &status = {}) {
@@ -167,6 +168,8 @@ private:
     bool hasBuilds() const { return m_upgradeFlavor == "paper" || m_upgradeFlavor == "purpur"; }
     void pushGameChoices() {
         const auto list = m_versions->upgradeGameVersions(m_upgradeGameChoices, m_upgradePage->showsUpgradeSnapshots());
+        if (!m_upgradeGameChoices.isEmpty())
+            m_upgradePage->setUpgradeGamePlaceholder(ServerSettingsPage::upgradeGamePromptText());
         m_upgradePage->setUpgradeGameVersions(list);
         setStatus(Field::Game, list.isEmpty() ? MainWindowUI::loaderVersionUnavailableText() : QString());
     }
@@ -189,6 +192,8 @@ private:
     void requestGameChoices() {
         if (m_gameCatalogRequested) return;
         m_gameCatalogRequested = true;
+        if (m_upgradePage != nullptr)
+            m_upgradePage->setUpgradeGamePlaceholder(MainWindowUI::loaderVersionFetchingText());
         if (!hasBuilds()) {
             const auto candidates = m_versions->availableVersions();
             if (!candidates.isEmpty()) {

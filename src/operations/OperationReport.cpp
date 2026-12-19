@@ -419,7 +419,8 @@ bool removeReport(const QString &path) {
     return !QFileInfo::exists(path) || QFile::remove(path);
 }
 
-QStringList cleanupOwnedStaging(const QString &dataRoot, qint64 minAgeSeconds) {
+QStringList cleanupOwnedStaging(const QString &dataRoot, qint64 minAgeSeconds,
+                                const QString &gameRoot) {
     QStringList removed;
     QList<QDir> roots;
     const QDir staging(stagingRoot(dataRoot));
@@ -428,7 +429,8 @@ QStringList cleanupOwnedStaging(const QString &dataRoot, qint64 minAgeSeconds) {
     }
     // 世界导入的暂存放在每个实例的 `saves/.wtfml-world-staging/` 里（同卷改名发布）。
     // 这里只认**本模块的 UUID 目录**：用户自己的目录、别的模块的暂存一律不碰。
-    const QDir versions(QDir(dataRoot).filePath(QStringLiteral("versions")));
+    const QDir versions(
+        QDir(gameRoot.isEmpty() ? dataRoot : gameRoot).filePath(QStringLiteral("versions")));
     for (const QFileInfo &instance :
          versions.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const QDir worldStaging(instance.absoluteFilePath()

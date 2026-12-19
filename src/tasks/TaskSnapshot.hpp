@@ -312,7 +312,7 @@ inline TaskStepSummary currentStepOf(const TaskSnapshot &task) {
 
 /// 收起态那一格要画的东西。
 struct TaskSummary {
-    TaskId id = invalidTaskId();  // 0 = 一个任务都没有（画「暂无后台任务」）
+    TaskId id = invalidTaskId();  // 0 = 没有活动 / 近期任务（画「任务中心」或待处理数）
     TaskState state = TaskState::Queued;
     TaskKind kind = TaskKind::Other;
     QString title;
@@ -322,7 +322,10 @@ struct TaskSummary {
     int stepCount = 0;
     int percent = -1;      // < 0 = 不可测
     int extraCount = 0;    // 「另有 N 项」（除了显示的这一项以外，还有几项在进行中）
-    bool hasFailure = false;  // 红点：用户还没看过的失败任务存在
+    bool hasFailure = false;  // 红点：用户还没看过的失败任务存在（只在本次会话里亮）
+    /// 需要处理的任务数：等待用户确认 + 未确认的失败 / 中断。和任务中心「需要处理」
+    /// 筛选同一个口径；底栏没有活动任务时用它写「N 个任务需要处理」。
+    int attentionCount = 0;
 };
 
 /**
@@ -335,11 +338,12 @@ struct TaskSummary {
  * 传 0 = 完全不显示已完成的任务。
  *
  * 规则（那三条，逐条对上）：
- * · 一项都没有 ⇒ `id == 0`（调用方画低强调度的「暂无后台任务」，**不画空进度条**）；
+ * · 没有活动 / 近期任务 ⇒ `id == 0`（调用方画「任务中心」占位话；`attentionCount > 0`
+ *   时改画「N 个任务需要处理」）；
  * · 有活动的 ⇒ 取优先级最高的那一项；同一档取**后发起的**（同一档里后点的那件事才是
  * 用户刚做的）；剩下的活动任务数写进 `extraCount`；
  * · 红点看的是**有没有未读的失败**，跟显示的是哪一项无关 —— 正在下载而上一件事失败了，
- * 两个信号都该看得见。
+ * 两个信号都该看得见。`attentionCount` 另算，旧的已确认失败不会让它一直涨。
  */
 inline TaskSummary collapsedSummary(const QList<TaskSnapshot> &tasks,
                                     const QSet<TaskId> &unreadFailures,
@@ -351,6 +355,11 @@ inline TaskSummary collapsedSummary(const QList<TaskSnapshot> &tasks,
     for (const TaskSnapshot &task : tasks) {
         if (isActiveState(task.state)) {
             ++activeCount;
+        }
+        if (task.state == TaskState::WaitingUser
+            || ((task.state == TaskState::Failed || task.state == TaskState::Interrupted)
+                && !task.attentionAcknowledged)) {
+            ++summary.attentionCount;
         }
         // 只认账本里**还在**的那几件失败：截断（pruneFinished）丢掉的老失败号可能还留在未读集合里，
         // 它在面板里没有行、永远标不成「看过」—— 算它的话红点会挂到重启，而底栏那格也无事可显示。
@@ -425,6 +434,7 @@ inline TaskSummary applySyncWait(const TaskSummary &base, const QString &syncWai
     const bool activeTask = (base.id != invalidTaskId() && isActiveState(base.state));
     TaskSummary merged;
     merged.hasFailure = base.hasFailure;
+    merged.attentionCount = base.attentionCount;
     merged.extraCount = activeTask ? base.extraCount : 0;
     merged.state = TaskState::Running;
     merged.title = syncWaitStatus;

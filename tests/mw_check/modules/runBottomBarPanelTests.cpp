@@ -387,7 +387,7 @@ void runBottomBarPanelTests() {
         w.resize(oldSize);
         QApplication::processEvents();
     };
-    // 没有进程：入口照旧在（常驻，几何和有进程时一样），写「未运行」，点不开，焦点策略不变。
+    // 没有进程：入口照旧在（常驻，几何和有进程时一样），写「无任务」，点不开，焦点策略不变。
     const auto checkRunEntryIdle = [&](const QString &tag) {
         auto *rail = w.findChild<TitleBar *>();
         QWidget *footer = w.ui() != nullptr ? w.ui()->getBottomBar() : nullptr;
@@ -407,13 +407,13 @@ void runBottomBarPanelTests() {
             QWidget *textBox = instancesButton->findChild<QWidget *>(QStringLiteral("runStateText"));
             check(instancesButton->isVisible() &&
                       instancesButton->accessibleName() == MainWindowUI::runStateNotRunningText(),
-                  stage + QStringLiteral("：入口常驻，读屏写「未运行」"), instancesButton->accessibleName());
+                  stage + QStringLiteral("：入口常驻，读屏写「无任务」"), instancesButton->accessibleName());
             check(instancesButton->toolTip() == MainWindowUI::runStateNotRunningText(),
-                  stage + QStringLiteral("：悬停提示「未运行」"), instancesButton->toolTip());
+                  stage + QStringLiteral("：悬停提示「无任务」"), instancesButton->toolTip());
             check(expanded ? (textBox != nullptr && textBox->isVisible() && label != nullptr &&
                               label->isVisible() && label->text() == MainWindowUI::runStateNotRunningText())
                            : (instancesButton->width() < 80 && textBox != nullptr && !textBox->isVisible()),
-                  stage + QStringLiteral("：展开轨写「未运行」，图标轨只剩弱化图标"));
+                  stage + QStringLiteral("：展开轨写「无任务」，图标轨只剩弱化图标"));
             const int top = instancesButton->mapTo(footer, QPoint(0, 0)).y();
             check(top == runEntryTop[expanded ? 1 : 0] &&
                       instancesButton->height() == runEntryHeight[expanded ? 1 : 0] &&
@@ -827,10 +827,17 @@ void runBottomBarPanelTests() {
                 srvCon->click();
                 QApplication::processEvents();
             }
-            auto *consolePage = w.findChild<ServerConsolePage *>();
+            // 控制台没有主窗（见 `ServerConsoleController::open()`），不在 `w` 的孩子里。
+            ServerConsolePage *consolePage = nullptr;
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                if (auto *candidate = qobject_cast<ServerConsolePage *>(top)) {
+                    consolePage = candidate;
+                    break;
+                }
+            }
             check(consolePage && consolePage->isVisible() && consolePage->isWindow() &&
-                      !w.ui()->overlay()->isOpen(),
-                  "AH6b 服务端控制台打开独立窗口，主窗口未进入覆盖页");
+                      consolePage->parentWidget() == nullptr && !w.ui()->overlay()->isOpen(),
+                  "AH6b 服务端控制台打开独立窗口（没有主窗），主窗口未进入覆盖页");
             if (consolePage) {
                 consolePage->close();
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

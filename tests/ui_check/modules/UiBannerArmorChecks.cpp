@@ -24,9 +24,8 @@ int UiBannerArmorChecks() {
         // 工具页第一次进才搭：先进纹饰、旗帜这两片，下面才认得到它们的控件。
         page.showTool(ToolboxPage::Tool::Trim);
         page.showTool(ToolboxPage::Tool::Banner);
-        auto *base = page.findChild<QComboBox *>(ToolboxPage::bannerBaseComboName());
-        auto *pattern = page.findChild<QComboBox *>(ToolboxPage::bannerPatternComboName());
-        auto *color = page.findChild<QComboBox *>(ToolboxPage::bannerColorComboName());
+        auto *pattern = page.findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+        auto *palette = page.findChild<QWidget *>(ToolboxPage::bannerPaletteName());
         auto *add = page.findChild<QPushButton *>(ToolboxPage::bannerAddName());
         auto *list = page.findChild<QListWidget *>(ToolboxPage::bannerListName());
         auto *up = page.findChild<QPushButton *>(ToolboxPage::bannerUpName());
@@ -34,11 +33,11 @@ int UiBannerArmorChecks() {
         auto *remove = page.findChild<QPushButton *>(ToolboxPage::bannerRemoveName());
         auto *undo = page.findChild<QPushButton *>(ToolboxPage::bannerUndoName());
         auto *bannerResult = page.findChild<QLabel *>(ToolboxPage::bannerResultName());
-        check(base != nullptr && pattern != nullptr && color != nullptr && add != nullptr
+        check(pattern != nullptr && palette != nullptr && add != nullptr
                   && list != nullptr && up != nullptr && down != nullptr && remove != nullptr
                   && undo != nullptr && bannerResult != nullptr,
               "★★ U40 旗帜那一片十格都在（三张表 / 加一层 / 列表 / 四颗按钮 / 结果）");
-        if (base != nullptr && pattern != nullptr && color != nullptr && add != nullptr
+        if (pattern != nullptr && palette != nullptr && add != nullptr
             && list != nullptr && up != nullptr && down != nullptr && remove != nullptr
             && undo != nullptr && bannerResult != nullptr) {
             int bannerSignals = 0;
@@ -52,9 +51,9 @@ int UiBannerArmorChecks() {
                              });
             page.setBannerColors({QStringLiteral("红色"), QStringLiteral("白色")});
             page.setBannerPatterns({QStringLiteral("十字"), QStringLiteral("边框")});
-            check(bannerSignals == 0 && base->count() == 2 && color->count() == 2
-                      && pattern->count() == 2 && base->currentIndex() == 0,
-                  "★★ U40 三张表由 controller 摆进来、**不发信号**（开页前 controller 自己算一次）",
+            check(bannerSignals == 0 && palette->findChildren<QPushButton *>().size() == 2
+                      && pattern->count() == 2 && page.bannerBaseColor() == 0,
+                  "★★ U40 灌入纹样与颜色后保留默认底色且不发信号",
                   QString::number(bannerSignals));
 
             add->click();
@@ -62,8 +61,10 @@ int UiBannerArmorChecks() {
                       && list->count() == 1,
                   "★★ U40 「加一层」把当前选的图案与颜色并进列表，发一份 `图案:颜色`",
                   lastLayers.join(QChar(',')));
-            pattern->setCurrentIndex(1);
-            color->setCurrentIndex(1);
+            pattern->setCurrentRow(1);
+            palette->findChildren<QPushButton *>().at(1)->click();
+            check(page.bannerDraftLayer() == QStringLiteral("1:1") && bannerSignals == 1,
+                  "U40 选中的纹样和颜色先进入预览");
             add->click();
             check(bannerSignals == 2
                       && lastLayers
@@ -106,7 +107,7 @@ int UiBannerArmorChecks() {
         auto *trimPattern = page.findChild<QComboBox *>(ToolboxPage::trimPatternComboName());
         auto *trimMaterial = page.findChild<QComboBox *>(ToolboxPage::trimMaterialComboName());
         auto *trimPieces = page.findChild<QSpinBox *>(ToolboxPage::trimPiecesSpinName());
-        auto *trimVersion = page.findChild<QComboBox *>(ToolboxPage::trimVersionComboName());
+        auto *trimVersion = page.findChild<QComboBox *>(QStringLiteral("toolboxTrimVersion"));
         auto *trimResult = page.findChild<QLabel *>(ToolboxPage::trimResultName());
         check(trimArmor != nullptr && trimPart != nullptr && trimPattern != nullptr
                   && trimMaterial != nullptr && trimPieces != nullptr && trimResult != nullptr,
@@ -117,16 +118,8 @@ int UiBannerArmorChecks() {
             page.setTrimParts({QStringLiteral("头盔"), QStringLiteral("胸甲")});
             page.setTrimPatterns({QStringLiteral("海岸"), QStringLiteral("哨兵")});
             page.setTrimMaterials({QStringLiteral("紫水晶"), QStringLiteral("铜")});
-            check(trimVersion != nullptr,
-                  "★★ U40 纹饰那一页有「目标版本」下拉框（与旗帜 / 酿造同一套版本表）");
-            if (trimVersion != nullptr) {
-                page.setTrimVersions({QString(), QStringLiteral("1.20"), QStringLiteral("1.21"),
-                                      QStringLiteral("1.21.4")});
-                check(trimVersion->count() == 4 && trimVersion->itemText(0) == QStringLiteral("不限版本")
-                          && page.trimVersion().isEmpty(),
-                      "★★ U40 版本表照摆：空串那一项写「不限版本」，默认就是它",
-                      trimVersion->itemText(0));
-            }
+            check(trimVersion == nullptr,
+                  "★★ U40 纹饰那一页不再有「目标版本」下拉框（#410 移除，改由结果区提示版本）");
             check(trimPieces->minimum() == 1 && trimPieces->maximum() == 4
                       && trimPieces->value() == 1,
                   "★★ U40 件数 1–4、默认 1（整套四件自己填 4）",
@@ -181,13 +174,6 @@ int UiBannerArmorChecks() {
                 check(trimSignals == 7 && !lastWholeSet && trimPart->isEnabled()
                           && trimPieces->isEnabled(),
                       "★ U40 取消整套：两格原样回来（不是偷偷忽略用户摆的设置）");
-            }
-            // 换目标版本也要重算（版本边界那一句提示在结果里）。
-            if (trimVersion != nullptr) {
-                trimVersion->setCurrentIndex(3);
-                check(trimSignals == 8 && page.trimVersion() == QStringLiteral("1.21.4"),
-                      "★★ U40 换目标版本 ⇒ 照发一发（判据层 / 结果区按它重算）",
-                      QStringLiteral("%1 次 / %2").arg(trimSignals).arg(page.trimVersion()));
             }
             page.setTrimResult(QStringLiteral("紫水晶 · 海岸纹饰的钻石胸甲 × 1"));
             check(trimResult->text()

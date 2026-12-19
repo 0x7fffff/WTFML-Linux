@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "controllers/LaunchController.hpp"
 void runLaunchGuardTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -12,7 +13,7 @@ void runLaunchGuardTests() {
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
     const QStringList memoryKeys{QStringLiteral("Java/MemoryAuto"), QStringLiteral("Java/Xmx"),
-                                 QStringLiteral("Java/Xms")};
+                                 QStringLiteral("Java/Xms"), QStringLiteral("Home/RecentCount")};
     QVariantMap memoryBefore;
     for (const QString &key : memoryKeys) {
         if (sandbox.contains(key)) memoryBefore.insert(key, sandbox.value(key));
@@ -138,8 +139,38 @@ void runLaunchGuardTests() {
             }
         }
 
+        const auto activeLaunchCount = [&w]() -> int {
+            auto *activity = w.findChild<ActivityCenterController *>();
+            if (activity == nullptr) return -1;
+            int count = 0;
+            for (const Tasks::TaskSnapshot &task : activity->tasks()->active()) {
+                if (task.kind == Tasks::TaskKind::Launch && Tasks::isActiveState(task.state)) ++count;
+            }
+            return count;
+        };
+        int holder = 0;
+        const auto stopLaunchedSessions = [&]() -> bool {
+            for (const LauncherManager::GameSession &game : manager->runningGames()) {
+                if (game.sessionId == holder) continue;
+                // 先喂一行输出：停掉之后这次启动按「异常退出」归档（不是 StartFailed），
+                // 主页「最近」卡片才会留下来给后面的禁用 / 恢复断言看。
+                QMetaObject::invokeMethod(&w, "onProcessOutput", Qt::DirectConnection,
+                                          Q_ARG(int, game.sessionId),
+                                          Q_ARG(QString, QStringLiteral("fake game output")));
+                manager->stopGame(game.sessionId);
+            }
+            return pumpUntil([&] {
+                return manager->runningGames().size() <= 1 && activeLaunchCount() == 0;
+            }, 15000);
+        };
+
         // ---- AJ1 一场"同一个身份、同一个实例"的会话：两条提醒的输入齐了 ----
         if (ready) {
+            // 让主页最近一排有卡片，便于量启动任务进行时的播放钮禁用。
+            if (QSpinBox *recentSpin = w.ui()->getHomeRecentCountSpin()) {
+                recentSpin->setValue(1);
+                QApplication::processEvents();
+            }
             EffectiveJavaSettings holderSettings;
             // javaPath = **这个 exe 自己**，argv 里那一个词让它睡够四分钟（见 main() 开头）。
             holderSettings.javaPath = QCoreApplication::applicationFilePath();
@@ -149,15 +180,21 @@ void runLaunchGuardTests() {
                   auth->playerName());
             // 身份按**产品那一套规矩**给（离线账号的 uuid 是空的，所以键落在名字上）——
             // 这里直接抄 auth->playerName()，正是 launchIdentityKey() 对离线账号取的那个值。
-            const int holder =
+            holder =
                 manager->startGame(holderArgs, holderSettings, id, customName, auth->playerName());
             check(holder > 0 && manager->runningGames().size() == 1,
                   "AJ1 前提：那个实例上有一份会话在跑（身份 = 当前这个离线账号）",
                   QStringLiteral("会话 %1 · 在跑 %2 份")
                       .arg(holder)
                       .arg(manager->runningGames().size()));
-            // NOTE: 这里**不**调 repaintBottomBar()：这一节量的是启动前那两问，底栏画成
-            // 什么样跟它们无关（真会话在跑那件事走的是 LauncherManager，不看界面）。
+            {
+                QFile optionsFile(instanceDir.filePath(QStringLiteral("options.txt")));
+                const QByteArray initial = optionsFile.open(QIODevice::ReadOnly)
+                    ? optionsFile.readAll() : QByteArray{};
+                check(initial.contains("lang:") && initial.contains("onboardAccessibility:false"),
+                      "AJ1 首次启动写入 options.txt 时带语言与无障碍导览关闭（#405）",
+                      QString::fromUtf8(initial));
+            }
         }
 
         // 点一下「启动游戏」，把这一发弹的每一条按脚本答掉；返回**依次**弹了哪几条。
@@ -187,40 +224,56 @@ void runLaunchGuardTests() {
         const QStringList bothButtons{QStringLiteral("取消"), QStringLiteral("仍要启动")};
 
         if (ready) {
-            // ---- AJ2 第一下：只问 ②「进度提醒」；点「取消」⇒ 一份新进程都没有 ----
+            // ---- AJ2 同一实例已有一份在跑：先问 ①，取消就停；放行 ① 后再问 ② ----
             {
                 const QList<PromptAnswerer::Answered> answered = startWith({0});
-                check(titlesOf(answered) == QStringList({worldLossTitle}),
-                      "AJ2 第一下点启动只问 ②（① 要「我十秒内点过」才算，这一下不算）",
+                check(titlesOf(answered) == QStringList({duplicateTitle}),
+                      "AJ2 点启动先问 ①「重复启动」（不再受时间窗口限制）",
                       titlesOf(answered).join(QStringLiteral(" | ")));
                 const PromptAnswerer::Answered first =
                     answered.isEmpty() ? PromptAnswerer::Answered() : answered.first();
                 check(first.buttons == bothButtons,
-                      "AJ2 下方就是「取消 / 仍要启动」两颗（用户原话）",
+                      "AJ2 ① 下方是「取消 / 仍要启动」两颗",
                       first.buttons.join(QStringLiteral(" | ")));
                 check(first.text.contains(customName),
-                      "AJ2 正文里点着实例的**名字**（不是版本号）", first.text);
-                check(first.note.contains(canDisable) &&
-                          first.note.contains(QStringLiteral("同一实例已运行时提醒")),
-                      "AJ2 那行小字写着「可以在设置中关闭此提示」，并指明是哪一个开关",
-                      first.note);
+                      "AJ2 ① 正文里点着实例的**名字**（不是版本号）", first.text);
+                check(first.note.contains(canDisable) && first.note.contains(QStringLiteral("重复启动")),
+                      "AJ2 ① 小字指明的是「重复启动」那个开关", first.note);
                 check(first.hasCheckBox && first.checkBoxText == QStringLiteral("不再提示"),
-                      "AJ2 ②「进度提醒」弹窗内带有「不再提示」勾选框",
-                      first.checkBoxText);
-                check(runningCount() == 1,
-                      "AJ2 点了「取消」⇒ 一份新的游戏进程都没起来",
-                      QString::number(runningCount()));
+                      "AJ2 ① 弹窗内带有「不再提示」勾选框", first.checkBoxText);
+                check(runningCount() == 1 && activeLaunchCount() == 0,
+                      "AJ2 ① 点取消 ⇒ 没有新进程，也没有新启动任务",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
+            }
+            {
+                const QList<PromptAnswerer::Answered> answered = startWith({1, 0});
+                check(titlesOf(answered) == QStringList({duplicateTitle, worldLossTitle}),
+                      "AJ2b ① 选「仍要启动」之后紧接着问 ②「进度提醒」",
+                      titlesOf(answered).join(QStringLiteral(" | ")));
+                const PromptAnswerer::Answered second = answered.size() < 2
+                    ? PromptAnswerer::Answered() : answered.at(1);
+                check(second.buttons == bothButtons && second.text.contains(customName) &&
+                          second.note.contains(canDisable) &&
+                          second.note.contains(QStringLiteral("同一实例已运行时提醒")) &&
+                          second.hasCheckBox && second.checkBoxText == QStringLiteral("不再提示"),
+                      "AJ2b ② 是同一套按钮 / 实例名 / 小字 / 不再提示勾选框",
+                      second.note);
+                check(runningCount() == 1 && activeLaunchCount() == 0,
+                      "AJ2b ② 点取消 ⇒ 一份新进程和新任务都没有",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
             }
 
-            // ---- AJ3 第二下：还是只问 ②（上一发点了取消，不算"他刚刚想启动过"）----
+            // ---- AJ3 主页主按钮启动：启动过程中禁用所有主页启动入口，且拒绝下一个任务 ----
             {
                 QPushButton *homeLaunch = w.findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
                 check(homeLaunch != nullptr &&
                           homeLaunch->property("wtfmlLaunchMode").toString() == QStringLiteral("launch") &&
                           homeLaunch->text() == QStringLiteral("启动游戏"),
-                      "AJ3 前提：即使当前实例已在运行，主页主按钮仍显示「启动游戏」支持多开",
+                      "AJ3 前提：即使当前实例已在运行，主页主按钮仍显示「启动游戏」",
                       homeLaunch != nullptr ? homeLaunch->text() : QStringLiteral("<null>"));
-                PromptAnswerer answerer({1});
+                PromptAnswerer answerer({1, 1});
                 answerer.start();
                 if (homeLaunch != nullptr) {
                     homeLaunch->click();
@@ -230,132 +283,116 @@ void runLaunchGuardTests() {
                 QApplication::processEvents();
                 answerer.stop();
                 const QList<PromptAnswerer::Answered> answered = answerer.answered;
-                check(titlesOf(answered) == QStringList({worldLossTitle}),
-                      "AJ3 点击主页「启动游戏」只问 ②（AJ2 那一发点了「取消」，不该被当成「想启动过」）",
-                      titlesOf(answered).join(QStringLiteral(" | ")));
-                check(runningCount() == 2,
-                      "AJ3 点「仍要启动」⇒ 通过主页大按钮成功再开一份同一实例（不是停止）",
-                      QString::number(runningCount()));
-            }
-
-            // ---- AJ4 十秒内再点：① 响了，标题就是用户写的那一句；点取消 ⇒ 又拦住了 ----
-            {
-                const QList<PromptAnswerer::Answered> answered = startWith({0});
-                check(titlesOf(answered) == QStringList({duplicateTitle}),
-                      "AJ4 紧接着再点一下 ⇒ 问 ①「重复启动」，标题是用户原话那一句",
-                      titlesOf(answered).join(QStringLiteral(" | ")));
-                const PromptAnswerer::Answered first =
-                    answered.isEmpty() ? PromptAnswerer::Answered() : answered.first();
-                check(first.buttons == bothButtons &&
-                          first.note.contains(canDisable) &&
-                          first.note.contains(QStringLiteral("重复启动")),
-                      "AJ4 同一套按钮 + 同一句小字（指的是 ① 那个开关）",
-                      first.buttons.join(QStringLiteral(" | ")) + QStringLiteral(" / ") +
-                          first.note);
-                check(first.hasCheckBox && first.checkBoxText == QStringLiteral("不再提示"),
-                      "AJ4 ①「重复启动」弹窗内带有「不再提示」勾选框",
-                      first.checkBoxText);
-                check(runningCount() == 2,
-                      "AJ4 这一问点「取消」⇒ 还是没有新进程（那两份是 AJ1/AJ3 的）",
-                      QString::number(runningCount()));
-            }
-
-            // ---- AJ5 ① 上选「仍要启动」之后**接着**问 ②（一次点击两个框）----
-            // 要求：「在启动同一个实例时（在前面选择仍要启动的情况下/不同账户）弹出
-            // 进入单人世界可能会丢失进度的提示」——所以两条不是二选一，是前后两个框。
-            {
-                const QList<PromptAnswerer::Answered> answered = startWith({1, 1});
                 check(titlesOf(answered) == QStringList({duplicateTitle, worldLossTitle}),
-                      "AJ5 ① 放行之后紧接着问 ②（前后两个框，一次点击）",
+                      "AJ3 点主页「启动游戏」依次问 ① 与 ②",
                       titlesOf(answered).join(QStringLiteral(" | ")));
-                check(runningCount() == 3,
-                      "AJ5 两问都放行 ⇒ 又起来一份",
-                      QString::number(runningCount()));
+                check(runningCount() == 2 && activeLaunchCount() == 1,
+                      "AJ3 两问都放行 ⇒ 新进程与启动任务各多一份",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
+                homeLaunch = w.findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
+                check(w.ui()->homeLaunchBlocked() && homeLaunch != nullptr && !homeLaunch->isEnabled(),
+                      "AJ3 启动任务进行中：主页主按钮禁用，界面状态已置为禁用");
+                const QList<QPushButton *> quickPlays =
+                    w.findChildren<QPushButton *>(QStringLiteral("homeQuickPlay"));
+                bool allQuickDisabled = !quickPlays.isEmpty();
+                for (QPushButton *play : quickPlays) allQuickDisabled = allQuickDisabled && !play->isEnabled();
+                check(allQuickDisabled,
+                      "AJ3 启动任务进行中：「最近 / 收藏」的播放钮也禁用",
+                      QStringLiteral("播放钮 %1 个").arg(quickPlays.size()));
+
+                const QList<PromptAnswerer::Answered> blocked = startWith({0});
+                check(blocked.isEmpty() && runningCount() == 2 && activeLaunchCount() == 1,
+                      "AJ3 上一个启动任务完成前再点启动：不弹框、不起进程、不建第二个任务",
+                      QStringLiteral("弹框 %1 个 / 进程 %2 / 启动任务 %3")
+                          .arg(blocked.size()).arg(runningCount()).arg(activeLaunchCount()));
             }
 
-            // ---- AJ6 十秒那个窗口的两侧 + "时钟被往回拨"那一档 ----
-            // 这三下都答「取消」⇒ 一份进程都不多，量的就是**弹出来的那一条是什么**。
-            // NOTE: 真等十秒太贵，所以往 m_lastLaunchAttempts 里直接摆时刻（那格是判据的
-            // 全部输入，见 seedLastLaunchAttemptForTest()）。
+            // ---- AJ4 停掉刚起来的假 java（任务进入终态）后，才允许下一次启动 ----
             {
-                const qint64 window = 10000;  // 用户原话「在10s内」
-                const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                // NOTE: 一回一算好了再断言（**别**把它写进 check 的实参里：`check()` 那个
-                // detail 是**恒求值**的，写进去就是"边界那一下点两次启动"，
-                // 第二次读的是刚被改过的那一格，量的东西全乱）。
-                const auto atOffsetMs = [&](qint64 minusMs) {
-                    w.seedLastLaunchAttemptForTest(auth->playerName(), id, now - minusMs);
-                    return titlesOf(startWith({0}));
-                };
-                const QStringList justNow = atOffsetMs(100);
-                check(justNow == QStringList({duplicateTitle}),
-                      "AJ6 那一笔在 0.1 秒之前 ⇒ ① 响",
-                      justNow.join(QStringLiteral(" | ")));
-                const QStringList insideEdge = atOffsetMs(window - 500);
-                check(insideEdge == QStringList({duplicateTitle}),
-                      "AJ6 在 9.5 秒之前 ⇒ ① 还是响（窗口内侧）",
-                      insideEdge.join(QStringLiteral(" | ")));
-                const QStringList outsideEdge = atOffsetMs(window + 500);
-                check(outsideEdge == QStringList({worldLossTitle}),
-                      "AJ6 在 10.5 秒之前 ⇒ ① 不响了（只剩 ②）——「10s内」那个边界就在这两档中间",
-                      outsideEdge.join(QStringLiteral(" | ")));
-                const QStringList backwards = atOffsetMs(-60000);
-                check(backwards == QStringList({worldLossTitle}),
-                      "AJ6 那一笔在**将来**（时钟被往回拨过）⇒ ① 不响（负的间隔不算「刚刚点过」）",
-                      backwards.join(QStringLiteral(" | ")));
-                check(runningCount() == 3,
-                      "AJ6 这四下都点了「取消」⇒ 一份新的都没起来",
-                      QString::number(runningCount()));
+                check(stopLaunchedSessions(),
+                      "AJ4 停掉刚启动的假 java，启动任务进入终态（holder 仍在跑）",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
+                check(!w.ui()->homeLaunchBlocked(),
+                      "AJ4 启动任务结束后界面解除禁用");
+                QPushButton *homeLaunch = w.findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
+                check(homeLaunch != nullptr && homeLaunch->isEnabled(),
+                      "AJ4 主页主按钮恢复可用");
+                const QList<QPushButton *> quickPlays =
+                    w.findChildren<QPushButton *>(QStringLiteral("homeQuickPlay"));
+                bool allQuickEnabled = !quickPlays.isEmpty();
+                for (QPushButton *play : quickPlays) allQuickEnabled = allQuickEnabled && play->isEnabled();
+                check(allQuickEnabled, "AJ4 最近 / 收藏播放钮随任务结束恢复可用",
+                      QStringLiteral("播放钮 %1 个").arg(quickPlays.size()));
+
+                const QList<PromptAnswerer::Answered> again = startWith({0});
+                check(titlesOf(again) == QStringList({duplicateTitle}),
+                      "AJ4 任务结束后再次启动同一实例：仍问 ①（不再受时间窗口限制）",
+                      titlesOf(again).join(QStringLiteral(" | ")));
+                check(runningCount() == 1 && activeLaunchCount() == 0,
+                      "AJ4 取消后仍只有 holder 一份进程",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
             }
 
-            // ---- AJ7 弹窗里勾选「不再提示」并「仍要启动」⇒ 自动关闭对应开关；设置页仍保留开关可再打开 ----
+            // ---- AJ5 同步启动路上（m_startInProgress）也拦住下一次启动 ----
             {
-                // 超过 10 秒窗口后再勾掉 ②「同一实例已运行时提醒」
-                const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                w.seedLastLaunchAttemptForTest(auth->playerName(), id, now - 15000);
-                const QList<PromptAnswerer::Answered> mutedWorld = startWith({1}, {true});
-                check(titlesOf(mutedWorld) == QStringList({worldLossTitle}),
-                      "AJ7a 勾选「不再提示」前先完整看到 ② 提示");
+                LaunchController *launch = w.findChild<LaunchController *>();
+                check(launch != nullptr, "AJ5 启动控制器拿得到");
+                if (launch != nullptr) {
+                    launch->setStartingForTest(true);
+                    const QList<PromptAnswerer::Answered> blocked = startWith({0});
+                    launch->setStartingForTest(false);
+                    check(blocked.isEmpty() && runningCount() == 1 && activeLaunchCount() == 0,
+                          "AJ5 启动流程走在半路时再启动：不弹框、不增加进程和任务",
+                          QStringLiteral("弹框 %1 个 / 进程 %2 / 启动任务 %3")
+                              .arg(blocked.size()).arg(runningCount()).arg(activeLaunchCount()));
+                }
+            }
+
+            // ---- AJ6 弹窗里勾选「不再提示」并「仍要启动」⇒ 自动关闭对应开关 ----
+            {
+                const QList<PromptAnswerer::Answered> muted =
+                    startWith({1, 1}, {true, true});
+                check(titlesOf(muted) == QStringList({duplicateTitle, worldLossTitle}),
+                      "AJ6 两条「不再提示」前先完整看到 ① 与 ②");
                 {
                     LauncherSettings probe;
-                    check(!probe.warnWorldLoss() && !worldLossCheck->isChecked() &&
-                              probe.warnDuplicateLaunch() && duplicateCheck->isChecked(),
-                          "AJ7a ② 勾选「不再提示」并「仍要启动」后自动关闭对应开关并同步设置页");
+                    check(!probe.warnDuplicateLaunch() && !duplicateCheck->isChecked() &&
+                              !probe.warnWorldLoss() && !worldLossCheck->isChecked(),
+                          "AJ6 两条都勾「不再提示」并「仍要启动」后对应开关都关闭并同步设置页");
                 }
-                // 现在 ① 仍开启，立刻再点一次应只问 ① 并可勾选「不再提示」关闭 ①
-                const QList<PromptAnswerer::Answered> mutedDup = startWith({1}, {true});
-                check(titlesOf(mutedDup) == QStringList({duplicateTitle}),
-                      "AJ7b ② 已关闭后紧接着点只问 ①");
-                {
-                    LauncherSettings probe;
-                    check(!probe.warnDuplicateLaunch() && !duplicateCheck->isChecked(),
-                          "AJ7b ① 勾选「不再提示」并「仍要启动」后自动关闭对应开关并同步设置页");
-                }
-                // 两项均已关掉 ⇒ 一个框都不弹，直接放行
+                check(runningCount() == 2 && activeLaunchCount() == 1,
+                      "AJ6 两问放行后新进程与启动任务各多一份",
+                      QStringLiteral("进程 %1 / 启动任务 %2")
+                          .arg(runningCount()).arg(activeLaunchCount()));
+                check(stopLaunchedSessions(), "AJ6 停掉刚启动的假 java 收掉启动任务");
+
                 const QList<PromptAnswerer::Answered> silent = startWith({0});
-                check(silent.isEmpty(),
-                      "AJ7c 两个「不再提示」均生效后不再弹窗，直接放行多开",
+                check(silent.isEmpty() && runningCount() == 2 && activeLaunchCount() == 1,
+                      "AJ6 两个开关都关闭后不再弹窗，直接开始下一次启动",
                       titlesOf(silent).join(QStringLiteral(" | ")));
-                check(runningCount() == 6,
-                      "AJ7c 多开放行后进程数同步增加（当前上限 8 以内均启动成功）",
-                      QString::number(runningCount()));
-                // 在设置页仍能手动重新打开两个开关
+                check(stopLaunchedSessions(), "AJ6 收掉第二次启动的假 java 与任务");
+
                 duplicateCheck->setChecked(true);
                 worldLossCheck->setChecked(true);
                 QApplication::processEvents();
                 LauncherSettings probe;
                 check(probe.warnDuplicateLaunch() && probe.warnWorldLoss(),
-                      "AJ7 收尾：设置页仍保留两个开关，可手动重新打开并落盘");
+                      "AJ6 收尾：设置页仍保留两个开关，可手动重新打开并落盘");
             }
 
-            // ---- AJ8 收尾：会话全停（holder + 三份假 java）----
+            // ---- AJ8 收尾：会话全停（holder + 假 java），启动任务也全部收口 ----
             for (const LauncherManager::GameSession &game : manager->runningGames()) {
                 manager->stopGame(game.sessionId);
             }
-            const bool empty =
-                pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000);
+            const bool empty = pumpUntil([&] {
+                return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+            }, 15000);
             check(empty, "AJ8 会话全停（活着的 holder / 假 java 会锁住 exe，下次构建写不进去）",
-                  QString::number(manager->runningGames().size()));
+                  QStringLiteral("进程 %1 / 启动任务 %2")
+                      .arg(manager->runningGames().size()).arg(activeLaunchCount()));
 
             if (auto *javaSettings = w.findChild<GlobalJavaSettings *>(); empty && javaSettings) {
                 const bool wasAuto = javaSettings->autoMemory();
@@ -368,7 +405,9 @@ void runLaunchGuardTests() {
                 const QStringList memoryTitle{QStringLiteral("整合包内存分配偏低")};
                 const auto finishMemoryTestGame = [&] {
                     for (const auto &game : manager->runningGames()) manager->stopGame(game.sessionId);
-                    return pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000);
+                    return pumpUntil([&] {
+                        return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+                    }, 15000);
                 };
                 check(javaSettings->usesDefaultMemory(), "AJ9 出厂内存设置可采用整合包推荐");
                 qputenv("WTFML_AVAILABLE_MB", "6144");
@@ -431,7 +470,9 @@ void runLaunchGuardTests() {
                           QStringLiteral("AJ9 一次确认后使用 %1 MiB 启动").arg(expectedMb),
                           titlesOf(answered).join(QStringLiteral(" | ")));
                     for (const auto &game : games) manager->stopGame(game.sessionId);
-                    check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                    check(pumpUntil([&] {
+                              return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+                          }, 15000),
                           "AJ9 关闭测试会话");
                 }
                 writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
@@ -443,7 +484,9 @@ void runLaunchGuardTests() {
                     check(plentyAnswered.isEmpty() && plentyGames.size() == 1 && plentyGames.first().xmxMb == 8960,
                           "AJ9 实测可用量足够时直接使用 BMC4 推荐堆内存");
                     for (const auto &game : plentyGames) manager->stopGame(game.sessionId);
-                    check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                    check(pumpUntil([&] {
+                              return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+                          }, 15000),
                           "AJ9 关闭推荐内存测试会话");
                 }
                 qputenv("WTFML_AVAILABLE_MB", previousAvailable);
@@ -473,7 +516,9 @@ void runLaunchGuardTests() {
                                   detail.contains(QStringLiteral("实例设置的「启动设置」页")),
                               "AJ10 弹窗写明这次多少、以后按 6000 MB、去哪儿改", detail);
                         for (const auto &game : games) manager->stopGame(game.sessionId);
-                        check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                        check(pumpUntil([&] {
+                                  return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+                              }, 15000),
                               "AJ10 关闭测试会话（第一次）");
                     }
                     {
@@ -495,7 +540,9 @@ void runLaunchGuardTests() {
                               "AJ10 再启动不弹「整合包内存分配偏低」",
                               titlesOf(answered).join(QStringLiteral(" | ")));
                         for (const auto &game : manager->runningGames()) manager->stopGame(game.sessionId);
-                        check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                        check(pumpUntil([&] {
+                                  return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
+                              }, 15000),
                               "AJ10 关闭测试会话（第二次）");
                     }
                     qputenv("WTFML_AVAILABLE_MB", previousAvailable);

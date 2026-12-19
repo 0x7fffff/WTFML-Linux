@@ -182,8 +182,17 @@ void runAgentDiagnosticProjectionTests() {
               QStringLiteral("logs/latest.log:120")),
           "投影：相对路径不算本机路径");
     const QString scrubbed = AgentDiagnosticProjection::scrubPaths(
-        QStringLiteral("at C:\\mc\\versions\\a.jar:12"));
-    check(!scrubbed.contains(QStringLiteral("C:\\mc")), "投影：scrubPaths 换掉盘符路径");
+        QStringLiteral("at C:\\Users\\alice\\AppData\\Roaming\\.minecraft\\versions\\foo\\logs\\latest.log:12"));
+    check(!scrubbed.contains(QStringLiteral("C:\\")) && !scrubbed.contains(QStringLiteral("AppData")) &&
+              !scrubbed.contains(QStringLiteral("latest.log")),
+          "投影：scrubPaths 换掉整段盘符路径，不留下目录结构", scrubbed);
+    const QString uncScrubbed = AgentDiagnosticProjection::scrubPaths(
+        QStringLiteral("读 \\\\server\\share\\secret\\x.log 与 \\\\?\\C:\\Users\\alice\\x.log"));
+    check(!uncScrubbed.contains(QStringLiteral("server")) &&
+              !uncScrubbed.contains(QStringLiteral("share")) &&
+              !uncScrubbed.contains(QStringLiteral("alice")) &&
+              !uncScrubbed.contains(QStringLiteral("\\\\?\\")),
+          "投影：scrubPaths 覆盖 UNC 与 \\\\?\\ 长路径前缀", uncScrubbed);
     check(scrubbed.contains(QStringLiteral("<path>")), "投影：scrubPaths 留占位符");
 
     // ---------- 日志字段投影：启动参数、MAC、SID、硬件标识、裸用户名 ----------

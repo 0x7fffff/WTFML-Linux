@@ -142,8 +142,8 @@ class MicrosoftLoginPrompt;
 class ResourceDetailPage;
 /// 任务详情页（`ui/TaskDetailPage.hpp`）。
 class TaskDetailPage;
-// 「Java 管理」那一整页（设置页那颗按钮开出来的四个版本）。同上：只按指针持有，
-// 懒建（第一次点开才建），而且它**不长记性**（四行每次开页现灌）。
+// 「Java 管理」那一整页（设置页 Java 版本下拉框末尾的入口开出来的五个版本）。同上：
+// 只按指针持有，懒建（第一次点开才建），而且它**不长记性**（五行每次开页现灌）。
 class JavaManageDialog;
 class JavaRuntimeController;
 class ActivityCenterController;
@@ -222,27 +222,6 @@ public:
     AgentPlayHostImpl *agentPlayHostForTest() const { return m_agentPlayHost.get(); }
     /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
     void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
-
-    /**
-     * @brief **给验证工程摆现场用**：把"上一次点启动是什么时刻"直接摆成某个值。
-     * @param identity 身份键（`launchIdentityKey()` 那个规矩：正版是 uuid、离线是账号名）。
-     * @param versionId 实例（= versions/ 下面那个目录名）。
-     * @param ms 毫秒时间戳（`QDateTime::currentMSecsSinceEpoch()`）；**0 或负数 = 抹掉这一格**。
-     *
-     * 「十秒内重复启动」那个窗口只有两种量法：真等十秒（验证工程每一跑多花十秒），或者把
-     * 这一格的输入直接摆出来。判据的**全部**输入就是这一个时刻，所以摆它 == 摆现场；而
-     * "窗口外那一侧"和"时钟被往回拨"这两档，只有摆得出来才验得到（等是等不出来的）。
-     *
-     * NOTE: 产品代码里**不要**调它 —— 真正的写点只有 confirmLaunchWhileRunning() 末尾
-     * 那一处（写在"两条都放行了之后"，见那里的说明）。
-     */
-    void seedLastLaunchAttemptForTest(const QString &identity, const QString &versionId, qint64 ms) {
-        if (ms <= 0) {
-            m_lastLaunchAttempts[identity].remove(versionId);
-            return;
-        }
-        m_lastLaunchAttempts[identity][versionId] = ms;
-    }
 
     /**
      * @brief **给验证工程量"忙"用**：这一份实例现在在不在"谁都不许启动 / 不许删 /
@@ -388,26 +367,6 @@ public:
                                       QDateTime::currentMSecsSinceEpoch());
     }
 
-    /**
-     * @brief **给验证工程摆现场用**：把某一趟「检查更新」的结果直接摆出来。
-     *
-     * 产品那一侧只在一个地方写这份名单（`finishUpdateCheck()` 里那一句 insert），而走到
-     * 那里要先跑一整趟反查 + 版本列表（真网络）。实例页的筛选**只读这一份名单**（键在
-     * 不在 = 查过没有，见 m_instanceOutdatedPaths 那段），所以摆它 == 摆现场。
-     *
-     * NOTE: 只摆**名单**那一位（`m_instanceOutdatedPaths`）—— 和它一起写的
-     * `m_instanceUpdateTargets`（"换成哪一版"）是给"点更新"那条路用的，实例页的
-     * 筛子不读它，所以这里不去编一份假的。摆完顺手重灌一次树，那颗 chip 当场生效。
-     * NOTE: 产品代码里**不要**调它。
-     *
-     * @param versionId 实例 id。
-     * @param paths 查出来可更新的那些路径（**绝对路径**，禁用着的那条带 `.disabled`）；
-     * 给空表 = "查过了、一条都没有"（和"没查过"是两句话）。
-     */
-    void seedOutdatedPathsForTest(const QString &versionId, const QStringList &paths) {
-        m_instanceOutdatedPaths.insert(versionId, paths);
-        rebuildInstanceTree();
-    }
 private slots:
     void onStartButtonClicked();
     // 登录这几态（AuthManager 的信号）。登录是异步的：点完按钮到用户在验证页输完代码之间
@@ -1271,8 +1230,8 @@ private slots:
     //
     // 落点规则：实例设置开着时拖入 .jar/.zip 之类，先认是整合包还是资源包等；
     // 模组且正好在模组设置那一页就直接塞进去，不是对应页就问一句「将在此实例中安装
-    // 资源包/…，是否继续」；整合包则让用户选择安装的文件夹及实例名（预填文件名）并离开
-    // 实例设置（相当于点了返回）。主窗口上（没有哪一页开着）拖入模组等时，选择要安装到的
+    // 资源包/…，是否继续」；整合包则在启动器页面里选择目标游戏目录及实例名（预填文件名）
+    // 并离开实例设置（相当于点了返回）。主窗口上（没有哪一页开着）拖入模组等时，选择要安装到的
     // 目标实例。
     //
     // 切成三条：**认类型**在 `DroppedResource`（纯判断）、**复制进目录**在
@@ -1304,12 +1263,9 @@ private slots:
     bool installLocalResourceFile(const QString &versionId, ResourceCatalog::Kind kind,
                                   const QString &path, QString *problemOut);
 
-    /// 拖进来一个整合包：**先问游戏文件夹**、再问实例名（预填 @p namePrefill），
-    /// 然后走既有的导入流程（`importModpackFromFile`）。
-    ///
-    /// 问游戏文件夹那一问（让用户选择安装的文件夹及实例名）——
-    /// 手法和「复制实例」那一处**逐字相同**（原生目录选择框 + 问名字），理由见那一处
-    /// 那段：`ui/` 不碰 `AppPaths`，"该默认到哪儿"只有这一层知道。
+    /// 拖进来一个整合包：先在启动器的目标游戏目录页面里选目录（可选已配置目录或
+    /// 「其他文件夹…」），再问实例名（预填 @p namePrefill），然后走既有的导入流程
+    /// （`importModpackFromFile`）。
     void importDroppedModpack(const QString &zipPath, const QString &namePrefill);
     /// 下载页那几类资源里挑中的那个版本下完了（见 downloadResourceFiles）。
     /// label 是「Sodium 0.6.13」这种"下的是什么"，界面上只写日志 + 弹窗，**不碰任何实例的
@@ -1443,6 +1399,12 @@ private:
     friend class DownloadQueueController;
     friend class ServerMenuController;
     void setupConnections();
+    /// 只在窗口正常且落在某块屏内时更新最后一次正常尺寸缓存；最小化/离屏污染不覆盖。
+    void rememberWindowSizeIfUsable();
+    /// 用最后一次正常尺寸落盘（最小化关窗也用它，不信任污染后的当前几何）。
+    void saveWindowSizeNow();
+    /// 还原/显示后把落在所有屏幕外的窗口拉回当前屏（见 MainWindowUI::ensureWindowOnScreen）。
+    void ensureMainWindowOnScreen();
 
     /// 键盘入口（实现在 MainWindowEventFilter.cpp）：主页回车启动。
     /// 返回 true = 这一发归窗口处理掉了（调用方把事件吃掉）。
@@ -1706,7 +1668,7 @@ private:
     /// 状态也在那儿：这本账、页面对象、开页时记下的实例 id）。留着名字是因为检测收尾那条路
     /// 还要按主窗口叫它们（`InstanceUpdateCheckController::finishUpdateCheck()`）。
     void rebuildInstanceOutdatedPaths(const QString &instanceId);
-    /// 那一本账写回盘（`<数据目录>/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
+    /// 那一本账写回盘（`<exe>/WTFML/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
     /// "以后别提示我"，弹一个"存不进去"的框除了让他分心以外没有下一步可做（那一份记录在
     /// 这一次会话里仍然是生效的）。
     bool saveUpdatePolicy();
@@ -1848,13 +1810,13 @@ private:
     /// 加这段延迟 —— 用户专门来「Java 管理」那一页看的时候不走这条，那边要的是当场的
     /// 真实结果（见 openJavaManage）。
     void refreshJavaList();
-    /// 刷新当前 Java 设定。手动模式显示指定路径。
+    /// 刷新设置页的 Java 版本下拉框；手动模式显示指定路径。
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
-    /// 开「Java 管理」那一页（设置页「启动」栏那颗按钮），打开后在后台重扫一遍盘。
+    /// 开「Java 管理」那一页（设置页 Java 版本下拉框末尾的入口），打开后在后台重扫一遍盘。
     void openJavaManage();
-    /// 把 m_localJavaVersions 里的四个主版本灌进那一页。
+    /// 把扫描到的主版本灌进管理页（兼容旧入口，当前由 JavaSettingsController 直接推送）。
     void pushJavaRowsToPage();
     /// 那一页发上来的三件事；实际扫描 / 下载由 JavaRuntimeController 在后台完成。
     void onJavaDetectRequested();
@@ -1993,16 +1955,14 @@ private:
     /// CurseForge 的 API key 那一格编辑完了（回车 / 焦点离开）。**不是** per-character：
     /// 半串 key 存进去只会换来一次 403，而用户会以为是启动器坏了（见 .cpp 里那段）。
     void onCurseForgeApiKeyEdited();
-    // ---------- 「启动选项」那三项（设置页里同一组） ----------
-    // / 「显示游戏日志」开关。关掉**不关已经开着的那些窗**（用户可能正在读崩溃信息）；
-    // / 打开之后从下一行输出开始就会开窗（这是刻意的，见 showGameLogLine 的说明）。
-    void onShowGameLogChanged();
+    // ---------- 「启动选项」那几项（设置页里同一组） ----------
+    void onGameLogWindowModeChanged();
+    void onServerConsoleStyleChanged();
+    void onServerConsoleBehaviorChanged();
     /// 设置页「每日一言」那个开关：立刻落盘，开着就按当前日期取一句（关着不发任何请求）。
     void onDailyQuoteChanged();
     // ---------- 「启动提醒」那两条（设置页里同一组） ----------
-    // / 十秒内重复启动同一实例时要不要先问一句。改了这一项**不影响已经开着的那些游戏**，
-    // / 也不清 m_lastLaunchAttempts —— 那个表只是"上次点启动是什么时候"，关掉开关不该
-    // / 把它抹掉（再打开时那十秒窗口可能正好还没过）。
+    // / 再次启动同一实例时要不要先问一句。改了这一项**不影响已经开着的那些游戏**。
     void onWarnDuplicateLaunchChanged();
     /// 同一实例已经在跑时要不要提醒可能丢进度。
     void onWarnWorldLossChanged();
@@ -2097,6 +2057,7 @@ private:
     void exportGameErrorReport(int sessionId);
 
     void onApplyExtraJvmArgsClicked();
+    void onGarbageCollectorChanged();
     /// 设置页「启动包装器」那一格提交（失焦 / Ctrl+Enter）。校验与落盘在控制器里。
     void onApplyLaunchWrapper();
     /// 把「下载源」交给真正发请求的那一层（VersionManager → DownloadManager）。
@@ -2114,7 +2075,7 @@ private:
     /// 启动成功后按「启动后」那一项处理启动器自己。
     void applyLauncherBehaviourAfterLaunch();
 
-    /// 把一条消息交给 Qt 的日志系统（写进 `<数据目录>/logs/wtfml.log`，命令行里也能看）。
+    /// 把一条消息交给 Qt 的日志系统（写进 `<exe 目录>/WTFML/logs/wtfml.log`，命令行里也能看）。
     /// 界面里已经没有日志面板了 —— 必须让用户看到的消息走的是 `InlineMessage`，不靠这一条，
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
@@ -2269,7 +2230,7 @@ private:
     void releaseFileOperationBusy(const QString &versionId);
 
     // ------------------------------------------------------------------
-    // 启动前那两条提醒（设置页「启动 → 启动前」）
+    // 启动前那两条提醒（设置页「游戏 → 启动前」）
     // NOTE: 设置页那一栏叫「提示」（启动 / 游戏 / 提示 / 个性化 / 下载），组标题是
     // 「启动前提醒」，同栏里还有第三条（实例的 Java 对不上时问一句）。
     // ------------------------------------------------------------------
@@ -2277,30 +2238,26 @@ private:
     // （后保存的那一份盖掉先保存的），所以只有"点在启动上那一下"挡得住才算数 ——
     // 两条都在 onStartButtonClicked() 里、**在换令牌之前**（见那里的调用点）。
 
-    /// 「十秒内重复启动同一实例」那个十秒（毫秒）。**唯一出处**：判据在这里、
-    /// 验证工程摆边界也读这里。
-    static int duplicateLaunchWindowMs() { return 10000; }
-
     /**
      * @brief 这一下点启动要不要继续（false = 用户在提示里选了「取消」）。
      * @param versionId 正要启动的那个实例。
      *
      * 按顺序问两条，各自受设置页里那个开关管：
-     * ① 「重复启动」：这个实例**已经有一份是我开的**（同一个身份），而且我上一次点启动
-     * 就在十秒之内 ⇒ 手快连点的形状。标题说"已经有一个相同的运行中游戏进程了"，
-     * 前提是那一份真的在跑 —— 所以判据里带着"确实有那么一份"，不会报一句假话。
+     * ① 「重复启动」：这个实例**已经有一份是我开的**（同一个身份）⇒ 标题说
+     * "已经有一个相同的运行中游戏进程了"。前提是那一份真的在跑 —— 所以判据里带着
+     * "确实有那么一份"，不会报一句假话。
      * ② 「进度提醒」：这个实例**已经有任何一份在跑**（我开的、别人开的、上一问刚放行的）
      * ⇒ 单人存档可能被两份游戏同时打开。
      *
      * 两条**都在**这个函数里，不是"二选一"：上一问选了『仍要启动』之后接着问下一问。
      * 所以同一个实例上连点两下、两条都开着时，框是前后两个，不是一个。
-     *
-     * NOTE: 两条都过了之后这里**记一笔时间**（m_lastLaunchAttempts）—— ① 那个十秒窗口
-     * 读的就是它。记在"过了之后"而不是"启动成功之后"是刻意的：这一笔记的是
-     * **点下去的意图**，而下一步（换令牌 / 挑 Java / 起进程）失败与否和"用户现在
-     * 想不想再点一下"没关系。
      */
     bool confirmLaunchWhileRunning(const QString &versionId);
+
+    /// 启动任务还在进行时禁用主页当前实例的启动入口和「最近 / 收藏」的播放钮；
+    /// 任务结束后恢复。判据唯一出处是 `LaunchController::launchInProgress()`，
+    /// 由启动流程的开头 / 收尾和任务账本的 `taskChanged` 调用。
+    void syncLaunchAvailability();
 
     /**
      * @brief 当前账号的身份键（跨账号区分"是不是同一个人"用）。
@@ -2364,11 +2321,6 @@ private:
     /// 写、不是架构改善。而这一位接管的是**状态和判断**本身。
     InstanceSettingsController *m_instanceSettings = nullptr;
 
-    /// 上一次点启动的时刻，按 **身份 → 版本 → 毫秒**（`QDateTime::currentMSecsSinceEpoch()`）。
-    /// 只增不减（没人清它）：条目数 = 这台机器上"点过启动的 (身份, 实例) 组合"数，
-    /// 几十项封顶，清不清都一样。
-    QHash<QString, QHash<QString, qint64>> m_lastLaunchAttempts;
-
     /// 「加入选中的世界 / 加入服务器」排上的那一发。
     ///
     /// **一次性**：`onStartButtonClicked()` 开头把它**取走并清掉**（不是在末尾清）—— 那
@@ -2403,8 +2355,8 @@ private:
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
     quint64 m_pendingInstalledRefreshToken = 0;
-    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 最近 / 全部）。只负责切当前实例，
-    /// 管理动作在弹层底部那颗「管理全部实例」后面。
+    /// 主页启动区那块「名字 + 版本」点开的实例切换弹层（搜索 / 全部）。只列当前游戏文件夹的
+    /// 实例，只负责切当前实例；管理动作在弹层底部那颗「管理全部实例」后面。
     void openHomeInstancePicker();
     QList<MainWindowUI::HomePickerInstance> currentFolderInstancePickerRows(const QString &currentId) const;
     /// 实例页那张树重灌一遍 —— **搜索与筛选走的就是这一条**。
@@ -2601,11 +2553,11 @@ private:
     static int countServerMods(const QString &dirPath);
     /// `<目录>/world` 那棵树的字节数（没有那个目录 / 读不出来 = 0）。
     static qint64 serverWorldBytes(const QString &dirPath);
-    /// 此刻的搜索/筛选条件（读界面上那个搜索框和四颗 chip）。
+    /// 此刻的搜索/筛选条件（读界面上那个搜索框和三颗 chip）。
     InstanceFilter::Query instanceFilterQuery() const;
     /// 一个实例参与筛选的那几样**事实**：可搜索的串（`InstanceFilter::textsFor()`）、
-    /// 有没有加载器、有没有更新、账本上有没有它。**后两样只有这一层知道** ——
-    /// `m_instanceOutdatedPaths` 和账本（`m_launchHistory->records()`）都住在这儿。
+    /// 有没有加载器、账本上有没有它。**加载器和账本那两样由这一层现算** ——
+    /// `instanceLoaderName()` 和账本（`m_launchHistory->records()`）都住在这儿。
     InstanceFilter::Facts instanceFilterFacts(const VersionDisplayParts &part) const;
     // 重灌实例页左边那张「游戏文件夹」列表（每一行：上面写 customname、下面写路径、
     // 行尾一颗齿轮），并把选中项停在 FolderManager 的当前目录上（界面那边挡了信号：
@@ -3067,8 +3019,8 @@ private:
     GlobalJavaSettings *m_javaSettings;
     /// Java 扫描 / 下载队列。重活在后台线程执行，MainWindow 只负责展示结果。
     JavaRuntimeController *m_javaRuntimeController;
-    // 实例分组（<数据目录>/wtfml.folders）。**不需要**在换游戏文件夹时重置它：
-    // 它每个访问器都会比一下"这次问的是哪一份 .minecraft"，不一样就自己重读。
+    // 实例分组与收藏（<exe>/WTFML/wtfml.folders）。启动器级账本，跨游戏文件夹共用；
+    // 访问器按文件路径判断是否重读，换游戏文件夹时路径不变、数据保持。
     InstanceGroupStore *m_groupStore;
     // 正开着的那一张「分组设置…」页（空 = 没开）。每次开新建一份（组清单 / 人数是
     // 开页那一刻的快照），收页之后由 openGroupDialogNow() 里那条 pageClosed 钩子收掉，
@@ -3156,6 +3108,8 @@ private:
     QTimer *m_taskSummaryTimer = nullptr;
     /// 主窗口改大小后节流落盘（单发 400 ms；关窗时 closeEvent 再补一次）。
     QTimer *m_windowSizeSaveTimer = nullptr;
+    /// 最后一次正常（非最小化、未离屏）的窗口大小；最小化/离屏/关窗落盘只认它。
+    QSize m_lastGoodWindowSize;
     /// 关窗合雾走到哪（`WindowMotion::interceptClose()`）：Done 时 closeEvent 直接放行，不再问第二遍。
     WindowMotion::CloseFog m_closeFog = WindowMotion::CloseFog::Idle;
     /// 任务详情页那一页。**页对象和这一页上的决定**

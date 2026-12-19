@@ -19,6 +19,7 @@
 #include "TitleBar.hpp"
 #include "agent/AgentLoop.hpp"
 #include "agent/AgentModelClient.hpp"
+#include "agent/AgentSettings.hpp"
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"

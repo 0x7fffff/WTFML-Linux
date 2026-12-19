@@ -44,6 +44,8 @@
 #pragma once
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -120,6 +122,10 @@ public:
         QString title;
         /// 是否解析并一起装必装前置（模组 / 光影）。资源包、数据包没有这一步。
         bool installDependencies = true;
+        /// 这单是智能体会话发起的：断点续传完成后仍能补写对应会话的撤销备份。
+        /// 普通无界面安装（非智能体）留空。
+        QString ownerSessionId;
+        QString ownerSessionTitle;
     };
 
     /// 本次安装新增的一个文件（落盘后重算的大小与 SHA-1）。
@@ -220,8 +226,12 @@ public:
     /// 收尾、不许弹「下载完成」。
     bool handleHeadlessDownloadFinished(const QString &label, bool success, const QString &message);
 
-    /// 安装记录落在哪（`<数据目录>/cache/resource-install-records/<id>.json`）。
+    /// 安装记录落在哪（`<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`）。
     static QString installRecordPath(const QString &installId);
+
+    /// 重启后的资源安装续传收尾：文件已由下载检查点补齐，补写安装记录与（有 owner 会话时的）
+    /// `resources.install` 撤销备份。不重新联网、不改文件。
+    bool continueHeadlessInstall(const QJsonObject &intent, QString *problem = nullptr);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
     void checkMissingDependenciesForUpdates(const QString &instanceId,
@@ -363,6 +373,9 @@ private:
         /// 续跑（暂停让位后重跑）时不重算，避免把已经下好的文件当成用户原有的文件；
         /// 让位之后才出现在盘上的路径在续跑时移到 `skippedFiles`。
         QStringList newFilePaths;
+        /// 续传检查点里记下的本单新增文件（相对实例目录 + 起始 SHA-1 / 大小），
+        /// 跨重启补写安装记录时按它复核；只活在内存的 job 里，不写普通安装记录。
+        QJsonArray continuationFiles;
         /// 开始下载前就存在的同名文件，以及让位期间被别人写进盘里的同名文件；不下载、不删除、不写进记录。
         QStringList skippedFiles;
         /// 最近一次让位时 `newFilePaths` 中已经落盘的路径（折过大小写的规范路径），

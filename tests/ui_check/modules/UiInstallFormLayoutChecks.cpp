@@ -299,7 +299,7 @@ int UiInstallFormLayoutChecks(MainWindowUI &ui, QLineEdit * &installNameEdit, QL
         // 这个红**跟着调色板分两档**。写死一个值不行：浅底上配的红落到深色主题的底上
         // 只剩 2.26:1（WCAG 正文那条是 4.5:1），"名字写错了"那行原因就成了一团糊在
         // 底色里的暗影，用户只会以为界面坏了。
-        // 判据和「删除」那一项、底栏那颗方块同出一处（MainWindowUI::paletteIsDark()），
+        // 判据和「删除」那一项、底栏那枚运行图标同出一处（MainWindowUI::paletteIsDark()），
         // 所以这里量两件事：①两档**真的不一样**；②浅底那一档**仍是那个红**（深色那一
         // 档的分档不该改掉浅底的外观）。
         {

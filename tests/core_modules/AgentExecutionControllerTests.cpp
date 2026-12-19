@@ -852,6 +852,48 @@ void runAgentExecutionControllerTests() {
               QString::number(inner.invokes));
     }
 
+    // ---------------------------------------------------------------- #217 已知写操作按工具域复用
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        QString fingerprint = QStringLiteral("fp-1");
+        AgentRepairState::State state;
+        state.incidentId = QStringLiteral("incident-domain");
+        state.stage = QStringLiteral("collecting");
+        controller.setRepairState(QStringLiteral("session-domain"), state,
+                                  [&fingerprint] { return fingerprint; });
+        controller.invoke(callFor(QStringLiteral("loader.inspect")));
+        controller.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(inner.invokes == 2, "R22：两个采集工具先各采一次");
+
+        fingerprint = QStringLiteral("fp-2");
+        controller.noteStateChange(QStringLiteral("mods.setEnabled"));
+        const AgentToolResult loaderAfter = controller.invoke(callFor(QStringLiteral("loader.inspect")));
+        const AgentToolResult modsAfter = controller.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(inner.invokes == 3 &&
+                  loaderAfter.data.value(QStringLiteral("reusedEvidence")).toBool() &&
+                  loaderAfter.data.value(QStringLiteral("newInformation")).isBool() &&
+                  !loaderAfter.data.value(QStringLiteral("newInformation")).toBool() &&
+                  loaderAfter.data.value(QStringLiteral("stateChange")).toString() ==
+                      QStringLiteral("mods.setEnabled"),
+              "R22：已知只改模组时 loader.inspect 沿用旧证据并说明没有新信息",
+              QStringLiteral("invokes=%1").arg(inner.invokes));
+        check(!modsAfter.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "R22：改了模组后 mods.analyzeCompatibility 仍要重采");
+        check(controller.repairState().evidence.size() == 2,
+              "R22：复用不追加第二条同名证据", QString::number(controller.repairState().evidence.size()));
+
+        // 未知原因（外部改动/旧状态）仍按整个现场指纹变化处理，不能猜。
+        fingerprint = QStringLiteral("fp-3");
+        controller.noteStateChange(QStringLiteral("mods-changed"));
+        const AgentToolResult unknownAfter = controller.invoke(callFor(QStringLiteral("loader.inspect")));
+        check(!unknownAfter.data.value(QStringLiteral("reusedEvidence")).toBool() &&
+                  inner.invokes == 4,
+              "R22：未知现场变化不按工具域复用", QString::number(inner.invokes));
+    }
+
     // ---------------------------------------------------------------- #221 第 4 项：证据不跨会话
     {
         FakeInnerEngine inner;

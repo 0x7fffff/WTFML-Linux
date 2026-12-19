@@ -23,6 +23,15 @@ const QRegularExpression &localPathPattern() {
     return pattern;
 }
 
+/// 本机绝对路径的完整一段：从盘符/UNC/用户目录/file:// 起一直吃到空白、引号、
+/// 逗号、分号或下一行。只换掉前缀会把目录结构和实例名留给模型。
+const QRegularExpression &fullLocalPathPattern() {
+    static const QRegularExpression pattern(
+        QStringLiteral(R"((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+[\\/]|/(?:Users|home)/|file://)[^\[\],;"'\r\n]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
 QJsonObject findingJson(const StartupDiagnosis::Finding &finding, int index) {
     return QJsonObject{
         {QStringLiteral("code"), finding.code.isEmpty()
@@ -113,7 +122,7 @@ QString sanitizeEvidence(const QString &text) {
 QString scrubPaths(const QString &text) {
     if (text.isEmpty()) return text;
     QString result = text;
-    result.replace(localPathPattern(), QStringLiteral("<path>"));
+    result.replace(fullLocalPathPattern(), QStringLiteral("<path>"));
     return result;
 }
 
@@ -311,11 +320,8 @@ bool isInfoLogLine(const QString &line) {
 
 /// 失败信号里不能留盘符、用户名或任何目录结构：整段路径先换成 <path>，再走通用脱敏。
 QString scrubLaunchText(const QString &text) {
-    static const QRegularExpression fullPath(
-        QStringLiteral(R"((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+[\\/]|/(?:Users|home)/|file://)[^\[\],;"'\r\n]*)"),
-        QRegularExpression::CaseInsensitiveOption);
     QString result = text;
-    result.replace(fullPath, QStringLiteral("<path>"));
+    result.replace(fullLocalPathPattern(), QStringLiteral("<path>"));
     return scrubLogText(result);
 }
 

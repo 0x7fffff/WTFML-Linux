@@ -437,10 +437,9 @@ QString faultAt(const QString &path, const QString &why) {
 
 QString presetsRoot() {
     // **跟着当前游戏文件夹走**（和实例同一个归属）：换一个 .minecraft 就是换一套预设，
-    // 和那一份文件夹里的实例对得上。早先放在启动器数据根下（"用户习惯不跟文件夹走"），
-    // 用户看两张列表一对照就说不对 —— 预设服务的正是这个文件夹里的实例。
-    // 全局预设是以后的事，不是现在这一份的形状。
-    return AppPaths::minecraftDir() + QStringLiteral("/presets");
+    // 和那一份文件夹里的实例对得上。落点是 `<当前游戏目录>/versions/.wtfml/presets`，
+    // 随游戏目录一起搬走，也不会被版本扫描当成实例。
+    return AppPaths::presetsDir();
 }
 
 QString indexPath(const QString &root) {

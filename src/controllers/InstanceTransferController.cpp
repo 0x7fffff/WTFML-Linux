@@ -392,7 +392,7 @@ void InstanceTransferController::importWorldInBackground(
         }
         policy = OperationReport::ConflictPolicy::SkipExisting;
     }
-    const QString dataRoot = AppPaths::minecraftDir();
+    const QString dataRoot = AppPaths::launcherGameDataDir();
     const QString reportId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     // 暂存必须和目标在**同一个卷**上：发布是 `QDir::rename()`（同卷改名），
     // 跨卷会失败 —— 而数据根和 saves 在正常产品里本来就在一起，测试/换根时才可能分开。

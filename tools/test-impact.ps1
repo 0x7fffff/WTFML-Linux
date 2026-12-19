@@ -135,6 +135,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # （清单校验/嵌入字节一致）。不加这一条会落进 default ⇒ 整个 full。
             '^assets/assetdirector/|^tools/assetdirector-knownset\.py$' { @('core-resources'); break }
             '^assets/agent/' { @('core-agent'); break }
+            # 用户协议正文（「设置 → 关于」那一节）：界面与真主窗口那两套各验一遍。
+            '^assets/legal/' { @('ui', 'window'); break }
             # 崩溃/日志夹具（tests/meta/agent/）：只有 core-agent 读它们。
             '^tests/meta/agent/|^tests/core_modules/AgentLauncherTestHost\.hpp$' { @('core-agent'); break }
             '^assets/i18n/' { @('ui-history'); break }

@@ -284,7 +284,7 @@ int UiFoldMotionChecks(QApplication &app) {
         auto *tabs = ui.getSettingsTabs();
         const QStringList keys = MainWindowUI::settingsCategoryKeys();
         const QList<QPair<QString, QStringList>> alwaysVisible{
-            {QStringLiteral("launch"), {MainWindowUI::showGameLogCheckName(), MainWindowUI::javaWarnMismatchCheckName(),
+            {QStringLiteral("launch"), {MainWindowUI::gameLogWindowModeComboName(), MainWindowUI::javaWarnMismatchCheckName(),
                                         QStringLiteral("clearLauncherCacheButton")}},
             {QStringLiteral("look"), {MainWindowUI::homeFavoriteCountSpinName()}},
             {QStringLiteral("download"), {MainWindowUI::warnMissingDependenciesCheckName()}},
@@ -296,8 +296,8 @@ int UiFoldMotionChecks(QApplication &app) {
                 check(control && control->isVisible(), QStringLiteral("%1 页常规设置 %2 直接显示").arg(key, name));
             }
         }
-        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()),
-              QStringLiteral("仍可定位到显示游戏日志"));
+        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::gameLogWindowModeRowText()),
+              QStringLiteral("仍可定位到游戏日志窗口"));
 
         for (const QString &name : {QStringLiteral("settingsGroup-about-runtime"),
                                     QStringLiteral("settingsGroup-about-people")}) {

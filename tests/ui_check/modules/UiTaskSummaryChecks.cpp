@@ -23,16 +23,17 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
         check(status != nullptr && extra != nullptr && progress != nullptr && cell != nullptr,
               "E4 中间那格的几块控件都在（那句话 / 「另有 N 项」 / 进度条 / 整格那颗按钮）");
         check(percent != nullptr,
-              "E4 底下那一行右边那一格百分比在（那根条自己不再画数了 —— 画上去的话它会顶着"
-              "「另有 N 项」的位置，而且缩起来的时候比条还长）");
+              "E4 标题下方有独立的百分比标签");
         // 这一处必须是**自绘的那一支**：按 objectName 找得到基类不代表换过 ——
         // 原生的 `QProgressBar` 也找得到，画出来是 Fusion 那个方块头 + 默认那圈描边。
         check(progressSelfDrawn != nullptr,
               "★★ E4 底栏那一格用的是**自绘的进度条**（TaskProgressBar），不是原生 QProgressBar");
         if (progressSelfDrawn != nullptr) {
-            // 设计稿轨底任务卡：28 见方的进度环（面板行 / 详情页仍是细条）。
-            check(progressSelfDrawn->isRing() && progressSelfDrawn->size() == QSize(28, 28),
-                  "★ E4 任务卡上那一格是 28×28 的进度环",
+            // 轨底任务卡：和导航项 / 运行状态 / 工具箱同宽的进度环（面板行 / 详情页仍是细条）。
+            check(progressSelfDrawn->isRing() &&
+                      progressSelfDrawn->size() == QSize(MainWindowUI::bottomBarRailIconSize(),
+                                                         MainWindowUI::bottomBarRailIconSize()),
+                  "★ E4 任务卡上那一格是 20×20 的进度环（和其它轨底图标同宽）",
                   QStringLiteral("%1x%2 环=%3").arg(progressSelfDrawn->width())
                       .arg(progressSelfDrawn->height()).arg(progressSelfDrawn->isRing()));
         }
@@ -75,17 +76,17 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                   MainWindowUI::taskSummaryNoTaskText() + QStringLiteral(" / ") +
                       MainWindowUI::taskSummaryTip());
 
-            // ---- ② 一项都没有：占位话 + **不显示空进度条** ----
+            // ---- ② 一项都没有：占位文字与进度环 ----
             ui.setBottomBarTaskSummary(Summary());
             QApplication::processEvents();
-            check(status->text() == MainWindowUI::taskSummaryNoTaskText(),
-                  "E4 一项任务都没有：摆那句低强调度的占位话", status->text());
-            check(!progress->isVisible(), "E4 一项任务都没有：那根进度条**不出现**（不留一根空的）");
+            check(status->text() == QStringLiteral("无任务")
+                      && MainWindowUI::runStateNotRunningText() == QStringLiteral("未运行"),
+                  "E4 任务和进程使用各自的空状态文案", status->text());
+            check(progress->isVisible() && progress->minimum() == 0 && progress->maximum() == 100,
+                  "E4 一项任务都没有：那枚环留着当任务中心图标，停在不转的空环上");
             check(!extra->isVisible(), "E4 一项任务都没有：右边那句「另有 N 项」也不占地方");
-            // 要求是"不显示空进度条" —— 那一行右边那个数**跟着一起收**，不是把它
-            // 清成空串还占着地方（占着地方 = 那一行的高度还在，底下那根条却没了）。
             check(percent != nullptr && !percent->isVisible() && percent->text().isEmpty(),
-                  "★ E4 一项任务都没有：右边那格百分比也收起来（整行都不留）",
+                  "★ E4 一项任务都没有时隐藏百分比",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
 
             // ---- ③ 有一件事在跑：标题原样 + 进度条是**确定态** ----
@@ -104,8 +105,17 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
             // 两边各拼一遍的话，同一件事在这两处会写出不一样的写法来。
             check(percent != nullptr && percent->isVisible() &&
                       percent->text() == MainWindowUI::taskCenterPercentText(42),
-                  "★ E4 有百分比时右边那格写着那个数（和面板那一行同一个出处）",
+                  "★ E4 第二行显示百分比（和面板里的文案相同）",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
+            const auto percentUnderTitle = [cell, status, percent] {
+                if (!percent || !percent->isVisible() || !percent->alignment().testFlag(Qt::AlignLeft)) {
+                    return false;
+                }
+                const QPoint titleAt = status->mapTo(cell, status->contentsRect().topLeft());
+                const QPoint percentAt = percent->mapTo(cell, percent->contentsRect().topLeft());
+                return percentAt.x() == titleAt.x() && percentAt.y() > titleAt.y();
+            };
+            check(percentUnderTitle(), "E4 百分比位于任务标题下方，两行左边线一致");
 
             // ---- ④ 测不出百分比：不确定态（绝不编一个数出来） ----
             Summary unknown;
@@ -119,7 +129,7 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                   QStringLiteral("%1..%2").arg(progress->minimum()).arg(progress->maximum()));
             // 测不出总量时**一个数都不许写**：编一个"0%"比不写更坏。
             check(percent != nullptr && !percent->isVisible() && percent->text().isEmpty(),
-                  "★ E4 测不出百分比时右边那格**空着**（绝不编一个 0%）",
+                  "★ E4 测不出百分比时隐藏标签",
                   percent != nullptr ? percent->text() : QStringLiteral("<没有那一格>"));
 
             // ---- ⑤ 「另有 N 项」 ----
@@ -130,6 +140,7 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
             check(extra->isVisible() && extra->text() == MainWindowUI::taskSummaryMoreText(2),
                   "E4 除了正显示的这项还有别的在跑时，右边写「另有 2 项」",
                   extra->text());
+            check(percentUnderTitle(), "E4 显示额外任务数量时百分比仍和标题左对齐");
 
             // ---- ⑥ 进度环 / 摘要按钮悬停提示（展开 & 导航轨折叠） ----
             Summary detailed;
@@ -193,6 +204,31 @@ int UiTaskSummaryChecks(MainWindowUI &ui) {
                 host->resize(1280, 800);
                 QApplication::processEvents();
             }
+
+            // ---- ⑦ 只剩需要处理的任务：写「N 个任务需要处理」，环不转 ----
+            Summary attention;
+            attention.attentionCount = 2;
+            ui.setBottomBarTaskSummary(attention);
+            QApplication::processEvents();
+            check(status->text() == MainWindowUI::taskSummaryAttentionText(2) &&
+                      status->text() == QStringLiteral("2 个任务需要处理") &&
+                      progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 &&
+                      percent != nullptr && !percent->isVisible(),
+                  "★ E4 没有活动任务、只剩待处理事项：写「2 个任务需要处理」，环停在 0 不空转",
+                  status->text());
+            Summary failedAttention;
+            failedAttention.hasTask = true;
+            failedAttention.state = TaskCenter::State::Failed;
+            failedAttention.title = QStringLiteral("启动 Lets go c...");
+            failedAttention.attentionCount = 1;
+            failedAttention.unreadFailure = true;
+            ui.setBottomBarTaskSummary(failedAttention);
+            QApplication::processEvents();
+            check(status->text() == MainWindowUI::taskSummaryAttentionText(1) &&
+                      progress->minimum() == 0 && progress->maximum() == 100,
+                  "★ E4 失败任务占着摘要时也写计数，不让旧失败把环转个不停",
+                  status->text());
 
             // 收尾：还回开局那一份（后面的节还可能量这一格）
             ui.setBottomBarTaskSummary(Summary());

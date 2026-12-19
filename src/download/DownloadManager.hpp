@@ -676,6 +676,9 @@ public:
     QList<FailedJob> failedJobs() const;
 
     bool isBusy() const;
+    /// 网络下载已经结束（没有在飞、排队或分段的作业），只剩后台核对盘上已有文件 /
+    /// 从其它游戏文件夹借文件还没结账（#404）。任务中心据此进入固定文案的核验阶段。
+    bool isVerifyingFilesOnly() const;
     DownloadStats stats() const;
     /// 本批已写入或正在接收的正文大小。总量为 -1 时仍有文件大小未知。
     QPair<qint64, qint64> batchByteProgress() const;
@@ -935,8 +938,9 @@ private:
         bool wantFingerprint = false;
     };
     QQueue<PrecheckJob> m_precheckQueue;
-    /// 后台问盘专用线程池。**1 条**：这个活是整份读文件，几条并排在机械盘上只会互相抢磁头；
-    /// 借文件那个池是 4 条，但它是"硬链接一瞬间 / 复制一次"，不是同一个性质。
+    /// 后台问盘专用线程池。**4 条**（#404）：点了补全/重装时几千份已经躺在盘上的文件
+    /// 要逐份核 SHA-1 / 原件指纹，单条线程会让网络下完后还长时间滚动文件名；4 条与借文件
+    /// 池同一档，既能让 SSD 上的整文件读取并行，也不至于在机械盘上把磁头抢坏。
     QThreadPool *m_precheckPool = nullptr;
     /// 正在后台问的作业数。isBusy() 与 checkAllDownloadsFinished() 都要算上它，
     /// 否则"只剩已有文件要核对"的那一段会被当成"这一批已经下完了"。
@@ -1182,7 +1186,7 @@ private:
     /// 交给 `pumpPrecheckQueue()`。
     bool precheckReadsFileBody(const QString &path, const QString &expectedSha1, qint64 expectedSize,
                                VerifyMode mode, const DownloadRange &range) const;
-    /// 往后台池里丢一条问盘作业（一次只有一条在跑，见 m_precheckPool 的说明）。
+    /// 往后台池里丢问盘作业，直到 m_precheckActive 到池子的线程上限（见 m_precheckPool 的说明）。
     void pumpPrecheckQueue();
     /// 一条问盘作业的结账（主线程）：通过 = 跳过，不通过 = 走 `continueAfterPrecheck()`。
     void onPrecheckFinished(const PrecheckJob &job, bool valid, const QJsonObject &original);

@@ -1,0 +1,17 @@
+<!DOCTYPE RCC>
+<!--
+  用户协议的运行时资源清单（`user-agreement.zh-CN.txt` 与 `user-agreement.en.txt`，前缀 `/legal`）。
+
+  正文显示在「设置 → 关于 → 用户协议」里、由用户读，所以不进 `docs/` 也不做成 `.ts` 条目。
+  CMAKE_AUTORCC 已经开着（见根 CMakeLists.txt），这个文件只要出现在目标的源文件列表里就行；
+  验证工程通过 `wtfml_core_runtime` 带同一份资源，`src/util/UserAgreement.cpp` 里的
+  `Q_INIT_RESOURCE(legal)` 负责静态库场景的显式初始化。
+
+  改协议正文只改那两份 .txt；资源清单与 `tools/check-repo-layout.ps1` 不用动。
+-->
+<RCC version="1.0">
+    <qresource prefix="/legal">
+        <file alias="user-agreement.zh-CN.txt">user-agreement.zh-CN.txt</file>
+        <file alias="user-agreement.en.txt">user-agreement.en.txt</file>
+    </qresource>
+</RCC>

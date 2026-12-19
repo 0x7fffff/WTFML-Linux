@@ -841,7 +841,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 report.startedAt = QDateTime::currentDateTime();
                 report.updatedAt = report.startedAt;
                 report.context = QJsonObject{
-                    {QStringLiteral("dataRoot"), AppPaths::minecraftDir()},
+                    {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
                     {QStringLiteral("instanceId"), state->source}};
                 int index = 0;
                 for (const QString &line : state->replacementPreview.isEmpty()
@@ -852,7 +852,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         OperationReport::EntryState::Failed, problem + QStringLiteral("\n") + line});
                 }
                 const QString reportPath = OperationReport::reportPath(
-                    AppPaths::minecraftDir(), report.id);
+                    AppPaths::launcherGameDataDir(), report.id);
                 QString saveProblem;
                 if (OperationReport::saveReport(reportPath, report, &saveProblem)) {
                     applyFailurePath = OperationReport::writeFailureText(reportPath, report);
@@ -947,10 +947,10 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         }
 
         // ---------- 2.1.3 下载并校验平台适配模组 ----------
-        // 这一段的产物只落在 `cache/operation-staging/<uuid>`：替换失败/前置失败时
+        // 这一段的产物只落在 `versions/.wtfml/cache/operation-staging/<uuid>`：替换失败/前置失败时
         // 整趟回滚，源实例、原目录和候选目录都还没有被改过。
         const QString reportId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const QString stageDir = OperationReport::stagingDirectory(AppPaths::minecraftDir(), reportId);
+        const QString stageDir = OperationReport::stagingDirectory(AppPaths::launcherGameDataDir(), reportId);
         state->modStageDir = stageDir;
         // 新增的那一行（#167 Fabric API）排第一、锁定预览时那一版（见 replacementReferences）。
         QHash<QString, QVariantMap> selectedByProject;
@@ -1025,7 +1025,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                  report.startedAt = QDateTime::currentDateTime();
                                  report.updatedAt = report.startedAt;
                                  report.context = QJsonObject{
-                                     {QStringLiteral("dataRoot"), AppPaths::minecraftDir()},
+                                     {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
                                      {QStringLiteral("instanceId"), state->source}};
                                  int index = 0;
                                  for (const QString &line : details.isEmpty() ? QStringList{why} : details) {
@@ -1034,7 +1034,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                          OperationReport::EntryState::Failed, line});
                                  }
                                  const QString path = OperationReport::reportPath(
-                                     AppPaths::minecraftDir(), report.id);
+                                     AppPaths::launcherGameDataDir(), report.id);
                                  QString saveProblem;
                                  QString failurePath;
                                  if (OperationReport::saveReport(path, report, &saveProblem)) {

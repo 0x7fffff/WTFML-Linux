@@ -7,7 +7,7 @@
  *
  * 【为什么是一个独立的窗，而不是主页上的一块面板】
  *
- * 界面里**没有日志面板**：日志走 Qt 的日志系统，落在 <数据目录>/logs/wtfml.log。
+ * 界面里**没有日志面板**：日志走 Qt 的日志系统，落在 <exe 目录>/WTFML/logs/wtfml.log。
  * 那对一个启动器是对的 —— 99% 的时间里日志是噪音。
  * 但"游戏起不来、想知道为什么"是真实需求，而那时候用户要的是**那一份游戏自己的**输出，
  * 不是启动器的。所以做成"按需开一个窗"，而不是把噪音请回主页。
@@ -368,6 +368,10 @@ public:
     /// 级别名。**用日志自己那套英文词**（不是"警告/错误"）：它要跟日志里的 `[main/WARN]`
     /// 对得上，用户看的正是那一格。
     static QString levelName(LogLevel level);
+
+    /// 日志筛选片的样式：圆角矩形、按级别上色，客户端和服务端共用这一份。
+    static QString filterButtonStyleSheet(LogLevel level, const QPalette &palette);
+    static void applyFilterButtonStyle(QToolButton *button, LogLevel level, const QPalette &palette);
 
     /// 这一档的文字染什么底色。**Info 故意返回无效颜色**（= 不染，用窗口自己的底色）。
     ///

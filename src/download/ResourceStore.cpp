@@ -102,6 +102,8 @@ QNetworkRequest ResourceStore::resourceRequest(const QString &url,
                                                const QList<QPair<QByteArray, QByteArray>> &headers,
                                                const QByteArray &contentType) {
     QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     // Modrinth 的接口规矩里写着要能认出是谁在问（它按这个封滥用）。别的接口那边都不发这个
     // 头 —— 但这里是**每一条**都发：那个头里没有任何用户信息，而"哪一发发了、哪一发没发"
     // 这种差别一旦存在就会有人照着"上一处"抄错（这个函数存在的理由就是它只有一份）。

@@ -58,6 +58,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
   - 启动参数一律采用 `-EncodedCommand` 与 `psQuote()` 拼接；
   - 程序路径强制使用绝对系统路径 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`（由 `PowerShell::executable()` 提供解析并缓存），防止当前工作目录或 PATH 劫持；
   - 解压命令统一使用 `-LiteralPath`，防止方括号等特殊字符被识别为通配符展开。
+  - Java 运行时压缩包安装前核对官方 SHA-256（Temurin 元数据、Microsoft `.sha256sum.txt`、Oracle/GraalVM `.sha256`、Azul API 等）；没有可信校验和就拒绝安装。压缩包经 `ZipUtil::extractArchives` 的路径、大小和压缩比限制解压，校验通过前不执行解压出的 `java.exe`。
 - **界面文本渲染**：外部展示的富文本一律执行 `toHtmlEscaped()` 转义，外部超链接统一禁用 `openExternalLinks`。
 
 ---
@@ -68,6 +69,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 - 模型 API 只允许 `https://`；本机与局域网地址（回环、10/8、172.16/12、192.168/16、100.64/10、fc00::/7、169.254/16、fe80::/10，以及单段主机名或 `.local` / `.lan` / `.home.arpa` / `.internal` / `.ts.net` 域名）允许 `http://` 与不认证模式，按地址自动判定；拒绝 userinfo、片段、查询串。
 - 不跟随重定向，不忽略 TLS 证书错误；API Key 只进认证头，不进 URL、日志、会话或错误。
+- 认证、皮肤和带 `x-api-key` 的请求使用同源重定向策略；跨源 3xx 拒绝，凭据头和 POST 正文不会转发到其他主机。资源 API 的同源校验范围见 `HttpClient`、`SkinApi`、`ResourceStore` 与 `ModrinthCompatibility` 的请求构造。
 - API Key 只落 Windows 凭据管理器，主路径不可用时用 DPAPI 后备；两条路都失败拒绝保存并保留旧值，不降级为明文或 QSettings 明文。
 - 界面默认星号遮挡，不主动回显；换 Windows 用户或换机器后凭据读不到，需要重新输入。
 
@@ -90,11 +92,13 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 模型可读 artifact 只存脱敏内容并 DPAPI 加密；本地原始存档 id 不在模型可见空间；`artifact.read` 每次重新脱敏。
 - 审批请求持久化但不存「已批准」布尔；重启后作废，只能重新请求。
 - 维护备份 `owner=agent`，元数据保留 `sourceSessionId`；删除会话不删备份；`owner=launcher/user/shared` 不允许 Agent 清理。
+- 管理员授权子进程只接受当前用户的 SID、父进程确认为同一份启动器、绝对路径的已配置游戏根目录；拒绝盘符根、系统目录、符号链接/重解析点路径和不在启动器文件夹列表里的目录。
 
 ### 4.4 维护工作流与启动器工具（Stage 2B）
 
 - 诊断结果先过 `AgentDiagnosticProjection` 再进模型上下文：只留 severity/code/title/hint、计数、Java 主版本、退出码、OOM/缺前置等布尔事实；Java 可执行文件路径、数据根、日志/崩溃报告绝对路径、账户与环境变量、原始 stack trace 一律不进模型。
-- 日志与崩溃报告片段在发送前把本机绝对路径替换成 `<path>`（`AgentDiagnosticProjection::scrubPaths`），再遮凭据形态内容。
+- 日志与崩溃报告片段在发送前把整段本机绝对路径替换成 `<path>`（`AgentDiagnosticProjection::scrubPaths`，覆盖盘符、UNC、`\\?\`、用户目录和 `file://`），再遮凭据形态内容。
+- 文件缺失提示的完整性报告和失败作业路径投影成实例内相对路径或文件名；盘符、用户目录和自定义游戏根目录不进首条消息或模型可读 artifact。
 - 崩溃快照只返回类型名、阶段、行数、计数与脱敏后的摘录，不含原始 stack trace；mixin 归属只读 JAR 声明，读不到标 `unknown`。`crash.readFull` 的原文先换掉本机路径再进模型可读 artifact，模型每次读都要重新脱敏。
 - 权限档（`Agent/PermissionMode`：`ask` / `auto` / `full`，默认 `auto`）与事务工作区自动授权（D12）：`auto` 与 `full` 档自动放行「同一事务工作区里的写入与测试启动、开事务、建备份」，`full` 档另自动放行提交修复、安装资源、新建实例、加载器操作与联网读写，并在落盘前备份或留快照、产出可还原的「已自动执行」卡。底线 6 项（`saves/` 下的 `fs.write`、`instance.repairCore`、`settings.set` 改 `java.path` / `args.extraJvm` / `launch.wrapper`、`mcp__*`、`command.diagnose`、`backup.restore`）三档都逐次确认，计划批准不覆盖；跨工作区与直写原实例的操作不走工作区放行，写路径带 `..` 硬阻断；外发硬阻断与严格外发确认不受权限档覆盖；每次工具调用前复核会话与实例，换会话/换实例/关窗失效，事务结束清事务绑定并写 `audit.json`。
 - 只有一种会话，工具清单为全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具，其中 `command.diagnose` 仅在开启「允许诊断命令」时下发、`web.*` 仅在配置了 SearXNG 地址时下发。工具清单只决定模型看得见哪些工具，拦写靠审批规则（硬阻断、底线 6 项、权限档与计划步骤参数匹配）。提示词是模型输入，不携带凭据，也不背崩溃签名清单。
@@ -107,7 +111,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 ### 4.4.1 测试启动（Stage 5.1）
 
-- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<游戏根>/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
+- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
 - 不改原实例：启动参数复用 `LauncherManager::generateJvmArguments()`，但 `--gameDir` 指工作区；`assets`/`libraries` 只读共享；`options.txt`/`natives` 写在工作区。
 - 离线测试身份 `WTFML-Test`，不刷新令牌、不连服务器、不下载 Java；`quickPlay.world` 只接受工作区 `saves/` 里已有的世界。
 - 拒绝 `-javaagent`、`-agentlib`、`-agentpath`、`-Xbootclasspath` 等能加载本地代码的 JVM 参数；不静默剔除。

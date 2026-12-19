@@ -1,6 +1,7 @@
 #include "ListRowDelegate.hpp"
 
 #include "DesignDefaults.hpp"
+#include "MainWindowUI.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -35,16 +36,47 @@ ListRowDelegate *ListRowDelegate::install(QAbstractItemView *view) {
     return delegate;
 }
 
+QList<ListRowDelegate::Action> ListRowDelegate::actionsFor(ActionLayout layout) {
+    if (layout == ActionLayout::Instance) {
+        return {Action::Folder, Action::Favorite, Action::Delete, Action::Launch};
+    }
+    return {Action::Folder, Action::More, Action::Launch};
+}
+
 QRect ListRowDelegate::actionRect(const QRect &row, Action action) {
+    return actionRect(row, action, ActionLayout::Compact);
+}
+
+QRect ListRowDelegate::actionRect(const QRect &row, Action action, ActionLayout layout) {
     const int top = row.center().y() - kActionHeight / 2 + 1;
     const int launchLeft = row.right() - kPad - kLaunchWidth + 1;
-    switch (action) {
-    case Action::Launch: return QRect(launchLeft, top, kLaunchWidth, kActionHeight);
-    case Action::More: return QRect(launchLeft - kActionGap - kActionHeight, top, kActionHeight, kActionHeight);
-    case Action::Folder:
-        return QRect(launchLeft - 2 * (kActionGap + kActionHeight), top, kActionHeight, kActionHeight);
+    const auto slot = [&](int indexFromRight) {
+        return QRect(launchLeft - indexFromRight * (kActionGap + kActionHeight), top,
+                     kActionHeight, kActionHeight);
+    };
+    if (action == Action::Launch) return QRect(launchLeft, top, kLaunchWidth, kActionHeight);
+    if (layout == ActionLayout::Instance) {
+        switch (action) {
+        case Action::Delete: return slot(1);
+        case Action::Favorite: return slot(2);
+        case Action::Folder: return slot(3);
+        default: return {};
+        }
     }
-    return {};
+    switch (action) {
+    case Action::More: return slot(1);
+    case Action::Folder: return slot(2);
+    default: return {};
+    }
+}
+
+bool ListRowDelegate::isActionVisible(const QModelIndex &index, Action action) const {
+    if (!actionsFor(m_actionLayout).contains(action)) return false;
+    if (action == Action::Favorite && m_actionLayout == ActionLayout::Instance) {
+        return index.data(MainWindowUI::rowPinRole()).toBool() ||
+               index.data(MainWindowUI::rowUnpinRole()).toBool();
+    }
+    return true;
 }
 
 QSize ListRowDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const {
@@ -112,9 +144,10 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     const QVariant metaIcon = index.data(MetaIconRole);
     const QString meta = index.data(MetaRole).toString();
     const bool centered = m_centeredMeta || metaIcon.isValid();
+    const QRect folderBox = actionRect(r, Action::Folder, m_actionLayout);
     if (centered && (!meta.isEmpty() || metaIcon.isValid())) {
         const int x = r.left() + r.width() * 46 / 100;
-        const int right = showActions ? actionRect(r, Action::Folder).left() - kGap : r.right() - kPad;
+        const int right = showActions ? folderBox.left() - kGap : r.right() - kPad;
         if (x + 16 <= right && metaIcon.isValid()) {
             const QPixmap icon = metaIcon.value<QIcon>().pixmap(32, 32);
             if (!icon.isNull()) painter->drawPixmap(QRect(x, r.center().y() - 8, 16, 16), icon);
@@ -129,12 +162,29 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         textRight = x - kGap;
     }
     if (showActions) {
-        for (const Action a : {Action::Folder, Action::More}) {
-            const QRect box = actionRect(r, a);
-            VersionIcons::paintLine(*painter, a == Action::Folder ? QStringLiteral("folder") : QStringLiteral("more"),
-                                    QRectF(box).adjusted(6, 6, -6, -6), t.secondary, a == Action::More ? 2.6 : 1.6);
+        const bool pinned = index.data(MainWindowUI::rowUnpinRole()).toBool();
+        for (const Action a : rowActions()) {
+            if (a == Action::Launch || !isActionVisible(index, a)) continue;
+            const QRect box = actionRect(r, a, m_actionLayout);
+            QString glyph = QStringLiteral("folder");
+            QColor ink = t.secondary;
+            qreal stroke = 1.6;
+            bool filled = false;
+            switch (a) {
+            case Action::Folder: glyph = QStringLiteral("folder"); break;
+            case Action::More: glyph = QStringLiteral("more"); stroke = 2.6; break;
+            case Action::Favorite:
+                glyph = QStringLiteral("star");
+                ink = pinned ? t.primary : t.secondary;
+                filled = pinned;
+                break;
+            case Action::Delete: glyph = QStringLiteral("trash"); ink = t.danger; break;
+            case Action::Launch: break;
+            }
+            VersionIcons::paintLine(*painter, glyph, QRectF(box).adjusted(6, 6, -6, -6),
+                                    ink, stroke, filled);
         }
-        const QRect launch = actionRect(r, Action::Launch);
+        const QRect launch = actionRect(r, Action::Launch, m_actionLayout);
         const auto kind = static_cast<LaunchKind>(index.data(LaunchKindRole).toInt());
         const QColor fill = kind == LaunchKind::Stop ? t.dangerSoft : kind == LaunchKind::Busy ? t.subtle : t.primary;
         const QColor ink = kind == LaunchKind::Stop ? t.dangerInk : kind == LaunchKind::Busy ? t.disabled : t.onPrimary;
@@ -159,7 +209,7 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         painter->setPen(ink);
         painter->drawText(QRect(startX + iconW + gap, launch.top(), textW + 2, launch.height()),
                           Qt::AlignVCenter | Qt::AlignLeft, text);
-        textRight = qMin(textRight, actionRect(r, Action::Folder).left() - kGap);
+        textRight = qMin(textRight, folderBox.left() - kGap);
     } else if (!centered) {
         if (!meta.isEmpty()) {
             QFont f = option.font;
@@ -212,10 +262,14 @@ bool ListRowDelegate::helpEvent(QHelpEvent *event, QAbstractItemView *view, cons
     if (event == nullptr || event->type() != QEvent::ToolTip) return QStyledItemDelegate::helpEvent(event, view, option, index);
     QString tip;
     const QStringList actionTips = index.data(ActionTipRole).toStringList();
-    if (inlineRowActions() && actionTips.size() == 3) {
-        const Action actions[] = {Action::Folder, Action::More, Action::Launch};
-        for (int i = 0; i < 3; ++i)
-            if (actionRect(option.rect, actions[i]).contains(event->pos())) tip = actionTips.at(i);
+    const QList<Action> actions = rowActions();
+    if (inlineRowActions() && actionTips.size() == actions.size()) {
+        for (int i = 0; i < actions.size(); ++i) {
+            if (isActionVisible(index, actions.at(i)) &&
+                actionRect(option.rect, actions.at(i), m_actionLayout).contains(event->pos())) {
+                tip = actionTips.at(i);
+            }
+        }
     }
     if (tip.isEmpty()) {
         // 名字或第二行被省略：给全文；条目自己的说明（路径等）接在后面。
@@ -239,8 +293,9 @@ bool ListRowDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, cons
     if (inlineRowActions() && event->type() == QEvent::MouseButtonRelease) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
-            for (const Action a : {Action::Folder, Action::More, Action::Launch}) {
-                if (actionRect(option.rect, a).contains(mouse->position().toPoint())) {
+            for (const Action a : rowActions()) {
+                if (!isActionVisible(index, a)) continue;
+                if (actionRect(option.rect, a, m_actionLayout).contains(mouse->position().toPoint())) {
                     if (a != Action::Launch || launchEnabled(index)) emit actionTriggered(index, a);
                     return true;
                 }

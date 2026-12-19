@@ -617,5 +617,30 @@ void runAgentCompactionTests() {
               "★ 状态块：空输入也出固定格式，不再有 `- mode:` 行", empty);
     }
 
+    // ---------- #389：压缩转录里留附件元数据 ----------
+    {
+        Agent::Message withImage = msg(QStringLiteral("u-img"), Agent::Role::User, QStringLiteral("看图"));
+        Agent::Attachment image;
+        image.fileName = QStringLiteral("shot.png");
+        image.mimeType = QStringLiteral("image/png");
+        image.width = 1200;
+        image.height = 800;
+        withImage.attachments = {image};
+        Agent::Message withText = msg(QStringLiteral("u-txt"), Agent::Role::User, QStringLiteral("看文件"));
+        Agent::Attachment file;
+        file.fileName = QStringLiteral("pasted-text-1.txt");
+        file.mimeType = QStringLiteral("text/plain");
+        file.bytes = 4096;
+        withText.attachments = {file};
+
+        QString problem;
+        const QList<Agent::Message> request = AgentContextCompactor::requestMessages(
+            {withImage, withText}, AgentContextCompactor::State{}, 2, 8000, &problem);
+        const QString record = request.isEmpty() ? QString() : request.constFirst().content;
+        check(record.contains(QStringLiteral("[image: shot.png (1200x800)]")) &&
+                  record.contains(QStringLiteral("[text file: pasted-text-1.txt (4096 bytes)]")),
+              "#389 压缩：转录里出现图片与文本附件的元数据", problem.isEmpty() ? record : problem);
+    }
+
     runCompactionKeepsSkillsTests();
 }

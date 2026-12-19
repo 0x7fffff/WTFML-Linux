@@ -268,7 +268,7 @@ QJsonObject serverUiEvidence(const QString &root, const ServerInstall::Request &
     const bool accepted = wizard.exec() == QDialog::Accepted && wizard.gameVersion() == request.gameVersion &&
         wizard.flavorToken() == ServerInstall::flavorToken(request.flavor) && wizard.loaderVersion() == request.loaderVersion;
     ServerWorkspaceController workspace;
-    ServerConsoleController console(&workspace, &ui, &window, {});
+    ServerConsoleController console(&workspace, &ui, {});
     QFile actual(root + "/normal-stop.log");
     if (!actual.open(QIODevice::ReadOnly) || actual.size() > 4 * 1024 * 1024) return {{"ok", false}, {"problem", "missing bounded actual log"}};
     const auto text = QString::fromUtf8(actual.readAll());
@@ -276,8 +276,16 @@ QJsonObject serverUiEvidence(const QString &root, const ServerInstall::Request &
     SecretRedactor::remember(secret);
     const auto destination = root + "/ui-export-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".log";
     console.open("Acceptance");
-    auto *page = window.findChild<ServerConsolePage *>();
-    if (!page || !page->isWindow()) return {{"ok", false}, {"problem", "missing independent console"}};
+    // 控制台没有主窗（见 `ServerConsoleController::open()`），从顶层窗里挑。
+    ServerConsolePage *page = nullptr;
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (auto *candidate = qobject_cast<ServerConsolePage *>(top)) {
+            page = candidate;
+            break;
+        }
+    }
+    if (!page || !page->isWindow() || page->parentWidget() != nullptr)
+        return {{"ok", false}, {"problem", "missing independent console"}};
     for (const auto &line : (text + "\naccess_token=" + secret).split(QLatin1Char('\n'))) {
         console.appendLine("Acceptance", line);
     }

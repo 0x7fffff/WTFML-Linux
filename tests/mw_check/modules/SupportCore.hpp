@@ -457,9 +457,9 @@ inline int runStateHueBand(const QColor &color) {
 /// 这一档和"红"（有实例异常退出）的分别正是**饱和**：一个说不上颜色，一个是纯正的红。
 inline bool runStateIsGrey(const QColor &color) { return color.saturation() <= 40; }
 
-/// 左下角那三档色值是**照哪个调色板**算出来的。产品取的是**底栏**的（方块画在底栏
+/// 左下角那三档色值是**照哪个调色板**算出来的。产品取的是**底栏**的（运行图标画在底栏
 /// 那块底上）；测试必须取同一处，不然量到的永远是"另一档主题"的颜色。
-/// NOTE: 千万别拿方块那个 QLabel 自己的 palette() 或者那颗**按钮**的：按钮上挂着 QSS，
+/// NOTE: 千万别拿运行图标那个 QLabel 自己的 palette() 或者那颗**按钮**的：按钮上挂着 QSS，
 /// 它解析出来的 QPalette 里 Window 是黑的（亮度 0），谁拿它算谁就掉进深色那一档。
 inline QPalette runStateMarkPalette(QWidget *window) {
     QWidget *bar = byObjectName<QWidget>(window, MainWindowUI::bottomBarName());

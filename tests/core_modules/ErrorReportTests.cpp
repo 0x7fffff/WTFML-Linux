@@ -55,8 +55,10 @@ void runErrorReportTests() {
     check(scriptArg == QStringLiteral("\"-Dminecraft.accessToken=%WTFML_MC_ACCESS_TOKEN%\""),
           "在线脚本只保存运行时环境变量引用");
     check(LaunchScriptCredentials::preamble().contains(QStringLiteral("if not defined WTFML_MC_ACCESS_TOKEN")) &&
-              LaunchScriptCredentials::preamble().contains(QStringLiteral("-notmatch")),
-          "脚本拒绝缺失或不安全的运行时凭据");
+              LaunchScriptCredentials::preamble().contains(QStringLiteral("-notmatch")) &&
+              LaunchScriptCredentials::preamble().contains(
+                  QStringLiteral("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")),
+          "脚本拒绝缺失或不安全的运行时凭据，并用绝对 PowerShell 路径校验");
     check(LaunchScriptCredentials::argument(QStringLiteral("offline")) == QStringLiteral("offline"),
           "普通脚本参数保持不变");
     section("ZI1. 头部那几行（顺序、形状、哪些空着就不写）");

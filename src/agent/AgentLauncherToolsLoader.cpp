@@ -14,6 +14,7 @@
 #include "AgentLoaderInstall.hpp"
 #include "AgentLoaderTransaction.hpp"
 
+#include "manage/InstanceFiles.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "util/AppPaths.hpp"
 
@@ -326,6 +327,16 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
                                                        "要装哪个加载器版本？先用 loader.listVersions 查。"),
                            QStringLiteral("invalid_arguments"));
     }
+    // 版本号会落成目录名（`versions/<游戏版本>-forge-<版本号>/` 那一种），所以按路径段规矩
+    // 先过一遍：模型给什么都有可能，`../` 那种名字不能让安装写到 versions/ 外面去。
+    const QString versionProblem = InstanceFiles::validatePathSegment(version);
+    if (!versionProblem.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "加载器版本号 %1 不可用：%2")
+                               .arg(version, versionProblem),
+                           QStringLiteral("invalid_arguments"));
+    }
     QString loaderKind = call.arguments.value(QStringLiteral("loader")).toString().trimmed();
     QJsonObject status;
     QString problem;
@@ -341,23 +352,10 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
                                "无法识别此实例的 Minecraft 版本，不能安装加载器。"),
                            QStringLiteral("missing_required_context"));
     }
-    // 先确认这个版本真的在可用列表里：装一个不存在的版本只会得到一句安装器报错。
-    QStringList versions;
-    QList<bool> stable;
-    QString errorCode;
-    if (!m_host->loaderVersions(context.instanceId, loaderKind, minecraftVersion, &versions,
-                                &stable, &problem, &errorCode)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem,
-                           errorCode.isEmpty() ? QStringLiteral("not_found") : errorCode);
-    }
-    if (!versions.contains(version)) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools",
-                                                       "%1 不在 %2（Minecraft %3）的可用版本列表中。")
-                               .arg(version, loaderKind, minecraftVersion),
-                           QStringLiteral("invalid_arguments"));
-    }
-
+    // 钉死的版本号**不查可用列表**：那份列表要联网（Forge / NeoForge 走官方 maven），
+    // 拉不到就整条工具失败，而版本号在 loader.verify 与实例 profile 里本来就拿得到。
+    // 装一个不存在的版本由安装器自己报错（下载地址 404），不再为了提前拦它把网络拉进
+    // 这条修复路 —— 官方 maven 连不上时，列表这一关会把修复整个卡死。
     Pending pending;
     pending.kind = Pending::Kind::LoaderInstall;
     pending.call = call;

@@ -12,8 +12,10 @@
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ImportController.hpp"
+#include "controllers/ResourceInstallController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include <QJsonArray>
+#include <QDebug>
 #include <QTimer>
 
 QJsonObject MainWindow::snapshotDownloadContinuation() const {
@@ -25,7 +27,8 @@ QJsonObject MainWindow::snapshotDownloadContinuation() const {
                 {"packTitle", pending->packTitle}};
     }
     auto intent = m_versionManager->downloadContinuation();
-    if (intent.isEmpty() || intent.value("kind") == "modpack") return intent;
+    if (intent.isEmpty() || intent.value("kind") == "modpack" ||
+        intent.value("kind") == "resource-install") return intent;
     QJsonArray presets;
     for (const auto &choice : m_downloadCompletion->presets()) presets.append(QJsonObject{{"id", choice.first}, {"force", choice.second}});
     QJsonObject fingerprints;
@@ -62,6 +65,16 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
         m_versionManager->isModpackImporting() || m_versionManager->isNamedInstanceInstalling() ||
         QDir::cleanPath(intent.value("root").toString()) != QDir::cleanPath(AppPaths::minecraftDir()) ||
         !InstanceFiles::validateDirName(instance).isEmpty()) return false;
+    if (kind == "resource-install") {
+        // 无界面智能体安装的文件已由检查点补齐；这里只补写安装记录和撤销备份。
+        if (m_resourceInstall == nullptr) return false;
+        QString problem;
+        if (!m_resourceInstall->continueHeadlessInstall(intent, &problem)) {
+            if (!problem.isEmpty()) qWarning().noquote() << "resource-install continuation:" << problem;
+            return false;
+        }
+        return true;
+    }
     if (kind == "modpack") {
         const QString archive = intent.value("archive").toString();
         const QFileInfo info(archive);

@@ -258,8 +258,9 @@ void fillSettingsSamples(MainWindowUI &ui) {
          {QCoreApplication::translate("MainWindow", "自动分配"),
           QCoreApplication::translate("MainWindow", "手动分配")},
          1);
-    if (ui.getJavaPathLabel() != nullptr)
-        ui.getJavaPathLabel()->setText(QCoreApplication::translate("JavaSettingsController", "自动选择"));
+    fill(ui.getJavaVersionCombo(),
+         {QCoreApplication::translate("JavaSettingsController", "自动选择"), QStringLiteral("Java 21"),
+          QStringLiteral("Java 17"), QCoreApplication::translate("JavaSettingsController", "Java 管理…")});
     if (ui.getMemoryHint() != nullptr)
         ui.getMemoryHint()->setText(
             demoText("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。",
@@ -268,7 +269,6 @@ void fillSettingsSamples(MainWindowUI &ui) {
     if (ui.getMemoryMaxSlider() != nullptr) ui.getMemoryMaxSlider()->setValueMb(4096);
     if (ui.getGameWindowWidthSpin() != nullptr) ui.getGameWindowWidthSpin()->setValue(1280);
     if (ui.getGameWindowHeightSpin() != nullptr) ui.getGameWindowHeightSpin()->setValue(720);
-    if (ui.getShowGameLogCheck() != nullptr) ui.getShowGameLogCheck()->setChecked(true);
     if (ui.getWarnDuplicateLaunchCheck() != nullptr) ui.getWarnDuplicateLaunchCheck()->setChecked(true);
     if (ui.getWarnWorldLossCheck() != nullptr) ui.getWarnWorldLossCheck()->setChecked(true);
     if (ui.getJavaWarnMismatchCheck() != nullptr) ui.getJavaWarnMismatchCheck()->setChecked(true);
@@ -3962,7 +3962,9 @@ int runLegacy(QApplication &app, const QString &out) {
         fill(ui.getDownloadSourceCombo(), {QStringLiteral("优先官方源"), QStringLiteral("优先国内源")});
         fill(ui.getMemoryModeCombo(), {QStringLiteral("自动分配"), QStringLiteral("手动分配")}, 1);
         fill(ui.getGameWindowModeCombo(), {QStringLiteral("窗口"), QStringLiteral("最大化"), QStringLiteral("全屏")});
-        if (ui.getJavaPathLabel() != nullptr) ui.getJavaPathLabel()->setText(QStringLiteral("自动选择"));
+        fill(ui.getJavaVersionCombo(),
+             {QStringLiteral("自动选择"), QStringLiteral("Java 21"), QStringLiteral("Java 17"),
+              QStringLiteral("Java 管理…")});
         if (ui.getMemoryHint() != nullptr)
             ui.getMemoryHint()->setText(QStringLiteral("系统总内存 31.5 GB，当前可用 14.5 GB；最小内存由启动器设为 1024 MB。"));
         if (ui.getMemoryMaxSpin() != nullptr) ui.getMemoryMaxSpin()->setValue(4096);

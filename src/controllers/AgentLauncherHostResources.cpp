@@ -210,6 +210,8 @@ bool AgentLauncherHostImpl::previewResourceInstall(
     install.projectId = request.projectId;
     install.versionId = request.versionId;
     install.installDependencies = request.installDependencies;
+    install.ownerSessionId = sessionId;
+    install.ownerSessionTitle = meta.title;
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto completion = [this, done, token, sessionId, request](
                                 const ResourceInstallController::HeadlessInstallResult &result) {

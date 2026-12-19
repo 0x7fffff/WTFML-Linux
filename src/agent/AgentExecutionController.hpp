@@ -270,6 +270,8 @@ private:
     QJsonArray m_operations;
     QJsonObject m_blocked;
     QString m_lastStateChange;
+    /// 上一步已知写操作之后的现场指纹；“只改了已知工具能解释的那部分”才允许按工具域复用。
+    QString m_lastStateChangeFingerprint;
     /// 持久化的处置状态（跨回合、跨重启）。
     AgentRepairState::State m_repairState;
     /// 本进程里写过工作流的计划：工作流计划清空时才跟着清，从盘上读回的记录不动。

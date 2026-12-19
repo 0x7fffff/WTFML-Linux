@@ -37,6 +37,7 @@
 #include <QWidget>
 #include <functional>
 
+class QButtonGroup;
 class QCheckBox;
 class QColor;
 class QComboBox;
@@ -105,12 +106,9 @@ public:
     static QString brewingFormComboName() { return QStringLiteral("toolboxBrewingForm"); }
     /// 要几瓶（1–64；一次酿造最多 3 瓶）。
     static QString brewingBottlesSpinName() { return QStringLiteral("toolboxBrewingBottles"); }
-    /// 目标版本（空串 = 不限版本；判据在 `GameVersion`）。
-    static QString brewingVersionComboName() { return QStringLiteral("toolboxBrewingVersion"); }
     static QString brewingResultName() { return QStringLiteral("toolboxBrewingResult"); }
-    static QString bannerBaseComboName() { return QStringLiteral("toolboxBannerBase"); }
-    static QString bannerPatternComboName() { return QStringLiteral("toolboxBannerPattern"); }
-    static QString bannerColorComboName() { return QStringLiteral("toolboxBannerColor"); }
+    static QString bannerPatternGridName() { return QStringLiteral("toolboxBannerPattern"); }
+    static QString bannerPaletteName() { return QStringLiteral("toolboxBannerColor"); }
     static QString bannerAddName() { return QStringLiteral("toolboxBannerAdd"); }
     static QString bannerListName() { return QStringLiteral("toolboxBannerList"); }
     static QString bannerUpName() { return QStringLiteral("toolboxBannerUp"); }
@@ -123,8 +121,6 @@ public:
     static QString trimPatternComboName() { return QStringLiteral("toolboxTrimPattern"); }
     static QString trimMaterialComboName() { return QStringLiteral("toolboxTrimMaterial"); }
     static QString trimPiecesSpinName() { return QStringLiteral("toolboxTrimPieces"); }
-    /// 「目标版本」下拉框（纹饰与旗帜 / 酿造同一套版本表）。
-    static QString trimVersionComboName() { return QStringLiteral("toolboxTrimVersion"); }
     /// 「整套（四件）」那个勾（「单件 / 整套预览」）。
     static QString trimWholeSetName() { return QStringLiteral("toolboxTrimWholeSet"); }
     static QString trimResultName() { return QStringLiteral("toolboxTrimResult"); }
@@ -288,7 +284,7 @@ public:
     /// 结果那一整段（`Beacon::detailText()` 拼好的；由 controller 摆进来）。
     void setBeaconResult(const QString &text);
     void setBeamResult(const QList<QColor> &segments, const QString &report);
-    void setBeamColors(const QStringList &names);
+    void setBeamColors(const QStringList &names, const QList<QColor> &swatches = {});
     void setBeamLayers(const QList<int> &colors);
     void setBannerPreview(const QImage &image, const QString &notice);
     void setBannerPatternIcons(const QList<QIcon> &icons);
@@ -308,8 +304,6 @@ public:
     void setBrewingPotions(const QStringList &names);
     /// 形态下拉框的那几项（`普通` / `喷溅型` / `滞留型`）。
     void setBrewingForms(const QStringList &names);
-    /// 目标版本下拉框的那几项（空串那一项显示成「不限版本」；程序摆值不发信号）。
-    void setBrewingVersions(const QStringList &versions);
     /// 结果那一整段（`Brewing::Plan::detailText()` 拼好的）。
     void setBrewingResult(const QString &text);
     int brewingPotionIndex() const;
@@ -318,13 +312,11 @@ public:
     int brewingFormIndex() const;
     /// 要几瓶（1–64）。
     int brewingBottles() const;
-    /// 目标版本（空串 = 不限版本）。
-    QString brewingVersion() const;
 
     // ================= 七、旗帜设计 =================
 
     /// 底色 / 当前这一层的图案 / 当前这一层的颜色（三张表的次序都由 controller 给）。
-    /// @p swatches 与 @p names 一一对应时，下拉框与图层清单的每个颜色名前画一颗色点。
+    /// @p swatches 与 @p names 一一对应时，色板与图层清单的每个颜色名前画一颗色点。
     void setBannerColors(const QStringList &names, const QList<QColor> &swatches = {});
     void setBannerPatterns(const QStringList &names);
     /// 结果那一整段（`Banner::Plan::detailText()` 拼好的）。
@@ -339,7 +331,8 @@ public:
     void setBannerDesign(int base, const QStringList &layers, const QString &version);
     void setBannerVersions(const QStringList &versions);
     QString bannerVersion() const;
-    void setBannerPatternAvailability(const QList<bool> &available);
+    void setBannerPatternAvailability(const QList<bool> &available, const QStringList &templates = {});
+    QString bannerDraftLayer() const;
 
     // ================= 八、纹饰搭配 =================
 
@@ -347,10 +340,6 @@ public:
     void setTrimParts(const QStringList &names);
     void setTrimPatterns(const QStringList &names);
     void setTrimMaterials(const QStringList &names);
-    /// 目标版本下拉框的那几项（空串那一项显示成「不限版本」；程序摆值不发信号）。
-    void setTrimVersions(const QStringList &versions);
-    /// 目标版本（空串 = 不限版本）。
-    QString trimVersion() const;
     /// 结果那一整段（controller 按四列合出来的材料账 + `ArmorTrim::plan()` 给的提示；
     /// 怎么算的不在这一层）。
     void setTrimResult(const QString &text);
@@ -412,6 +401,7 @@ signals:
                           int bottles);
     // ---- 旗帜设计 / 纹饰搭配 ----
     // / @p layers 每层一项 `图案下标:颜色下标`，顺序 = 从下往上叠的顺序。
+    void bannerDraftChanged();
     void bannerRequested(int baseColor, const QStringList &layers);
     void trimRequested(int armorMaterial, int part, int patternIndex, int trimMaterial,
                        int pieces, bool wholeSet);
@@ -447,7 +437,11 @@ private:
     void refreshAnvilGoalChoices();
     void anvilInputEdited();
     /// 旗帜那一排层的列表按 `m_bannerLayers` 重画一遍（行名从两张下拉框里取）。
+    QString bannerLayerLabel(const QString &layer, int index) const;
     void syncBannerList();
+    void syncBannerPalette();
+    void syncBannerAdd();
+    void syncBeamPalette();
     /// 旗帜这一份改了（底色 / 层序）之后发一发。
     void emitBannerNow();
 
@@ -529,6 +523,12 @@ private:
     QComboBox *m_beaconMaterial = nullptr;
     QSpinBox *m_beaconCount = nullptr;
     QLabel *m_beaconResult = nullptr;
+    QGridLayout *m_beamPalette = nullptr;
+    QButtonGroup *m_beamSwatchButtons = nullptr;
+    QLabel *m_beamColorName = nullptr;
+    QStringList m_beamColorNames;
+    QList<QColor> m_beamSwatches;
+    int m_beamColor = 0;
 
     // 六、酿造助手
     QComboBox *m_brewingPotion = nullptr;
@@ -539,9 +539,16 @@ private:
     QLabel *m_brewingResult = nullptr;
 
     // 七、旗帜设计
-    QComboBox *m_bannerBase = nullptr;
-    QComboBox *m_bannerPattern = nullptr;
-    QComboBox *m_bannerColor = nullptr;
+    QListWidget *m_bannerPattern = nullptr;
+    QGridLayout *m_bannerPalette = nullptr;
+    QButtonGroup *m_bannerSwatchButtons = nullptr;
+    QPushButton *m_bannerBaseMode = nullptr;
+    QLabel *m_bannerColorName = nullptr;
+    QLabel *m_bannerPreviewTitle = nullptr;
+    QStringList m_bannerColorNames;
+    int m_bannerBaseColor = 0;
+    int m_bannerLayerColor = 0;
+    bool m_bannerDraftPending = false;
     QPushButton *m_bannerAdd = nullptr;
     QListWidget *m_bannerList = nullptr;
     QPushButton *m_bannerUp = nullptr;

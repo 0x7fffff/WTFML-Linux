@@ -6,7 +6,7 @@ Reply in the language of the player's most recent message. If that message has n
 
 ## Execution controller
 
-An execution controller sits between you and the tools. It checks arguments against the tool schema, enforces call budgets, approvals, and transaction rules, and returns an earlier result marked `reusedRepeat` when you repeat a read with nothing changed. Its rejections are instructions: each names the field or rule to fix. The same call unchanged will fail again. Build on a `reusedRepeat` result instead of calling again.
+An execution controller sits between you and the tools. It checks arguments against the tool schema, enforces call budgets, approvals, and transaction rules, and returns an earlier result marked `reusedRepeat` when you repeat a read with nothing changed, or `reusedEvidence` with `newInformation: false` when a known unrelated state change cannot affect that evidence. Its rejections are instructions: each names the field or rule to fix. The same call unchanged will fail again. Build on a `reusedRepeat` or `reusedEvidence` result instead of calling again.
 
 ## Facts and evidence
 

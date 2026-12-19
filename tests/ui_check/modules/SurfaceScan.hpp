@@ -474,6 +474,7 @@ inline QString heightException(QWidget *widget) {
         {QStringLiteral("agentMoreButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentApiSettingsButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentPermissionButton"), QStringLiteral("智能体输入岛上的权限档胶囊，自有外形")},
+        {QStringLiteral("agentAttachButton"), QStringLiteral("智能体输入岛底栏的添加图片圆钮，和发送 / 停止同尺寸")},
         {QStringLiteral("agentInstanceLockChip"), QStringLiteral("智能体输入岛上的实例胶囊，自有外形")},
         {QStringLiteral("agentApiWarnChip"), QStringLiteral("智能体顶行的未配置提示胶囊，自有外形")},
     };

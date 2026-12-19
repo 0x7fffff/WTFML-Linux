@@ -63,6 +63,32 @@ std::optional<int> readInt(const QJsonObject &meta, const QString &key) {
 
 QString javaPathMetaField() { return QStringLiteral("javaPath"); }
 
+QStringList javaGarbageCollectorKeys() {
+    return {QStringLiteral("g1"), QStringLiteral("zgc"), QStringLiteral("shenandoah"),
+            QStringLiteral("parallel"), QStringLiteral("serial"), QStringLiteral("default")};
+}
+
+QString normalizeJavaGarbageCollector(const QString &mode) {
+    const QString key = mode.trimmed().toLower();
+    return javaGarbageCollectorKeys().contains(key) ? key : QStringLiteral("default");
+}
+
+QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersion) {
+    const QString key = normalizeJavaGarbageCollector(mode);
+    if (key == QLatin1String("g1")) return {QStringLiteral("-XX:+UseG1GC")};
+    if (key == QLatin1String("parallel")) return {QStringLiteral("-XX:+UseParallelGC")};
+    if (key == QLatin1String("serial")) return {QStringLiteral("-XX:+UseSerialGC")};
+    if (key == QLatin1String("zgc")) {
+        if (javaMajorVersion > 0 && javaMajorVersion < 15) return {};
+        return {QStringLiteral("-XX:+UseZGC")};
+    }
+    if (key == QLatin1String("shenandoah")) {
+        if (javaMajorVersion > 0 && javaMajorVersion < 17) return {};
+        return {QStringLiteral("-XX:+UseShenandoahGC")};
+    }
+    return {};
+}
+
 EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override) {
     EffectiveJavaSettings result = global;

@@ -16,14 +16,18 @@
 #  include <aclapi.h>
 #  include <sddl.h>
 #  include <shellapi.h>
+#  include <tlhelp32.h>
 #endif
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSettings>
 #include <QStorageInfo>
 #include <QUuid>
+
+#include <string>
 
 namespace {
 
@@ -172,6 +176,98 @@ QString winErrorText(DWORD code) {
 
 LPCWSTR wide(const QString &text) { return reinterpret_cast<LPCWSTR>(text.utf16()); }
 
+/// 授权根目录本身或任一上级是重解析点时，ACL 可能被写到链接目标之外。
+bool hasReparsePoint(const QString &path) {
+    QString current = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    while (!current.isEmpty()) {
+        const DWORD attributes = GetFileAttributesW(wide(current));
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            return true;
+        }
+        const QString parent = QFileInfo(current).absolutePath();
+        if (parent.isEmpty() || parent == current) break;
+        current = parent;
+    }
+    return false;
+}
+
+QString executablePath() {
+    std::wstring buffer(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
+    if (length == 0 || length >= buffer.size()) return {};
+    return QFileInfo(QString::fromWCharArray(buffer.data(), int(length))).absoluteFilePath();
+}
+
+QString executableDirectory() {
+    const QString path = executablePath();
+    return path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
+}
+
+quint32 parentProcessId() {
+    const DWORD self = GetCurrentProcessId();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    quint32 parent = 0;
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (entry.th32ProcessID == self) {
+                parent = entry.th32ParentProcessID;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return parent;
+}
+
+QString processImagePath(quint32 pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (process == nullptr) return {};
+    std::wstring buffer(32768, L'\0');
+    DWORD size = DWORD(buffer.size());
+    const bool ok = QueryFullProcessImageNameW(process, 0, buffer.data(), &size);
+    CloseHandle(process);
+    if (!ok) return {};
+    return QFileInfo(QString::fromWCharArray(buffer.data(), int(size))).absoluteFilePath();
+}
+
+bool launchingParentMatches(quint32 expectedPid) {
+    if (expectedPid == 0 || parentProcessId() != expectedPid) return false;
+    const QString parentImage = processImagePath(expectedPid);
+    const QString selfImage = executablePath();
+    if (parentImage.isEmpty() || selfImage.isEmpty()) return false;
+    const QString parentCanonical = QFileInfo(parentImage).canonicalFilePath();
+    const QString selfCanonical = QFileInfo(selfImage).canonicalFilePath();
+    return QDir::cleanPath(parentCanonical.isEmpty() ? parentImage : parentCanonical)
+        .compare(QDir::cleanPath(selfCanonical.isEmpty() ? selfImage : selfCanonical),
+                 Qt::CaseInsensitive) == 0;
+}
+
+/// 子进程独立读配置，只允许启动器自带或已在文件夹列表里的游戏根目录。
+bool allowedGrantRoot(const QString &root) {
+    const QString canonical = QFileInfo(root).canonicalFilePath();
+    if (canonical.isEmpty()) return false;
+    const QString clean = QDir::cleanPath(canonical);
+    QSettings settings(QSettings::NativeFormat, QSettings::UserScope,
+                       QStringLiteral("WTFML"), QStringLiteral("WTFML"));
+    QStringList candidates;
+    const QString exeDir = executableDirectory();
+    if (!exeDir.isEmpty()) candidates << QDir(exeDir).filePath(QStringLiteral(".minecraft"));
+    candidates << settings.value(QStringLiteral("Launcher/Folders")).toStringList();
+    candidates << settings.value(QStringLiteral("Launcher/CurrentFolder")).toString();
+    for (const QString &candidate : candidates) {
+        if (candidate.isEmpty()) continue;
+        const QString candidateCanonical = QFileInfo(candidate).canonicalFilePath();
+        const QString candidateClean =
+            QDir::cleanPath(candidateCanonical.isEmpty() ? candidate : candidateCanonical);
+        if (candidateClean.compare(clean, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
+
 /// 给这一个对象（文件或目录）加一条「@p sid 可修改」的继承 ACE。
 /// 已经是这个样子就什么都不做（重复调用不会攒出一串重复 ACE）。
 bool addGrantAce(const QString &path, PSID sid) {
@@ -224,11 +320,19 @@ bool addGrantAce(const QString &path, PSID sid) {
 
 #endif  // Q_OS_WIN
 
-int runGrantAclChild(const QString &rootText, const QString &sidText) {
+int runGrantAclChild(const QString &rootText, const QString &sidText, quint32 parentPid) {
 #ifdef Q_OS_WIN
+    // 这个分支在 UAC 之后运行；把命令行当成授权凭据就等于把管理员权限交给任意本机程序。
+    if (parentPid != 0 && !launchingParentMatches(parentPid)) return 16;
+    if (sidText.compare(currentUserSid(), Qt::CaseInsensitive) != 0) return 14;
+    if (!QDir::isAbsolutePath(rootText)) return 15;
+    const QString root = QDir::cleanPath(QFileInfo(rootText).absoluteFilePath());
+    if (root.isEmpty() || QDir(root).isRoot() || !QFileInfo(root).isDir() ||
+        QFileInfo(root).isSymLink() || hasReparsePoint(root) || !allowedGrantRoot(root)) {
+        return 15;
+    }
     PSID sid = nullptr;
     if (!ConvertStringSidToSidW(wide(sidText), &sid)) return 10;
-    const QString root = QDir::toNativeSeparators(QFileInfo(rootText).absoluteFilePath());
     const bool rootOk = addGrantAce(root, sid);
     bool ok = writable(root);
     if (!ok && rootOk) {
@@ -266,8 +370,9 @@ bool grantWriteAcl(const QString &root, QString *problem) {
         return false;
     }
     const QString target = QDir::toNativeSeparators(QFileInfo(root).absoluteFilePath());
-    const QString parameters = QStringLiteral("--fs-grant-acl=\"%1\" --fs-grant-sid=%2")
-                                   .arg(target, sid);
+    const QString parameters = QStringLiteral("--fs-grant-acl=\"%1\" --fs-grant-sid=%2 --fs-grant-parent=%3")
+                                   .arg(target, sid)
+                                   .arg(GetCurrentProcessId());
     const QString executable = QCoreApplication::applicationFilePath();
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof(info);

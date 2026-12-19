@@ -522,6 +522,7 @@ int runAcceptanceProbeIfRequested(const QStringList &arguments) {
 
 int main(int argc, char **argv) {
  QCoreApplication app(argc, argv);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  if (const int probe = runP0AcceptanceProbe(app.arguments()); probe >= 0) return probe;
  if (const int probe = runDirectoryLockProbeIfRequested(app.arguments()); probe >= 0) return probe;
  if (const int probe = runUpgradeProbeIfRequested(app.arguments()); probe >= 0) return probe;
@@ -540,6 +541,7 @@ int main(int argc, char **argv) {
  const StillIsolatedOnExit stillIsolated("verify core-instances");  // 退出前复查（#552）
  const QString sandbox=fixture.filePath(".minecraft"); QDir().mkpath(sandbox); AppPaths::setMinecraftDir(sandbox);
  app.setProperty("wtfml.testDefaultMinecraftDir", sandbox);
+ app.setProperty("wtfml.testLegacyLauncherPaths", true);
  const QString metaDir=QStringLiteral(REPO_ROOT_PATH)+"/tests/meta";
     moduleStatus |= runVersionNameTests(sandbox);
     moduleStatus |= runVersionJvmArgsTests(sandbox);

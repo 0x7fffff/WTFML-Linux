@@ -45,6 +45,7 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QTimer>
 #include <QTreeWidget>
 
 #include <limits>
@@ -68,6 +69,11 @@ bool keyboardFocusTakesEnter(QWidget *focus) {
 }  // namespace
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    // 显示 / 还原完成后复查一次窗口是否落在屏幕外：最小化/DPI 变化/显示器断开后
+    // 平台层可能把几何留成离屏坐标，回到普通状态时把它拉回当前屏。
+    if (watched == this && (event->type() == QEvent::Show || event->type() == QEvent::WindowStateChange)) {
+        QTimer::singleShot(0, this, [this] { ensureMainWindowOnScreen(); });
+    }
     // ---------- 主页回车 = 点「启动游戏」 ----------
     // 判据全部在 `handleHomeEnter()` 里（主页是否露着、有没有浮层、焦点在谁身上）。
     if (watched == this && event->type() == QEvent::KeyPress) {
@@ -150,9 +156,13 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
-    // 同一个实例树上**实例行**悬停那三格（ListRowDelegate：文件夹 / 更多 / 启动）。也接双击：
-    // 点得快时第二发是双击事件，不吃掉会漏给"点中这一行"那条路（进实例设置）。
-    // 服务端列表（同一个 ListRowDelegate）认同一套三格。
+    // 同一个实例树上**实例行**悬停那排快捷操作（ListRowDelegate 的 Instance 布局：文件夹 /
+    // 收藏 / 删除 / 启动）。也接双击：点得快时第二发是双击事件，不吃掉会漏给"点中这一行"
+    // 那条路（进实例设置）。服务端列表（同一个 ListRowDelegate 的 Compact 布局）认自己的
+    // 文件夹 / 更多 / 启动三格。
+    //
+    // 实例行右键没有菜单（#412）：在真的发鼠标事件时把它吃掉，当前项 / 选中 / 悬停都不动，
+    // 行尾那排按钮照常显示。组行的右键留给 ConnectionsController 弹分组菜单。
     QTreeWidget *rowTree = instanceTree != nullptr && watched == instanceTree->viewport() ? instanceTree : nullptr;
     if (rowTree == nullptr && m_ui->getServerList() != nullptr && watched == m_ui->getServerList()->viewport()) {
         rowTree = m_ui->getServerList();
@@ -162,20 +172,23 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
             || event->type() == QEvent::MouseButtonRelease
             || event->type() == QEvent::MouseButtonDblClick)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
-        QTreeWidgetItem *item =
-            mouse->button() == Qt::LeftButton ? rowTree->itemAt(mouse->position().toPoint())
-                                              : nullptr;
-        // 悬停快捷操作三格（文件夹 / 更多 / 启动，几何同 ListRowDelegate::actionRect）：
-        // 按下就发 actionTriggered，松开和双击只负责被吃掉，免得漏给"点中这一行 = 进实例设置"。
+        const QPoint pos = mouse->position().toPoint();
+        if (rowTree == instanceTree && mouse->button() == Qt::RightButton) {
+            QTreeWidgetItem *hit = instanceTree->itemAt(pos);
+            if (hit == nullptr || !hit->data(0, MainWindowUI::groupIdRole()).isValid()) {
+                return true;
+            }
+        }
+        QTreeWidgetItem *item = mouse->button() == Qt::LeftButton ? rowTree->itemAt(pos) : nullptr;
         auto *rowDelegate = qobject_cast<ListRowDelegate *>(rowTree->itemDelegate());
         if (item != nullptr && rowDelegate != nullptr && !item->data(0, MainWindowUI::groupIdRole()).isValid()) {
             const QRect row = rowTree->visualItemRect(item);
-            const QPoint pos = mouse->position().toPoint();
-            for (const auto action : {ListRowDelegate::Action::Folder, ListRowDelegate::Action::More,
-                                      ListRowDelegate::Action::Launch}) {
-                if (!ListRowDelegate::actionRect(row, action).contains(pos)) continue;
-                const auto index = rowTree->indexAt(pos);
+            const QModelIndex index = rowTree->indexAt(pos);
+            // 按下就发 actionTriggered，松开和双击只负责被吃掉，免得漏给"点中这一行 = 进实例设置"。
+            for (const auto action : rowDelegate->rowActions()) {
+                if (!rowDelegate->actionRectFor(row, action).contains(pos)) continue;
                 if (event->type() == QEvent::MouseButtonPress &&
+                    rowDelegate->isActionVisible(index, action) &&
                     (action != ListRowDelegate::Action::Launch || ListRowDelegate::launchEnabled(index))) {
                     emit rowDelegate->actionTriggered(index, action);
                 }

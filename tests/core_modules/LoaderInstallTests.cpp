@@ -541,6 +541,30 @@ void runLoaderInstallTests() {
               "V6b 根地址结尾必须有斜杠");
     }
 
+    // --- V6k. 「列版本」要不要同时问镜像（纯判据，不碰网络）----------------------
+    //
+    // 这一条钉的是"哪一档会多发一发"。判错的表现不是崩，而是"官方 maven 连不上时列表永远
+    // 拿不到"，或者"用户明明选了官方源却去问了别人的服务"。
+    {
+        using Kind = VersionManager::LoaderKind;
+        const QString base = QStringLiteral("https://bmclapi2.bangbang93.com");
+        check(VersionManager::loaderVersionListWantsMirror(Kind::NeoForge, false) &&
+                  VersionManager::loaderVersionListWantsMirror(Kind::NeoForge, true),
+              "V6k NeoForge 无条件问镜像（官方 host 直连不上，镜像那份与官方同一份）");
+        check(!VersionManager::loaderVersionListWantsMirror(Kind::Forge, false),
+              "V6k Forge 在官方源那一档不问镜像");
+        check(VersionManager::loaderVersionListWantsMirror(Kind::Forge, true),
+              "V6k Forge 在镜像源那一档问镜像（镜像那份 maven-metadata.xml 与官方逐字节相同）");
+        check(!VersionManager::loaderVersionListWantsMirror(Kind::Fabric, true) &&
+                  !VersionManager::loaderVersionListWantsMirror(Kind::Quilt, true) &&
+                  !VersionManager::loaderVersionListWantsMirror(Kind::OptiFine, true),
+              "V6k Fabric / Quilt / OptiFine 都不问（host 镜像不认 / 两条路正文格式不同）");
+        check(DownloadManager::mirrorUrl(LoaderMeta::forgeMavenMetadataUrl()) ==
+                  base + QStringLiteral("/maven/net/minecraftforge/forge/maven-metadata.xml"),
+              "V6k Forge 清单的镜像地址就是 /maven/ 那条标准布局",
+              DownloadManager::mirrorUrl(LoaderMeta::forgeMavenMetadataUrl()));
+    }
+
     // --- V6c. 安装器命令行（--mirror 把安装器自己那条下载路钉到一个明确的根上）-----
     {
         const QString jar = QStringLiteral("C:/cache/installers/forge-1.20.1-47.4.10-installer.jar");

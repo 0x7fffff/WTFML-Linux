@@ -176,6 +176,8 @@ void PlatformCompatibilityProvider::queryModrinth(const ModReference &reference,
     url.setQuery(query);
 
     QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("User-Agent", "WTFML (Minecraft launcher)");
     request.setRawHeader("Accept", "application/json");
     // 与加载器版本查询、模板/清单这些短请求共用 Control 名额；排队和传输合起来一个截止。
@@ -297,6 +299,8 @@ void PlatformCompatibilityProvider::queryCurseForge(const ModReference &referenc
     url.setQuery(query);
 
     QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("User-Agent", "WTFML (Minecraft launcher)");
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("x-api-key", m_curseForgeKey);

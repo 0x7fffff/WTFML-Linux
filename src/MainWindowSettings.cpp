@@ -124,7 +124,9 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockSpeedLimit(m_ui->getDownloadSpeedLimitCombo());
     const QSignalBlocker blockProxyMode(m_ui->getDownloadProxyCombo());
     const QSignalBlocker blockProxyManual(m_ui->getDownloadProxyManualEdit());
-    const QSignalBlocker blockShowLog(m_ui->getShowGameLogCheck());
+    const QSignalBlocker blockLogMode(m_ui->getGameLogWindowModeCombo());
+    const QSignalBlocker blockConsoleStyle(m_ui->getServerConsoleStyleCombo());
+    const QSignalBlocker blockConsoleBehavior(m_ui->getServerConsoleBehaviorCombo());
     const QSignalBlocker blockDailyQuote(m_ui->getDailyQuoteCheck());
     const QSignalBlocker blockWarnDuplicate(m_ui->getWarnDuplicateLaunchCheck());
     const QSignalBlocker blockWarnWorldLoss(m_ui->getWarnWorldLossCheck());
@@ -132,6 +134,8 @@ void MainWindow::applySettingsToUi() {
         m_ui->getDownloadAutoIntoInstanceCheck());
     const QSignalBlocker blockWarnDeps(m_ui->getWarnMissingDependenciesCheck());
     const QSignalBlocker blockPriority(m_ui->getProcessPriorityCombo());
+    const QSignalBlocker blockGc(m_ui->getGarbageCollectorCombo());
+    const QSignalBlocker blockWindowMode(m_ui->getGameWindowModeCombo());
     const QSignalBlocker blockWindowWidth(m_ui->getGameWindowWidthSpin());
     const QSignalBlocker blockWindowHeight(m_ui->getGameWindowHeightSpin());
 
@@ -156,6 +160,18 @@ void MainWindow::applySettingsToUi() {
     selectByEnumData(behaviourCombo, m_settings->launcherBehaviour());
 
     // ---------- JVM 参数 ----------
+    QComboBox *gcCombo = m_ui->getGarbageCollectorCombo();
+    gcCombo->clear();
+    gcCombo->addItem(tr("G1GC（默认）"), QStringLiteral("g1"));
+    gcCombo->addItem(tr("ZGC"), QStringLiteral("zgc"));
+    gcCombo->addItem(tr("ShenandoahGC"), QStringLiteral("shenandoah"));
+    gcCombo->addItem(tr("ParallelGC"), QStringLiteral("parallel"));
+    gcCombo->addItem(tr("SerialGC"), QStringLiteral("serial"));
+    gcCombo->addItem(tr("由 JVM 决定"), QStringLiteral("default"));
+    {
+        const int index = gcCombo->findData(m_javaSettings->garbageCollector());
+        gcCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
     m_ui->getExtraJvmArgsEdit()->setPlainText(m_javaSettings->extraJvmArgs());
     // 启动包装器：**挡信号**再灌。这一格是"失焦即存"，灌值不算用户改的 —— 不挡的话
     // 打开设置页本身就等于替用户写一次盘（同一条规矩见别的灌值处）。
@@ -199,7 +215,30 @@ void MainWindow::applySettingsToUi() {
     refreshThemeControls();
 
     // ---------- 启动选项 ----------
-    m_ui->getShowGameLogCheck()->setChecked(m_settings->showGameLog());
+    {
+        QComboBox *logModeCombo = m_ui->getGameLogWindowModeCombo();
+        logModeCombo->clear();
+        logModeCombo->addItem(tr("不显示日志窗口"), int(GameLogWindowMode::Hidden));
+        logModeCombo->addItem(tr("显示，游戏正常退出后自动关闭"),
+                              int(GameLogWindowMode::AutoCloseOnExit));
+        logModeCombo->addItem(tr("显示，保持打开"), int(GameLogWindowMode::KeepOpen));
+        selectByEnumData(logModeCombo, m_settings->gameLogWindowMode());
+
+        QComboBox *styleCombo = m_ui->getServerConsoleStyleCombo();
+        styleCombo->clear();
+        styleCombo->addItem(tr("使用系统原生控制台"), int(ServerConsoleStyle::SystemNative));
+        styleCombo->addItem(tr("使用启动器内置控制台"), int(ServerConsoleStyle::LauncherBuiltin));
+        selectByEnumData(styleCombo, m_settings->serverConsoleStyle());
+
+        QComboBox *behaviorCombo = m_ui->getServerConsoleBehaviorCombo();
+        behaviorCombo->clear();
+        behaviorCombo->addItem(tr("启动服务端时自动打开，停止时自动关闭"),
+                               int(ServerConsoleBehavior::AutoOpenAndClose));
+        behaviorCombo->addItem(tr("手动打开和关闭"), int(ServerConsoleBehavior::Manual));
+        behaviorCombo->addItem(tr("启动服务端时自动打开，手动关闭"),
+                               int(ServerConsoleBehavior::AutoOpenManualClose));
+        selectByEnumData(behaviorCombo, m_settings->serverConsoleBehavior());
+    }
     m_ui->getDailyQuoteCheck()->setChecked(m_settings->dailyQuote());
     // 两条启动提醒（上面那两个 blocker 已经挡上了）。这里**不能**顺手把值抄成
     // "界面 = 盘上"以外的任何默认：默认开这件事只有 LauncherSettings 一处出处。
@@ -219,6 +258,7 @@ void MainWindow::applySettingsToUi() {
     // NOTE: 文案里点明了各档"下面那个窗口大小还管不管用"，因为「最大化」那一档不吃它
     // （原版没有最大化参数，是照屏幕工作区算的，见 GameWindowSettings.hpp）。
     QComboBox *windowModeCombo = m_ui->getGameWindowModeCombo();
+    windowModeCombo->clear();
     windowModeCombo->addItem(tr("窗口"),
                              int(GameWindowMode::Windowed));
     windowModeCombo->addItem(tr("最大化"),
@@ -229,7 +269,7 @@ void MainWindow::applySettingsToUi() {
     m_ui->getGameWindowWidthSpin()->setValue(m_settings->gameWindowWidth());
     m_ui->getGameWindowHeightSpin()->setValue(m_settings->gameWindowHeight());
     // 灌完模式那一格要把"窗口大小"那一行按档位灰/亮一次 —— 上面那次 selectByEnumData()
-    // 是有 blocker 的（走不到槽里），所以这一下不能省，否则盘上存着「最大化」时，
+    // 也挡了信号（走不到槽里），所以这一下不能省，否则盘上存着「最大化」时，
     // 下面两个框会亮着一个"其实不生效"的值。
     updateGameWindowSizeEnabled();
 
@@ -550,8 +590,16 @@ void MainWindow::onWarnMissingDependenciesChanged() {
     m_launcherPreferences->warnMissingDependenciesChanged();
 }
 
-void MainWindow::onShowGameLogChanged() {
-    m_launcherPreferences->showGameLogChanged();
+void MainWindow::onGameLogWindowModeChanged() {
+    m_launcherPreferences->gameLogWindowModeChanged();
+}
+
+void MainWindow::onServerConsoleStyleChanged() {
+    m_launcherPreferences->serverConsoleStyleChanged();
+}
+
+void MainWindow::onServerConsoleBehaviorChanged() {
+    m_launcherPreferences->serverConsoleBehaviorChanged();
 }
 
 void MainWindow::onDailyQuoteChanged() {
@@ -693,6 +741,10 @@ void MainWindow::onCurseForgeApiKeyEdited() {
 
 void MainWindow::onApplyExtraJvmArgsClicked() {
     m_launcherPreferences->applyExtraJvmArgs();
+}
+
+void MainWindow::onGarbageCollectorChanged() {
+    m_launcherPreferences->garbageCollectorChanged();
 }
 
 void MainWindow::onApplyLaunchWrapper() {

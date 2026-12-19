@@ -59,7 +59,7 @@ public:
     /// （不管忽略没忽略），「不再忽略」要靠它把版本 id 找回来。
     void rebuildOutdatedPaths(const QString &instanceId);
 
-    /// 那一本账写回盘（`<数据目录>/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
+    /// 那一本账写回盘（`<exe>/WTFML/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
     /// "以后别提示我"，弹一个"存不进去"的框除了让他分心以外没有下一步可做。
     bool savePolicy();
 

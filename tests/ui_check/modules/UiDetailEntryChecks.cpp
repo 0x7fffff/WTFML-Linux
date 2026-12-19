@@ -75,6 +75,7 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
         mkfile2(root2 + QStringLiteral("/resourcepacks/材质包甲.zip"));
         mkfile2(root2 + QStringLiteral("/resourcepacks/没认出来的.zip"));
         mkfile2(root2 + QStringLiteral("/mods/模组甲.jar"));
+        mkfile2(root2 + QStringLiteral("/shaderpacks/光影包甲.zip"));
         QHash<QString, QString> dirs2;
         dirs2.insert(QStringLiteral("mod"), root2 + QStringLiteral("/mods"));
         dirs2.insert(QStringLiteral("resourcepack"), root2 + QStringLiteral("/resourcepacks"));
@@ -153,24 +154,23 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
         const auto unknownDetail =
             detailButtonFor(linked, QStringLiteral("resourcepack"), unknownPath);
         check(packDetail != nullptr && unknownDetail != nullptr,
-              "★★ U10N 资源包那一页**每一行尾巴上都有一颗「详情」**（认得出认不出都有"
-              "—— 一列下来那三格要对得齐）");
+              "★★ U10N 资源包那一页**认出来的行有「详情」位置**（行尾几何仍为对齐保留）");
         check(packDetail != nullptr && packDetail->isEnabled() &&
                   packDetail->toolTip() == Dlg::filesResourceTip(QStringLiteral("材质包甲")),
               "★★ U10N 认出来的那一条：那颗「详情」**点得动**，提示就是这一条资源"
               "（没这几样的话用户根本不知道它能点 —— 「看着像一行普通文字」和「点不动」"
               "在屏幕上一模一样）",
               packDetail != nullptr ? packDetail->toolTip() : QString());
-        check(unknownDetail != nullptr && !unknownDetail->isEnabled() &&
+        check(unknownDetail != nullptr && !unknownDetail->isShown() && !unknownDetail->isEnabled() &&
                   !unknownDetail->toolTip().contains(
                       Dlg::filesResourceTip(QStringLiteral("材质包甲"))),
-              "★★ U10N 而**没认出来的那一条那颗按钮是灰的**（看得见、按不动 —— 和"
-              "「这一行没有这一格」不一样，一列下来三格要对得齐）",
+              "★★ U10N 而**没认出来的那一条不画那颗「详情」**（没有可展示的信息就不留一颗"
+              "按下去没反应的按钮）",
               unknownDetail != nullptr ? unknownDetail->toolTip() : QString());
 
         // 行尾那几格的**次序**：**`[详情][开关][删除]`**。
         // 资源包这一页的那颗「启用 / 禁用」**整个退场**了 —— 改名当启停
-        // 对资源包已经不成立（`fileKeyCanToggle()` 只留给模组和光影，资源包改走
+        // 对资源包已经不成立（`fileKeyCanToggle()` 只留给模组，资源包改走
         // `options.txt` 的启用顺序页，见 U10d），所以这一页的行尾只剩
         // **`[详情][删除]`**。这条断言问的次序还在（详情最左、删除最右），多钉一个
         // "开关这一格**压根没有**"（`uiToggleAt()` 回 nullptr）—— 只钉前两格的话，
@@ -187,6 +187,38 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
                   .arg(packDetail != nullptr ? packDetail->geometry().x() : -1)
                   .arg(packToggle != nullptr ? QStringLiteral("有") : QStringLiteral("无"))
                   .arg(packDelete != nullptr ? packDelete->geometry().x() : -1));
+
+        // 资源包/数据包的「更多」里只有详情、项目网页、文件位置；没有模组那套改名/迁移/
+        // 依赖检查，所以三项直接摆在操作条上。模组页仍保留「更多」。
+        {
+            auto *directDetail = packPage->findChild<QPushButton *>(QStringLiteral("instanceFilesDetailAction"));
+            auto *directWebsite = packPage->findChild<QPushButton *>(QStringLiteral("instanceFilesWebsiteAction"));
+            auto *directLocation = packPage->findChild<QPushButton *>(QStringLiteral("instanceFilesLocationAction"));
+            auto *more = packPage->findChild<QPushButton *>(QStringLiteral("modMoreActions"));
+            check(directDetail != nullptr && directWebsite != nullptr && directLocation != nullptr &&
+                      more != nullptr && !directDetail->isHidden() && !directWebsite->isHidden() &&
+                      !directLocation->isHidden() && more->isHidden(),
+                  "★★ U10N 资源包页把「更多」里的三项直接摆在操作条上");
+            if (directWebsite != nullptr) {
+                QStringList websites;
+                const QMetaObject::Connection websiteConn =
+                    QObject::connect(&linked, &Dlg::fileProjectWebsiteRequested, &linked,
+                                     [&websites](const QString &pageKey, const QString &path) {
+                                         websites << pageKey + QLatin1Char(' ') + path;
+                                     });
+                packPage->list()->clearSelection();
+                const int packRow = rowForPath(linked, QStringLiteral("resourcepack"), packPath);
+                if (packRow >= 0) packPage->list()->item(packRow)->setSelected(true);
+                QApplication::processEvents();
+                directWebsite->click();
+                check(websites == QStringList{QStringLiteral("resourcepack ") + packPath},
+                      "★★ U10N 资源包的「打开项目网页」带的是资源包种类，不是模组",
+                      websites.join(QStringLiteral(" | ")));
+                QObject::disconnect(websiteConn);
+                packPage->list()->clearSelection();
+                QApplication::processEvents();
+            }
+        }
 
         // ③ 点一下：报的**就是这一条文件的路径**，而且只报一次。
         QStringList reported;
@@ -218,6 +250,17 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
         const QString modTitle = QStringLiteral("模组甲");
         linked.showPage(QStringLiteral("mod"));
         linked.setFileResource(modPath, modTitle);
+        {
+            InstanceFilesPage *modPage = linked.filesPage(QStringLiteral("mod"));
+            auto *directDetail = modPage != nullptr
+                                     ? modPage->findChild<QPushButton *>(QStringLiteral("instanceFilesDetailAction"))
+                                     : nullptr;
+            auto *more = modPage != nullptr
+                             ? modPage->findChild<QPushButton *>(QStringLiteral("modMoreActions"))
+                             : nullptr;
+            check(directDetail != nullptr && directDetail->isHidden() && more != nullptr && !more->isHidden(),
+                  "★★ U10N 模组页仍把三项收在「更多」里（直接动作只给资源包/数据包/光影包）");
+        }
         const auto modDetail = detailButtonFor(linked, QStringLiteral("mod"), modPath);
         check(modDetail != nullptr && modDetail->isEnabled() &&
                   modDetail->toolTip() == Dlg::filesResourceTip(modTitle),
@@ -238,11 +281,19 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
         linked.setFileResource(packPath, QString());
         const auto unlinked =
             detailButtonFor(linked, QStringLiteral("resourcepack"), packPath);
-        check(unlinked != nullptr && !unlinked->isEnabled() &&
+        check(unlinked != nullptr && !unlinked->isShown() && !unlinked->isEnabled() &&
                   !unlinked->toolTip().contains(
                       Dlg::filesResourceTip(QStringLiteral("材质包甲"))),
-              "★★ U10N 后来改回「没认出来」时那一颗要**退回灰的**（空标题不是"
+              "★★ U10N 后来改回「没认出来」时那一格要**收掉**（空标题不是"
               "「没话说」，是「把上一趟那个作废」—— 留着的话点进去是另一个资源）");
+        {
+            linked.showPage(QStringLiteral("shader"));
+            const int shaderRow = rowForPath(linked, QStringLiteral("shader"),
+                                             root2 + QStringLiteral("/shaderpacks/光影包甲.zip"));
+            InstanceFilesPage *shaderPage = linked.filesPage(QStringLiteral("shader"));
+            check(shaderRow >= 0 && shaderPage != nullptr && uiToggleAt(shaderPage, shaderRow) == nullptr,
+                  "★★ U10N 光影包页不再有行尾启用/禁用（一次只能启用一个，不靠改名表达）");
+        }
         QObject::disconnect(conn);
     }
     return 0;

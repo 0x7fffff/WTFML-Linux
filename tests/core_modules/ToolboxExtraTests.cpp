@@ -107,8 +107,9 @@ void runToolboxExtraTests() {
 
         const QString material = Beacon::materialText(1, 164);
         check(material.contains(QStringLiteral("164 块金块"))
-                  && material.contains(QStringLiteral("1476 个金锭")),
-              "★★ ZAI1b 折算那一句把方块与锭都写出来", material);
+                  && material.contains(QStringLiteral("1476 个金锭"))
+                  && material.contains(QStringLiteral("= 64×23 + 4")),
+              "★★ ZAI1b 折算那一句把方块与锭都写出来，并按 64 一组换算成「几组 + 几个」", material);
         check(Beacon::materialText(9, 164).contains(QStringLiteral("无效的信标底座方块")),
               "ZAI1b 材质下标越界时说「认不出」，不装作知道");
 
@@ -330,10 +331,11 @@ void runToolboxExtraTests() {
               six.materials.join(QStringLiteral("、")));
         check(six.detailText().contains(QStringLiteral("6 瓶（酿造 2 次）"))
                   && six.detailText().contains(QStringLiteral("材料：水瓶 × 6"))
-                  && six.detailText().contains(
-                         QStringLiteral("烈焰粉（燃料） × 1（1 个烈焰粉可酿造 20 次）"))
+                  && six.detailText().contains(QStringLiteral("烈焰粉 × 1"))
+                  && !six.detailText().contains(QStringLiteral("燃料"))
+                  && !six.detailText().contains(QStringLiteral("20 次"))
                   && !six.detailText().contains(QStringLiteral("玻璃瓶")),
-              "★★ ZAI3b 明细里写清瓶数、酿造次数与燃料用量（不再列玻璃瓶）",
+              "★★ ZAI3b 明细里写清瓶数、酿造次数与燃料用量，材料行不再挂燃料注释（不再列玻璃瓶）",
               six.detailText().left(200));
         check(six.summary.contains(QStringLiteral("6 瓶（酿造 2 次）")),
               "★ ZAI3b 总述里也带上产物的瓶数", six.summary);
@@ -344,9 +346,9 @@ void runToolboxExtraTests() {
             const Brewing::Plan strengthPlan =
                 Brewing::plan(strength, false, false, Brewing::Form::Normal);
             check(strengthPlan.materials.contains(QStringLiteral("烈焰粉 × 1"))
-                      && strengthPlan.materials.contains(
-                             QStringLiteral("烈焰粉（燃料） × 1（1 个烈焰粉可酿造 20 次）")),
-                  "★★ ZAI3b 力量药水：配方里的烈焰粉与燃料那笔分开写",
+                      && strengthPlan.materials.join(QStringLiteral("、"))
+                             .count(QStringLiteral("烈焰粉 × ")) == 2,
+                  "★★ ZAI3b 力量药水：配方里的烈焰粉与燃料那笔分开写（材料不再挂注释）",
                   strengthPlan.materials.join(QStringLiteral("、")));
         }
 
@@ -1088,8 +1090,9 @@ void runToolboxExtraTests() {
               "★ ZAJ5 图案下标越界 ⇒ 复制材料是空串（不编一个方块出来）");
 
         const ArmorTrim::Plan single = ArmorTrim::plan(4, 1, coast, 0, 1);
-        check(single.notes.join(QStringLiteral(" / ")).contains(QStringLiteral("此海岸纹饰模板来源：沉船")),
-              "★★ ZAJ5 单件计划里也写清模板从哪儿来",
+        check(single.notes.join(QStringLiteral(" / ")).contains(QStringLiteral("海岸纹饰模板来自沉船"))
+                  && !single.notes.join(QStringLiteral(" / ")).contains(QStringLiteral("此海岸纹饰模板来源")),
+              "★★ ZAJ5 单件计划里也写清模板从哪儿来（句子精简为「来自」）",
               single.notes.join(QStringLiteral(" / ")));
         check(single.notes.join(QStringLiteral(" / ")).contains(QStringLiteral("复制需圆石"))
                   && !single.notes.join(QStringLiteral(" / ")).contains(QStringLiteral("以游戏内配方为准")),

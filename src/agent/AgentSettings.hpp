@@ -53,6 +53,10 @@ struct AgentProviderProfile {
     /// 首次使用外发说明的确认记录（providerId + host + policyVersion）。
     bool egressAcknowledged = false;
     int egressPolicyVersion = 0;
+    /// 图片输入：auto / yes / no。auto = 按内置目录判定，判不出来按「无法确认」处理（#389）。
+    QString imageInput = QStringLiteral("auto");
+    /// 云端首次发送图片的外发确认（#389）。
+    bool imageEgressAcknowledged = false;
     /// credential-manager / dpapi-fallback；只用于界面显示，不代表值本身。
     QString storageBackend = QStringLiteral("credential-manager");
 

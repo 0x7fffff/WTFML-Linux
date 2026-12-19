@@ -111,17 +111,44 @@ QString fromMessage(const QString &message) {
 }  // namespace AgentSessionTitle
 
 namespace AgentSessionExport {
+namespace {
+
+/// 附件大小的人话（导出里只写元数据，不导出内容）。
+QString attachmentSize(qint64 bytes) {
+    if (bytes >= 1024 * 1024) {
+        return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    }
+    return QStringLiteral("%1 KB").arg(qMax<qint64>(1, bytes / 1024));
+}
+
+}  // namespace
+
 QString toMarkdown(const AgentSession &session) {
     QString out = QStringLiteral("# %1\n").arg(
         session.meta.title.isEmpty() ? AgentSessionTitle::defaultTitle() : session.meta.title);
     for (const Agent::Message &message : session.messages) {
         if (message.role != Agent::Role::User && message.role != Agent::Role::Assistant) continue;
-        if (message.content.trimmed().isEmpty()) continue;
+        // #389：只带附件的消息不再整条消失。
+        if (message.content.trimmed().isEmpty() && message.attachments.isEmpty()) continue;
         const QString heading = message.role == Agent::Role::User
                                     ? QCoreApplication::translate("AgentSession", "我")
                                     : QCoreApplication::translate("AgentSession", "助手");
         out += QStringLiteral("\n## %1\n\n").arg(heading);
-        out += message.content.trimmed() + QLatin1Char('\n');
+        if (!message.content.trimmed().isEmpty()) {
+            out += message.content.trimmed() + QLatin1Char('\n');
+        }
+        for (const Agent::Attachment &attachment : message.attachments) {
+            out += attachment.isText()
+                       ? QStringLiteral("- %1：%2（%3）\n")
+                             .arg(QCoreApplication::translate("AgentSession", "文本"),
+                                  attachment.fileName, attachmentSize(attachment.bytes))
+                       : QStringLiteral("- %1：%2（%3×%4，%5）\n")
+                             .arg(QCoreApplication::translate("AgentSession", "图片"),
+                                  attachment.fileName)
+                             .arg(attachment.width)
+                             .arg(attachment.height)
+                             .arg(attachmentSize(attachment.bytes));
+        }
     }
     return out;
 }

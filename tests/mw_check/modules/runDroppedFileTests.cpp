@@ -426,6 +426,123 @@ void runDroppedFileTests() {
         check(!g_modalTitle.isEmpty(),
               "T30.12 装完之后还报了信（别让用户对着列表发呆）", g_modalTitle);
 
+        // ---- (h2) 拖入整合包：先弹启动器自己的目标游戏目录页，不落系统文件夹框 ----
+        const auto sameDir = [](const QString &a, const QString &b) {
+            const QString ca = QFileInfo(a).canonicalFilePath();
+            const QString cb = QFileInfo(b).canonicalFilePath();
+            return !ca.isEmpty() && ca == cb;
+        };
+        {
+            const QString secondRoot = root.path() + QStringLiteral("/another-game");
+            QDir().mkpath(secondRoot);
+            auto *manager = w.findChild<FolderManager *>();
+            check(manager != nullptr && manager->addFolder(secondRoot),
+                  "T30 整合包拖入：准备好第二个已配置游戏目录");
+            const QString packManifest = work + QStringLiteral("/modrinth.index.json");
+            const QString packZip = work + QStringLiteral("/拖入的整合包.mrpack");
+            writeFileAt(packManifest,
+                        QByteArrayLiteral(R"({"formatVersion":1,"game":"minecraft","versionId":"1",)"
+                                           R"("name":"拖入假包","dependencies":{"minecraft":"1.20.1"},"files":[)"
+                                           R"({"path":"mods/example.jar","hashes":{"sha1":)"
+                                           R"("0000000000000000000000000000000000000000"},)"
+                                           R"("downloads":["https://example.invalid/example.jar"],"fileSize":1234}]})"));
+            check(ZipUtil::createZip(packZip, {{QStringLiteral("modrinth.index.json"), packManifest}}),
+                  "T30 整合包拖入：准备测试用 .mrpack");
+
+            // ① 弹出的是启动器的目录选择页，当前目录默认选中；点取消不做任何改动。
+            bool pickerShown = false;
+            bool pickedCurrent = false;
+            bool hasRootRow = false;
+            bool hasSecondRow = false;
+            QTimer inspect;
+            inspect.setInterval(10);
+            QObject::connect(&inspect, &QTimer::timeout, &w, [&] {
+                InlineMessageBox *box = currentPrompt();
+                if (box == nullptr) return;
+                recordPrompt(box);
+                if (box->objectName() != MainWindowUI::modpackTargetFolderPickerName()) {
+                    clickPromptButton(99);
+                    inspect.stop();
+                    return;
+                }
+                pickerShown = true;
+                if (auto *list = box->findChild<QListWidget *>(QStringLiteral("modpackTargetFolderList"))) {
+                    for (int row = 0; row < list->count(); ++row) {
+                        const QString path = list->item(row)->data(Qt::UserRole).toString();
+                        hasRootRow = hasRootRow || sameDir(path, root.path());
+                        hasSecondRow = hasSecondRow || sameDir(path, secondRoot);
+                    }
+                    if (list->currentItem() != nullptr) {
+                        pickedCurrent = sameDir(list->currentItem()->data(Qt::UserRole).toString(),
+                                                manager != nullptr ? manager->currentFolder() : QString());
+                    }
+                }
+                clickPromptButton(2);  // 取消
+                inspect.stop();
+            });
+            inspect.start();
+            dropFilesOn(&w, {packZip});
+            inspect.stop();
+            QApplication::processEvents();
+            check(pickerShown && g_modalTitle == QStringLiteral("选择目标游戏目录"),
+                  "★★ T30 整合包拖入：弹的是启动器自己的目标游戏目录页（不是系统文件夹框）",
+                  g_modalTitle + QStringLiteral(" / ") + g_modalText);
+            check(hasRootRow && hasSecondRow,
+                  "T30 整合包拖入：页面列出已配置的游戏目录");
+            check(pickedCurrent,
+                  "T30 整合包拖入：当前游戏目录默认选中");
+            check(manager != nullptr && sameDir(manager->currentFolder(), root.path()),
+                  "T30 整合包拖入：取消后不改当前游戏目录");
+
+            // ② 选第二个已配置目录继续：目录切过去，下一步是启动器的实例名输入框。
+            bool selectedSecond = false;
+            bool namePromptShown = false;
+            QTimer flow;
+            flow.setInterval(10);
+            QObject::connect(&flow, &QTimer::timeout, &w, [&] {
+                InlineMessageBox *box = currentPrompt();
+                if (box == nullptr) return;
+                if (box->objectName() == MainWindowUI::modpackTargetFolderPickerName()) {
+                    if (auto *list = box->findChild<QListWidget *>(QStringLiteral("modpackTargetFolderList"))) {
+                        for (int row = 0; row < list->count(); ++row) {
+                            if (sameDir(list->item(row)->data(Qt::UserRole).toString(), secondRoot)) {
+                                list->setCurrentRow(row);
+                                selectedSecond = true;
+                                break;
+                            }
+                        }
+                    }
+                    clickPromptButton(box->buttonAt(0) && box->buttonAt(0)->isEnabled() ? 0 : 2);
+                    return;
+                }
+                if (box->findChild<QLineEdit *>(InlineMessageBox::lineEditName()) != nullptr) {
+                    namePromptShown = true;
+                    recordPrompt(box);
+                    clickPromptButton(1);  // 取消
+                    flow.stop();
+                    return;
+                }
+                clickPromptButton(box->buttonAt(1) ? 1 : 0);
+                flow.stop();
+            });
+            flow.start();
+            dropFilesOn(&w, {packZip});
+            flow.stop();
+            QApplication::processEvents();
+            check(selectedSecond && namePromptShown && g_modalTitle == QStringLiteral("导入整合包"),
+                  "T30 整合包拖入：选中目录后继续到启动器的实例名输入框，取消不导入",
+                  g_modalTitle + QStringLiteral(" / ") + g_modalText);
+            check(manager != nullptr && sameDir(manager->currentFolder(), secondRoot) &&
+                      sameDir(AppPaths::minecraftDir(), secondRoot),
+                  "T30 整合包拖入：选中的游戏目录当场切成当前目录");
+            check(manager != nullptr && manager->setCurrentFolder(root.path()),
+                  "T30 整合包拖入：收尾切回原游戏目录");
+            manager->removeFolder(secondRoot);
+            QApplication::processEvents();
+            check(sameDir(AppPaths::minecraftDir(), root.path()),
+                  "T30 整合包拖入：切回后全局数据根也回到原目录");
+        }
+
         const auto worldZip = [&](const QString &gameVersion) {
             NbtTree::Node nameTag;
             nameTag.type = NbtTree::Type::String;

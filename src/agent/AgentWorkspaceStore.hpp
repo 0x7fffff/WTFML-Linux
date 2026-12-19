@@ -2,7 +2,7 @@
  * @file AgentWorkspaceStore.hpp
  * @brief 智能体测试启动的隔离工作区登记：id、物理根、日志目录、状态与清理。
  *
- * 物理副本在 `<游戏根>/cache/agent-workspaces/<id>`，登记和日志在
+ * 物理副本在 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>`，登记和日志在
  * `%LOCALAPPDATA%/WTFML/agent/workspaces/<id>.json` 与 `<id>/logs`。这一层只负责
  * 目录/记录，不复制实例、不启动进程；复制由 `AgentTestLaunchRunner` 经
  * `VersionManager::copyInstanceFrom()` 做。

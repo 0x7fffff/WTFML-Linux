@@ -462,12 +462,12 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     updateDependencies();
 
     if (groups.isEmpty()) {
-        // 两种"空"**不是同一句话**：选了某一档之后一条都没有（这一档上没有），和这个资源
-        // 一条版本都没发过（那一页自己那句，`setGroups()` 收到空表时摆的就是它）。
-        if (m_state.chip.isEmpty()) {
-            m_page->setGroups({});
-        } else {
+        if (!m_state.chip.isEmpty()) {
             m_page->setPlaceholder(tr("此游戏版本暂无可下载的版本。"));
+        } else if (!m_state.showSnapshots && !m_state.versions.isEmpty()) {
+            m_page->setPlaceholder(tr("此资源仅支持快照版，勾选「显示快照版」查看。"));
+        } else {
+            m_page->setGroups({});
         }
         return;
     }

@@ -39,7 +39,7 @@
 - **Java** — Finds installed Java or fetches one from Adoptium.
 - **Servers** — Console, `server.properties` editor, whitelist / ops / bans, importing or creating worlds, backups.
 - **Toolbox** — Enchanting order, coordinates, beacons, brewing, banners, colored text, server ping and more.
-- **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval.
+- **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval. You can paste or drop images and long text into the composer; the model service is your own.
 - **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent. One sentence is enough for the agent to install a game and start it.
 - **Looks** — Three scenic themes over frosted glass; your own background and accent color.
 
@@ -76,11 +76,11 @@
 
 **Where is my data stored?**
 
-In the game folder you have selected, wherever the exe lives. The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `WTFML/` next to the exe; per-game presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
 
 **Where is the log?**
 
-`<game folder>/logs/wtfml.log`, rewritten on every start. The game's own output goes to a separate log window, not this file.
+`WTFML/logs/wtfml.log` next to the exe, rewritten on every start. The game's own output stays in the instance's `logs/` and a separate log window, not this file.
 
 **Can I open two windows?**
 
@@ -94,7 +94,7 @@ One launcher window per game folder at a time; a second one is refused before it
 
 ## <img src="assets/readme/h-contributing-en.svg" alt="Contributing" height="40">
 
-Issues and pull requests are welcome. When reporting a problem, attaching `logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
+Issues and pull requests are welcome. When reporting a problem, attaching `WTFML/logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
 
 - Building, running and source layout: [docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - Running the tests: [docs/dev/TESTING.md](docs/dev/TESTING.md)

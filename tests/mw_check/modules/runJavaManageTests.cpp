@@ -74,13 +74,20 @@ void runJavaManageTests() {
     QSettings sandbox;
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
+    const QVariant addedBefore = sandbox.value(QStringLiteral("Java/AddedPaths"));
     const QVariant javaPathBefore = sandbox.value(QStringLiteral("Java/Path"));
     const QVariant javaAutoBefore = sandbox.value(QStringLiteral("Java/AutoSelect"));
+    const QVariant javaScanDirsBefore = sandbox.value(QStringLiteral("Java/ScanDirs"));
+    const QVariant javaDownloadSourceBefore = sandbox.value(QStringLiteral("Java/DownloadSource"));
     const auto restoreSettings = [&] {
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
+        if (addedBefore.isValid()) sandbox.setValue(QStringLiteral("Java/AddedPaths"), addedBefore);
+        else sandbox.remove(QStringLiteral("Java/AddedPaths"));
         sandbox.setValue(QStringLiteral("Java/Path"), javaPathBefore);
         sandbox.setValue(QStringLiteral("Java/AutoSelect"), javaAutoBefore);
+        sandbox.setValue(QStringLiteral("Java/ScanDirs"), javaScanDirsBefore);
+        sandbox.setValue(QStringLiteral("Java/DownloadSource"), javaDownloadSourceBefore);
         sandbox.sync();
         AppPaths::setMinecraftDir(originalDir);
     };
@@ -88,6 +95,7 @@ void runJavaManageTests() {
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), root.path());
     // 那两个 Java 键**删掉**（不是写个假值）：这一节要从"从没配过的用户"那一档出发 ——
     // 「自动」那个默认值唯一量得到的时刻就是它从没被写过的时候。
+    sandbox.remove(QStringLiteral("Java/AddedPaths"));
     sandbox.remove(QStringLiteral("Java/Path"));
     sandbox.remove(QStringLiteral("Java/AutoSelect"));
     sandbox.sync();
@@ -130,26 +138,20 @@ void runJavaManageTests() {
         MainWindowUI *ui = w.ui();
         OverlayHost *overlay = ui != nullptr ? ui->overlay() : nullptr;
         QTabWidget *tabs = ui != nullptr ? ui->getTabWidget() : nullptr;
-        QPushButton *javaManage =
-            byObjectName<QPushButton>(&w, MainWindowUI::javaManageButtonName());
-        QLabel *javaLabel = byObjectName<QLabel>(&w, MainWindowUI::javaPathLabelName());
-        check(overlay != nullptr && tabs != nullptr && javaManage != nullptr &&
-                  javaLabel != nullptr,
-              "T26.1 覆盖层 / 选项卡 / 那颗按钮 / 设置页那行路径都在");
-        if (overlay == nullptr || tabs == nullptr || javaManage == nullptr ||
-            javaLabel == nullptr) {
+        QComboBox *javaCombo = byObjectName<QComboBox>(&w, MainWindowUI::javaVersionComboName());
+        check(overlay != nullptr && tabs != nullptr && javaCombo != nullptr,
+              "T26.1 覆盖层 / 选项卡 / Java 版本下拉框都在");
+        if (overlay == nullptr || tabs == nullptr || javaCombo == nullptr) {
             restoreSettings();
             return;
         }
-        // 那句「Java 管理…」是**设置页那一层**的字面量（ui/MainWindowUI.cpp），ui/ 那边
-        // 没有把它抽成函数，所以这儿照写一遍 —— 它断了就是"用户点名的那句话被人改了"，
-        // 正是这一条要拦住的。
-        check(javaManage->text() == QStringLiteral("Java 管理…"),
-              "T26.1 那颗按钮上写的就是用户点名的那五个字", javaManage->text());
-        // 「Java 版本」下拉框**不许**回来：留着它就有两处各自声称"这台机器用哪份
-        // Java"，而那两处迟早对不上（见 MainWindowUI.hpp 那段）。
-        check(w.findChild<QComboBox *>(QStringLiteral("javaVersionCombo")) == nullptr,
-              "T26.1 老的那个下拉框一个都不剩（按它原来的 objectName 找）");
+        check(w.findChild<QPushButton *>(QStringLiteral("javaManageButton")) == nullptr,
+              "T26.1 右上角重复的「Java 管理…」按钮已删除");
+        check(javaCombo->itemText(0) == QStringLiteral("自动选择"),
+              "T26.1 Java 版本下拉框第一项是「自动选择」", javaCombo->itemText(0));
+        const int manageIndex = javaCombo->findData(QStringLiteral("__manage__"));
+        check(manageIndex >= 0 && javaCombo->itemText(manageIndex) == QStringLiteral("Java 管理…"),
+              "T26.1 管理页入口移到了下拉框末尾");
 
         // 这一页是**整页**，而且开页是**非阻塞**的（`OverlayHost::showPage()`）：点完那颗
         // 按钮 `openJavaManage()` 就返回了。所以量它得自己把事件转起来 —— 下面排的是一发
@@ -186,12 +188,16 @@ void runJavaManageTests() {
 
             // 开页后的扫描现在在后台线程跑。先等这一趟把结果灌回来再量四行；等待期间
             // Qt 事件循环照常工作，正是要验证的「界面不冻结」。
+            //
+            // NOTE: 等待上限给到 60 秒。常见安装位置（Program Files 那一整棵）走
+            // `findJavaInRoots()`，它自己的预算是 20 秒；缓存冷的时候这一趟在装了 Android SDK
+            // 这类大目录的机器上能跑满预算，等 5 秒只会量到「还没扫完」的半张表。
             QElapsedTimer initialScanWait;
             initialScanWait.start();
             auto *initialDetect =
                 byObjectName<QPushButton>(dialog, JavaManageDialog::detectButtonName());
             while (initialDetect != nullptr && !initialDetect->isEnabled() &&
-                   initialScanWait.elapsed() < 5000) {
+                   initialScanWait.elapsed() < 60000) {
                 QApplication::processEvents(QEventLoop::AllEvents, 20);
                 QThread::msleep(2);
             }
@@ -331,7 +337,9 @@ void runJavaManageTests() {
                 detect->click();
                 QElapsedTimer detectionWait;
                 detectionWait.start();
-                while (!detect->isEnabled() && detectionWait.elapsed() < 5000) {
+                // 「检测已有 Java」按 `refresh=true` 走：常见安装位置那份 120 秒缓存作废，
+                // 整棵 Program Files 重扫一遍（预算 20 秒）。等待上限与开页那一趟同口径。
+                while (!detect->isEnabled() && detectionWait.elapsed() < 60000) {
                     QApplication::processEvents(QEventLoop::AllEvents, 20);
                     QThread::msleep(2);
                 }
@@ -402,10 +410,10 @@ void runJavaManageTests() {
                   "T26.6 「自动」那一行上的记号**摘掉了**（当前那一档只有一条）",
                   autoLabel == nullptr ? QString() : autoLabel->text());
             check(autoUse != nullptr && autoUse->isEnabled(), "T26.6 而它那颗「选用」又能点了");
-            check(javaLabel->text() == QStringLiteral("手动指定：%1").arg(java21),
-                  "★★ T26.6 设置页那行字跟着变成「手动指定：…」（这一页钉的是**全局**那一档，"
+            check(javaCombo->currentText() == QStringLiteral("Java 21"),
+                  "★★ T26.6 设置页下拉框跟着选中「Java 21」（这一页钉的是**全局**那一档，"
                   "不是某一个实例）",
-                  javaLabel->text());
+                  javaCombo->currentText());
 
             // ---------- 再点回「自动」 ----------
             if (autoUse != nullptr) {
@@ -425,18 +433,39 @@ void runJavaManageTests() {
                           .arg(reread.autoSelectJava() ? 1 : 0)
                           .arg(reread.javaPath()));
             }
-            check(javaLabel->text() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
-                  "T26.7 设置页的自动档只显示自动选择", javaLabel->text());
+            check(javaCombo->currentText() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                  "T26.7 设置页下拉框回到「自动选择」", javaCombo->currentText());
             check(autoLabel != nullptr &&
                       autoLabel->text() ==
                           JavaManageDialog::autoRowText() + JavaManageDialog::usedMarkText(),
                   "T26.7 「（当前）」记号回到「自动」那一条上");
 
-            // ---------- 「手动指定 java.exe…」：扫描认不出来的那一份 ----------
-            //
-            // 要的是一份**在扫描目录之外**的 Java。沙盒里 java/<主版本> 那几份都是扫描
-            // 认得的，所以另起一棵树；主版本故意选 25 —— 沙盒里也有一份扫描认得的 25，
-            // 正好量"手动那条要盖过扫描那条"。
+            // 直接从设置页下拉框选一个主版本，不经过管理页，也要写入同一组全局键。
+            {
+                const int java17Index = javaCombo->findText(QStringLiteral("Java 17"));
+                check(java17Index > 0, "T26.7b 下拉框列出了扫描到的 Java 17",
+                      QStringLiteral("项数=%1").arg(javaCombo->count()));
+                if (java17Index > 0) {
+                    javaCombo->setCurrentIndex(java17Index);
+                    QApplication::processEvents();
+                    GlobalJavaSettings picked;
+                    check(!picked.autoSelectJava() && picked.javaPath() == java17 &&
+                              javaCombo->currentText() == QStringLiteral("Java 17"),
+                          "T26.7b 下拉框选 Java 17 直接写入手动档和对应路径",
+                          QStringLiteral("AutoSelect=%1 path=%2 ui=%3")
+                              .arg(picked.autoSelectJava() ? 1 : 0)
+                              .arg(picked.javaPath(), javaCombo->currentText()));
+                    javaCombo->setCurrentIndex(0);
+                    QApplication::processEvents();
+                    GlobalJavaSettings back;
+                    check(back.autoSelectJava() &&
+                              javaCombo->currentText() ==
+                                  QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                          "T26.7b 下拉框选回自动选择，全局恢复自动档");
+                }
+            }
+
+            // 同一主版本有两份运行时，登记、选用和移除应当相互独立。
             const QString externalRoot = root.path() + QStringLiteral("/tools/jdk-25");
             QDir().mkpath(externalRoot + QStringLiteral("/bin"));
             QFile externalExe(externalRoot + QStringLiteral("/bin/java.exe"));
@@ -457,33 +486,30 @@ void runJavaManageTests() {
             check(controller != nullptr && i25 >= 0 && rowLabel.at(i25) != nullptr,
                   "T26.8 前提：主窗口里那个 Java 控制器和 Java 25 那一行都在");
             if (controller != nullptr && i25 >= 0 && rowLabel.at(i25) != nullptr) {
-                controller->setManualJava(externalJava);
-                const bool pinnedToExternal = pumpUntil(
-                    [&] {
-                        return javaLabel->text() ==
-                               QStringLiteral("手动指定：%1").arg(externalJava);
-                    },
-                    3000);
-                check(pinnedToExternal,
-                      "★★ T26.8 手动挑一份扫描不认识的 java.exe ⇒ 设置页那行当场变成"
-                      "「手动指定：…」（选文件那个模态框测试驱动不了，这里直接驱动"
-                      "setManualJava —— 框后面的逻辑一条不少）",
-                      javaLabel->text());
-                {
-                    GlobalJavaSettings reread;
-                    check(!reread.autoSelectJava() && reread.javaPath() == externalJava,
-                          "★★ T26.8 盘上记的是「手动指定 + 那条路径」（再换一个对象读回来 —"
-                          "— 这一条会 point 出改了内存忘了 save() 的那种 bug）",
-                          QStringLiteral("AutoSelect=%1 path=%2")
-                              .arg(reread.autoSelectJava() ? 1 : 0)
-                              .arg(reread.javaPath()));
-                }
-                check(rowLabel.at(i25)->text() ==
-                          JavaManageDialog::rowText(25, externalJava) +
+                const QString previous = GlobalJavaSettings().javaPath();
+                controller->addJava(externalJava);
+                const bool added = pumpUntil([&] {
+                    return !dialog->isBusy() && GlobalJavaSettings::addedJavaPaths().contains(externalJava);
+                }, 60000);
+                check(added && GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath() == previous &&
+                          javaCombo->currentText() ==
+                              QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                      "T26.8 添加外部 Java 保留自动模式和原路径");
+                const auto action = [dialog](const QString &name, const QString &path) -> QPushButton * {
+                    for (auto *button : dialog->findChildren<QPushButton *>(name)) {
+                        if (!button->isHidden() && button->property("javaPath").toString() == path) return button;
+                    }
+                    return nullptr;
+                };
+                auto *other = action(QStringLiteral("javaUsePathButton"), sandboxJava(25));
+                if (other) other->click();
+                check(other && GlobalJavaSettings().javaPath() == sandboxJava(25) && !other->isEnabled(),
+                      "T26.8 同版本的另一条路径仍可单独选用");
+                if (rowUse.at(i25)) rowUse.at(i25)->click();
+                check(!GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath() == externalJava &&
+                          rowLabel.at(i25)->text() == JavaManageDialog::rowText(25, externalJava) +
                               JavaManageDialog::usedMarkText(),
-                      "★ T26.8 手动那份盖在扫描结果上面（同一主版本里扫描认得的那条不能把它"
-                      "挤掉），并且挂着「（当前）」记号",
-                      rowLabel.at(i25)->text());
+                      "T26.8 选用登记的路径后才切换到手动模式", rowLabel.at(i25)->text());
 
                 // 选一条不存在的路径：弹一句、一个字节都不写。
                 const QString pathBefore = GlobalJavaSettings().javaPath();
@@ -497,7 +523,7 @@ void runJavaManageTests() {
                     }
                 });
                 dismissWarning.start();
-                controller->setManualJava(root.path() + QStringLiteral("/nope/bin/java.exe"));
+                controller->addJava(root.path() + QStringLiteral("/nope/bin/java.exe"));
                 const bool sawWarning = pumpUntil([&] { return warned; }, 3000);
                 dismissWarning.stop();
                 GlobalJavaSettings afterBadPick;
@@ -508,6 +534,58 @@ void runJavaManageTests() {
                       QStringLiteral("弹了=%1 path=%2")
                           .arg(warned ? 1 : 0)
                           .arg(afterBadPick.javaPath()));
+                auto *remove = action(QStringLiteral("javaRemoveButton"), externalJava);
+                if (remove) remove->click();
+                check(remove && pumpUntil([&] { return !dialog->isBusy(); }, 60000) &&
+                          GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath().isEmpty() &&
+                          GlobalJavaSettings::addedJavaPaths().isEmpty() && QFileInfo::exists(externalJava) &&
+                          rowLabel.at(i25)->text() == JavaManageDialog::rowText(25, sandboxJava(25)),
+                      "T26.8 移除当前记录恢复自动，外部 Java 文件和同版本候选均保留");
+            }
+
+            // ---------- T26.10 下载来源与额外扫描目录的接线 ----------
+            if (controller != nullptr) {
+                auto *sourceCombo = byObjectName<QComboBox>(
+                    dialog, JavaManageDialog::downloadSourceComboName());
+                const int zuluIndex = sourceCombo != nullptr
+                                          ? sourceCombo->findData(QStringLiteral("zulu"))
+                                          : -1;
+                if (zuluIndex >= 0) sourceCombo->setCurrentIndex(zuluIndex);
+                QApplication::processEvents();
+                check(zuluIndex >= 0 &&
+                          GlobalJavaSettings().javaDownloadSource() == QStringLiteral("zulu"),
+                      "T26.10 下载来源改了立刻落盘",
+                      GlobalJavaSettings().javaDownloadSource());
+                const int adoptiumIndex = sourceCombo != nullptr
+                                              ? sourceCombo->findData(QStringLiteral("adoptium"))
+                                              : -1;
+                if (adoptiumIndex >= 0) sourceCombo->setCurrentIndex(adoptiumIndex);
+                QApplication::processEvents();
+
+                const QString scanRoot = root.path() + QStringLiteral("/tools");
+                check(controller->addScanDir(scanRoot),
+                      "T26.10 添加一个存在的额外扫描目录");
+                GlobalJavaSettings scanRead;
+                const QString expectedScan =
+                    QFileInfo(scanRoot).canonicalFilePath().isEmpty()
+                        ? QFileInfo(scanRoot).absoluteFilePath()
+                        : QFileInfo(scanRoot).canonicalFilePath();
+                check(scanRead.extraJavaScanDirs().contains(expectedScan),
+                      "T26.10 额外扫描目录落盘并读得回来",
+                      scanRead.extraJavaScanDirs().join(QStringLiteral(" | ")));
+                auto *scanLabel =
+                    byObjectName<QLabel>(dialog, JavaManageDialog::scanDirsLabelName());
+                check(scanLabel != nullptr && !scanLabel->isHidden() &&
+                          scanLabel->text().contains(QStringLiteral("tools")),
+                      "T26.10 页面显示刚添加的扫描目录");
+                // 增删扫描目录后控制器会按 refresh=true 重扫一遍（常见安装位置那份缓存作废，
+                // 预算 20 秒），等待上限与开页那一趟同口径。
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
+                controller->clearScanDirs();
+                pumpUntil([&] { return !dialog->isBusy(); }, 60000);
+                check(GlobalJavaSettings().extraJavaScanDirs().isEmpty() &&
+                          scanLabel != nullptr && scanLabel->isHidden(),
+                      "T26.10 清除扫描目录后盘上和页面都空了");
             }
 
             // ---------- 收页：点左上角那颗返回箭头（就是上面验过的那一颗） ----------
@@ -519,7 +597,7 @@ void runJavaManageTests() {
             }
         });
         probe.start();
-        javaManage->click();  // 非阻塞：点完就回来了，这一页由覆盖层自己收
+        javaCombo->setCurrentIndex(javaCombo->findData(QStringLiteral("__manage__")));  // 非阻塞：选完就回来了，这一页由覆盖层自己收
         // 开页不再卡在嵌套循环里，所以在这里把事件转起来：等探针真看到那一页（它自己
         // 会量完并点返回箭头收页），再等这一层收干净。
         const bool sawPage = pumpUntil([&] { return probed; }, 5000);

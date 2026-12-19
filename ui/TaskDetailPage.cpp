@@ -29,10 +29,6 @@ namespace {
 constexpr int kColumnWidth = 720;  // 设计稿 .task-detail 单栏宽
 constexpr int kStepHeight = 44;    // 设计稿 .step min-height
 
-bool stateIsDanger(TaskCenter::State state) {
-    return state == TaskCenter::State::Failed || state == TaskCenter::State::Interrupted;
-}
-
 /// 前面画一枚线条图标的标签。`shown` 非空时屏幕上画它（`text()` 留着带记号的原文），
 /// 右边还能挂一句 `note`；`shown` 空时按 QLabel 自己画（多行换行那块出错说明用）。
 using TaskVisuals::GlyphLabel;
@@ -261,20 +257,10 @@ void TaskDetailPage::rebuild() {
     m_stateLabel->setText(mark.isEmpty() ? word : mark + QLatin1Char(' ') + word);
     {
         auto *label = static_cast<GlyphLabel *>(m_stateLabel);
+        const TaskVisuals::Glyph glyph = TaskVisuals::stateGlyph(state, palette());
         label->shown = word;
-        if (stateIsDanger(state)) {
-            label->glyph = QStringLiteral("xc");
-            label->shownColor = label->glyphColor = danger;
-        } else if (state == TaskCenter::State::Succeeded) {
-            label->glyph = QStringLiteral("okc");
-            label->shownColor = label->glyphColor = ok;
-        } else if (active) {
-            label->glyph = QStringLiteral("dots");
-            label->shownColor = label->glyphColor = accent;
-        } else {
-            label->glyph = QStringLiteral("clock");
-            label->shownColor = label->glyphColor = muted;
-        }
+        label->glyph = glyph.name;
+        label->shownColor = label->glyphColor = glyph.color;
         label->updateGeometry();
         label->update();
     }

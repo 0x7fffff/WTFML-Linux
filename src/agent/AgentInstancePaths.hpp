@@ -29,7 +29,7 @@ struct Source {
 QList<Source> crashReportDirs(const QString &instanceId);
 
 /// 日志候选（按优先级）：实例 `logs/latest.log` → 实例 `logs/debug.log` →
-/// 数据根 `logs/latest.log` → 数据根 `logs/wtfml.log`。只回**存在**的文件。
+/// 数据根 `logs/latest.log` → 启动器目录 `<exe>/WTFML/logs/wtfml.log`。只回**存在**的文件。
 QList<Source> logSources(const QString &instanceId);
 
 struct CrashReportFile {

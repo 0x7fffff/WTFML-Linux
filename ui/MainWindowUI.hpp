@@ -69,6 +69,7 @@ class SlidingTabs;
 class SavedToast;
 class CommitOnFocusOut;
 class FoldMotion;
+class ExpandSection;
 }  // namespace SettingsParts
 
 /**
@@ -410,47 +411,39 @@ public:
     /// （58，见上面那一段），16 px 一直装得下；
     /// `gearGlyphRect()` 里那道"按行高收一收"留着当兜底 —— 行高哪天再变矮，它自己缩。
     static int instanceGroupGearSize() { return 16; }
-    // ---------- 实例行行尾那一排按钮 ----------
+    // ---------- 实例行行尾那一排快捷操作 ----------
     //
-    // 每一条实例行自己带入口：悬停时右侧显示上箭头和垃圾桶，分别对应置顶和删除实例，
-    // 删除前弹窗提示；点空白区域、左边图标或版本名进入实例设置。**一行三颗，右起**：
+    // 每一条实例行自己带入口：悬停时右侧显示文件夹 / 收藏星标 / 删除垃圾桶 / 启动胶囊。
+    // 点空白区域、左边图标或版本名进入实例设置。**右起**：启动胶囊在最右、垃圾桶紧挨着它、
+    // 星标再往左、文件夹最靠里。实例行不响应右键和菜单键（不再有「更多」菜单）。
     //
-    // [垃圾桶] [上箭头] [齿轮] ← 齿轮在**最右边**（这一行的锚）
-    // 悬停 悬停 常显
+    // 收藏星标按下面一对角色切换：还能收藏时画空心星标，已在收藏组里时画实心星标；
+    // 删除图标固定用危险色，点下去还要过一次确认框。没有收藏组（置顶组）时星标藏起来。
     //
-    // 为什么垃圾桶摆最里面（离手最近的那颗是齿轮）：齿轮和上箭头点错了都无害（一个是开设置、
-    // 一个是移进置顶组，都能再点回来），垃圾桶是不可逆的那个。它点下去还要过一次确认框，
-    // 但"少制造一次误点"和"多弹一个框"比，前者更值。
-    //
-    // 为什么齿轮**在最右边**（不是挨着组行那颗齿轮对齐成一列）：实例行是这一页的主要内容，
-    // 一行里的东西一律贴着右边缘站；组行最右边那颗是展开箭头，两边本来就不在同一列上，
-    // 硬对齐反而会留出一截"什么都没有的右边缘" —— 而这一栏宽度是左右两栏里分出来的，一格都紧。
-    // / 实例行行尾那三颗按钮的边长（齿轮 / 上箭头 / 垃圾桶共用）。
+    // / 实例行行尾那个图标按钮的边长（兼容旧调用点）。
     static int instanceRowActionSize() { return 16; }
     /// 相邻两颗之间留多少。
     static int instanceRowActionGap() { return 6; }
     /// 命中格比**画出来**的字形每边大多少 —— 和 `gearRect()` / `clearRect()` 那个 3 同款
     /// （字形本身 12~16 px，"点得到的那一圈"得比它大一点）。
     static int instanceRowActionMargin() { return 3; }
-    /// 这一行的实例**还能置顶**（= 还没在置顶组里）⇒ 悬停时画得出那颗上箭头。
+    /// 这一行的实例**还能收藏**（= 还没在收藏组里）⇒ 悬停时画得出那颗空心星标。
     ///
     /// 语义和 `rowRefreshRole()` 一样是"这一行**有**这么一个按钮"，**不是**"这会儿要画"
-    /// （那一刻归悬停态管，见 InstanceGroupDelegate::paint()）。
+    /// （那一刻归悬停态管，见 ListRowDelegate::paint()）。
     ///
     /// NOTE: 号码 **`Qt::UserRole + 12`**。加新角色前先看 rowSubTextRole() 上面那段：
     /// 撞号的表现是"屏幕上多出一笔"。
     static int rowPinRole() { return Qt::UserRole + 12; }
 
-    /// 这一行的实例**已经在置顶组里** ⇒ 悬停时**同一格**画得出那颗下箭头，
-    /// 点它 = 取消置顶（挪出置顶组，落到「未分组」）。
+    /// 这一行的实例**已经在收藏组里** ⇒ 悬停时同一格画得出实心星标，
+    /// 点它 = 取消收藏。
     ///
-    /// 那一格是**一对反义词共用一格**：不在里面 → ↑「置顶」，在里面 → ↓
-    /// 「取消置顶」。一个实例**永远只可能是其中一边**（`groupId` 要么等于置顶组、要么
-    /// 不等于），所以这一格没有"两颗都画"或者"一颗都不画"的中间态 ——
-    /// 只留一格是因为那一排右边紧贴着就是垃圾桶，一行里塞不下第四颗。
+    /// 那一格是**一对反义词共用一格**：不在里面 → 空心星标「收藏」，在里面 → 实心星标
+    /// 「取消收藏」。一个实例**永远只可能是其中一边**，所以没有"两颗都画"的中间态。
     ///
     /// NOTE: 它和 rowPinRole() 是**两格相反的角色**，不是"同一个含义的两个写法"：
-    /// `rowPinRole()` = 还挪得动（画 ↑），`rowUnpinRole()` = 已经在里面（画 ↓）。
+    /// `rowPinRole()` = 还可以收藏，`rowUnpinRole()` = 已经在收藏组里。
     /// **两者互斥**（fillInstanceTree 里一个判 `!=`、一个判 `==`，同一个
     /// `pinnedGroupId`）。拆成两格而不是"一格 + 另一个方向位"的理由：代理和
     /// eventFilter 两边各自读一个字就能决定画什么、按下去调谁，不用再对着
@@ -523,22 +516,16 @@ public:
     static int toggleSwitchHeight() { return 22; }
     /// 开关里那个圆钮四周留的白。
     static int toggleSwitchKnobMargin() { return 4; }
-    /// 行尾那三颗按钮各自弹的那句话（和 rowRefreshTipText() 一个规矩：**只在这一格上**才
-    /// 说话，整条行不弹；谁弹的、按哪一格判，见 InstanceGroupDelegate::rowActionTip()）。
-    /// 齿轮那句和那一页自己的页眉（`InstanceSettingsDialog::titleText()`）是**两回事**：
-    /// 这里是提示，那里是标题。这个齿轮点下去直接把那一页开出来、不先问什么，
-    /// 所以提示不带省略号（Qt 的规矩：点下去还要问点什么的才带）。
-    static QString rowInstanceSettingsTipText() { return QCoreApplication::translate("MainWindowUI", "实例设置"); }
+    /// 实例行悬停快捷操作（ListRowDelegate 的 Instance 布局）各自弹的那句话（和
+    /// rowRefreshTipText() 一个规矩：**只在这一格上**才说话，整条行不弹；谁弹的、按哪一格判，
+    /// 见 InstanceGroupDelegate::rowActionTip()）。
     static QString rowPinTipText() { return QCoreApplication::translate("MainWindowUI", "收藏", "verb"); }
-    /// 同一格反过来那一颗（下箭头）弹的话。它是 `rowPinTipText()` 的反义词，
+    /// 同一格反过来那一颗（实心星标）弹的话。它是 `rowPinTipText()` 的反义词，
     /// 只说「取消收藏」这一个意思。
     static QString rowUnpinTipText() { return QCoreApplication::translate("MainWindowUI", "取消收藏"); }
     static QString rowDeleteInstanceTipText() { return QCoreApplication::translate("MainWindowUI", "删除实例"); }
-    /// 实例行悬停快捷操作（ListRowDelegate 那三格）的提示与「更多」菜单的出处。
     static QString rowOpenFolderTipText() { return QCoreApplication::translate("MainWindowUI", "打开实例文件夹"); }
-    static QString rowMoreTipText() { return QCoreApplication::translate("MainWindowUI", "更多操作"); }
     static QString rowLaunchTipText() { return QCoreApplication::translate("MainWindowUI", "启动实例"); }
-    static QString instanceRowMenuName() { return QStringLiteral("instanceRowMenu"); }
     /// 悬停在那两个**行里的按钮**上时弹的那句话（刷新 / 取消）。谁把它弹出来的、
     /// 按哪一格判，见 VersionTreeDelegate::rowActionTip()（那儿是**几何的唯一出处**，
     /// 这儿只是文案）。
@@ -1005,6 +992,10 @@ public:
     /// 注意它不是"正在用的那一份"（那一份是**选中**哪一行说了算，两者大多数时候
     /// 是同一个，但用户加了别的目录之后就不是了）—— 这一份认的是位置，不是状态。
     static QString folderAssistantTitle() { return QCoreApplication::translate("MainWindowUI", "当前文件夹"); }
+    /// 官方启动器（%APPDATA%\.minecraft）在列表**上面那行**的默认显示名（没起过 customname 时）。
+    static QString folderOfficialLauncherTitle() {
+        return QCoreApplication::translate("MainWindowUI", "官方启动器文件夹");
+    }
     // 实例页右栏那一排只剩「分组设置…」一颗，摆在「实例列表」那个框**外面**的右上角。
     // 其余入口：
     //
@@ -1039,10 +1030,8 @@ public:
     // 想按实例归组走组行行尾那颗齿轮（GroupActionAddSelected）；这里没有
     // "这个实例归到哪个组"那排归属单选钮。
     static QString groupInstanceText() { return QCoreApplication::translate("MainWindowUI", "分组设置…"); }
-    /// NOTE: `instanceSettingsText()` 不是这一页的出处。这一页相关的那句话有**两个**
-    /// 出处，各管一件事，别再合成一个：`rowInstanceSettingsTipText()`（实例行行尾那颗
-    /// 齿轮的悬停提示）和 `InstanceSettingsDialog::titleText()`（覆盖层页眉上那行
-    /// 「实例设置」）。
+    /// NOTE: `instanceSettingsText()` 不是这一页的出处。覆盖层页眉上那行「实例设置」
+    /// 的唯一出处是 `InstanceSettingsDialog::titleText()`。
     /// NOTE: 带省略号 —— 按 Qt 的规矩，点了之后还要弹框问点什么的，文案结尾就带省略号
     /// （这个字传出去的信息是"点下去不等于事情就开始了"）。
     static QString importModpackText() { return QCoreApplication::translate("MainWindowUI", "导入整合包…"); }
@@ -1079,18 +1068,17 @@ public:
 
     // ---------- 实例列表那张树的搜索与筛选 ----------
     //
-    // 一页两件东西：一个搜索框 + 四颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
-    // —— "哪几个串参与搜索、四档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
+    // 一页两件东西：一个搜索框 + 三颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
+    // —— "哪几个串参与搜索、三档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
     // （纯函数，verify 里逐格念），这一层只摆控件、只读自己的 `isChecked()`。
     //
-    // 四颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，可更新 /
-    // 最近运行各自独立，四颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
+    // 三颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，最近运行
+    // 独立，三颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
     // 把「原版」摘掉）—— 控件这一层**没有** `setAutoExclusive`（那样会把"再点一下取消"
     // 也一起禁掉，而"点一颗自己就能取消"正是这里要的手感）。
     enum class InstanceFilterButton {
         Vanilla,    ///< 「原版」：没检测到模组加载器
         Modded,     ///< 「模组」：检测到模组加载器
-        Updatable,  ///< 「可更新」
         Recent,     ///< 「最近运行」
     };
     /// 那一排筛选 chip 的外框（验证工程按它量"整排有没有超出去"）。
@@ -1126,8 +1114,6 @@ public:
             return QStringLiteral("instanceFilterVanilla");
         case InstanceFilterButton::Modded:
             return QStringLiteral("instanceFilterModded");
-        case InstanceFilterButton::Updatable:
-            return QStringLiteral("instanceFilterUpdatable");
         case InstanceFilterButton::Recent:
             return QStringLiteral("instanceFilterRecent");
         }
@@ -1140,23 +1126,19 @@ public:
             return QCoreApplication::translate("MainWindowUI", "原版");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "模组", "instance filter");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "可更新");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "最近运行");
         }
         return QString();
     }
-    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"可更新"和"最近运行"这两档，用户没法
-    /// 从两个字里猜出它们认的是什么）。
+    /// 那一颗的悬停说明。**口径都写在这儿**（尤其"最近运行"这一档，用户没法
+    /// 从四个字里猜出它认的是什么）。
     static QString instanceFilterTipText(InstanceFilterButton button) {
         switch (button) {
         case InstanceFilterButton::Vanilla:
             return QCoreApplication::translate("MainWindowUI", "仅显示原版实例。");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "仅显示包含模组加载器的实例。");
-        case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "仅显示已检查更新且有可更新版本的实例。");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "仅显示最近启动过的实例（最多 20 个）。");
         }
@@ -1720,7 +1702,7 @@ public:
         QString searchKeywords = {};
         /// 是不是当前实例（弹层里那一行带底色）。
         bool current = false;
-        /// 最近启动的名次（0 = 最近一次）；-1 = 没启动过。弹层「最近」那一段按它排、取前 5。
+        /// 最近启动的名次（0 = 最近一次）；-1 = 没启动过。HUD 列表按它排；主页弹层不再分段。
         int recentRank = -1;
     };
     using HomePickerFolderHandler = std::function<void(const QString &path)>;
@@ -1738,8 +1720,18 @@ public:
     QString chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
                                            bool *otherFolder, bool importing = false);
     QString chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note);
+    static QString modpackTargetFolderPickerName() {
+        return QStringLiteral("modpackTargetFolderPicker");
+    }
+    /// 拖入整合包时在启动器内选择目标游戏目录。@p otherFolder 为 true 时调用方再打开
+    /// 系统目录选择框给用户指定未列入列表的新目录。
+    QString chooseModpackTargetFolder(const QList<HomePickerFolder> &folders, bool *otherFolder);
     /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
+    /// 启动任务进行中：主页「当前实例」的启动按钮和实例带上的播放钮一并禁用；
+    /// 任务结束（成功 / 失败 / 取消）后恢复。
+    void setHomeLaunchBlocked(bool blocked);
+    bool homeLaunchBlocked() const { return m_homeLaunchBlocked; }
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
     /// 眉题、实例名、元信息三行只换字，整块高度不变。数据由 MainWindow 从任务中心那一项启动任务翻过来。
     struct LaunchCard {
@@ -1765,6 +1757,12 @@ public:
     void setLaunchCardActionHandler(const LaunchCardActionHandler &handler) { m_launchCardHandler = handler; }
     static int launchCardSuccessHoldMs() { return 1500; }
     static QString bottomBarName() { return QStringLiteral("bottomBar"); }
+    /// 导航轨底部三颗入口（任务中心 / 运行状态 / 工具箱）共用的图标格与图文间距。
+    /// 工具箱那颗由 `RailNavButton` 画，另外两颗的布局也读到这三个数，图文左缘才对得齐。
+    static int bottomBarRailIconSize() { return 20; }
+    static int bottomBarRailIconGap() { return 14; }
+    static int bottomBarRailRowInset() { return 14; }
+    static int bottomBarRailRowRightPadding() { return 8; }
     static QString avatarLabelName() { return QStringLiteral("avatarLabel"); }
     /// 底栏头像那一块的边长（像素）。**唯一出处**：主窗口拿它去裁头像
     /// （SkinModel::headAvatar() 出来必须是这个尺寸，否则图会被 QLabel 缩放）、
@@ -1799,21 +1797,11 @@ public:
     ///
     /// 宽度 184：这一格挂在导航轨底部，和导航项同宽（轨 208 - 两边各 12）。
     static int bottomBarRunStateColumnWidth() { return 184; }  // = TitleBar::navItemWidth()：铺满导航轨底
-    /// 左边那两行字**各自留给字**的宽度上限 = 那一格的宽度减掉**最左边那颗状态方块占掉的
-    /// 一段**，再减掉右边那个箭头和它左边的间距。封这个顶，布局就永远不会被长名字撑开。
-    ///
-    /// NOTE: 方块那一段（`bottomBarRunStateMarkWidth()`）**必须一起减掉**：
-    /// 方块和第一行文字在同一行里，不减的话那一行的需要宽度变成
-    /// 16 + 152 = 168 > 152，方块要么被压掉、要么把这一格撑出 170 之外。
-    ///
-    /// 这个数说的是"**留给字的**宽度"，两行都是它 —— 但两行**控件本身的**上限不是同一个：
-    /// 第一行那个方块是布局里单独的控件（占的是这个上限**之外**的位置，所以这 136 全是给
-    /// 字的），第二行的缩进是 `contentsMargins`（那 16 px 从上限**里面**扣）。所以第二行
-    /// 那个 QLabel 的上限要写 `bottomBarRunStateTextWidth() + bottomBarRunStateMarkWidth()`，
-    /// 两行留给字的宽度才真的都是 136（两行都写这个数时，第二行实际只有 120，
-    /// 右边短一截）。
+    /// 左边那两行字**各自留给字**的宽度上限：整格减掉左边内边距、图标格、图文间距和
+    /// 右边内边距。两行装在同一个文字列里，所以两行自然对齐，不需要各自再缩进。
     static int bottomBarRunStateTextWidth() {
-        return bottomBarRunStateColumnWidth() - bottomBarRunStateMarkWidth();
+        return bottomBarRunStateColumnWidth() - bottomBarRailRowInset()
+               - bottomBarRunStateMarkWidth() - bottomBarRailRowRightPadding();
     }
     /// 底栏**右边那颗按钮（头像 + 用户名）的固定宽度**（像素）。右边那颗和左边的
     /// 一样**要钉死**：进度条那一边彻底不再受"用户名多长"的影响（只给用户名封顶时，
@@ -1967,15 +1955,25 @@ public:
     static QSize fittedWindowSize(QSize wanted, QSize available);
     /// 同上，可用区取 @p window 所在的屏幕。
     static QSize fittedWindowSize(const QWidget *window, QSize wanted);
-    /// 该记住的窗口大小：取 `normalGeometry()`，最小化期间也是还原后的大小。
+    /// 该记住的窗口大小：取 `normalGeometry()`。
+    /// 注意：Qt 在最小化时也返回当前 `geometry()`；最小化、离屏或全屏期间要用
+    /// 最后一次正常尺寸，不能直接把当前几何写盘。
     static QSize rememberedWindowSize(const QWidget *window) { return window->normalGeometry().size(); }
+    /// 可落盘的窗口大小：窗口可见、非最小化/全屏，且尺寸不小于最小尺寸并落在某块屏的
+    /// 可用区里时取 `normalGeometry()`；否则退回 @p fallback。
+    static QSize rememberedWindowSize(const QWidget *window, const QSize &fallback);
+    /// 窗口当前几何是否与某块屏的可用区相交（最小化/离屏污染检测用）。
+    static bool windowOnSomeScreen(const QWidget *window);
+    /// 窗口已经落在所有屏幕可用区之外时，按 @p fallbackSize 夹到当前屏可用区并居中；
+    /// 返回 true = 做了搬动。最小化 / 全屏 / 不可见时不动。
+    static bool ensureWindowOnScreen(QWidget *window, QSize fallbackSize = QSize());
     /// 启动时套用上次记住的大小；@p saved 为空 = 没记过，按默认开。
     static void restoreWindowSize(QWidget *window, QSize saved);
     /// 「恢复默认」：全屏时先还原，再改成默认大小、在当前屏幕可用区居中。
     static void resetWindowSize(QWidget *window);
     /// 已经是默认大小且没全屏（「恢复默认」这时置灰）。
     static bool isDefaultWindowSize(const QWidget *window);
-    /// 窗口大小一变（改大小、最小化 / 还原）就叫一次 handler（MainWindow 节流落盘 `rememberedWindowSize()`）。
+    /// 窗口大小一变（改大小、最小化 / 还原）就叫一次 handler（MainWindow 节流落盘最后一次正常尺寸）。
     void setWindowSizeHandler(const std::function<void()> &handler) { m_windowSizeHandler = handler; }
     static QString windowSizeResetButtonName() { return QStringLiteral("windowSizeResetButton"); }
     /// 设置·外观「窗口大小」那一行的「恢复默认」（点了做什么由 MainWindow 接：要顺手存盘）。
@@ -2076,18 +2074,14 @@ public:
     static int bottomBarPanelTextWidth() { return 180; }
     /// 行首那个图标的边长（像素）。和底栏头像一个量级，比字大一号。
     static int bottomBarPanelIconSize() { return 24; }
-    /// 行尾**图标按钮**的边长（像素）：里面装着下面那个图形，剩下的是点击范围 ——
-    /// 点不中的按钮等于没有（22 减 14 剩下的 8 px 就是那一圈）。
+    /// 行尾图标按钮的边长，包含图形和周围的点击范围。
     static int bottomBarPanelActionSize() { return 22; }
-    /// 行尾图标按钮里那个图形的边长（像素）。**唯一出处**：MainWindow 按它去要字形
-    /// （VersionIcons::power() / gear()），按钮再按图形的实际大小设 iconSize ——
-    /// 两边各写一个数字的结果是"图标被拉变形"或者"按钮里空一圈"。
-    static int bottomBarPanelActionIconSize() { return 14; }
+    /// 行尾线条图标的逻辑边长。
+    static int bottomBarPanelActionIconSize() { return 16; }
     static QString runStateLabelName() { return QStringLiteral("runStateLabel"); }
     static QString runStateDetailLabelName() { return QStringLiteral("runStateDetailLabel"); }
     static QString progressBarName() { return QStringLiteral("progressBar"); }
-    /// 那根条右边那一格里的百分比（「42%」）：条自绘、不自己画数，数在
-    /// 条右边这一格。
+    /// 任务标题下方的百分比（「42%」）。
     static QString taskPercentLabelName() { return QStringLiteral("taskPercentLabel"); }
     static QString statusLabelName() { return QStringLiteral("statusLabel"); }
 
@@ -2110,12 +2104,15 @@ public:
 
     /// 底栏中间那格的**全部内容**。`MainWindow` 每次重画底栏都摆一份进来。
     struct BottomBarTaskSummary {
-        /// false = 一项都没有 ⇒ 画一句低强调度的占位话（「无任务时不显示空进度条」）。
+        /// false = 没有活动 / 近期任务 ⇒ 画「任务中心」；`attentionCount > 0` 时改画
+        /// 「N 个任务需要处理」。进度环一直留着，当任务中心图标。
         bool hasTask = false;
         /// 保留完整状态，取消/中断不能被“非失败”误画成成功。
         TaskCenter::State state = TaskCenter::State::Queued;
-        /// 用户**还没看过**的一次失败 ⇒ 标题前面挂一颗红点。
+        /// 用户**还没看过**的一次失败 ⇒ 标题前面挂一颗红点。只在本趟会话里为真。
         bool unreadFailure = false;
+        /// 需要处理的任务数（等待用户 + 未确认的失败 / 中断），和任务中心筛选同一个口径。
+        int attentionCount = 0;
         /// -1 = **测不出百分比** ⇒ 进度条画不确定态（不编一个数出来）。
         int percent = -1;
         /// 除了正显示的这一项之外，还有几项在跑 —— 右边那句「另有 2 项」的数就是它。
@@ -2139,7 +2136,18 @@ public:
     void setBottomBarTaskSummary(const BottomBarTaskSummary &summary);
 
     /// 一项任务都没有时那一格写什么。
-    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "暂无后台任务"); }
+    static QString taskSummaryNoTaskText() { return QCoreApplication::translate("MainWindowUI", "无任务"); }
+    /// 有需要处理的任务、又没有活动任务可显示时那一格写什么。
+    static QString taskSummaryAttentionText(int count) {
+        return QCoreApplication::translate("MainWindowUI", "%1 个任务需要处理").arg(count);
+    }
+    /// 这一份摘要是不是该改写成「N 个任务需要处理」：正在跑 / 排队 / 等用户的任务优先
+    /// 显示自己的标题和进度；只有失败 / 中断或根本没有活动任务时，才把那一格让给计数。
+    static bool taskSummaryShowsAttentionCount(const BottomBarTaskSummary &summary) {
+        if (summary.attentionCount <= 0) return false;
+        return !summary.hasTask || summary.state == TaskCenter::State::Failed
+               || summary.state == TaskCenter::State::Interrupted;
+    }
     /// 还有几项没显示出来：「另有 N 项」。**N ≥ 1 才该被调到**（0 项是"没有"，不是"另有"）。
     static QString taskSummaryMoreText(int count) {
         return QCoreApplication::translate("MainWindowUI", "另有 %1 项").arg(count);
@@ -2177,21 +2185,30 @@ public:
     }
     /// 有活跃或近期任务时，悬停在进度环或摘要卡片上的提示（任务名、步骤、百分比）。
     static QString taskSummaryToolTip(const BottomBarTaskSummary &summary) {
+        const bool attention = taskSummaryShowsAttentionCount(summary);
         if (!summary.hasTask) {
+            if (summary.attentionCount > 0) {
+                return taskSummaryAttentionText(summary.attentionCount) + QLatin1Char('\n')
+                       + taskSummaryTip();
+            }
             return taskSummaryTip();
         }
         const QString displayTask = !summary.taskTitle.isEmpty() ? summary.taskTitle : summary.title;
-        if (displayTask.isEmpty()) {
+        if (displayTask.isEmpty() && !attention) {
             return taskSummaryTip();
         }
         QStringList lines;
-        lines << taskSummaryText(displayTask, summary.state);
+        lines << (attention ? taskSummaryAttentionText(summary.attentionCount)
+                            : taskSummaryText(displayTask, summary.state));
+        if (attention && !displayTask.isEmpty()) {
+            lines << displayTask;
+        }
         if (!summary.currentStep.isEmpty()) {
             lines << summary.currentStep;
         } else if (!summary.title.isEmpty() && summary.title != displayTask) {
             lines << summary.title;
         }
-        if (summary.percent >= 0) {
+        if (!attention && summary.percent >= 0) {
             lines << QCoreApplication::translate("MainWindowUI", "进度：%1%").arg(summary.percent);
         }
         if (summary.extraCount > 0) {
@@ -2232,7 +2249,7 @@ public:
     static int taskCenterPanelBarHeight() { return 4; }
     /// 步骤之间空多少（像素）。
     static int taskCenterPanelStepSpacing() { return 14; }
-    /// 那一颗"还没看过的一次失败"的红点边长（像素）。比底栏那颗状态方块小一号：
+    /// 那一颗"还没看过的一次失败"的红点边长（像素）。比底栏那枚运行图标小一号：
     /// 它挨着的是一行正文，不是整格的角标。
     static int taskCenterPanelFailureDotSize() { return 8; }
 
@@ -2565,7 +2582,7 @@ public:
         /// 这和 PanelRow::key 那条 NOTE 是同一个道理。
         QString path;
         /// 上面那行字：用户起的 customname；没起过时由 MainWindow 给默认显示名
-        /// （自带那份是「当前文件夹」，别的目录是目录名）。
+        /// （自带那份是「当前文件夹」，官方启动器目录是「官方启动器文件夹」，别的目录是目录名）。
         QString title;
         /// 下面那行字：完整路径（系统分隔符）。目录不在盘上时后面还缀一句。
         QString subtitle;
@@ -2596,7 +2613,7 @@ public:
     /// 这块调色板的底色算不算"深"那一档。
     ///
     /// NOTE: 判据**只此一处** —— 红的深浅两档（下面的 `folderDangerColor()`、安装页那行
-    /// 红字）、底栏那颗方块的三态都拿它分档。阈值一散开写成好几份
+    /// 红字）、底栏那枚运行图标的三态都拿它分档。阈值一散开写成好几份
     /// （`lightness() < 128` 那种），第三个要分档的地方必然漏掉。
     /// 取的是**窗口底色的明度**，不是某个"主题叫什么"的标志位：将来是哪套主题谁也
     /// 不知道，明度是量得出来的、也是真决定了"看不看得见"的那个量。
@@ -2882,7 +2899,7 @@ public:
     }
     /// 同上的显示文字（页签上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
     static QStringList settingsCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "个性化"),
+        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "个性化"),
                 QCoreApplication::translate("MainWindowUI", "下载"), QCoreApplication::translate("MainWindowUI", "关于")};
     }
     /// 页头里那一排分段页签（SettingsParts::SlidingTabs），第 N 个页签 = 堆叠页第 N 页。
@@ -2919,6 +2936,11 @@ public:
     void setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag = {});
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
+    /// 「关于」页的用户协议：正文是运行时资源，由 `src/` 那一层读出来交给这里
+    /// （`ui/` 不 include `src/`）。空串 = 资源读不到，那一份折叠节不显示。
+    void setAboutUserAgreement(const QString &text);
+    static QString aboutUserAgreementLabelName() { return QStringLiteral("aboutUserAgreementText"); }
+    static QString aboutUserAgreementSectionName() { return QStringLiteral("settingsGroup-about-agreement"); }
     /// 「关于」页的 Qt 版本与 Qt 许可。版本文字只在 `aboutQtVersionText()` 里拼一次，
     /// 界面与验证工程都从那里取；`qVersion()` 跟着编 exe 的那份 Qt 走，不写字面量。
     static QString aboutQtVersionLabelName() { return QStringLiteral("aboutQtVersionLabel"); }
@@ -2936,10 +2958,9 @@ public:
     /// 「关于」页里那两条链接。放进访问器是为了让验证工程能核对按钮指向哪儿。
     static QString aboutLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html"); }
     static QString aboutSourceUrl() { return QStringLiteral("https://github.com/Hyperlands/WTFML"); }
-    static QString javaManageButtonName() { return QStringLiteral("javaManageButton"); }
-    /// 「这一层现在用的是哪个 Java」。和那颗按钮**不是一回事**：按钮是"去哪儿改"，
-    /// 这一行是"现在是什么"（「自动：上次用的是 …」/「手动指定：…」）。
-    static QString javaPathLabelName() { return QStringLiteral("javaPathLabel"); }
+    /// 「Java 版本」下拉框。选项是「自动选择」、各个已找到的 Java 主版本，以及末尾的
+    /// 「Java 管理…」入口；主版本的选项值就是对应 java.exe 的路径。
+    static QString javaVersionComboName() { return QStringLiteral("javaVersionCombo"); }
     static QString javaWarnMismatchCheckName() { return QStringLiteral("javaWarnMismatchCheck"); }
     /// 「启动 → 启动前」里提醒实例指定的 Java 与游戏版本不匹配的开关。
     static QString javaWarnMismatchRowText() { return QCoreApplication::translate("MainWindowUI", "Java 版本不符时提醒"); }
@@ -2954,6 +2975,8 @@ public:
     // NOTE: 「最小内存」（-Xms）**没有数字框**：值仍然存在设置里、命令行照发 -Xms
     // （见 LauncherManager 里那两行），界面上不摆这一格。
     static QString launcherBehaviourComboName() { return QStringLiteral("launcherBehaviourCombo"); }
+    /// 「高级 → JVM 参数」里的垃圾回收器下拉框；项由 MainWindow 灌。
+    static QString garbageCollectorComboName() { return QStringLiteral("garbageCollectorCombo"); }
     static QString extraJvmArgsEditName() { return QStringLiteral("extraJvmArgsEdit"); }
     /// 「启动包装器」（设置页「高级 → JVM 参数」那一组里的第二行）：在 java 前面插一条命令。
     static QString launchWrapperEditName() { return QStringLiteral("launchWrapperEdit"); }
@@ -3030,7 +3053,7 @@ public:
     static QString warnMissingDependenciesCheckText() {
         return QCoreApplication::translate("MainWindowUI", "检查前置模组");
     }
-    static QString showGameLogCheckName() { return QStringLiteral("showGameLogCheck"); }
+
     /// 主页「每日一言」那一行。
     static QString homeHeroQuoteName() { return QStringLiteral("homeHeroQuote"); }
     static QString homeHeroTitleName() { return QStringLiteral("homeHeroTitle"); }
@@ -3052,16 +3075,28 @@ public:
     static QString startupViewComboName() { return QStringLiteral("startupViewCombo"); }
     /// 「宽 × 高」中间那个乘号。它也要有名字：验证工程量这三格的几何时得能取到它。
     static QString gameWindowSizeTimesLabelName() { return QStringLiteral("gameWindowSizeTimes"); }
-    /// 「启动选项」那一组里那几个勾选框/数字框的文案。
-    /// 「显示游戏日志」这个串不能改写成别的说法。
-    static QString showGameLogCheckText() { return QCoreApplication::translate("MainWindowUI", "游戏日志窗口"); }
-    static QString showGameLogRowText() { return QCoreApplication::translate("MainWindowUI", "游戏日志窗口"); }
+    // ---------- 「游戏日志窗口」与「服务端控制台」 ----------
+    static QString gameLogWindowModeComboName() { return QStringLiteral("gameLogWindowModeCombo"); }
+    static QString gameLogWindowModeRowText() {
+        return QCoreApplication::translate("MainWindowUI", "游戏日志窗口");
+    }
+    static QString gameLogWindowModeHelpText() {
+        return QCoreApplication::translate("MainWindowUI", "隐藏窗口后仍会写入日志文件。");
+    }
+    static QString serverConsoleStyleComboName() { return QStringLiteral("serverConsoleStyleCombo"); }
+    static QString serverConsoleStyleRowText() {
+        return QCoreApplication::translate("MainWindowUI", "控制台样式");
+    }
+    static QString serverConsoleBehaviorComboName() { return QStringLiteral("serverConsoleBehaviorCombo"); }
+    static QString serverConsoleBehaviorRowText() {
+        return QCoreApplication::translate("MainWindowUI", "控制台行为");
+    }
 
     // ---------- 「启动提醒」那一组 ----------
     // 两个勾选框各管一条启动前的确认，默认都是勾上的（理由见 LauncherSettings 那一节）。
     // 行标题与勾选框文字**只此一处** —— 界面、验证工程、提示框上那句小字都引这里。
 
-    /// 第一条：十秒内用同一个身份再启动同一个实例。
+    /// 第一条：同一身份、同一实例已有一份在跑时再启动先问一句。
     static QString warnDuplicateLaunchCheckName() {
         return QStringLiteral("warnDuplicateLaunchCheck");
     }
@@ -3267,11 +3302,11 @@ public:
     static QString noInstalledVersionPlaceholder() { return QCoreApplication::translate("MainWindowUI", "暂无已安装版本"); }
     static QString chooseVersionPlaceholder() { return QCoreApplication::translate("MainWindowUI", "请选择一个版本"); }
 
-    // ---------- 底栏左下角那颗状态方块 ----------
-    // / 那一格最左边那颗小方块的状态。
+    // ---------- 底栏左下角那枚运行图标 ----------
+    // / 那一格最左边那枚图标的状态。
     // /
     // / 那两行字一直用调色板的默认正文色（**别给哪一档状态把字也染上色**），
-    // / 状态只由那颗方块的颜色表示：
+    // / 状态只由那枚图标的颜色表示：
     // / - 灰 = 没实例、也没欠着什么事（`Idle`）；
     // / - 黄 = 正在启动（进程起来了、游戏还没出话）；
     // / - 绿 = 有实例在跑，而且没有没处理的异常退出；
@@ -3289,16 +3324,14 @@ public:
         Error,       ///< 红：有实例异常退出（账上那一项还没处理）
     };
 
-    /// 那颗方块的边长（像素）。取 10 而不是别的图标那个 16：它挨着的是一行正文，
-    /// 16 就长得跟字一样高、看着像又一个图标，而不是"这一格的状态点"。
-    static int runStateMarkSize() { return 10; }
-    /// 方块与第一行文字之间的间距（像素）。
-    static int runStateMarkSpacing() { return 6; }
-    /// 方块（加上右边那点间距）占掉的宽度。**两行文字都要减掉它**（第一行是因为方块跟它
-    /// 同一行，第二行是因为它要缩进同样多才跟第一行对得齐）—— 见
-    /// bottomBarRunStateTextWidth() 那条注释。
+    /// 运行状态图标的边长（像素）：与导航项和工具箱同一档，收起 / 展开共用同一枚
+    /// play 图标。
+    static int runStateMarkSize() { return bottomBarRailIconSize(); }
+    /// 图标与第一行文字之间的间距（像素），与导航项一致。
+    static int runStateMarkSpacing() { return bottomBarRailIconGap(); }
+    /// 图标（加上右边那点间距）占掉的宽度，给宽度预算用。
     static int bottomBarRunStateMarkWidth() { return runStateMarkSize() + runStateMarkSpacing(); }
-    /// 那颗方块的 objectName（给验证工程按名字找控件用）。
+    /// 那颗运行状态图标的 objectName（给验证工程按名字找控件用）。
     static QString runStateMarkName() { return QStringLiteral("runStateMark"); }
     /// 各档各自的颜色。深浅两套的判据走 paletteIsDark()：红的那一档**直接调
     /// folderDangerColor()** —— 同一个界面上两种红各调各的，迟早有一处会看着是脏的。
@@ -3308,7 +3341,7 @@ public:
     /// （`QPalette::Disabled` 的 `WindowText`）—— 深浅两套各自有一个现成的灰，
     /// 不用我们再挑一个数，它也会跟着主题走。
     static QColor runStateMarkColor(RunStateMark state, const QPalette &palette);
-    /// 那颗方块画出来的样子。MainWindow 按状态要一张图，取色的规则因此只有一处。
+    /// 那枚 play 图标画出来的样子。MainWindow 按状态要一张图，取色的规则因此只有一处。
     static QPixmap runStateMarkPixmap(RunStateMark state, const QPalette &palette);
 
     // ---------- 底栏左下角"实例运行中"那行的正文 ----------
@@ -3722,8 +3755,7 @@ public:
 
     // 设置页的控件。**只搭出来、只负责显隐**，值由 MainWindow 灌（它才知道
     // 那些设置存在哪、改了要不要落盘）。
-    QPushButton *getJavaManageButton() const { return javaManageButton; }
-    QLabel *getJavaPathLabel() const { return javaPathLabel; }
+    QComboBox *getJavaVersionCombo() const { return javaVersionCombo; }
     QCheckBox *getJavaWarnMismatchCheck() const { return javaWarnMismatchCheck; }
     QLabel *getMemoryHint() const { return memoryHint; }
     QSpinBox *getMemoryMaxSpin() const { return memoryMaxSpin; }
@@ -3732,8 +3764,12 @@ public:
     MemorySlider *getMemoryMaxSlider() const { return memoryMaxSlider; }
     QComboBox *getMemoryModeCombo() const { return memoryModeCombo; }
     QComboBox *getLauncherBehaviourCombo() const { return launcherBehaviourCombo; }
+    QComboBox *getGarbageCollectorCombo() const { return garbageCollectorCombo; }
     QPlainTextEdit *getExtraJvmArgsEdit() const { return extraJvmArgsEdit; }
     QComboBox *getDownloadSourceCombo() const { return downloadSourceCombo; }
+    QComboBox *getGameLogWindowModeCombo() const { return gameLogWindowModeCombo; }
+    QComboBox *getServerConsoleStyleCombo() const { return serverConsoleStyleCombo; }
+    QComboBox *getServerConsoleBehaviorCombo() const { return serverConsoleBehaviorCombo; }
     QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
     QPushButton *getFirstRunTestButton() const { return firstRunTestButton; }
     QComboBox *getDownloadConcurrencyCombo() const { return downloadConcurrencyCombo; }
@@ -3741,7 +3777,7 @@ public:
     QComboBox *getDownloadProxyCombo() const { return downloadProxyCombo; }
     QLineEdit *getDownloadProxyManualEdit() const { return downloadProxyManualEdit; }
     QLineEdit *getCurseForgeApiKeyEdit() const { return curseForgeApiKeyEdit; }
-    QCheckBox *getShowGameLogCheck() const { return showGameLogCheck; }
+
     QCheckBox *getDownloadAutoIntoInstanceCheck() const { return downloadAutoIntoInstanceCheck; }
     QCheckBox *getWarnMissingDependenciesCheck() const { return warnMissingDependenciesCheck; }
     QCheckBox *getWarnDuplicateLaunchCheck() const { return warnDuplicateLaunchCheck; }
@@ -3869,14 +3905,14 @@ public:
     QLabel *getAccountTypeLabel() const { return accountTypeLabel; }
     // 进度只出现在底栏中间那一格，不进日志
     QProgressBar *getProgressBar() const { return progressBar; }
-    /// 那根条右边那一格里的百分比（「42%」）。测不出百分比时它是**藏着的**（和条一起）。
+    /// 任务标题下方的百分比，测不出总量时隐藏。
     QLabel *getTaskPercentLabel() const { return taskPercentLabel; }
     QLabel *getStatusLabel() const { return statusLabel; }
-    // 底栏左侧：第一行是状态正文（它左边还有一颗三态的小方块），第二行是实例名
+    // 底栏左侧：第一行是状态正文（它左边还有一枚运行图标），第二行是实例名
     // （只在需要区分时显示）
     QLabel *getRunStateLabel() const { return runStateLabel; }
     QLabel *getRunStateDetailLabel() const { return runStateDetailLabel; }
-    // 那颗三态的小方块。**图的颜色由 MainWindow 按状态来要**（runStateMarkPixmap），
+    // 那枚运行图标。**图的颜色由 MainWindow 按状态要**（runStateMarkPixmap），
     // 这里只是个装图的格子 —— 它自己不知道现在是哪个状态。
     QLabel *getRunStateMarkLabel() const { return runStateMarkLabel; }
 
@@ -3895,7 +3931,7 @@ private:
     void setupDownloadResourcePages();
     /// 设置页的外壳（页头页签 + 堆叠页），内容仍归 `setupSettingsPage()`。
     QWidget *setupSettingsTab();
-    /// 搭设置页：页头一排页签（启动/游戏/个性化/下载/关于）、下面一份堆叠页，两边下标
+    /// 搭设置页：页头一排页签（游戏/个性化/下载/关于）、下面一份堆叠页，两边下标
     /// 一一对应（见头文件上面「设置页：页头那一排分段页签」那段）。每一页里才是那张 grid，
     /// 行是上下结构，见 addSettingsPanel()。
     void setupSettingsPage(QWidget *page);
@@ -3997,12 +4033,12 @@ private:
     QString serverFolderText;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
-    /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
+    /// 实例页那一行搜索与筛选：一个搜索框 + 三颗 chip，摆进正文面里
     /// 树的上方。**外框是自己一个控件**（不是裸布局）：验证工程要按 objectName 找回来量
     /// "整排有没有超出正文面"（和下载页页头那条同一套做法）。
     QWidget *instanceFilterRow = nullptr;
     QLineEdit *instanceSearchEdit = nullptr;
-    /// 四颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
+    /// 三颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
     QList<QPushButton *> instanceFilterButtons;
     /// "没有符合筛选条件的实例"那一行（默认收着）。
     QLabel *instanceNoMatchLabel = nullptr;
@@ -4061,6 +4097,8 @@ private:
     QPushButton *m_aboutCheckUpdate = nullptr;
     QPushButton *m_aboutReleaseLink = nullptr;
     QLabel *m_aboutUpdateStatus = nullptr;
+    QLabel *m_aboutUserAgreement = nullptr;
+    SettingsParts::ExpandSection *m_aboutUserAgreementSection = nullptr;
     /// 「游戏」那一页里的两层：版本树 / 安装页（见头文件上面那段）。
     QStackedWidget *gameStack = nullptr;
     QTreeWidget *versionTree = nullptr;
@@ -4100,9 +4138,7 @@ private:
     QHash<QString, QPushButton *> downloadFilterResetButtons;
     /// 整合包那一页那颗「导入整合包…」（见 downloadFilterImportModpackButtonName() 那段）。
     QPushButton *downloadImportModpackButton = nullptr;
-    /// 「Java 管理…」那颗按钮（见 javaManageButtonName()）。
-    QPushButton *javaManageButton = nullptr;
-    QLabel *javaPathLabel = nullptr;
+    QComboBox *javaVersionCombo = nullptr;
     QCheckBox *javaWarnMismatchCheck = nullptr;
     QLabel *memoryHint = nullptr;
     QSpinBox *memoryMaxSpin = nullptr;
@@ -4111,8 +4147,13 @@ private:
     MemorySlider *memoryMaxSlider = nullptr;
     QComboBox *memoryModeCombo = nullptr;
     QComboBox *launcherBehaviourCombo = nullptr;
+    QComboBox *garbageCollectorCombo = nullptr;
     QPlainTextEdit *extraJvmArgsEdit = nullptr;
     QComboBox *downloadSourceCombo = nullptr;
+    /// 「游戏日志窗口」与「服务端控制台」下拉框（项由 MainWindow 灌）。
+    QComboBox *gameLogWindowModeCombo = nullptr;
+    QComboBox *serverConsoleStyleCombo = nullptr;
+    QComboBox *serverConsoleBehaviorCombo = nullptr;
     /// 「同时最多下几个」那个下拉框。项由 MainWindow 灌。
     QComboBox *downloadConcurrencyCombo = nullptr;
     /// 「下载速度上限」那个下拉框。项由 MainWindow 灌（0 = 不限）。
@@ -4121,7 +4162,6 @@ private:
     QComboBox *downloadProxyCombo = nullptr;
     QLineEdit *downloadProxyManualEdit = nullptr;
     QLineEdit *curseForgeApiKeyEdit = nullptr;
-    QCheckBox *showGameLogCheck = nullptr;
     /// 「下载」栏里那个勾选框。
     QCheckBox *downloadAutoIntoInstanceCheck = nullptr;
     QPushButton *clearLauncherCacheButton = nullptr;
@@ -4190,13 +4230,15 @@ private:
     /// 自绘进度条（`ui/TaskProgressBar`）。**声明成基类指针**：`getProgressBar()` 照旧回
     /// `QProgressBar *`，测试那边按那个类型找。
     TaskProgressBar *progressBar = nullptr;
-    /// 那根条右边那一格里的百分比（「42%」）—— 条自己不画数（见 `TaskProgressBar.hpp`）。
+    /// 任务标题下方的百分比。
     QLabel *taskPercentLabel = nullptr;
     QLabel *statusLabel = nullptr;
     /// 最近一次摆进底栏的任务摘要：换主题时按它重染一遍（那几样字色取的是当时的调色板）。
     BottomBarTaskSummary m_lastTaskSummary;
     /// 当前实例在跑（启动区主按钮写「停止游戏」）。见 setHomeLaunchRunning()。
     bool m_homeLaunchRunning = false;
+    /// 启动任务进行中（主页启动入口禁用）。见 setHomeLaunchBlocked()。
+    bool m_homeLaunchBlocked = false;
     /// 按 m_homeLaunchRunning / m_lastTaskSummary 把启动区主按钮的字、图标、动作对上。
     void syncHomeLaunchButton();
     /// 启动卡片：数据、那一行控件（随启动区重建换父控件，不跟着重建，W 的动画不断）、

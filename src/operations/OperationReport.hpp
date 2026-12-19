@@ -118,10 +118,10 @@ struct Report {
     static Report fromJson(const QByteArray &bytes, bool *ok);
 };
 
-/// 报告目录：`<dataRoot>/cache/operation-reports`。
+/// 报告目录：`<dataRoot>/cache/operation-reports`（产品传入 `AppPaths::launcherGameDataDir()`，即 `<当前游戏目录>/versions/.wtfml`）。
 QString reportDirectory(const QString &dataRoot);
 QString reportPath(const QString &dataRoot, const QString &id);
-/// 本模块管理的暂存根：`<dataRoot>/cache/operation-staging`。
+/// 本模块管理的暂存根：`<dataRoot>/cache/operation-staging`（产品传入 `AppPaths::launcherGameDataDir()`）。
 QString stagingRoot(const QString &dataRoot);
 /// 某一次操作的暂存目录。只有这个函数造出来的目录会被 `cleanupOwnedStaging()` 自动清理。
 QString stagingDirectory(const QString &dataRoot, const QString &id);
@@ -137,6 +137,9 @@ bool removeReport(const QString &path);
 
 /// 只清理**本模块的**暂存根下、既没有对应报告、又超过 @p minAgeSeconds 没动过的目录。
 /// 用户自己的目录、其它模块的暂存一律不碰。返回清掉的目录名。
-QStringList cleanupOwnedStaging(const QString &dataRoot, qint64 minAgeSeconds = 30 * 60);
+/// @param gameRoot 世界导入暂存（`<gameRoot>/versions/<id>/saves/.wtfml-world-staging`）所在的
+///        游戏目录；空 = 与 @p dataRoot 相同（兼容旧的调用与夹具）。
+QStringList cleanupOwnedStaging(const QString &dataRoot, qint64 minAgeSeconds = 30 * 60,
+                                const QString &gameRoot = QString());
 
 }  // namespace OperationReport

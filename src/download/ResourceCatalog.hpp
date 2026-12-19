@@ -357,8 +357,7 @@ QString majorGameVersionOf(const QString &version);
 /// * **false（默认那一档）**：快照版**归到对应的大版本里**（要求「把快照版本的模组
 /// 放到对应的大版本里（如 26.2rc1 放在 26.2 里）」）—— 声明了 `26.2-rc1` 的资源，
 /// 这一排上出现的是 `26.2` 那一颗；同一个大版本下声明过的几个快照（26.2-rc1、
-/// 26.2-rc2）合成一颗。**折不了的那些（24w14a 这种没有大版本的）不摆** —— 勾选框叫
-/// 「显示快照版」，不勾的时候就不该有快照版露在外面；它们照样在「全部」里看得到。
+/// 26.2-rc2）合成一颗。折不出所属版本的周快照（如 `25w46a`）只在勾选后出现。
 /// * **true**：每一条声明过的版本各摆一颗，原样（`26.2` 和 `26.2-rc1` 各是各的）。
 QStringList gameVersionChoices(const QStringList &declaredGameVersions, bool showSnapshots);
 
@@ -611,9 +610,8 @@ QList<VersionEntry> versionsForGameVersion(const QList<VersionEntry> &versions,
                                            const QString &gameVersion, bool showSnapshots);
 
 /// 按大版本筛（详情页顶排 chip 现在筛的是它）：保留声明过**该大版本任一细版本**的那些，
-/// 同样看 `gameVersions` 而不是它落在哪个组里。@p series 空串 = 不筛；`otherSeriesKey()` =
-/// 声明里有折不出大版本的版本（旧测试版等）。不勾「显示快照版」时折不出大版本的周快照
-/// 不参与匹配（和 `gameVersionChoices()` 一致，否则「其他」会圈进只声明了 `24w14a` 的版本）。
+/// 看 `gameVersions` 的声明。@p series 空串代表「全部」，`otherSeriesKey()` 匹配无所属大版本
+/// 的声明。不勾「显示快照版」时，所有选项均忽略折不出所属版本的周快照。「全部」也包含未声明版本的文件。
 QList<VersionEntry> versionsForSeries(const QList<VersionEntry> &versions, const QString &series,
                                       bool showSnapshots);
 
@@ -663,6 +661,7 @@ QString hitMetaLine(const Hit &hit);
 /// 「Fabric 26.2-rc1」。要求是「把快照版本的模组放到对应的大版本里」，而分组就是
 /// "这个模组落在哪个大版本下"这件事的出处；只有这一排 chip 折了、组头不折的话，
 /// 用户点 `26.2` 进去看见的是「Fabric 26.2-rc1」那一组，两处各说各的。
+/// 折不出所属版本的周快照只在勾选后参与分组。
 struct VersionGroup {
     QString gameVersion; ///< 组头里那个游戏版本；一条都没有时是空串
     QString loader;      ///< 组头里那个加载器（小写，空 = 通用）
