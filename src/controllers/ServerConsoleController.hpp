@@ -30,7 +30,7 @@ public:
         std::function<void(const QString &)> stop;
         /// 强制结束（`ServerRunController::forceKill`）—— 页上那颗「强制结束」。
         std::function<void(const QString &)> forceKill;
-        /// 设置页选的控制台行为；空 = 自行开启和关闭。
+        /// 设置页选的控制台行为；空 = 手动打开和关闭。
         std::function<ServerConsoleBehavior()> consoleBehavior;
     };
 

@@ -1123,7 +1123,7 @@ int MwAccountAppearanceChecks();
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava);
 int MwTaskSummaryChecks(MainWindow &window);
 int MwTaskStressChecks(MainWindow &window);
-int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QCheckBox * &showLogCheck, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes);
+int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComboBox * &gameLogWindowModeCombo, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes);
 
 
 

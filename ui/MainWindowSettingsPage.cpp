@@ -451,9 +451,6 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     WheelGuard::install(launcherBehaviourCombo);
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "启动后"), launcherBehaviourCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "隐藏启动器仅隐藏窗口，游戏不受影响。"));
-    showGameLogCheck = new QCheckBox(showGameLogCheckText(), form);
-    showGameLogCheck->setObjectName(showGameLogCheckName());
-    addSwitch(runGroup, showGameLogCheck, showGameLogRowText(), QCoreApplication::translate("MainWindowSettingsPage", "关闭后仍写入日志文件。"));
     gameLogWindowModeCombo = new QComboBox(form);
     gameLogWindowModeCombo->setObjectName(gameLogWindowModeComboName());
     WheelGuard::install(gameLogWindowModeCombo);

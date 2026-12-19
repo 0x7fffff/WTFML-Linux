@@ -927,10 +927,7 @@ void ConnectionsController::setup() {
     // 「下载缺前置时提醒」：同一条路 —— 改完立刻生效（点下载那一刻现读）。
     connect(m_owner->m_ui->getWarnMissingDependenciesCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onWarnMissingDependenciesChanged);
-    // 「启动选项」那三项。三项都是"下一次启动才读"的设置（日志那个例外：见
-    // showGameLogLine 的说明），所以槽里只落盘，不去碰任何正在跑的东西。
-    connect(m_owner->m_ui->getShowGameLogCheck(), &QCheckBox::toggled, m_owner,
-            &MainWindow::onShowGameLogChanged);
+    // 启动选项 / 服务端控制台：改完立刻落盘，不去碰正在跑的东西。
     connect(m_owner->m_ui->getGameLogWindowModeCombo(), &QComboBox::currentIndexChanged,
             m_owner, &MainWindow::onGameLogWindowModeChanged);
     connect(m_owner->m_ui->getServerConsoleStyleCombo(), &QComboBox::currentIndexChanged,

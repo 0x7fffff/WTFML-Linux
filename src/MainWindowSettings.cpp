@@ -124,7 +124,6 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockSpeedLimit(m_ui->getDownloadSpeedLimitCombo());
     const QSignalBlocker blockProxyMode(m_ui->getDownloadProxyCombo());
     const QSignalBlocker blockProxyManual(m_ui->getDownloadProxyManualEdit());
-    const QSignalBlocker blockShowLog(m_ui->getShowGameLogCheck());
     const QSignalBlocker blockLogMode(m_ui->getGameLogWindowModeCombo());
     const QSignalBlocker blockConsoleStyle(m_ui->getServerConsoleStyleCombo());
     const QSignalBlocker blockConsoleBehavior(m_ui->getServerConsoleBehaviorCombo());
@@ -216,14 +215,13 @@ void MainWindow::applySettingsToUi() {
     refreshThemeControls();
 
     // ---------- 启动选项 ----------
-    m_ui->getShowGameLogCheck()->setChecked(m_settings->showGameLog());
     {
         QComboBox *logModeCombo = m_ui->getGameLogWindowModeCombo();
         logModeCombo->clear();
         logModeCombo->addItem(tr("不显示日志窗口"), int(GameLogWindowMode::Hidden));
-        logModeCombo->addItem(tr("显示日志窗口，游戏正常退出后自动关闭"),
+        logModeCombo->addItem(tr("显示，游戏正常退出后自动关闭"),
                               int(GameLogWindowMode::AutoCloseOnExit));
-        logModeCombo->addItem(tr("显示日志窗口，保持开启"), int(GameLogWindowMode::KeepOpen));
+        logModeCombo->addItem(tr("显示，保持打开"), int(GameLogWindowMode::KeepOpen));
         selectByEnumData(logModeCombo, m_settings->gameLogWindowMode());
 
         QComboBox *styleCombo = m_ui->getServerConsoleStyleCombo();
@@ -234,10 +232,10 @@ void MainWindow::applySettingsToUi() {
 
         QComboBox *behaviorCombo = m_ui->getServerConsoleBehaviorCombo();
         behaviorCombo->clear();
-        behaviorCombo->addItem(tr("启动服务端后自动开启，停止后自动关闭"),
+        behaviorCombo->addItem(tr("启动服务端时自动打开，停止时自动关闭"),
                                int(ServerConsoleBehavior::AutoOpenAndClose));
-        behaviorCombo->addItem(tr("自行开启和关闭"), int(ServerConsoleBehavior::Manual));
-        behaviorCombo->addItem(tr("自动开启，手动关闭"),
+        behaviorCombo->addItem(tr("手动打开和关闭"), int(ServerConsoleBehavior::Manual));
+        behaviorCombo->addItem(tr("启动服务端时自动打开，手动关闭"),
                                int(ServerConsoleBehavior::AutoOpenManualClose));
         selectByEnumData(behaviorCombo, m_settings->serverConsoleBehavior());
     }
@@ -590,10 +588,6 @@ void MainWindow::onDownloadAutoIntoInstanceChanged() {
 
 void MainWindow::onWarnMissingDependenciesChanged() {
     m_launcherPreferences->warnMissingDependenciesChanged();
-}
-
-void MainWindow::onShowGameLogChanged() {
-    m_launcherPreferences->showGameLogChanged();
 }
 
 void MainWindow::onGameLogWindowModeChanged() {

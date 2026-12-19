@@ -1,5 +1,5 @@
 #include "Support.hpp"
-int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QCheckBox * &showLogCheck, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes) {
+int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComboBox * &gameLogWindowModeCombo, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes) {
     // NOTE: 「实例名进窗口标题」那一半在这个工程里量不到（那要一个真会话，而离线跑不出
     // 真会话）。这里量得到的是"开关关着一个窗都不建 / 开着就建、同一份只建一个、
     // 用户关掉之后不再自动开"—— 那几条才是这条路上会坏的。
@@ -7,13 +7,14 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
         // ---- ① 开窗时灌的就是盘上那份（这一节开头沙盒刚被清过，所以是默认值）----
         {
             LauncherSettings probe;   // 同一份沙盒 ini 的另一个读者
-            check(!showLogCheck->isChecked() && !probe.showGameLog(),
-                  "AE1 前提：开窗时盘上是关着的（这一节后面要靠它当反面）",
+            check(gameLogWindowModeCombo->currentData().toInt() == int(GameLogWindowMode::Hidden) &&
+                      !probe.showGameLog(),
+                  "AE1 前提：开窗时盘上是隐藏日志窗口（这一节后面要靠它当反面）",
                   QString("界面=%1 盘上=%2")
-                      .arg(showLogCheck->isChecked() ? QStringLiteral("勾了") : QStringLiteral("没勾"))
-                      .arg(probe.showGameLog() ? QStringLiteral("开") : QStringLiteral("关")));
-            check(showLogCheck->isChecked() == probe.showGameLog(),
-                  "AE1 「显示游戏日志」那个勾显示的就是盘上存的那个值");
+                      .arg(gameLogWindowModeCombo->currentText())
+                      .arg(int(probe.gameLogWindowMode())));
+            check(gameLogWindowModeCombo->currentData().toInt() == int(probe.gameLogWindowMode()),
+                  "AE1 日志窗口下拉显示的就是盘上存的那个档位");
             check(windowWidthSpin->value() == probe.gameWindowWidth() &&
                       windowHeightSpin->value() == probe.gameWindowHeight(),
                   "AE1 两个数字框显示的也是盘上存的那一对",
@@ -146,14 +147,17 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
         }
 
         // ---- ② 改一下：立刻落盘（另起一个读盘者读回来）----
-        showLogCheck->setChecked(true);
+        gameLogWindowModeCombo->setCurrentIndex(
+            gameLogWindowModeCombo->findData(int(GameLogWindowMode::AutoCloseOnExit)));
         priorityCombo->setCurrentIndex(priorityCombo->findData(int(ProcessPriority::High)));
         windowWidthSpin->setValue(1600);
         windowHeightSpin->setValue(900);
         QApplication::processEvents();
         {
             LauncherSettings probe;
-            check(probe.showGameLog(), "AE2 勾上「显示游戏日志」立刻落盘");
+            check(probe.showGameLog() &&
+                      probe.gameLogWindowMode() == GameLogWindowMode::AutoCloseOnExit,
+                  "AE2 把日志窗口设为正常退出后自动关闭立刻落盘");
             check(probe.processPriority() == ProcessPriority::High,
                   "AE2 在下拉框里选一档立刻落盘",
                   QString::number(int(probe.processPriority())));
@@ -271,7 +275,8 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
         //
         // NOTE: 上面 ② 把这个开关**打开过**（那是为了验落盘），所以这里必须先关回去 ——
         // 不然这一条量的就成了"开着的时候建不建窗"，而它恰恰是开着才建的。
-        showLogCheck->setChecked(false);
+        gameLogWindowModeCombo->setCurrentIndex(
+            gameLogWindowModeCombo->findData(int(GameLogWindowMode::Hidden)));
         QApplication::processEvents();
         const int fakeSession = 424242;
         QMetaObject::invokeMethod(&window, "onProcessOutput", Qt::DirectConnection,
@@ -283,7 +288,8 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
               QString::number(openLogWindows().size()));
 
         // ---- ⑤ 开关开着：第一条输出就建窗，而且字写进去了 ----
-        showLogCheck->setChecked(true);
+        gameLogWindowModeCombo->setCurrentIndex(
+            gameLogWindowModeCombo->findData(int(GameLogWindowMode::AutoCloseOnExit)));
         QApplication::processEvents();
         QMetaObject::invokeMethod(&window, "onProcessOutput", Qt::DirectConnection,
                                   Q_ARG(int, fakeSession),
@@ -666,7 +672,8 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QChec
         // ---- ⑧ 收尾：这一节改过的三项要恢复原样 ----
         // 后面还有几节要接着跑（O 节数版本、Z 节底栏那几行），一份被改过的全局配置留在
         // 沙盒里迟早会被谁撞上。
-        showLogCheck->setChecked(false);
+        gameLogWindowModeCombo->setCurrentIndex(
+            gameLogWindowModeCombo->findData(int(GameLogWindowMode::Hidden)));
         priorityCombo->setCurrentIndex(priorityCombo->findData(int(ProcessPriority::Normal)));
         windowWidthSpin->setValue(854);
         windowHeightSpin->setValue(480);

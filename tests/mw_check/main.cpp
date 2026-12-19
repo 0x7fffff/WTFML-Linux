@@ -2871,8 +2871,8 @@ int main(int argc, char *argv[]) {
     // 「全局额外参数」失焦即存：信号源就是失焦那个过滤器。
     SettingsParts::CommitOnFocusOut *applyJvm = window.ui()->getExtraJvmArgsCommit();
     // 「启动选项」那一组（AE 节用）
-    QCheckBox *showLogCheck =
-        byObjectName<QCheckBox>(&window, MainWindowUI::showGameLogCheckName());
+    QComboBox *logModeCombo =
+        byObjectName<QComboBox>(&window, MainWindowUI::gameLogWindowModeComboName());
     QComboBox *priorityCombo =
         byObjectName<QComboBox>(&window, MainWindowUI::processPriorityComboName());
     QSpinBox *windowWidthSpin =
@@ -2894,7 +2894,7 @@ int main(int argc, char *argv[]) {
                                maxSpin != nullptr && maxSlider != nullptr &&
                                behaviourCombo != nullptr && sourceCombo != nullptr &&
                                jvmEdit != nullptr && applyJvm != nullptr &&
-                               showLogCheck != nullptr && priorityCombo != nullptr &&
+                               logModeCombo != nullptr && priorityCombo != nullptr &&
                                windowWidthSpin != nullptr && windowHeightSpin != nullptr &&
                                windowModeCombo != nullptr && windowSizeTimes != nullptr &&
                                gameWindowSizeReset != nullptr;
@@ -3379,7 +3379,7 @@ int main(int argc, char *argv[]) {
         }
     }
     header("AE. 设置页「启动选项」三项：接线 + 改一下立刻落盘 + 日志窗那条路");
-    if (const int result = MwGameLogLifecycleChecks(settingsWired, window, showLogCheck, priorityCombo, windowWidthSpin, windowHeightSpin, windowModeCombo, windowSizeTimes); result != 0) return result;
+    if (const int result = MwGameLogLifecycleChecks(settingsWired, window, logModeCombo, priorityCombo, windowWidthSpin, windowHeightSpin, windowModeCombo, windowSizeTimes); result != 0) return result;
 
     header("O. 恢复现场");
     {

@@ -18662,12 +18662,12 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Game log: don't show the log window.</translation>
         </message>
         <message>
-            <source>游戏日志：显示日志窗口，游戏正常退出后自动关闭。</source>
-            <translation>Game log: show the log window and close it after the game exits normally.</translation>
+            <source>游戏日志：显示，游戏正常退出后自动关闭。</source>
+            <translation>Game log: show it and close it after the game exits normally.</translation>
         </message>
         <message>
-            <source>游戏日志：显示日志窗口，保持开启。</source>
-            <translation>Game log: show the log window and keep it open.</translation>
+            <source>游戏日志：显示，保持打开。</source>
+            <translation>Game log: show it and keep it open.</translation>
         </message>
     </context>
     <context>
@@ -22120,12 +22120,12 @@ Exit details: %4
         <translation>Do not show log window</translation>
     </message>
     <message>
-        <source>显示日志窗口，游戏正常退出后自动关闭</source>
-        <translation>Show log window and close it after the game exits normally</translation>
+        <source>显示，游戏正常退出后自动关闭</source>
+        <translation>Show; close after the game exits normally</translation>
     </message>
     <message>
-        <source>显示日志窗口，保持开启</source>
-        <translation>Show log window and keep it open</translation>
+        <source>显示，保持打开</source>
+        <translation>Show; keep open</translation>
     </message>
     <message>
         <source>使用系统原生控制台</source>
@@ -22136,16 +22136,16 @@ Exit details: %4
         <translation>Use built-in launcher console</translation>
     </message>
     <message>
-        <source>启动服务端后自动开启，停止后自动关闭</source>
-        <translation>Open automatically when the server starts and close when it stops</translation>
+        <source>启动服务端时自动打开，停止时自动关闭</source>
+        <translation>Open automatically when the server starts; close when it stops</translation>
     </message>
     <message>
-        <source>自行开启和关闭</source>
+        <source>手动打开和关闭</source>
         <translation>Open and close manually</translation>
     </message>
     <message>
-        <source>自动开启，手动关闭</source>
-        <translation>Open automatically, close manually</translation>
+        <source>启动服务端时自动打开，手动关闭</source>
+        <translation>Open automatically when the server starts; close manually</translation>
     </message>
     </context>
     <context>
@@ -24193,12 +24193,12 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Open the game log window when launching a game</translation>
         </message>
         <message>
-            <source>日志窗口独立性</source>
-            <translation>Log window persistence</translation>
+            <source>游戏日志窗口</source>
+            <translation>Game log window</translation>
         </message>
         <message>
-            <source>决定日志窗口关闭相关</source>
-            <translation>Controls how the log window closes.</translation>
+            <source>隐藏窗口后仍会写入日志文件。</source>
+            <translation>The game log is still written to a file while the window is hidden.</translation>
         </message>
         <message>
             <source>控制台样式</source>

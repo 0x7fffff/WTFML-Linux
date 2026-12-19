@@ -46,11 +46,11 @@ enum class StartupView {
     Hud,  ///< HUD 小窗
 };
 
-/** 游戏日志窗口的独立性：不显示 / 正常退出后自动关闭 / 保持开启。 */
+/** 游戏日志窗口的显示行为：不显示 / 正常退出后自动关闭 / 保持打开。 */
 enum class GameLogWindowMode {
-    Hidden,          ///< 不显示日志窗口（默认，和旧开关关闭一致）
-    AutoCloseOnExit, ///< 显示日志窗口，游戏正常退出后自动关闭
-    KeepOpen,        ///< 显示日志窗口，保持开启
+    Hidden,          ///< 不显示日志窗口（默认）
+    AutoCloseOnExit, ///< 显示，游戏正常退出后自动关闭
+    KeepOpen,        ///< 显示，保持打开
 };
 
 /** 服务端控制台的样式：系统原生控制台或启动器内置控制台。 */
@@ -61,9 +61,9 @@ enum class ServerConsoleStyle {
 
 /** 服务端控制台的开关行为。 */
 enum class ServerConsoleBehavior {
-    AutoOpenAndClose,    ///< 启动服务端后自动开启，停止后自动关闭
-    Manual,              ///< 自行开启和关闭（默认，保持原有行为）
-    AutoOpenManualClose, ///< 自动开启，手动关闭
+    AutoOpenAndClose,    ///< 启动服务端时自动打开，停止时自动关闭
+    Manual,              ///< 手动打开和关闭（默认）
+    AutoOpenManualClose, ///< 启动服务端时自动打开，手动关闭
 };
 
 /**
@@ -344,11 +344,11 @@ public:
     /// 启动游戏时要不要给它开一个日志窗。默认关（见 ui/GameLogWindow 的说明）。
     bool showGameLog() const { return m_gameLogWindowMode != GameLogWindowMode::Hidden; }
 
-    /// 设置「启动游戏时启动游戏日志窗口」并立刻落盘。打开时若当前档位是「不显示」，
-    /// 切到「显示日志窗口，游戏正常退出后自动关闭」；关闭时切到「不显示」。
+    /// 旧入口：智能体 `launch.showGameLog` 与旧配置迁移用来把「显示游戏日志」折算成档位；
+    /// 设置页已改为直接选日志窗口行为。true 时把「不显示」切到正常退出自动关闭。
     void setShowGameLog(bool show);
 
-    /// 日志窗口独立性档位。
+    /// 游戏日志窗口档位。
     GameLogWindowMode gameLogWindowMode() const { return m_gameLogWindowMode; }
     void setGameLogWindowMode(GameLogWindowMode mode);
 

@@ -211,7 +211,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             // CurseForge 的 API key：和「下载源」同一组，可留空。
             MainWindowUI::curseForgeApiKeyEditName(),
             // 「启动选项」那一组。
-            MainWindowUI::showGameLogCheckName(),      MainWindowUI::processPriorityComboName(),
+            MainWindowUI::gameLogWindowModeComboName(), MainWindowUI::processPriorityComboName(),
             MainWindowUI::gameWindowWidthSpinName(),   MainWindowUI::gameWindowHeightSpinName(),
             // 「窗口模式」那一格：和上面那两格是一组。
             MainWindowUI::gameWindowModeComboName(),
@@ -379,7 +379,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                 ui.getMemoryHint(),                ui.getMemoryMaxSpin(),
                 ui.getMemoryMaxSlider(),           ui.getLauncherBehaviourCombo(),
                 ui.getExtraJvmArgsEdit(),          ui.getDownloadSourceCombo(),
-                ui.getShowGameLogCheck(),          ui.getProcessPriorityCombo(),
+                ui.getGameLogWindowModeCombo(),    ui.getProcessPriorityCombo(),
                 ui.getGameWindowWidthSpin(),
                 ui.getGameWindowHeightSpin(),      ui.getWarnDuplicateLaunchCheck(),
                 ui.getWarnWorldLossCheck()};
@@ -767,15 +767,6 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                 check(committedCount == 1 && toast->isVisible(), "JVM 参数框失焦即存，并提示「已保存」",
                       QString::number(committedCount));
                 waitMs(1500);
-                // 开关：用户点一下就提示。
-                auto *switchCheck = ui.getShowGameLogCheck();
-                if (switchCheck != nullptr) {
-                    showTab(switchCheck);
-                    switchCheck->click();
-                    check(toast->isVisible(), "点开关后出现「已保存」");
-                    switchCheck->click();
-                    waitMs(1500);
-                }
                 jvm->clear();
                 jvm->document()->setModified(false);
             }

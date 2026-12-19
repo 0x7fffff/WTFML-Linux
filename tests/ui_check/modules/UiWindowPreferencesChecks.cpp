@@ -41,30 +41,20 @@ int UiWindowPreferencesChecks(QTabWidget * &tabs) {
                   QString::number(associationRows));
         }
 
-        // ---- (a) 「显示游戏日志」：这句话是要求，别被改写 ----
+        // ---- (a) 旧的「启动游戏时启动游戏日志窗口」勾选框已并入日志窗口行为下拉框 ----
         {
-            auto *checkBox = launchForm != nullptr
-                                 ? launchForm->findChild<QCheckBox *>(
-                                       MainWindowUI::showGameLogCheckName())
+            auto *oldCheck = launchForm != nullptr
+                                 ? launchForm->findChild<QCheckBox *>(QStringLiteral("showGameLogCheck"))
                                  : nullptr;
-            check(checkBox != nullptr, "Z2 找得到「显示游戏日志」那个勾选框");
-            if (checkBox != nullptr) {
-                check(checkBox->text() == MainWindowUI::showGameLogCheckText(),
-                      "Z2 勾选框上的字就是那一句（用户原话：显示游戏日志）", checkBox->text());
-                // 界面层不许自己默认打开：默认值是产品逻辑，由 MainWindow 从盘上灌。
-                check(!checkBox->isChecked(),
-                      "Z2 刚搭好时未勾选（值由 MainWindow 灌，界面不自己猜）");
-                if (launchForm != nullptr) {
-                    // 开关行：行标题就是勾选框那句话（合并成一句），且整页只画一次。
-                    int rowTitles = 0;
-                    for (const QLabel *label : launchForm->findChildren<QLabel *>())
-                        if (label->text() == MainWindowUI::showGameLogRowText()) ++rowTitles;
-                    check(rowTitles == 1 &&
-                              MainWindowUI::showGameLogRowText() == MainWindowUI::showGameLogCheckText(),
-                          "Z2 游戏日志开关：行标题与勾选框是同一句，行标题只画一次",
-                          QString::number(rowTitles));
-                }
-            }
+            auto *modeCombo = launchForm != nullptr
+                                  ? launchForm->findChild<QComboBox *>(
+                                        MainWindowUI::gameLogWindowModeComboName())
+                                  : nullptr;
+            check(oldCheck == nullptr, "Z2 旧的「启动游戏时启动游戏日志窗口」勾选框已移除");
+            check(modeCombo != nullptr, "Z2 日志窗口行为下拉框还在");
+            check(MainWindowUI::gameLogWindowModeRowText() == QStringLiteral("游戏日志窗口") &&
+                      MainWindowUI::gameLogWindowModeHelpText().contains(QStringLiteral("写入日志")),
+                  "Z2 日志窗口行使用新标题，并保留关闭后仍写日志的说明");
         }
 
         // ---- (b) 两个数字框的范围：和 LauncherSettings 的钳位**必须一样** ----

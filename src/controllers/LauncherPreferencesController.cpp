@@ -204,36 +204,20 @@ void LauncherPreferencesController::warnMissingDependenciesChanged() {
            : tr("仅下载所选版本，跳过依赖检查。"));
 }
 
-void LauncherPreferencesController::showGameLogChanged() {
-    const bool show = m_ui->getShowGameLogCheck()->isChecked();
-    m_settings->setShowGameLog(show);
-    if (QComboBox *combo = m_ui->getGameLogWindowModeCombo()) {
-        const QSignalBlocker blocker(combo);
-        const int index = combo->findData(int(m_settings->gameLogWindowMode()));
-        if (index >= 0) combo->setCurrentIndex(index);
-    }
-    log(show ? tr("游戏日志：启动游戏时打开日志窗口。")
-             : tr("游戏日志：不再自动打开日志窗口。"));
-}
-
 void LauncherPreferencesController::gameLogWindowModeChanged() {
     QComboBox *combo = m_ui->getGameLogWindowModeCombo();
     if (combo == nullptr) return;
     const auto mode = static_cast<GameLogWindowMode>(combo->currentData().toInt());
     m_settings->setGameLogWindowMode(mode);
-    if (QCheckBox *check = m_ui->getShowGameLogCheck()) {
-        const QSignalBlocker blocker(check);
-        check->setChecked(mode != GameLogWindowMode::Hidden);
-    }
     switch (mode) {
     case GameLogWindowMode::Hidden:
         log(tr("游戏日志：不显示日志窗口。"));
         break;
     case GameLogWindowMode::AutoCloseOnExit:
-        log(tr("游戏日志：显示日志窗口，游戏正常退出后自动关闭。"));
+        log(tr("游戏日志：显示，游戏正常退出后自动关闭。"));
         break;
     case GameLogWindowMode::KeepOpen:
-        log(tr("游戏日志：显示日志窗口，保持开启。"));
+        log(tr("游戏日志：显示，保持打开。"));
         break;
     }
 }

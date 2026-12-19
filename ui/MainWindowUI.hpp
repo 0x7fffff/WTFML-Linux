@@ -3048,7 +3048,7 @@ public:
     static QString warnMissingDependenciesCheckText() {
         return QCoreApplication::translate("MainWindowUI", "检查前置模组");
     }
-    static QString showGameLogCheckName() { return QStringLiteral("showGameLogCheck"); }
+
     /// 主页「每日一言」那一行。
     static QString homeHeroQuoteName() { return QStringLiteral("homeHeroQuote"); }
     static QString homeHeroTitleName() { return QStringLiteral("homeHeroTitle"); }
@@ -3070,17 +3070,13 @@ public:
     static QString startupViewComboName() { return QStringLiteral("startupViewCombo"); }
     /// 「宽 × 高」中间那个乘号。它也要有名字：验证工程量这三格的几何时得能取到它。
     static QString gameWindowSizeTimesLabelName() { return QStringLiteral("gameWindowSizeTimes"); }
-    /// 「启动选项」那一组里那几个勾选框/数字框的文案。
-    static QString showGameLogCheckText() { return QCoreApplication::translate("MainWindowUI", "启动游戏时启动游戏日志窗口"); }
-    static QString showGameLogRowText() { return QCoreApplication::translate("MainWindowUI", "启动游戏时启动游戏日志窗口"); }
-
-    // ---------- 「日志窗口独立性」与「服务端控制台」 ----------
+    // ---------- 「游戏日志窗口」与「服务端控制台」 ----------
     static QString gameLogWindowModeComboName() { return QStringLiteral("gameLogWindowModeCombo"); }
     static QString gameLogWindowModeRowText() {
-        return QCoreApplication::translate("MainWindowUI", "日志窗口独立性");
+        return QCoreApplication::translate("MainWindowUI", "游戏日志窗口");
     }
     static QString gameLogWindowModeHelpText() {
-        return QCoreApplication::translate("MainWindowUI", "决定日志窗口关闭相关");
+        return QCoreApplication::translate("MainWindowUI", "隐藏窗口后仍会写入日志文件。");
     }
     static QString serverConsoleStyleComboName() { return QStringLiteral("serverConsoleStyleCombo"); }
     static QString serverConsoleStyleRowText() {
@@ -3777,7 +3773,7 @@ public:
     QComboBox *getDownloadProxyCombo() const { return downloadProxyCombo; }
     QLineEdit *getDownloadProxyManualEdit() const { return downloadProxyManualEdit; }
     QLineEdit *getCurseForgeApiKeyEdit() const { return curseForgeApiKeyEdit; }
-    QCheckBox *getShowGameLogCheck() const { return showGameLogCheck; }
+
     QCheckBox *getDownloadAutoIntoInstanceCheck() const { return downloadAutoIntoInstanceCheck; }
     QCheckBox *getWarnMissingDependenciesCheck() const { return warnMissingDependenciesCheck; }
     QCheckBox *getWarnDuplicateLaunchCheck() const { return warnDuplicateLaunchCheck; }
@@ -4152,7 +4148,7 @@ private:
     QComboBox *garbageCollectorCombo = nullptr;
     QPlainTextEdit *extraJvmArgsEdit = nullptr;
     QComboBox *downloadSourceCombo = nullptr;
-    /// 「日志窗口独立性」与「服务端控制台」下拉框（项由 MainWindow 灌）。
+    /// 「游戏日志窗口」与「服务端控制台」下拉框（项由 MainWindow 灌）。
     QComboBox *gameLogWindowModeCombo = nullptr;
     QComboBox *serverConsoleStyleCombo = nullptr;
     QComboBox *serverConsoleBehaviorCombo = nullptr;
@@ -4164,7 +4160,6 @@ private:
     QComboBox *downloadProxyCombo = nullptr;
     QLineEdit *downloadProxyManualEdit = nullptr;
     QLineEdit *curseForgeApiKeyEdit = nullptr;
-    QCheckBox *showGameLogCheck = nullptr;
     /// 「下载」栏里那个勾选框。
     QCheckBox *downloadAutoIntoInstanceCheck = nullptr;
     QPushButton *clearLauncherCacheButton = nullptr;

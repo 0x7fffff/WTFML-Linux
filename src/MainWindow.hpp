@@ -1949,10 +1949,7 @@ private:
     /// CurseForge 的 API key 那一格编辑完了（回车 / 焦点离开）。**不是** per-character：
     /// 半串 key 存进去只会换来一次 403，而用户会以为是启动器坏了（见 .cpp 里那段）。
     void onCurseForgeApiKeyEdited();
-    // ---------- 「启动选项」那三项（设置页里同一组） ----------
-    // / 「显示游戏日志」开关。关掉**不关已经开着的那些窗**（用户可能正在读崩溃信息）；
-    // / 打开之后从下一行输出开始就会开窗（这是刻意的，见 showGameLogLine 的说明）。
-    void onShowGameLogChanged();
+    // ---------- 「启动选项」那几项（设置页里同一组） ----------
     void onGameLogWindowModeChanged();
     void onServerConsoleStyleChanged();
     void onServerConsoleBehaviorChanged();
