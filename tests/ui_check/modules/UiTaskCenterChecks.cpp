@@ -2,6 +2,7 @@
 #include "TextMarks.hpp"
 #include "ActivityPopover.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "TaskVisuals.hpp"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -320,6 +321,12 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             failed.capabilities.retry = true;
             failed.finishedAt = QDateTime::currentDateTime();
             items << failed;
+            TaskCenter::Item cancelled;
+            cancelled.key = QStringLiteral("c");
+            cancelled.title = QStringLiteral("启动 1.21.4");
+            cancelled.state = TaskCenter::State::Cancelled;
+            cancelled.finishedAt = QDateTime::currentDateTime();
+            items << cancelled;
             return items;
         };
         handlers.rowAction = [&actions](const QString &key, TaskCenter::RowAction a) { actions.append({key, a}); };
@@ -342,6 +349,44 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   part("MoveUp", "q1") && part("MoveUp", "q1")->isEnabled() && !part("MoveDown", "q1")->isEnabled() &&
                   part("Remove", "q1") && !part("MoveUp", "r") && part("Retry", "f"),
               "★ I2b 等待中那几行有上移 / 下移 / 移除（队首不能再上、队尾不能再下）；正在跑的不排队；失败的有「重试」");
+        {
+            // #417：已取消的任务在底栏弹层里用灰色取消图标，不冒充失败的红叉，
+            // 且图标外框与完成图标同样大小（不再画成小方块）。
+            const TaskVisuals::Glyph cancelledGlyph =
+                TaskVisuals::stateGlyph(TaskCenter::State::Cancelled, pop->palette());
+            auto *cancelledIcon = pop->findChild<QLabel *>(
+                ActivityPopover::partName(QStringLiteral("State"), QStringLiteral("c")));
+            check(cancelledGlyph.name == QStringLiteral("cancelc") && cancelledIcon != nullptr &&
+                      cancelledIcon->pixmap().toImage() ==
+                          VersionIcons::line(cancelledGlyph.name, 18, cancelledGlyph.color).toImage(),
+                  "★ I2b 已取消的任务显示灰色取消图标，不显示故障红叉",
+                  cancelledGlyph.name);
+            const auto inkBounds = [](const QImage &image) {
+                QRect bounds;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        if (qAlpha(image.pixel(x, y)) != 0) {
+                            const QRect pixel(x, y, 1, 1);
+                            bounds = bounds.isNull() ? pixel : bounds.united(pixel);
+                        }
+                    }
+                }
+                return bounds;
+            };
+            const QRect cancelBox = inkBounds(
+                VersionIcons::line(QStringLiteral("cancelc"), 18, Qt::black).toImage());
+            const QRect doneBox = inkBounds(
+                VersionIcons::line(QStringLiteral("okc"), 18, Qt::black).toImage());
+            check(!cancelBox.isEmpty() && !doneBox.isEmpty() &&
+                      qAbs(cancelBox.width() - doneBox.width()) <= 2 &&
+                      qAbs(cancelBox.height() - doneBox.height()) <= 2 &&
+                      qAbs(cancelBox.center().x() - doneBox.center().x()) <= 1 &&
+                      qAbs(cancelBox.center().y() - doneBox.center().y()) <= 1,
+                  "★★ I2b 取消图标与完成图标同尺寸、同中心（不再缩小）",
+                  QStringLiteral("cancel %1x%2 / done %3x%4")
+                      .arg(cancelBox.width()).arg(cancelBox.height())
+                      .arg(doneBox.width()).arg(doneBox.height()));
+        }
         if (part("MoveDown", "q0")) part("MoveDown", "q0")->click();
         if (part("Remove", "q1")) part("Remove", "q1")->click();
         if (part("Retry", "f")) part("Retry", "f")->click();

@@ -202,6 +202,8 @@ private:
 
 namespace Banner {
 
+QString patternMaterial(int index, const QString &version) { return materialFor(index, version); }
+
 int patternCount() { return kPatternCount; }
 
 PatternInfo patternAt(int index) {

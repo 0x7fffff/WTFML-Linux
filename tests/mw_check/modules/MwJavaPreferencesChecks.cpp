@@ -1,18 +1,19 @@
 #include "Support.hpp"
-int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushButton * &javaManageButton, QLabel * &javaLabel, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider) {
+int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QComboBox * &javaVersionCombo, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider) {
     if (settingsWired) {
         GlobalJavaSettings javaProbe;   // 同一份沙盒 ini 的另一个读者
         LauncherSettings settingsProbe;
 
         // ---- Java 版本 ----
-        // 起这一格是颗按钮。它**只是通往另一页的一扇门**：界面上一个条目
-        // 都不摆（四行在那一页上），所以这里能验的只有"门在不在、写着什么"。
-        check(javaManageButton->text() == QStringLiteral("Java 管理…"),
-              "设置页那一格是「Java 管理…」那颗按钮", javaManageButton->text());
-        check(javaManageButton->isEnabled(),
-              "它开窗时就是可点的（挡在后面的只有「已经有一页开着」那一条闸，不是默认禁用）");
-        check(javaLabel->text().contains(QStringLiteral("自动")),
-              "说明文字说的是「自动」这一档", javaLabel->text());
+        check(javaVersionCombo != nullptr &&
+                  byObjectName<QPushButton>(&window, QStringLiteral("javaManageButton")) == nullptr,
+              "设置页只有一个 Java 版本下拉框，右上角那颗重复的「Java 管理…」按钮已删除");
+        check(javaVersionCombo->itemText(0) == QStringLiteral("自动选择") &&
+                  javaVersionCombo->currentIndex() == 0,
+              "默认选中「自动选择」", javaVersionCombo->currentText());
+        check(javaVersionCombo->findData(QStringLiteral("__manage__")) >= 0,
+              "下拉框末尾仍保留「Java 管理…」入口");
+        check(javaVersionCombo->isEnabled(), "Java 版本下拉框开窗时可用");
         check(javaProbe.warnVersionMismatch(), "盘上记的是「提醒」（默认值）");
         check(javaWarn->isChecked(), "开窗时「实例指定的 Java 版本不符时提醒」是勾上的");
         {
@@ -231,9 +232,9 @@ int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushB
         if (tabs != nullptr) {
             tabs->setCurrentIndex(MainWindowUI::settingsTabIndex());
             QApplication::processEvents();
-            check(javaLabel->text().contains(QStringLiteral("自动")),
-                  "切过去扫完之后，说明文字还是「自动」那一档（扫盘不该顺手改设置）",
-                  javaLabel->text());
+            check(javaVersionCombo->currentText().contains(QStringLiteral("自动")),
+                  "切过去扫完之后，下拉框仍停在「自动选择」（扫盘不该顺手改设置）",
+                  javaVersionCombo->currentText());
             // 切回主页：底栏右下角是按"当前在不在主页"算的，别把窗口丢在别的页上，
             // 后面的节（以及将来加在后面的节）才好有个确定的起点。
             tabs->setCurrentIndex(MainWindowUI::homeTabIndex());

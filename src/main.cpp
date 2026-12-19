@@ -199,6 +199,7 @@ int main(int argc, char *argv[]) {
     {
         QString grantRoot;
         QString grantSid;
+        QString grantParent;
         for (int index = 1; index < argc; ++index) {
             const QString argument = QString::fromLocal8Bit(argv[index]);
             const auto valueOf = [&argument](const char *prefix) {
@@ -213,9 +214,13 @@ int main(int argc, char *argv[]) {
             };
             if (grantRoot.isEmpty()) grantRoot = valueOf("--fs-grant-acl=");
             if (grantSid.isEmpty()) grantSid = valueOf("--fs-grant-sid=");
+            if (grantParent.isEmpty()) grantParent = valueOf("--fs-grant-parent=");
         }
         if (!grantRoot.isEmpty() && !grantSid.isEmpty()) {
-            return Elevation::runGrantAclChild(grantRoot, grantSid);
+            bool parentOk = false;
+            const quint32 parentPid = grantParent.toUInt(&parentOk);
+            if (!parentOk || parentPid == 0) return 15;
+            return Elevation::runGrantAclChild(grantRoot, grantSid, parentPid);
         }
     }
 
@@ -353,7 +358,7 @@ int main(int argc, char *argv[]) {
         // 提示卡摆在条下面那块，条上的 × 和拖动照常能用）。
         ChromeDialog host;  // surface-registry-ignore: 主窗建不起来时的拒开提示小窗，进程随即退出，sweep 够不到
         host.setWindowTitle(QStringLiteral("启动器已在运行或目录不可用"));
-        host.resize(OverlayHost::promptWidth() + 80, 340 + ChromeDialog::stripHeight());
+        host.resize(OverlayHost::promptWidth() + 80, 400 + ChromeDialog::stripHeight());
         auto *overlay = new OverlayHost(host.body(), host.body());
         host.show();
         const int choice = InlineMessage::ask(

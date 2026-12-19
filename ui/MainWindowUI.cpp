@@ -1249,12 +1249,16 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
             text->setVisible(!collapsed);
         }
         if (auto *card = taskSummaryButton->layout()) {
-            card->setContentsMargins(collapsed ? QMargins(8, 8, 8, 8) : QMargins(10, 8, 10, 8));
+            card->setContentsMargins(collapsed
+                                         ? QMargins(8, 8, 8, 8)
+                                         : QMargins(MainWindowUI::bottomBarRailRowInset(), 8,
+                                                    MainWindowUI::bottomBarRailRowRightPadding() + 2, 8));
+            card->setSpacing(collapsed ? 0 : MainWindowUI::bottomBarRailIconGap());
         }
         m_railCollapsed = collapsed;
-        // 图标轨里任务卡只剩进度环：没有任务时也把环留着，否则整颗按钮会缩成一块白框。
+        // 那枚环就是任务中心图标：收起、展开、没有任务时都留着，否则整颗按钮会缩成一块白框。
         if (progressBar != nullptr) {
-            progressBar->setVisible(collapsed || m_lastTaskSummary.hasTask);
+            progressBar->setVisible(true);
         }
         if (taskFailureBadge != nullptr) {
             taskFailureBadge->setVisible(collapsed && m_lastTaskSummary.unreadFailure);
@@ -1306,6 +1310,43 @@ QSize MainWindowUI::fittedWindowSize(QSize wanted, QSize available) {
 QSize MainWindowUI::fittedWindowSize(const QWidget *window, QSize wanted) {
     const QScreen *screen = window->screen();
     return fittedWindowSize(wanted, screen != nullptr ? screen->availableGeometry().size() : QSize());
+}
+
+QSize MainWindowUI::rememberedWindowSize(const QWidget *window, const QSize &fallback) {
+    if (window == nullptr) return fallback;
+    const QSize current = window->normalGeometry().size();
+    const bool usableState = !window->isMinimized() && !window->isFullScreen();
+    const bool usableSize = current.isValid() && !current.isEmpty() &&
+                            current.width() >= window->minimumWidth() &&
+                            current.height() >= window->minimumHeight();
+    if (usableState && usableSize && windowOnSomeScreen(window)) return current;
+    return fallback.isValid() ? fallback : current;
+}
+
+bool MainWindowUI::windowOnSomeScreen(const QWidget *window) {
+    if (window == nullptr) return false;
+    const QRect frame = window->frameGeometry();
+    if (!frame.isValid() || frame.isEmpty()) return false;
+    const auto screens = QGuiApplication::screens();
+    return std::any_of(screens.cbegin(), screens.cend(), [&frame](const QScreen *screen) {
+        return screen != nullptr && screen->availableGeometry().intersects(frame);
+    });
+}
+
+bool MainWindowUI::ensureWindowOnScreen(QWidget *window, QSize fallbackSize) {
+    if (window == nullptr || !window->isVisible() || window->isMinimized() || window->isFullScreen()) return false;
+    if (windowOnSomeScreen(window)) return false;
+    const QScreen *target = window->screen();
+    if (target == nullptr) target = QGuiApplication::primaryScreen();
+    if (target == nullptr) return false;
+    if (fallbackSize.isEmpty()) fallbackSize = QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight);
+    const QSize size = fittedWindowSize(fallbackSize, target->availableGeometry().size());
+    const QSize extra = window->frameGeometry().size() - window->geometry().size();
+    QRect frame(QPoint(), size + extra);
+    frame.moveCenter(target->availableGeometry().center());
+    window->resize(size);
+    window->move(frame.topLeft());
+    return true;
 }
 
 void MainWindowUI::restoreWindowSize(QWidget *window, QSize saved) {
@@ -1887,7 +1928,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         // 一个组都没有的时候它就是平铺的一层（照样不插组头），观感和列表一样。
         // ---------- 搜索与筛选 ----------
         //
-        // 搜索实例名、版本号、加载器；筛选原版/模组实例、可更新、最近运行；
+        // 搜索实例名、版本号、加载器；筛选原版/模组实例、最近运行；
         // 搜索不改变分组归属；清空搜索恢复原展开状态。四句里**三句都不是界面这一层的
         // 事**：判据在 `src/manage/InstanceFilter.hpp`（纯函数），"不改分组归属 / 清空就
         // 还原展开状态"两条落在 `MainWindow::rebuildInstanceTree()`（它才知道分组和展开
@@ -1912,12 +1953,10 @@ QWidget *MainWindowUI::setupInstancePage() {
             instanceSearchEdit = makeSearchEdit(instanceFilterRow, instanceSearchName(), instanceSearchPlaceholder());
             instanceSearchEdit->setFixedWidth(kListFilterSearchWidth);
 
-            // 四颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
+            // 三颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
             // 会变的是"露不露"和"亮不亮"，不是"有没有这一颗"—— 建/不建会让"这一页该有什么"
-            // 散成两处知识。四颗恒露着（「可更新」那一颗**不**按"查过没有"收起来：
-            // 它是跨实例的筛子，收起来就没人知道"还能按更新筛"，见
-            // `MainWindow::rebuildInstanceTree()` 里那段 —— 那条规矩是**文件页**的）。
-            for (int i = 0; i < 4; ++i) {
+            // 散成两处知识。三颗恒露着。
+            for (int i = 0; i < 3; ++i) {
                 const auto which = static_cast<InstanceFilterButton>(i);
                 auto *button = new QPushButton(instanceFilterText(which), instanceFilterRow);
                 button->setObjectName(instanceFilterButtonName(which));
@@ -1933,7 +1972,7 @@ QWidget *MainWindowUI::setupInstancePage() {
             row->addWidget(instanceSearchEdit);
         }
         clientLayout->addWidget(instanceFilterRow);
-        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置；四颗 chip → 搜索框。
+        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置；三颗 chip → 搜索框。
         QWidget::setTabOrder(folderPill, importModpackButton);
         QWidget::setTabOrder(importModpackButton, groupInstanceButton);
         QWidget::setTabOrder(instanceFilterButtons.last(), instanceSearchEdit);
@@ -2090,7 +2129,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         }
         // 焦点链：左栏底下那两颗按钮 → 这一排模式 → 搜索框。
         // 这一排是这一页**最上面**那一行，可它是**最后**建的（筛选行 / 树那一整套先建，
-        // 这一排是最后建的），于是按 Tab 的顺序是"搜索框 → 四颗筛子 → 树 → 模式按钮"
+        // 这一排是最后建的），于是按 Tab 的顺序是"搜索框 → 三颗筛子 → 树 → 模式按钮"
         // ——焦点从下面那棵树又窜回到最上面这一行。串成"左栏 → 模式 → 搜索"，一路往下。
         // （左栏那两颗是建在这一排之前的，所以这里从它们接出去。）
         if (importModpackButton != nullptr && instanceModeButtons.size() == 3) {
@@ -2543,6 +2582,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             auto *play = new HeroButton(HeroButton::Shape::Play, card);
             play->setObjectName(QStringLiteral("homeQuickPlay"));
             play->setProperty("wtfmlHeroPlay", true);
+            play->setEnabled(!m_homeLaunchBlocked);
             play->setFixedSize(30, 30);
             QSizePolicy playPolicy = play->sizePolicy();
             playPolicy.setRetainSizeWhenHidden(true);
@@ -2719,6 +2759,17 @@ void MainWindowUI::setHomeLaunchRunning(bool running) {
     syncHomeLaunchButton();
 }
 
+void MainWindowUI::setHomeLaunchBlocked(bool blocked) {
+    if (m_homeLaunchBlocked == blocked) return;
+    m_homeLaunchBlocked = blocked;
+    syncHomeLaunchButton();
+    if (homeQuickSection != nullptr) {
+        for (QPushButton *play : homeQuickSection->findChildren<QPushButton *>(QStringLiteral("homeQuickPlay"))) {
+            play->setEnabled(!blocked);
+        }
+    }
+}
+
 void MainWindowUI::syncHomeLaunchButton() {
     QPushButton *launch = homeQuickCurrentSection == nullptr
                               ? nullptr
@@ -2746,6 +2797,7 @@ void MainWindowUI::syncHomeLaunchButton() {
     launch->setProperty("wtfmlLaunchMode", mode);
     launch->setText(text);
     launch->setAccessibleName(text);
+    launch->setEnabled(!m_homeLaunchBlocked || mode != QStringLiteral("launch"));
     const int side = icon == QStringLiteral("play") ? 18 : 20;
     const QColor ink = Theme::tokens().onPrimary;
     launch->setIcon(QIcon(icon == QStringLiteral("power") ? VersionIcons::power(side, ink)

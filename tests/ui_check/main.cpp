@@ -1600,7 +1600,7 @@ int main(int argc, char *argv[]) {
         // 里，它那份缓存不会跟着失效（不敲的话量到的还是改文字之前那个数）。
         //
         // NOTE: 起这一格**开局就是亮的**（任务中心那一次改的：中间那格平时
-        // 也写一句「暂无后台任务」，不再是"没在下载就整格藏起来"）。所以不再需要
+        // 也写一句「任务中心」，不再是"没在下载就整格藏起来"）。所以不再需要
         // "量之前 show()、量完 hide() 还回去"那一套 —— 藏着的控件在布局里算 0，
         // 而它现在不藏了。`bar` 取**底栏本体**：它的爹经过这次改动已经是中间那颗
         // 按钮了（`taskSummaryButton`），拿它当"底下那层布局"会敲不到底栏的 layout。
@@ -1915,9 +1915,9 @@ int main(int argc, char *argv[]) {
 
     if (const int result = UiTaskActionsChecks(window, ui); result != 0) return result;
 
-    std::printf("===== I3. 左下角运行状态文案（未运行 / %1 个进程运行中） =====\n");
+    std::printf("===== I3. 左下角运行状态文案（无任务 / %1 个进程运行中） =====\n");
     {
-        // 左下角那一格只留「未运行」和「%1 个进程运行中」（客户端和服务端合计），
+        // 左下角那一格只留「无任务」和「%1 个进程运行中」（客户端和服务端合计），
         // 启动中和异常退出只在任务中心提示。
         check(MainWindowUI::runStateRunningCountText(1) == QStringLiteral("1 个进程运行中")
                   && MainWindowUI::runStateRunningCountText(2) == QStringLiteral("2 个进程运行中"),
@@ -1928,13 +1928,12 @@ int main(int argc, char *argv[]) {
               "个数不一样，那句话就不一样（不是写死的常量）");
 
         check(MainWindowUI::runStateNotRunningText() == QStringLiteral("未运行"),
-              "一个都没在跑时那句是「未运行」（服务端也算）："
-              "字宽还要落在 bottomBarRunStateTextWidth() 那一档里，再长就被截成省略号",
+              "没有客户端或服务端进程时显示「未运行」",
               MainWindowUI::runStateNotRunningText());
         check(MainWindowUI::runStateNotRunningText() != MainWindowUI::runStateRunningCountText(1)
                   && MainWindowUI::runStateNotRunningText() !=
                          MainWindowUI::runStateRunningCountText(2),
-              "「未运行」和「%1 个进程运行中」是不同的话");
+              "「无任务」和「%1 个进程运行中」是不同的话");
         check(MainWindowUI::runStateNotRunningText() != QStringLiteral("实例未运行"),
               "（不再是「实例未运行」）",
               MainWindowUI::runStateNotRunningText());
@@ -1997,8 +1996,8 @@ int main(int argc, char *argv[]) {
             status->show();
             runState->show();
             runDetail->show();
-            // 方块也摆上：它和第一行是**同一个横排**，不显示的话那一行只剩文字、
-            // 量出来的行高是"没有方块"那一档（这一节量的正是"字有没有被压扁"）。
+            // 运行图标也摆上：它和第一行是**同一个横排**，不显示的话那一行只剩文字、
+            // 量出来的行高是"没有图标"那一档（这一节量的正是"字有没有被压扁"）。
             if (mark != nullptr) {
                 mark->show();
             }
@@ -2082,7 +2081,7 @@ int main(int argc, char *argv[]) {
               "正在启动时第二行**一律不显示**（名字在第一行那句话里）");
     }
 
-    std::printf("===== J2. 底栏那颗状态方块的四档 =====\n");
+    std::printf("===== J2. 底栏那枚运行图标的四档 =====\n");
 
     if (const int result = UiRunStateColorsChecks(); result != 0) return result;
 

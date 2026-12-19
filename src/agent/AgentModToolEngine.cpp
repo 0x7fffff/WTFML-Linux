@@ -14,6 +14,7 @@
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentModToolEngineInternals.hpp"
 #include "AgentRepairTransaction.hpp"
+#include "AgentToolError.hpp"
 
 #include "../operations/ModDeclarations.hpp"
 
@@ -272,7 +273,13 @@ AgentToolResult AgentModToolEngine::errorResult(Agent::ErrorKind kind,
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
-    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
+    if (!errorCode.isEmpty()) {
+        result.data.insert(QStringLiteral("errorCode"), errorCode);
+        const AgentToolError::Info info =
+            AgentToolError::infoFor(AgentToolError::codeFromKey(errorCode));
+        result.error.retryable = info.retryable;
+        result.data.insert(QStringLiteral("retryable"), info.retryable);
+    }
     return result;
 }
 

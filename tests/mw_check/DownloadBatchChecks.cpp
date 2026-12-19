@@ -292,6 +292,48 @@ int runDownloadBatchChecks(QApplication &app) {
         else expect(requests == before && DownloadCheckpoint::fingerprint(target) == original, "rejected file recovery preserves original without network");
     }
     {
+        // 无界面智能体安装的续传：文件补齐后直接在收尾里补记录，不第二次等待安装器。
+        const auto root = fixture.filePath("resource-install-continuation");
+        QDir().mkpath(root + "/download-batches");
+        const auto target = root + "/mod.bin";
+        expect(write(target, payload), "resource-install continuation fixture written");
+        ActivityCenterController activity;
+        activity.tasks()->setHistoryPath(root + "/tasks.json");
+        const auto id = activity.begin(Tasks::TaskKind::Install, "resource continuation");
+        const auto receiptPath = root + "/download-batches/one.receipt";
+        DownloadCheckpoint receipt;
+        receipt.path = receiptPath;
+        receipt.context = {
+            {"title", QStringLiteral("resource continuation")},
+            {"task", QString::number(id)},
+            {"continuation", QJsonObject{{"kind", "resource-install"},
+                                         {"root", root},
+                                         {"instance", "example"}}}};
+        const auto original = DownloadCheckpoint::fingerprint(target);
+        expect(receipt.add({url, target, sha1, {}, payload.size(), original}) && receipt.save(),
+               "resource-install continuation receipt saved");
+        receipt.lock.reset();
+        activity.finish(id, false, QStringLiteral("模拟上一进程退出"), false);
+        DownloadManager downloads;
+        downloads.setSegmentedDownloadEnabled(false);
+        auto batches = std::make_unique<DownloadBatchController>(
+            &activity, &downloads, [] { return Tasks::invalidTaskId(); });
+        int continued = 0;
+        batches->setContinuation({}, [&](Tasks::TaskId task, const QJsonObject &intent) {
+            if (intent.value("kind") != QLatin1String("resource-install")) return false;
+            ++continued;
+            return true;
+        });
+        batches->load();
+        const bool resumed = batches->resume(id);
+        expect(resumed && batches->isRestoring(), "resource-install continuation enters recovery");
+        expect(wait([&] { return !batches->isRestoring(); }), "resource-install continuation finishes");
+        expect(continued == 1 &&
+                   activity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded &&
+                   !QFileInfo::exists(receiptPath),
+               "resource-install continuation invokes finalization once and clears the receipt");
+    }
+    {
         const auto root = fixture.filePath("cancel-live-validation"); QDir().mkpath(root);
         ActivityCenterController activity; activity.tasks()->setHistoryPath(root + "/tasks.json");
         const auto id = activity.begin(Tasks::TaskKind::Download, "cancel live validation");
@@ -360,12 +402,40 @@ int runDownloadBatchChecks(QApplication &app) {
             // 上整份读过的话，这一句之后 skipped 就已经是 1 了。
             expect(downloads.stats().skipped == 0 && downloads.isBusy(),
                    "existing-file decision is deferred off the UI thread");
+            expect(downloads.isVerifyingFilesOnly(),
+                   "existing file with no network work is reported as verification-only stage");
             downloads.endBatch();
             expect(wait([&] { return !downloads.isBusy(); }), "background verification settles the batch");
             expect(downloads.stats().skipped == 1 && downloads.stats().total == 0 && requests == before,
                    "already-valid 32 MiB file is skipped after background verification");
+            expect(!downloads.isVerifyingFilesOnly(),
+                   "verification-only stage ends when no background check remains");
             printf("MEASURE precheck-existing bytes=33554432 schedule_call_us=%lld full_sha1_us=%lld\n",
                    static_cast<long long>(scheduleUs), static_cast<long long>(hashUs));
+        }
+
+        // 甲2：多份已有文件一起核验（#404）。全部只进后台问盘、不进网络队列，
+        // 核验期间 isVerifyingFilesOnly() 为真，结束后才落。
+        {
+            const int before = requests;
+            DownloadManager downloads; downloads.setSegmentedDownloadEnabled(false);
+            downloads.beginBatch();
+            expect(downloads.enableCheckpoint(fixture.filePath("precheck-many.receipt"), {}),
+                   "multi-existing batch records its receipt");
+            bool wrote = true;
+            for (int i = 0; i < 6; ++i)
+                wrote = wrote && write(root + QStringLiteral("/many-%1.bin").arg(i), payload);
+            expect(wrote, "multi-existing fixture files written");
+            for (int i = 0; i < 6; ++i)
+                downloads.downloadFile(url, root + QStringLiteral("/many-%1.bin").arg(i),
+                                       sha1, payload.size());
+            expect(downloads.stats().skipped == 0 && downloads.isVerifyingFilesOnly(),
+                   "multiple existing files enter background verification-only stage");
+            downloads.endBatch();
+            expect(wait([&] { return !downloads.isBusy(); }), "multi-file verification settles the batch");
+            expect(downloads.stats().skipped == 6 && downloads.stats().total == 0
+                       && requests == before && !downloads.isVerifyingFilesOnly(),
+                   "all matching existing files are skipped without network and leave verification stage");
         }
 
         // 乙：盘上那份存在但是坏的 —— 后台这次要**顺手把原件指纹算出来**，那份指纹

@@ -145,11 +145,12 @@ bool nativesExtractionComplete(const QString &dir) {
 }
 
 /**
- * @brief 首次为一个版本创建游戏目录时，把界面语言设成跟随系统。
+ * @brief 首次为一个版本创建游戏目录时，写一份初始 options.txt：语言跟随系统，并关掉
+ *        首次进入的无障碍导览（`onboardAccessibility:false`）。
  * @param gameDir 该版本的隔离游戏目录。
  *
  * 只在 options.txt 不存在时写入，所以玩家自己选过的语言永远不会被覆盖。
- * Minecraft 读取时会忽略缺失的键并用默认值补齐，因此只写一行 lang 是安全的。
+ * Minecraft 读取时会忽略缺失的键并用默认值补齐，因此只写这两行是安全的。
  */
 void ensureInitialOptions(const QString &gameDir) {
     const QString optionsPath = QDir(gameDir).absoluteFilePath(QStringLiteral("options.txt"));
@@ -179,7 +180,8 @@ void ensureInitialOptions(const QString &gameDir) {
         qWarning() << "Failed to create" << optionsPath << file.errorString();
         return;
     }
-    file.write(QStringLiteral("lang:%1\n").arg(lang).toUtf8());
+    // 语言跟随系统；`onboardAccessibility:false` 让游戏首次进入不弹无障碍导览（#405）。
+    file.write(QStringLiteral("lang:%1\nonboardAccessibility:false\n").arg(lang).toUtf8());
     file.close();
     qDebug() << "Created initial options.txt with lang" << lang;
 }
@@ -1238,7 +1240,7 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
             qWarning() << "Java executable not found on PATH and no path is configured.";
             emit processError(sessionId,
                               tr("未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → "
-                                 "启动 → Java 管理」中指定 Java。"));
+                                 "游戏 → Java 管理」中指定 Java。"));
             discardSession(sessionId, /*abandoned=*/true);
             return 0;
         }

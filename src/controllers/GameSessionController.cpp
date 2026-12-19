@@ -307,7 +307,8 @@ void GameSessionController::showGameLogLine(int sessionId, const QString &text) 
     }
     // 开关只管“要不要自动冒出一扇新窗”。已经存在的窗可能是用户从底栏明确点开的；
     // 即使自动显示关着，那扇窗也必须继续收到输出，否则用户得到的只是一扇永远为空的窗。
-    if (!m_settings->showGameLog() && !m_gameLogWindows.contains(sessionId)) {
+    if (m_settings->gameLogWindowMode() == GameLogWindowMode::Hidden &&
+        !m_gameLogWindows.contains(sessionId)) {
         return;
     }
     GameLogWindow *window = ensureGameLogWindow(sessionId, /*userAsked=*/false);
@@ -562,8 +563,10 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
         snapshot.exitCode = exitCode;
     }
     if (logWindow != nullptr) {
+        const GameLogWindowMode logMode = m_settings->gameLogWindowMode();
         if (userStopped ||
-            GameLogWindow::autoCloseOnExit(exitCode, crashed, abnormalExit)) {
+            (logMode != GameLogWindowMode::KeepOpen &&
+             GameLogWindow::autoCloseOnExit(exitCode, crashed, abnormalExit))) {
             logWindow->close();
         } else {
             logWindow->setExited(exitCode, crashed, abnormalExit);

@@ -189,7 +189,8 @@ void VersionManager::requestLoaderVersions(const QString &gameVersion, LoaderKin
         return;
     }
 
-    // NeoForge 和 OptiFine 同时查询两个入口。OptiFine 按设置的优先顺序排队，回复按各自格式解析。
+    // NeoForge、OptiFine 与（选了镜像源时的）Forge 同时查询两个入口。OptiFine 按设置的优先顺序
+    // 排队，回复按各自格式解析。
     QString url;
     // "这一发走没走镜像"**只在这里读一次**，然后一路带到解析那一步去（同一次读的结果）：
     // 解析那边若再读一遍 downloadManager->useMirror()，两次之间用户点一下开关就会出现
@@ -223,17 +224,21 @@ void VersionManager::requestLoaderVersions(const QString &gameVersion, LoaderKin
     if (!alternateUrl.isEmpty()) fetchLoaderVersions(kind, alternateUrl, !fromMirror);
 }
 
+bool VersionManager::loaderVersionListWantsMirror(LoaderKind kind, bool mirrorPreferred) {
+    // NeoForge 无条件：官方 host 在国内直连不上，镜像那份与官方同一份。
+    if (kind == LoaderKind::NeoForge) return true;
+    // Forge：官方 maven 直连时好时坏（实测某一个 IPv6 边缘会卡死在 128 KiB / 192 KiB 处），
+    // 镜像那份 maven-metadata.xml 现在与官方**逐字节相同**（2026-12-18 实测：两边都是
+    // 214,390 B、5123 条、sha1 c5595f70…）。早先"镜像那份停在 1.18-38.0.17、64,569 B"的前提
+    // 已经不成立，所以这一支只在用户选了镜像源时打开 —— 官方源那一档不额外去问别人的服务。
+    // （promotions_slim.json 仍是旧的：镜像 46 条、没有 1.20.1，那条路照旧退回官方。）
+    return kind == LoaderKind::Forge && mirrorPreferred;
+}
+
 QString VersionManager::loaderVersionsMirrorFallback(LoaderKind kind,
                                                      const QString &officialUrl) const {
-    // 为什么只有 NeoForge 能这么退：
-    // * Forge 那个同名 maven-metadata.xml 在镜像上是**旧的**（ 实测 latest 停在
-    // `1.18-38.0.17`、64,569 B；官方 213,257 B），它的 promotions 表更早（停在 1.15.2）。
-    // 照镜像那份列版本会得出「26.3 没有 Forge」的假结论 —— 这正是 requestLoaderVersions
-    // 里那段"两份 maven 清单不换镜像"注释防的那件事。
-    // * Fabric 的 host 镜像不认（DownloadManager::mirrorUrl() 原样返回）。
-    // * OptiFine 两条路的正文格式不一样（镜像 JSON / 官方网页），换源要连带换解析规矩，
-    // 不在这里掺和。
-    if (kind != LoaderKind::NeoForge || officialUrl.trimmed().isEmpty()) {
+    if (officialUrl.trimmed().isEmpty() ||
+        !loaderVersionListWantsMirror(kind, downloadManager->mirrorPreferred())) {
         return QString();
     }
     const QString mirrored = DownloadManager::mirrorUrl(officialUrl);

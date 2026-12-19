@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
+#include "TaskVisuals.hpp"
 #include "TextMarks.hpp"
 int UiTaskActionsChecks(QMainWindow &window, MainWindowUI &ui) {
 
@@ -211,6 +212,21 @@ int UiTaskActionsChecks(QMainWindow &window, MainWindowUI &ui) {
                   && MainWindowUI::taskDetailStateText(TaskCenter::State::Running)
                          == QStringLiteral("正在进行"),
               "I6 四个终态各有自己那个词（取消 / 中断不冒充成功）");
+        {
+            // #417：详情页已取消那一行也用灰色圆形取消图标，不画成时钟或失败的叉。
+            TaskCenter::Item cancelled;
+            cancelled.key = QStringLiteral("55");
+            cancelled.title = QStringLiteral("启动 1.21.4");
+            cancelled.state = TaskCenter::State::Cancelled;
+            cancelled.finishedAt = QDateTime::currentDateTime();
+            page.setTask(cancelled);
+            QApplication::processEvents();
+            auto *cancelledState = dynamic_cast<TaskVisuals::GlyphLabel *>(
+                page.findChild<QLabel *>(MainWindowUI::taskDetailStateName()));
+            check(cancelledState != nullptr && cancelledState->glyph == QStringLiteral("cancelc"),
+                  "★ I6 已取消任务的详情页状态行显示取消图标",
+                  cancelledState != nullptr ? cancelledState->glyph : QStringLiteral("<没找到>"));
+        }
 
         // 一项**正在跑、百分比测不出**的任务：那一行进度整块收起来（不编一个假百分比），
         // 而且**没有步骤**时要写一句"没有分步"（验证工程分得清"本来就没有"和"没画出来"）。

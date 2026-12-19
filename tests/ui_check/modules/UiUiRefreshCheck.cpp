@@ -70,9 +70,9 @@ int UiUiRefreshCheck(QApplication &app) {
         expect(ui.getTabWidget()->tabText(MainWindowUI::instancesTabIndex()) == QStringLiteral("管理"), "management navigation label");
         auto *launchSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("launch")));
         auto *downloadSettings = preview.findChild<QWidget *>(MainWindowUI::settingsPanelName(QStringLiteral("download")));
-        expect(launchSettings && launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::showGameLogCheckName())) &&
+        expect(launchSettings && launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::gameLogWindowModeComboName())) &&
                    launchSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::processPriorityComboName())),
-               "game logs and process priority belong to launch settings");
+               "game log window and process priority belong to launch settings");
         expect(downloadSettings && downloadSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
                "dependency warning belongs to download settings");
         // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
@@ -124,10 +124,10 @@ int UiUiRefreshCheck(QApplication &app) {
         auto *search = preview.findChild<QLineEdit *>(QStringLiteral("homePickerSearch"));
         auto *list = preview.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
         if (search && list) {
-            // 不搜的时候分两段：「最近」+「全部 · N」（两行段头 + 两行实例）。
-            expect(list->count() == 4 && list->item(0)->text() == QStringLiteral("最近") &&
-                       list->item(2)->text() == QStringLiteral("全部 · 1"),
-                   "picker lists 最近 then 全部 · N");
+            // #417：主页「当前实例」弹层直接列出全部实例，不显示「最近」或「收藏」分段。
+            expect(list->count() == 1 && list->item(0)->text() == instance.title &&
+                       list->item(0)->flags() != Qt::NoItemFlags,
+                   "picker lists all instances directly without 最近 / 收藏 sections");
             for (const QString &query : {QStringLiteral("1.21 fabric 收藏"), QStringLiteral("0.16.9"),
                                         QStringLiteral("games recent"), QStringLiteral("我的整合包")}) {
                 search->setText(query);
@@ -174,9 +174,11 @@ int UiUiRefreshCheck(QApplication &app) {
                                ? pinList->item(0)->data(Qt::UserRole).toString()
                                : QString();
                 };
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
-                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
-                       "the pinyin fixture starts from the existing 最近 / 全部 · N sections");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id &&
+                           pinList->item(1)->data(Qt::UserRole).toString() == shenghuo.id &&
+                           pinList->item(2)->data(Qt::UserRole).toString() == shenghuoDigit.id,
+                       "the pinyin fixture lists all three instances directly");
                 // 全拼与首字母都只该命中「生活大冒险」那一条：数字 2 不被跳过，
                 // 否则「生活2大冒险」会被拼成同一条全拼 / 缩写，这里就该出两条。
                 expect(matchedId(QStringLiteral("shenghuodamaoxian")) == shenghuo.id,
@@ -197,12 +199,15 @@ int UiUiRefreshCheck(QApplication &app) {
                 pinSearch->setText(QStringLiteral("shdmx 1.21"));
                 expect(pinList->count() == 0, "a pinyin hit and another field's term still need every term");
                 pinSearch->setText(QString());
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
-                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
-                       "clearing the query restores the 最近 / 全部 · N sections");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id &&
+                           pinList->item(1)->data(Qt::UserRole).toString() == shenghuo.id &&
+                           pinList->item(2)->data(Qt::UserRole).toString() == shenghuoDigit.id,
+                       "clearing the query restores all three instances directly");
                 pinSearch->setText(QStringLiteral("   "));
-                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近"),
-                       "a whitespace-only query restores the sections too");
+                expect(pinList->count() == 3 &&
+                           pinList->item(0)->data(Qt::UserRole).toString() == instance.id,
+                       "a whitespace-only query keeps all three instances listed directly");
             }
             ui.closeHomeInstancePicker();
         }
@@ -874,6 +879,20 @@ int UiUiRefreshCheck(QApplication &app) {
         expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("launch") &&
                    launchButton->text() == QStringLiteral("启动游戏"),
                "the home button stays in launch action");
+        {
+            auto *favorite = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+            auto *recent = home->findChild<QWidget *>(QStringLiteral("homeQuickRecentSection"));
+            auto *favoritePlay = favorite ? favorite->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            auto *recentPlay = recent ? recent->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            ui.setHomeLaunchBlocked(true);
+            expect(ui.homeLaunchBlocked() && launchButton && !launchButton->isEnabled() &&
+                       favoritePlay && !favoritePlay->isEnabled() && recentPlay && !recentPlay->isEnabled(),
+                   "a running launch task disables the current launch button and both quick-play buttons");
+            ui.setHomeLaunchBlocked(false);
+            expect(!ui.homeLaunchBlocked() && launchButton && launchButton->isEnabled() &&
+                       favoritePlay && favoritePlay->isEnabled() && recentPlay && recentPlay->isEnabled(),
+                   "finishing the launch task restores the launch button and quick-play buttons");
+        }
         // 实例切换是浮在页上的毛玻璃弹层：开着时启动区一像素都不动，也不起换页那层幕布。
         ui.openHomeInstancePicker({}, {instance}, {}, {});
         settle();
@@ -962,8 +981,19 @@ int UiUiRefreshCheck(QApplication &app) {
                            third->toolTip().contains(QStringLiteral("NeoForge 1.21.11-pre1")),
                        "short and long quick cards share equal widths and keep their full labels in tooltips");
             }
+            ui.setHomeLaunchBlocked(true);
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
             ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
+            settle();
+            auto *blockedSection = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+            auto *blockedPlay = blockedSection
+                ? blockedSection->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
+            auto *blockedLaunch = home->findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
+            expect(blockedPlay && !blockedPlay->isEnabled() && blockedLaunch && !blockedLaunch->isEnabled(),
+                   "rebuilt quick cards keep their play buttons disabled while a launch task runs");
+            ui.setHomeLaunchBlocked(false);
+            expect(blockedPlay->isEnabled() && blockedLaunch->isEnabled(),
+                   "finishing the launch task restores rebuilt quick cards and the current launch button");
             settle();
         }
         // 实例带收起 / 展开：点箭头卡片排隐藏、页签留着，再点恢复；收起时点页签先展开再切过去。

@@ -81,6 +81,10 @@ int UiRowActionsChecks(const QString &instanceDisplayName, const QString &instan
             check(rowA >= 0 && rowOf(modB) >= 0 && rowOf(modC) >= 0 && list->count() == 3,
                   "U10R 前提：三条都列出来了（两条启用、一条禁用）",
                   QString::number(list->count()));
+            // 「详情」只对认得出资源的行有意义；先给甲一条身份，下面验的才是
+            // 「悬停才露出」而不是「没资源时也露一颗按不动的空按钮」。
+            check(page->setResourceForPath(modA, QStringLiteral("甲的资源")),
+                  "U10R 前提：甲.jar 认出来了，行尾「详情」有信息可开");
 
             // ---- ① 行尾三格的次序：`[详情][开关][删除]` ----
             // 行是代理画的：三格的位置由 rowGeometry() 给（paint 和点击命中认同一份）。
@@ -98,6 +102,7 @@ int UiRowActionsChecks(const QString &instanceDisplayName, const QString &instan
                       .arg(remove != nullptr ? remove->geometry().x() : -1));
 
             // ---- ② 「详情」只在鼠标悬停这一行时露着 ----
+            page->list()->clearFocus();
             page->hoverRow(-1);
             check(detail != nullptr && !detail->isShown(),
                   "★★ U10R 一进来那一格是**藏着的**（用户原话「详情只在悬停时显现」）");

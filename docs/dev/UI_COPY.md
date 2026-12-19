@@ -39,7 +39,7 @@
 
 - **规范**：单句陈述句，一句不超过 30 个汉字，句末统一加全角句号「。」。
 - **准入标准**（满足以下三条之一方可保留，其余一律删除）：
-  1. **标签本身无法说清语义**（如「10 秒内再次启动同一实例时询问」）；
+  1. **标签本身无法说清语义**（如「再次启动同一实例时询问」）；
   2. **具有不可逆后果或隐蔽副作用**（如「导出不含图片，仅保存路径。」「关闭后仍写入日志文件。」）；
   3. **说明功能当前不可用的客观原因**（如「亚克力、云母材质仅支持 Windows 11。」）。
 - **处理方式**：
@@ -135,6 +135,7 @@
 | 游戏目录 / 实例目录 / 数据目录 | Game directory / Instance folder / Data directory | 「文件夹」泛指写 folder；界面不再用「游戏文件夹」 |
 | 下载源 / 优先官方源 / 镜像 | Download source / Official first / Mirror | |
 | 任务中心 / 后台任务 | Task center / Background tasks | |
+| 无任务 / %1 个任务需要处理 | No tasks / Needs attention: %1 | 轨底运行状态与任务中心摘要 |
 | 预设 / 模组预设 | Preset / Mod preset | |
 | 前置（前置模组、依赖）| Dependency / Dependencies | required mod 也可 |
 | 启用 / 禁用 | Enable / Disable；状态 Enabled / Disabled | |

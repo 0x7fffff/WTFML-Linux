@@ -652,7 +652,8 @@ QString chipStyleSheet(const QPalette &palette);
 /// chip 的盒子（边、圆角、内边距、高度）那半截 QSS 声明，不带选择器、不带颜色。
 /// `chipStyleSheet()` 和自己配色的筛选片（游戏日志窗按级别上色的五档）共用这一份。
 /// 外高 = `actionHeight()`：和同排的普通按钮一样高，看得见的底和输入框上下齐平。
-QString chipBoxQss();
+/// @param radius 圆角；默认半高（胶囊），日志筛选片传 `buttonRadius()` 得圆角矩形。
+QString chipBoxQss(int radius = actionHeight() / 2);
 
 /// 摆成 chip 的那几件**和颜色无关**的事：固定高 `actionHeight()`、焦点环圆角、横竖不拉伸、
 /// 图标档（让全局 `min-height` 别顶它）、属性 `wtfmlChip`（巡检认它）。颜色由调用方挂。

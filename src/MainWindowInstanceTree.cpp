@@ -343,7 +343,6 @@ InstanceFilter::Query MainWindow::instanceFilterQuery() const {
     } else if (modded && !vanilla) {
         query.kind = InstanceFilter::Kind::Modded;
     }
-    query.updatableOnly = checked(MainWindowUI::InstanceFilterButton::Updatable);
     query.recentOnly = checked(MainWindowUI::InstanceFilterButton::Recent);
     return query;
 }
@@ -362,11 +361,7 @@ InstanceFilter::Facts MainWindow::instanceFilterFacts(const VersionDisplayParts 
                       : InstanceFilter::textsFor(part, loaderName, loaderVersion,
                                                  m_versionManager->instanceDisplayGameVersion(part.id));
     facts.hasLoader = !loaderName.isEmpty();
-    // 「可更新」认的是**实例设置里那趟检查**的结果（键在不在 = 查过没有，见
-    // m_instanceOutdatedPaths 那段）。没查过的实例在这一档里筛不出来 —— 那是对的，
-    // 谁也没说过它有更新。
-    facts.updatable = !m_instanceOutdatedPaths.value(part.id).isEmpty();
-    // 「最近运行」认的是启动账本（`wtfml.history`，跟着当前游戏文件夹走）。账本只留最近
+    // 「最近运行」认的是启动账本（`wtfml.history`，跨游戏文件夹共用）。账本只留最近
     // 二十来条 ⇒ 很久没玩过的实例会从这一档里掉出去，口径写在那一颗的 tooltip 里。
     for (const LaunchHistory::Record &record : m_launchHistory->records()) {
         if (record.instanceId == part.id) {

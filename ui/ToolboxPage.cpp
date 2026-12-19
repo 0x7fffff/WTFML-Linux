@@ -29,6 +29,7 @@
 #include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QButtonGroup>
 #include <QListWidget>
 #include <QListView>
 #include <QStandardItemModel>
@@ -324,7 +325,8 @@ constexpr int kFormLabelWidth = 72;
 /// 信标页光柱配色那一块（玻璃清单 + 光柱示意）的高度。
 constexpr int kBeamBodyHeight = 160;
 /// 旗帜页旗面预览与图层清单的高度（六行清单刚好放下）。
-constexpr int kBannerBodyHeight = 196;
+constexpr int kBannerPreviewHeight = 88;
+constexpr int kPaletteColumns = 8;
 
 /// 面板左上那一行小标题（次要色、比正文小一档）。
 QLabel *makePanelCaption(QWidget *parent, const QString &text) {
@@ -528,6 +530,44 @@ private:
     int m_threshold;
 };
 
+/// 酿造药水下拉框排成两列（#409）：弹层宽度跟随下拉框本身，所以格子宽按
+/// 「现有宽度正好容纳两列」算；太窄放不下一列最宽项时退回一列。窗口宽度变化时重算。
+void updateBrewingPotionGrid(QComboBox *combo) {
+    if (combo == nullptr) return;
+    auto *view = qobject_cast<QListView *>(combo->view());
+    if (view == nullptr) return;
+    const QFontMetrics metrics = view->fontMetrics();
+    int widest = 0;
+    for (int i = 0; i < combo->count(); ++i) {
+        widest = qMax(widest, metrics.horizontalAdvance(combo->itemText(i)));
+    }
+    // 弹层视口比下拉框本体略窄；留出几像素余量，两列宽度才不会被挤回一列。
+    const int usable = qMax(0, combo->width() - 10);
+    const int cellWidth = qMax(widest + 32, usable / 2);
+    const int cellHeight = qMax(24, metrics.height() + 12);
+    const QSize wanted(cellWidth, cellHeight);
+    if (view->gridSize() != wanted) view->setGridSize(wanted);
+}
+
+class BrewingPotionGridUpdater final : public QObject {
+public:
+    explicit BrewingPotionGridUpdater(QComboBox *combo) : QObject(combo), m_combo(combo) {
+        combo->installEventFilter(this);
+        updateBrewingPotionGrid(combo);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_combo && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+            updateBrewingPotionGrid(m_combo);
+        }
+        return false;
+    }
+
+private:
+    QComboBox *m_combo;
+};
+
 /// 输入区：左边一列标签定宽，后面是控件；一行放一对或两对（标签, 控件）。
 struct FormGrid {
     QGridLayout *grid = new QGridLayout;
@@ -603,16 +643,6 @@ struct FormGrid {
 };
 
 /// 一行按钮：左边主要的一组，右边次要的一组（中间留空）。
-QHBoxLayout *makeButtonRow(const QList<QWidget *> &left, const QList<QWidget *> &right = {}) {
-    auto *row = new QHBoxLayout;
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    for (QWidget *w : left) row->addWidget(w);
-    row->addStretch(1);
-    for (QWidget *w : right) row->addWidget(w);
-    return row;
-}
-
 /// 结果区：一块柔和面板，左上小标题、右上「复制」小钮；里面先一行结论（大字），再是细项。
 /// headline 的 objectName 就是原来那个结果标签的名字（复制钮 = 名字 + "Copy"，细项 = 名字 + "Detail"）。
 struct ResultBox {
@@ -747,10 +777,10 @@ QPixmap framedPreview(const QImage &image, const QSize &size, qreal dpr, Qt::Tra
     return out;
 }
 
-/// 光柱示意：透明底上一根圆角光柱，从下往上按段着色，外面描一圈极淡的细边。
-/// 没放玻璃时是白光柱 —— 画成半透明的白，摆在柔和底台上，不在浅色底上留一块纯白。
-void paintBeamPreview(QLabel *preview, const QList<QColor> &segments) {
-    preview->setProperty("beamSegments", QVariant::fromValue(segments));  // 换主题时照原样重画
+/// 光柱示意：顶部是天空，底部是信标；上方 40% 是最终色，下方 60% 均分给用户放的玻璃。
+void paintBeamPreview(QLabel *preview, const QColor &finalColor, const QList<QColor> &layers) {
+    preview->setProperty("beamFinalColor", finalColor);
+    preview->setProperty("beamLayerColors", QVariant::fromValue(layers));
     const QSize size = preview->size();
     const qreal dpr = preview->devicePixelRatioF();
     QPixmap image((QSizeF(size) * dpr).toSize());
@@ -758,19 +788,46 @@ void paintBeamPreview(QLabel *preview, const QList<QColor> &segments) {
     image.fill(Qt::transparent);
     QPainter painter(&image);
     paintPreviewStage(painter, size);
-    const QRectF column((size.width() - 22) / 2.0, 12.5, 22, size.height() - 25);
+
+    QFont labelFont = preview->font();
+    labelFont.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
+    painter.setFont(labelFont);
+    const QFontMetrics metrics(labelFont);
+    const qreal labelHeight = metrics.height() + 2;
+    const qreal top = labelHeight + 2;
+    const qreal bottom = size.height() - labelHeight - 2;
+    const QRectF column((size.width() - 22) / 2.0, top, 22, qMax<qreal>(0, bottom - top));
     QPainterPath shape;
     shape.addRoundedRect(column, 7, 7);
     painter.save();
     painter.setClipPath(shape);
-    const int count = qMax(1, int(segments.size()));
-    for (int i = 0; i < count; ++i) {
-        const qreal top = column.bottom() - (i + 1) * column.height() / count;
-        const qreal bottom = column.bottom() - i * column.height() / count;
-        painter.fillRect(QRectF(column.left(), top, column.width(), bottom - top),
-                         segments.isEmpty() ? QColor(255, 255, 255, 170) : segments[i]);
+    const QColor color = finalColor.isValid() ? finalColor : QColor(Qt::white);
+    if (layers.isEmpty()) {
+        // 没放玻璃时仍是白光柱。
+        QColor light = color;
+        light.setAlpha(170);
+        painter.fillRect(column, light);
+    } else {
+        const qreal finalTop = column.top();
+        const qreal finalBottom = column.top() + column.height() * 0.4;
+        painter.fillRect(QRectF(column.left(), finalTop, column.width(), finalBottom - finalTop), color);
+        const qreal layerHeight = column.height() * 0.6 / layers.size();
+        for (int i = 0; i < layers.size(); ++i) {
+            const qreal segmentTop = finalBottom + i * layerHeight;
+            painter.fillRect(QRectF(column.left(), segmentTop, column.width(), layerHeight),
+                             layers.at(i));
+        }
     }
     painter.restore();
+
+    QColor ink = Theme::tokens().secondary;
+    painter.setPen(ink);
+    painter.drawText(QRectF(0, 0, size.width(), labelHeight),
+                     Qt::AlignHCenter | Qt::AlignTop,
+                     QCoreApplication::translate("ToolboxPage", "天空"));
+    painter.drawText(QRectF(0, size.height() - labelHeight, size.width(), labelHeight),
+                     Qt::AlignHCenter | Qt::AlignBottom,
+                     QCoreApplication::translate("ToolboxPage", "信标"));
     QColor edge = Theme::tokens().text;
     edge.setAlpha(46);
     painter.setPen(QPen(edge, 1.0));
@@ -1978,8 +2035,10 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
         old->hide();
         old->deleteLater();
     }
-    // 两排：「颜色」一排十六颗圆色点，「格式」一排文字 chip（粗体 / 斜体 …… / 复位）。
-    auto *colorRow = new FlowLayout(2, 2);
+    auto *colorRow = new QGridLayout;
+    colorRow->setSpacing(2);
+    colorRow->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    int colorIndex = 0;
     auto *styleRow = new FlowLayout(6, 6);
     for (const PaletteEntry &entry : entries) {
         auto *button = new QPushButton(m_textPaletteRow);
@@ -2011,7 +2070,8 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
             button->setIconSize(QSize(24, 24));
             button->setStyleSheet(QStringLiteral(
                 "QPushButton { padding: 0px; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }"));
-            colorRow->addWidget(button);
+            colorRow->addWidget(button, colorIndex / kPaletteColumns, colorIndex % kPaletteColumns);
+            ++colorIndex;
         } else {
             // 格式码那一颗：它没有"自己的色"，就按普通 chip 画，字写它的意思。
             Theme::markChipButton(button);
@@ -2606,7 +2666,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     m_beaconFrom->setRange(0, 4);
     m_beaconFrom->setValue(0);
     m_beaconFrom->setSuffix(QCoreApplication::translate("ToolboxPage", " 级"));
-    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "未搭建"));  // 0 = 还没搭
+    m_beaconFrom->setSpecialValueText(QCoreApplication::translate("ToolboxPage", "无"));  // 0 = 还没搭
     m_beaconLevel = new QSpinBox(panel);
     m_beaconLevel->setObjectName(beaconLevelSpinName());
     m_beaconLevel->setRange(1, 4);
@@ -2654,13 +2714,21 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     beamHead->setContentsMargins(0, 0, 0, 0);
     beamHead->setSpacing(4);
     beamHead->addWidget(makePanelCaption(beamCard, QCoreApplication::translate("ToolboxPage", "光柱配色 "
-                                                                                              "· 自下而上")));
+                                                                                              "· 自上而下")));
     beamHead->addStretch(1);
     beamCard->box()->addLayout(beamHead);
 
-    auto *glassColor = new QComboBox(beamCard);
-    glassColor->setObjectName(QStringLiteral("beamGlassColor"));
-    glassColor->setMinimumWidth(110);
+    auto *beamPalette = new QWidget(beamCard);
+    beamPalette->setObjectName(QStringLiteral("beamGlassPalette"));
+    m_beamPalette = new QGridLayout(beamPalette);
+    m_beamPalette->setContentsMargins(0, 0, 0, 0);
+    m_beamPalette->setSpacing(3);
+    m_beamPalette->setAlignment(Qt::AlignLeft);
+    m_beamSwatchButtons = new QButtonGroup(beamPalette);
+    connect(m_beamSwatchButtons, &QButtonGroup::idClicked, this, [this](int color) {
+        m_beamColor = color;
+        syncBeamPalette();
+    });
     auto *glassAdd = makeGlyphButton(beamCard, QStringLiteral("beamGlassAdd"), Glyph::Plus,
                                      QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"));
     auto *glassList = new QListWidget(beamCard);
@@ -2670,14 +2738,16 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     glassList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; }"
                                             "QListWidget::item { padding: 3px 6px; border-radius: 6px; }"));
     AutoHeight::install(glassList, kBeamBodyHeight);  // 与旁边光柱预览同高起步
-    // 上移 / 下移 / 删除：一组小图标钮，靠右挨着「添加」那一行。
+    // 上移 / 下移 / 删除：一组小图标钮，和卡片标题放在同一行，省出列表高度。
     const QList<QPair<Glyph, QString>> actions{{Glyph::Up, QCoreApplication::translate("ToolboxPage", "上移")},
                                                {Glyph::Down, QCoreApplication::translate("ToolboxPage", "下移")},
                                                {Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除")}};
     QList<QWidget *> group;
     const auto recalculate = [this, glassList] {
+        // 清单和右侧光柱都按「天空在上、信标在下」显示；计算仍按实际从信标往上的顺序。
         QList<int> colors;
-        for (int i = 0; i < glassList->count(); ++i) colors.append(glassList->item(i)->data(Qt::UserRole).toInt());
+        for (int i = glassList->count() - 1; i >= 0; --i)
+            colors.append(glassList->item(i)->data(Qt::UserRole).toInt());
         emit beamRequested(colors);
     };
     for (int action = 0; action < 3; ++action) {
@@ -2695,7 +2765,16 @@ QWidget *ToolboxPage::buildBeaconPanel() {
             recalculate();
         });
     }
-    beamCard->box()->addLayout(makeButtonRow({glassColor, glassAdd}, group));
+    auto *paletteRow = new QHBoxLayout;
+    paletteRow->setContentsMargins(0, 0, 0, 0);
+    paletteRow->setSpacing(10);
+    paletteRow->addWidget(beamPalette);
+    paletteRow->addStretch(1);
+    m_beamColorName = makeMutedLabel(beamCard);
+    paletteRow->addWidget(m_beamColorName);
+    paletteRow->addWidget(glassAdd);
+    beamCard->box()->addLayout(paletteRow);
+    for (QWidget *button : group) beamHead->addWidget(button);
 
     auto *glassBody = new QHBoxLayout;
     glassBody->setContentsMargins(0, 0, 0, 0);
@@ -2728,14 +2807,19 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     new NarrowFlip(panel, body, 640);
     layout->addStretch(1);
 
-    connect(glassAdd, &QPushButton::clicked, this, [glassList, glassColor, recalculate] {
-        if (glassList->count() >= 64 || glassColor->currentIndex() < 0) return;
-        auto *item = new QListWidgetItem(glassColor->currentText() + QCoreApplication::translate("ToolboxPage", "玻璃"), glassList);
-        item->setData(Qt::UserRole, glassColor->currentIndex());
+    connect(glassAdd, &QPushButton::clicked, this, [this, glassList, recalculate] {
+        if (glassList->count() >= 64 || m_beamColor < 0 || m_beamColor >= m_beamColorNames.size()) return;
+        auto *item = new QListWidgetItem(m_beamColorNames.at(m_beamColor) + QCoreApplication::translate("ToolboxPage", "玻璃"));
+        item->setData(Qt::UserRole, m_beamColor);
+        item->setIcon(colorDotIcon(m_beamSwatches.value(m_beamColor)));
+        glassList->insertItem(0, item);
         glassList->setCurrentItem(item); recalculate();
     });
-    paintBeamPreview(beam, {});
-    Theme::follow(beam, [beam] { paintBeamPreview(beam, beam->property("beamSegments").value<QList<QColor>>()); });
+    paintBeamPreview(beam, QColor(Qt::white), {});
+    Theme::follow(beam, [beam] {
+        paintBeamPreview(beam, beam->property("beamFinalColor").value<QColor>(),
+                         beam->property("beamLayerColors").value<QList<QColor>>());
+    });
 
     const auto emitNow = [this]() {
         emit beaconRequested(m_beaconFrom->value(), m_beaconLevel->value(),
@@ -2748,21 +2832,59 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     return panel;
 }
 
-void ToolboxPage::setBeamColors(const QStringList &names) {
-    auto *combo = findChild<QComboBox *>(QStringLiteral("beamGlassColor"));
-    if (combo != nullptr) { combo->clear(); combo->addItems(names); }
+void ToolboxPage::syncBeamPalette() {
+    if (m_beamSwatchButtons != nullptr) {
+        if (auto *swatch = m_beamSwatchButtons->button(m_beamColor)) swatch->setChecked(true);
+    }
+    if (m_beamColorName != nullptr) m_beamColorName->setText(m_beamColorNames.value(m_beamColor));
+}
+
+void ToolboxPage::setBeamColors(const QStringList &names, const QList<QColor> &swatches) {
+    if (m_beamPalette == nullptr) return;
+    while (auto *entry = m_beamPalette->takeAt(0)) {
+        delete entry->widget();
+        delete entry;
+    }
+    m_beamColorNames = names;
+    m_beamSwatches = swatches;
+    m_beamColor = qBound(0, m_beamColor, qMax(0, int(names.size()) - 1));
+    for (int i = 0; i < names.size(); ++i) {
+        auto *button = new QPushButton;
+        button->setProperty("beamColorIndex", i);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        button->setAccessibleName(names.at(i));
+        button->setToolTip(names.at(i));
+        Theme::markButton(button, Theme::ButtonKind::Ghost);
+        button->setProperty("wtfmlRingRadius", 7);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { padding: 0; border: 1px solid transparent; border-radius: 7px; }"
+            "QPushButton:checked { background: palette(highlight); border-color: palette(link); }"));
+        button->setFixedSize(30, 30);
+        button->setIconSize(QSize(18, 18));
+        const QIcon swatch = colorDotIcon(swatches.value(i));
+        if (swatch.isNull()) button->setText(QString::number(i + 1));
+        else button->setIcon(swatch);
+        m_beamSwatchButtons->addButton(button, i);
+        m_beamPalette->addWidget(button, i / kPaletteColumns, i % kPaletteColumns);
+    }
+    syncBeamPalette();
 }
 
 void ToolboxPage::setBeamLayers(const QList<int> &colors) {
     auto *list = findChild<QListWidget *>(QStringLiteral("beamGlassList"));
-    auto *combo = findChild<QComboBox *>(QStringLiteral("beamGlassColor"));
+    if (list == nullptr) return;
     list->clear();
     for (int color : colors.mid(0, 64)) {
-        if (color < 0 || color >= combo->count()) continue;
-        auto *item = new QListWidgetItem(combo->itemText(color) + QCoreApplication::translate("ToolboxPage", "玻璃"), list);
+        if (color < 0 || color >= m_beamColorNames.size()) continue;
+        auto *item = new QListWidgetItem(m_beamColorNames.value(color) +
+                                         QCoreApplication::translate("ToolboxPage", "玻璃"), list);
         item->setData(Qt::UserRole, color);
+        item->setIcon(colorDotIcon(m_beamSwatches.value(color)));
     }
-    emit beamRequested(colors.mid(0, 64));
+    QList<int> calculationOrder = colors.mid(0, 64);
+    std::reverse(calculationOrder.begin(), calculationOrder.end());
+    emit beamRequested(calculationOrder);
 }
 void ToolboxPage::setBeamResult(const QList<QColor> &segments, const QString &report) {
     auto *label = findChild<QLabel *>(QStringLiteral("beamColorReport"));
@@ -2775,11 +2897,18 @@ void ToolboxPage::setBeamResult(const QList<QColor> &segments, const QString &re
         label->setToolTip(report);
         updateResultCopy(label, report);
     }
+    QList<QColor> layers;
     if (auto *list = findChild<QListWidget *>(QStringLiteral("beamGlassList"))) {
-        for (int i = 0; i < list->count(); ++i)
-            list->item(i)->setIcon(i < segments.size() ? colorDotIcon(segments.at(i)) : QIcon());
+        for (int i = 0; i < list->count(); ++i) {
+            const int color = list->item(i)->data(Qt::UserRole).toInt();
+            const QColor swatch = m_beamSwatches.value(color);
+            list->item(i)->setIcon(colorDotIcon(swatch));
+            if (swatch.isValid()) layers.append(swatch);
+        }
     }
-    if (auto *preview = findChild<QLabel *>(QStringLiteral("beamColorPreview"))) paintBeamPreview(preview, segments);
+    const QColor finalColor = segments.isEmpty() ? QColor(Qt::white) : segments.constLast();
+    if (auto *preview = findChild<QLabel *>(QStringLiteral("beamColorPreview")))
+        paintBeamPreview(preview, finalColor, layers);
 }
 
 void ToolboxPage::setBeaconMaterials(const QStringList &names) {
@@ -2836,10 +2965,18 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     layout->setSpacing(8);
 
 
-    // 输入区拆成三行：做什么（药水 / 形态）、做多少（瓶数 / 目标版本）、加料（两个开关）。
+    // 输入区拆成三行：做什么（药水 / 形态）、做多少（瓶数）、加料（两个开关）。
     FormGrid form(panel);
     m_brewingPotion = new QComboBox(panel);
     m_brewingPotion->setObjectName(brewingPotionComboName());
+    // 19 种药水排成两列（#409）：弹层左到右、满两列换行，不用一路滑到底。
+    auto *potionView = new QListView(m_brewingPotion);
+    potionView->setFlow(QListView::LeftToRight);
+    potionView->setWrapping(true);
+    potionView->setUniformItemSizes(true);
+    potionView->setResizeMode(QListView::Adjust);
+    m_brewingPotion->setView(potionView);
+    new BrewingPotionGridUpdater(m_brewingPotion);
     m_brewingForm = new QComboBox(panel);
     m_brewingForm->setObjectName(brewingFormComboName());
     form.add(QCoreApplication::translate("ToolboxPage", "目标药水"), m_brewingPotion, QCoreApplication::translate("ToolboxPage", "形态"), m_brewingForm);
@@ -2854,12 +2991,9 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     };
     setBottlesSuffix(m_brewingBottles->maximum());
     QObject::connect(m_brewingBottles, &QSpinBox::valueChanged, m_brewingBottles, setBottlesSuffix);
-    auto *version = new QComboBox(panel);
-    version->setObjectName(brewingVersionComboName());
     QWidget *brewingBottlesField = makeNumberField(panel, m_brewingBottles, true, 72);
     setBottlesSuffix(m_brewingBottles->value());
-    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), brewingBottlesField,
-             QCoreApplication::translate("ToolboxPage", "目标版本"), version);
+    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), brewingBottlesField);
 
     m_brewingExtended = new QCheckBox(QCoreApplication::translate("ToolboxPage", "延时（红石）"), panel);
     m_brewingExtended->setObjectName(brewingExtendedName());
@@ -2886,7 +3020,6 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     connect(m_brewingForm, &QComboBox::currentIndexChanged, this,
             [emitNow](int) { emitNow(); });
     connect(m_brewingBottles, &QSpinBox::valueChanged, this, [emitNow](int) { emitNow(); });
-    connect(version, &QComboBox::currentIndexChanged, this, [emitNow](int) { emitNow(); });
     return panel;
 }
 
@@ -2898,6 +3031,7 @@ void ToolboxPage::setBrewingPotions(const QStringList &names) {
     const QSignalBlocker blocker(m_brewingPotion);
     m_brewingPotion->clear();
     m_brewingPotion->addItems(names);
+    updateBrewingPotionGrid(m_brewingPotion);
 }
 
 void ToolboxPage::setBrewingForms(const QStringList &names) {
@@ -2907,23 +3041,6 @@ void ToolboxPage::setBrewingForms(const QStringList &names) {
     const QSignalBlocker blocker(m_brewingForm);
     m_brewingForm->clear();
     m_brewingForm->addItems(names);
-}
-
-void ToolboxPage::setBrewingVersions(const QStringList &versions) {
-    auto *combo = findChild<QComboBox *>(brewingVersionComboName());
-    if (combo == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    for (const auto &version : versions) {
-        combo->addItem(version.isEmpty() ? QCoreApplication::translate("ToolboxPage", "不限版本") : version, version);
-    }
-}
-
-QString ToolboxPage::brewingVersion() const {
-    const auto *combo = findChild<QComboBox *>(brewingVersionComboName());
-    return combo != nullptr ? combo->currentData().toString() : QString();
 }
 
 void ToolboxPage::setBrewingResult(const QString &text) {
@@ -2963,52 +3080,156 @@ QWidget *ToolboxPage::buildBannerPanel() {
     layout->setSpacing(8);
 
 
-    // ---------- 输入区：一行 —— 版本、底色，右边保存 / 载入 ----------
-    FormGrid form(panel);
+    auto *toolbar = new FlowLayout(10, 6);
     auto *version = new QComboBox(panel);
     version->setObjectName(QStringLiteral("bannerGameVersion"));
     version->setMinimumWidth(140);
-    m_bannerBase = new QComboBox(panel);
-    m_bannerBase->setObjectName(bannerBaseComboName());
-    m_bannerBase->setMinimumWidth(120);
-    // 版本与底色是一排（放不下就折行），保存 / 载入靠右。
-    auto *baseGroup = new QWidget(panel);
-    auto *baseGroupRow = new QHBoxLayout(baseGroup);
-    baseGroupRow->setContentsMargins(0, 0, 0, 0);
-    baseGroupRow->setSpacing(10);
-    baseGroupRow->addWidget(form.label(QCoreApplication::translate("ToolboxPage", "底色")));
-    baseGroupRow->addWidget(m_bannerBase);
-    auto *versionFlow = new FlowLayout(16, 8);
-    versionFlow->addWidget(version);
-    versionFlow->addWidget(baseGroup);
-    auto *versionLine = new QHBoxLayout;
-    versionLine->setContentsMargins(0, 0, 0, 0);
-    versionLine->setSpacing(10);
-    versionLine->addLayout(versionFlow, 1);
-    QLabel *versionLabel = form.label(QCoreApplication::translate("ToolboxPage", "目标版本"));
-    versionLabel->setContentsMargins(0, 8, 0, 0);  // 与第一行下拉框的文字对齐
-    form.grid->addWidget(versionLabel, 0, 0, Qt::AlignTop);
-    form.grid->addLayout(versionLine, 0, 1, 1, 4);
+    toolbar->addWidget(makePanelCaption(panel, tr("目标版本")));
+    toolbar->addWidget(version);
     for (bool save : {true, false}) {
-        auto *button = new QPushButton(save ? QCoreApplication::translate("ToolboxPage", "保存设计…") : QCoreApplication::translate("ToolboxPage", "载入设计…"), panel);
+        auto *button = new QPushButton(save ? tr("保存设计…") : tr("载入设计…"), panel);
         button->setObjectName(save ? QStringLiteral("bannerSaveDesign") : QStringLiteral("bannerLoadDesign"));
-        button->setToolTip(save ? QCoreApplication::translate("ToolboxPage", "保存 / 导出旗帜设计") : QCoreApplication::translate("ToolboxPage", "载入 / 导入旗帜设计"));
         button->setAutoDefault(false);
         Theme::markButton(button, Theme::ButtonKind::Ghost);
-        versionLine->addWidget(button, 0, Qt::AlignTop);
+        toolbar->addWidget(button);
         connect(button, &QPushButton::clicked, this, [this, save] {
             if (save) emit bannerSaveRequested(); else emit bannerLoadRequested();
         });
     }
     connect(version, &QComboBox::currentIndexChanged, this, [this] { emitBannerNow(); });
-    layout->addLayout(form.grid);
+    layout->addLayout(toolbar);
 
-    // ---------- 下半：左边图层卡（选图案 + 颜色 → 加一层；旗面预览在左、清单在右），右边结果卡（分段看步骤 / 材料 / 指令） ----------
     auto *body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(14);
+    auto *editor = new SoftPanel(panel);
+    editor->box()->setSpacing(6);
+    editor->box()->addWidget(makePanelCaption(editor, tr("纹样")));
+    m_bannerPattern = new QListWidget(editor);
+    m_bannerPattern->setObjectName(bannerPatternGridName());
+    m_bannerPattern->setAccessibleName(tr("纹样"));
+    m_bannerPattern->setViewMode(QListView::IconMode);
+    m_bannerPattern->setResizeMode(QListView::Adjust);
+    m_bannerPattern->setMovement(QListView::Static);
+    m_bannerPattern->setWrapping(true);
+    m_bannerPattern->setGridSize(QSize(66, 54));
+    m_bannerPattern->setIconSize(QSize(23, 42));
+    m_bannerPattern->setFixedHeight(170);
+    m_bannerPattern->setFrameShape(QFrame::NoFrame);
+    m_bannerPattern->setStyleSheet(QStringLiteral(
+        "QListWidget { background: transparent; }"
+        "QListWidget::item { background: palette(button); border-radius: 6px; }"
+        "QListWidget::item:hover { background: palette(midlight); }"
+        "QListWidget::item:selected { background: palette(highlight); color: palette(text); }"));
+    m_bannerPattern->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_bannerPattern->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    editor->box()->addWidget(m_bannerPattern);
+    const auto updateDraft = [this] {
+        m_bannerDraftPending = true;
+        syncBannerAdd();
+        emit bannerDraftChanged();
+    };
+    connect(m_bannerPattern, &QListWidget::currentRowChanged, this, updateDraft);
+    connect(m_bannerPattern, &QListWidget::itemClicked, this, [this, updateDraft] {
+        if (!m_bannerDraftPending) updateDraft();
+    });
 
-    auto *layerCard = new SoftPanel(panel);
+    auto *paletteHeading = new QHBoxLayout;
+    auto *modes = new QWidget(editor);
+    auto *modeLayout = new QHBoxLayout(modes);
+    modeLayout->setContentsMargins(3, 3, 3, 3);
+    modeLayout->setSpacing(2);
+    auto *layerMode = new QPushButton(tr("纹样颜色"), modes);
+    m_bannerBaseMode = new QPushButton(tr("旗帜底色"), modes);
+    m_bannerBaseMode->setObjectName(QStringLiteral("bannerBaseMode"));
+    modeLayout->addWidget(layerMode);
+    modeLayout->addWidget(m_bannerBaseMode);
+    Theme::markSegmented(modes, {layerMode, m_bannerBaseMode});
+    layerMode->setChecked(true);
+    for (auto *mode : {layerMode, m_bannerBaseMode}) {
+        connect(mode, &QPushButton::clicked, this, [this] {
+            syncBannerPalette();
+            syncBannerAdd();
+            emit bannerDraftChanged();
+        });
+    }
+    paletteHeading->addWidget(modes);
+    paletteHeading->addStretch();
+    m_bannerColorName = makeMutedLabel(editor);
+    paletteHeading->addWidget(m_bannerColorName);
+    editor->box()->addLayout(paletteHeading);
+
+    auto *palette = new QWidget(editor);
+    palette->setObjectName(bannerPaletteName());
+    m_bannerPalette = new QGridLayout(palette);
+    m_bannerPalette->setContentsMargins(0, 0, 0, 0);
+    m_bannerPalette->setSpacing(3);
+    m_bannerPalette->setAlignment(Qt::AlignLeft);
+    m_bannerSwatchButtons = new QButtonGroup(palette);
+    connect(m_bannerSwatchButtons, &QButtonGroup::idClicked, this, [this, updateDraft](int color) {
+        if (m_bannerBaseMode->isChecked()) {
+            m_bannerBaseColor = color;
+            syncBannerPalette();
+            emitBannerNow();
+        } else {
+            m_bannerLayerColor = color;
+            syncBannerPalette();
+            updateDraft();
+        }
+    });
+    auto *paletteActions = new QHBoxLayout;
+    paletteActions->setContentsMargins(0, 0, 0, 0);
+    paletteActions->setSpacing(12);
+    paletteActions->addWidget(palette);
+    paletteActions->addStretch(1);
+    m_bannerAdd = new QPushButton(tr("添加一层"), editor);
+    m_bannerAdd->setObjectName(bannerAddName());
+    m_bannerAdd->setAutoDefault(false);
+    Theme::markButton(m_bannerAdd, Theme::ButtonKind::Primary);
+    paletteActions->addWidget(m_bannerAdd);
+    editor->box()->addLayout(paletteActions);
+    body->addWidget(editor, 3, Qt::AlignTop);
+
+    ResultBox result = makeResultBox(panel, tr("旗帜预览"), bannerResultName(), false);
+    auto *layerCard = result.card;
+    layerCard->box()->setSpacing(6);
+    m_bannerResult = result.headline;
+    m_bannerPreviewTitle = makeMutedLabel(layerCard);
+    result.head->addWidget(m_bannerPreviewTitle);
+    m_bannerCopy = makeGlyphButton(layerCard, QStringLiteral("toolboxBannerCopy"), Glyph::Copy,
+                                  tr("复制 /give 指令（写法随目标版本变化）"), tr("复制指令"));
+    m_bannerCopy->setEnabled(false);
+    result.head->addWidget(m_bannerCopy);
+    connect(m_bannerCopy, &QPushButton::clicked, this, [this] { copyToClipboard(m_bannerCommand); });
+
+    auto *bannerPreview = new QLabel(layerCard);
+    bannerPreview->setObjectName(QStringLiteral("bannerVisualPreview"));
+    bannerPreview->setFixedSize(92, kBannerPreviewHeight);
+    bannerPreview->setAlignment(Qt::AlignCenter);
+    bannerPreview->setPixmap(framedPreview(QImage(), bannerPreview->size(), bannerPreview->devicePixelRatioF()));
+    Theme::follow(bannerPreview, [bannerPreview] {
+        bannerPreview->setPixmap(framedPreview(bannerPreview->property("bannerImage").value<QImage>(),
+                                               bannerPreview->size(), bannerPreview->devicePixelRatioF()));
+    });
+    auto *previewRow = new QHBoxLayout;
+    previewRow->setSpacing(10);
+    previewRow->addWidget(bannerPreview, 0, Qt::AlignVCenter);
+    auto *textureActions = new QVBoxLayout;
+    textureActions->setSpacing(3);
+    auto *bannerNotice = makeMutedLabel(layerCard, QStringLiteral("bannerVisualNotice"));
+    bannerNotice->setText(tr("加载游戏贴图后显示预览"));
+    bannerNotice->setMinimumWidth(0);
+    bannerNotice->setTextFormat(Qt::PlainText);
+    textureActions->addWidget(bannerNotice);
+    auto *loadTextures = new QPushButton(tr("加载贴图…"), layerCard);
+    loadTextures->setObjectName(QStringLiteral("bannerLoadTextures"));
+    loadTextures->setToolTip(tr("加载游戏 JAR / 资源包贴图"));
+    loadTextures->setAutoDefault(false);
+    Theme::markButton(loadTextures, Theme::ButtonKind::Ghost);
+    textureActions->addWidget(loadTextures, 0, Qt::AlignLeft);
+    previewRow->addLayout(textureActions, 1);
+    layerCard->box()->addLayout(previewRow);
+    connect(loadTextures, &QPushButton::clicked, this, &ToolboxPage::bannerTexturesRequested);
+
     auto *layerHead = new QHBoxLayout;
     layerHead->setContentsMargins(0, 0, 0, 0);
     layerHead->setSpacing(2);
@@ -3023,38 +3244,6 @@ QWidget *ToolboxPage::buildBannerPanel() {
     for (QPushButton *button : {m_bannerUp, m_bannerDown, m_bannerRemove, m_bannerUndo}) layerHead->addWidget(button);
     layerCard->box()->addLayout(layerHead);
 
-    // 新的一层：图案 · 颜色 · 加一层，一行放下。
-    m_bannerPattern = new QComboBox(layerCard);
-    m_bannerPattern->setObjectName(bannerPatternComboName());
-    m_bannerPattern->setMinimumWidth(96);
-    m_bannerColor = new QComboBox(layerCard);
-    m_bannerColor->setObjectName(bannerColorComboName());
-    m_bannerColor->setMinimumWidth(96);
-    m_bannerAdd = new QPushButton(QCoreApplication::translate("ToolboxPage", "添加一层"), layerCard);
-    m_bannerAdd->setObjectName(bannerAddName());
-    m_bannerAdd->setAutoDefault(false);
-    Theme::markButton(m_bannerAdd, Theme::ButtonKind::Primary);
-    auto *addRow = new QHBoxLayout;
-    addRow->setContentsMargins(0, 0, 0, 0);
-    addRow->setSpacing(8);
-    addRow->addWidget(m_bannerPattern, 3);
-    addRow->addWidget(m_bannerColor, 2);
-    addRow->addWidget(m_bannerAdd);
-    layerCard->box()->addLayout(addRow);
-
-    auto *bannerPreviewRow = new QHBoxLayout;
-    bannerPreviewRow->setContentsMargins(0, 0, 0, 0);
-    bannerPreviewRow->setSpacing(14);
-    auto *bannerPreview = new QLabel(layerCard);
-    bannerPreview->setObjectName(QStringLiteral("bannerVisualPreview"));
-    bannerPreview->setFixedSize(108, kBannerBodyHeight); bannerPreview->setAlignment(Qt::AlignCenter);
-    bannerPreview->setPixmap(framedPreview(QImage(), bannerPreview->size(), bannerPreview->devicePixelRatioF()));
-    // 底台与描边取主题色，换主题时用记下的那张图重画。
-    Theme::follow(bannerPreview, [bannerPreview] {
-        bannerPreview->setPixmap(framedPreview(bannerPreview->property("bannerImage").value<QImage>(),
-                                               bannerPreview->size(), bannerPreview->devicePixelRatioF()));
-    });
-    bannerPreviewRow->addWidget(bannerPreview, 0, Qt::AlignTop);
     m_bannerList = new QListWidget(layerCard);
     m_bannerList->setObjectName(bannerListName());
     m_bannerList->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -3064,82 +3253,17 @@ QWidget *ToolboxPage::buildBannerPanel() {
     m_bannerList->setFrameShape(QFrame::NoFrame);
     m_bannerList->setIconSize(QSize(14, 14));
     m_bannerList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; }"
-                                               "QListWidget::item { padding: 4px 6px; border-radius: 6px; }"));
-    AutoHeight::install(m_bannerList, kBannerBodyHeight);
-    bannerPreviewRow->addWidget(m_bannerList, 1);
-    layerCard->box()->addLayout(bannerPreviewRow);
-
-    auto *bannerNotice = makeMutedLabel(layerCard, QStringLiteral("bannerVisualNotice"));
-    bannerNotice->setText(QCoreApplication::translate("ToolboxPage", "加载游戏贴图后显示预览"));
-    bannerNotice->setMinimumWidth(0); bannerNotice->setTextFormat(Qt::PlainText);
-    auto *loadTextures = new QPushButton(QCoreApplication::translate("ToolboxPage", "加载贴图…"), layerCard);
-    loadTextures->setObjectName(QStringLiteral("bannerLoadTextures"));
-    loadTextures->setToolTip(QCoreApplication::translate("ToolboxPage", "加载游戏 JAR / 资源包贴图"));
-    Theme::markButton(loadTextures, Theme::ButtonKind::Ghost); loadTextures->setAutoDefault(false);
-    // 说明句独占卡宽那一行，「加载贴图…」紧跟其下、左对齐：两句并排时说明句被压窄，
-    // 四十个字折成三行、按钮悬在折行文字右边（走查 j05）。挤在一行省不下高度 ——
-    // 900×620 下面板还有余量，见 `wtfml.toolbox-layout` 的纵向滚动条那条。
-    auto *noticeRow = new QHBoxLayout;
-    noticeRow->setContentsMargins(0, 0, 0, 0);
-    noticeRow->addWidget(bannerNotice);
-    layerCard->box()->addLayout(noticeRow);
-    auto *textureRow = new QHBoxLayout;
-    textureRow->setContentsMargins(0, 0, 0, 0);
-    textureRow->addWidget(loadTextures, 0, Qt::AlignLeft);
-    textureRow->addStretch(1);
-    layerCard->box()->addLayout(textureRow);
-    connect(loadTextures, &QPushButton::clicked, this, &ToolboxPage::bannerTexturesRequested);
-    body->addWidget(layerCard, 1);
-
-    // ---------- 结果卡：右上「复制指令」；结论一行，下面分段看 步骤 / 材料 / 指令（框高跟着左边那张卡） ----------
-    ResultBox result = makeResultBox(panel, QCoreApplication::translate("ToolboxPage", "结果"), bannerResultName(), false);
-    m_bannerResult = result.headline;
-    m_bannerCopy = makeGlyphButton(result.card, QStringLiteral("toolboxBannerCopy"), Glyph::Copy,
-                                   QCoreApplication::translate("ToolboxPage", "复制 /give 指令（写法随目标版本变化）"),
-                                   QCoreApplication::translate("ToolboxPage", "复制指令"));
-    m_bannerCopy->setEnabled(false);
-    result.head->addWidget(m_bannerCopy);
-    connect(m_bannerCopy, &QPushButton::clicked, this,
-            [this]() { copyToClipboard(m_bannerCommand); });
-    result.details->hide();  // 细项改由下面三个分段框装，这一格不再显示
-    {
-        const struct { const char *objectName; QString title; } kTabs[] = {
-            {"bannerStepsBox", QCoreApplication::translate("ToolboxPage", "步骤")}, {"bannerMaterialsBox", QCoreApplication::translate("ToolboxPage", "材料", "banner materials tab")}, {"bannerCommandBox", QCoreApplication::translate("ToolboxPage", "指令")}};
-        auto *segment = new QWidget(result.card);
-        segment->setObjectName(QStringLiteral("bannerResultSegments"));
-        auto *segmentLayout = new QHBoxLayout(segment);
-        segmentLayout->setContentsMargins(3, 3, 3, 3);
-        segmentLayout->setSpacing(2);
-        auto *resultStack = new QStackedWidget(result.card);
-        resultStack->setObjectName(QStringLiteral("bannerResultStack"));
-        QList<QPushButton *> tabs;
-        for (const auto &spec : kTabs) {
-            auto *tab = new QPushButton(spec.title, segment);
-            segmentLayout->addWidget(tab);
-            tabs.append(tab);
-            QPlainTextEdit *box = makeOutputBox(result.card, QString::fromLatin1(spec.objectName));
-            box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-            if (qstrcmp(spec.objectName, "bannerCommandBox") != 0) box->setFont(QApplication::font());  // 步骤 / 材料是人话，不用等宽
-            resultStack->addWidget(box);
-        }
-        Theme::markSegmented(segment, tabs);
-        tabs.first()->setChecked(true);
-        for (int i = 0; i < tabs.size(); ++i)
-            connect(tabs.at(i), &QPushButton::clicked, resultStack, [resultStack, i] { resultStack->setCurrentIndex(i); });
-        auto *segmentRow = new QHBoxLayout;
-        segmentRow->setContentsMargins(0, 0, 0, 0);
-        segmentRow->addWidget(segment);
-        segmentRow->addStretch(1);
-        result.card->box()->addLayout(segmentRow);
-        result.card->box()->addWidget(resultStack, 1);
-    }
+                                               "QListWidget::item { padding: 2px 6px; border-radius: 6px; }"));
+    AutoHeight::install(m_bannerList, 32);
+    layerCard->box()->addWidget(m_bannerList);
+    result.details->hide();  // 细项改由右侧预览与图层清单承担，这一格不再显示
     setReport(m_bannerResult, QString());
     result.card->show();  // 空结果也留着这张卡：左右两块的宽度不随内容跳
-    body->addWidget(result.card, 1);
+    body->addWidget(result.card, 2, Qt::AlignTop);
     layout->addLayout(body);
     layout->addStretch(1);
-    // 内容宽 < 640：两块上下叠放。
-    new NarrowFlip(panel, body, 640);
+    // 并排时色板、图层和预览至少要约 700 宽；更窄就上下叠放。
+    new NarrowFlip(panel, body, 720);
 
     const auto pushUndo = [this]() {
         m_bannerUndoStack.append(m_bannerLayers);
@@ -3155,10 +3279,7 @@ QWidget *ToolboxPage::buildBannerPanel() {
             reordered.append(m_bannerList->item(i)->data(Qt::UserRole).toString());
         // Do not rebuild the model inside rowsMoved: the drop handler still owns its indexes.
         for (int i = 0; i < m_bannerList->count(); ++i) {
-            const auto parts = reordered.at(i).split(QChar(':'));
-            m_bannerList->item(i)->setText(QCoreApplication::translate("ToolboxPage", "第 %1 层：%2（%3）")
-                .arg(i + 1).arg(m_bannerPattern->itemText(parts.value(0).toInt()))
-                .arg(m_bannerColor->itemText(parts.value(1).toInt())));
+            m_bannerList->item(i)->setText(bannerLayerLabel(reordered.at(i), i));
         }
         if (reordered == m_bannerLayers) return;
         pushUndo();
@@ -3170,14 +3291,12 @@ QWidget *ToolboxPage::buildBannerPanel() {
         m_bannerRemove->setEnabled(row >= 0);
         emitBannerNow();
     });
-    connect(m_bannerBase, &QComboBox::currentIndexChanged, this,
-            [this](int) { emitBannerNow(); });
     connect(m_bannerAdd, &QPushButton::clicked, this, [this, pushUndo]() {
-        if (m_bannerLayers.size() >= 6 || m_bannerPattern->currentIndex() < 0) return;
+        const int pattern = m_bannerPattern->currentRow();
+        if (!m_bannerAdd->isEnabled() || pattern < 0) return;
         pushUndo();
-        m_bannerLayers.append(QStringLiteral("%1:%2")
-                                  .arg(m_bannerPattern->currentIndex())
-                                  .arg(m_bannerColor->currentIndex()));
+        m_bannerLayers.append(QStringLiteral("%1:%2").arg(pattern).arg(m_bannerLayerColor));
+        m_bannerDraftPending = false;
         syncBannerList();
         m_bannerList->setCurrentRow(m_bannerLayers.size() - 1);
         emitBannerNow();
@@ -3235,6 +3354,13 @@ QWidget *ToolboxPage::buildBannerPanel() {
     return panel;
 }
 
+QString ToolboxPage::bannerLayerLabel(const QString &layer, int index) const {
+    const auto parts = layer.split(QLatin1Char(':'));
+    const auto *pattern = m_bannerPattern->item(parts.value(0).toInt());
+    const QString name = pattern ? pattern->data(Qt::AccessibleTextRole).toString() : QString();
+    return tr("第 %1 层：%2（%3）").arg(index + 1).arg(name, m_bannerColorNames.value(parts.value(1).toInt()));
+}
+
 void ToolboxPage::syncBannerList() {
     if (m_bannerList == nullptr) {
         return;
@@ -3244,16 +3370,8 @@ void ToolboxPage::syncBannerList() {
     m_bannerList->clear();
     for (int index = 0; index < m_bannerLayers.size(); ++index) {
         const QStringList parts = m_bannerLayers.at(index).split(QChar(':'));
-        const int pattern = parts.value(0).toInt();
         const int color = parts.value(1).toInt();
-        const QString patternName =
-            m_bannerPattern != nullptr ? m_bannerPattern->itemText(pattern) : QString();
-        const QString colorName =
-            m_bannerColor != nullptr ? m_bannerColor->itemText(color) : QString();
-        m_bannerList->addItem(QCoreApplication::translate("ToolboxPage", "第 %1 层：%2（%3）")
-                                  .arg(index + 1)
-                                  .arg(patternName)
-                                  .arg(colorName));
+        m_bannerList->addItem(bannerLayerLabel(m_bannerLayers.at(index), index));
         m_bannerList->item(index)->setData(Qt::UserRole, m_bannerLayers.at(index));
         m_bannerList->item(index)->setIcon(colorDotIcon(m_bannerSwatches.value(color)));
     }
@@ -3275,43 +3393,78 @@ void ToolboxPage::syncBannerList() {
     if (m_bannerUndo != nullptr) {
         m_bannerUndo->setEnabled(!m_bannerUndoStack.isEmpty());
     }
-    if (m_bannerAdd != nullptr) {
-        m_bannerAdd->setEnabled(m_bannerLayers.size() < 6);  // 原版最多叠 6 层，到上限「添加一层」置灰
-    }
+    syncBannerAdd();
+}
+
+void ToolboxPage::syncBannerAdd() {
+    const auto *selected = m_bannerPattern->currentItem();
+    m_bannerAdd->setEnabled(!m_bannerBaseMode->isChecked() && m_bannerLayers.size() < 6
+                            && selected && selected->flags().testFlag(Qt::ItemIsEnabled)
+                            && m_bannerColorNames.size() > m_bannerLayerColor);
+}
+
+QString ToolboxPage::bannerDraftLayer() const {
+    return m_bannerDraftPending && m_bannerAdd->isEnabled()
+        ? QStringLiteral("%1:%2").arg(m_bannerPattern->currentRow()).arg(m_bannerLayerColor)
+        : QString();
 }
 
 void ToolboxPage::emitBannerNow() {
-    emit bannerRequested(m_bannerBase != nullptr ? m_bannerBase->currentIndex() : -1,
-                         m_bannerLayers);
+    emit bannerRequested(bannerBaseColor(), m_bannerLayers);
+}
+
+void ToolboxPage::syncBannerPalette() {
+    const int color = m_bannerBaseMode->isChecked() ? m_bannerBaseColor : m_bannerLayerColor;
+    if (auto *swatch = m_bannerSwatchButtons->button(color)) swatch->setChecked(true);
+    m_bannerColorName->setText(m_bannerColorNames.value(color));
 }
 
 void ToolboxPage::setBannerColors(const QStringList &names, const QList<QColor> &swatches) {
-    if (m_bannerBase == nullptr) {
-        return;
+    if (!m_bannerPalette) return;
+    while (auto *entry = m_bannerPalette->takeAt(0)) {
+        delete entry->widget();
+        delete entry;
     }
-    const QSignalBlocker blockBase(m_bannerBase);
-    const QSignalBlocker blockColor(m_bannerColor);
-    m_bannerBase->clear();
-    m_bannerBase->addItems(names);
-    m_bannerColor->clear();
-    m_bannerColor->addItems(names);
+    m_bannerColorNames = names;
     m_bannerSwatches = swatches;
-    m_bannerBase->setIconSize(QSize(14, 14));
-    m_bannerColor->setIconSize(QSize(14, 14));
-    for (int i = 0; i < names.size() && i < swatches.size(); ++i) {
-        m_bannerBase->setItemIcon(i, colorDotIcon(swatches.at(i)));
-        m_bannerColor->setItemIcon(i, colorDotIcon(swatches.at(i)));
+    m_bannerBaseColor = qBound(0, m_bannerBaseColor, qMax(0, int(names.size()) - 1));
+    m_bannerLayerColor = qBound(0, m_bannerLayerColor, qMax(0, int(names.size()) - 1));
+    for (int i = 0; i < names.size(); ++i) {
+        auto *button = new QPushButton;
+        button->setProperty("bannerColorIndex", i);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        button->setAccessibleName(names.at(i));
+        button->setToolTip(names.at(i));
+        Theme::markButton(button, Theme::ButtonKind::Ghost);
+        button->setProperty("wtfmlRingRadius", 7);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { padding: 0; border: 1px solid transparent; border-radius: 7px; }"
+            "QPushButton:checked { background: palette(highlight); border-color: palette(link); }"));
+        button->setFixedSize(30, 30);
+        button->setIconSize(QSize(18, 18));
+        const QIcon swatch = colorDotIcon(swatches.value(i));
+        if (swatch.isNull()) button->setText(QString::number(i + 1));
+        else button->setIcon(swatch);
+        m_bannerSwatchButtons->addButton(button, i);
+        m_bannerPalette->addWidget(button, i / kPaletteColumns, i % kPaletteColumns);
     }
-    syncBannerList();  // 行里那截颜色名跟着换一套说法
+    syncBannerPalette();
+    syncBannerList();
 }
 
 void ToolboxPage::setBannerPatterns(const QStringList &names) {
-    if (m_bannerPattern == nullptr) {
-        return;
-    }
+    if (!m_bannerPattern) return;
     const QSignalBlocker blocker(m_bannerPattern);
     m_bannerPattern->clear();
-    m_bannerPattern->addItems(names);
+    for (const QString &name : names) {
+        auto *item = new QListWidgetItem(name, m_bannerPattern);
+        item->setToolTip(name);
+        item->setData(Qt::AccessibleTextRole, name);
+        item->setTextAlignment(Qt::AlignCenter);
+        item->setSizeHint(QSize(62, 50));
+    }
+    if (!names.isEmpty()) m_bannerPattern->setCurrentRow(0);
     syncBannerList();
 }
 
@@ -3340,8 +3493,8 @@ void ToolboxPage::setBannerResult(const QString &text) {
         else if (line.startsWith(QCoreApplication::translate("ToolboxPage", "（")) && line.endsWith(QCoreApplication::translate("ToolboxPage", "）"))) notes << line;
         else *current << line;
     }
-    const auto fill = [card](const char *name, const QStringList &lines) {
-        if (auto *box = card->findChild<QPlainTextEdit *>(QString::fromLatin1(name))) box->setPlainText(lines.join(QLatin1Char('\n')));
+    const auto fill = [this](const char *name, const QStringList &lines) {
+        if (auto *box = findChild<QPlainTextEdit *>(QString::fromLatin1(name))) box->setPlainText(lines.join(QLatin1Char('\n')));
     };
     fill("bannerStepsBox", lead + steps + (notes.isEmpty() ? QStringList() : QStringList{QString()} + notes));
     fill("bannerMaterialsBox", materials);
@@ -3349,6 +3502,8 @@ void ToolboxPage::setBannerResult(const QString &text) {
 }
 
 void ToolboxPage::setBannerPreview(const QImage &image, const QString &notice) {
+    if (m_bannerPreviewTitle)
+        m_bannerPreviewTitle->setText(!image.isNull() && !bannerDraftLayer().isEmpty() ? tr("待添加") : QString());
     auto *preview = findChild<QLabel *>(QStringLiteral("bannerVisualPreview"));
     if (preview != nullptr) {
         // 居中摆在透明底上、描一圈细边；没贴图时只留那圈虚线轮廓（不出一块白）。
@@ -3363,8 +3518,18 @@ void ToolboxPage::setBannerPreview(const QImage &image, const QString &notice) {
 }
 void ToolboxPage::setBannerPatternIcons(const QList<QIcon> &icons) {
     if (m_bannerPattern == nullptr) return;
-    m_bannerPattern->setIconSize(QSize(20, 40));
-    for (int i = 0; i < m_bannerPattern->count(); ++i) m_bannerPattern->setItemIcon(i, icons.value(i));
+    const bool hasIcons = std::any_of(icons.cbegin(), icons.cend(),
+                                      [](const QIcon &icon) { return !icon.isNull(); });
+    // 有贴图时纹样按钮贴着旗面宽度（23px 图标 + 2px 圆角留白），一排放得下更多；
+    // 没贴图时保留文字标签，仍用原来的宽格子，免得把名称挤成省略号。
+    m_bannerPattern->setGridSize(hasIcons ? QSize(27, 50) : QSize(66, 54));
+    for (int i = 0; i < m_bannerPattern->count(); ++i) {
+        auto *item = m_bannerPattern->item(i);
+        const QIcon icon = icons.value(i);
+        item->setIcon(icon);
+        item->setText(icon.isNull() ? item->data(Qt::AccessibleTextRole).toString() : QString());
+        item->setSizeHint(hasIcons ? QSize(25, 48) : QSize(62, 50));
+    }
 }
 
 void ToolboxPage::setBannerCommand(const QString &command) {
@@ -3375,7 +3540,7 @@ void ToolboxPage::setBannerCommand(const QString &command) {
 }
 
 int ToolboxPage::bannerBaseColor() const {
-    return m_bannerBase != nullptr ? m_bannerBase->currentIndex() : -1;
+    return m_bannerPalette && !m_bannerColorNames.isEmpty() ? m_bannerBaseColor : -1;
 }
 
 QStringList ToolboxPage::bannerLayers() const { return m_bannerLayers; }
@@ -3392,30 +3557,38 @@ void ToolboxPage::setBannerVersions(const QStringList &versions) {
 }
 void ToolboxPage::setBannerDesign(int base, const QStringList &layers, const QString &version) {
     auto *combo = findChild<QComboBox *>(QStringLiteral("bannerGameVersion"));
-    const QSignalBlocker blockBase(m_bannerBase), blockVersion(combo);
-    m_bannerBase->setCurrentIndex(base);
+    const QSignalBlocker blockVersion(combo);
+    m_bannerBaseColor = qBound(0, base, qMax(0, int(m_bannerColorNames.size()) - 1));
+    syncBannerPalette();
     combo->setCurrentIndex(qMax(0, combo->findData(version)));
     setBannerLayers(layers);
 }
-void ToolboxPage::setBannerPatternAvailability(const QList<bool> &available) {
-    auto *model = qobject_cast<QStandardItemModel *>(m_bannerPattern->model());
-    auto *view = qobject_cast<QListView *>(m_bannerPattern->view());
-    if (!model || !view) return;
+void ToolboxPage::setBannerPatternAvailability(const QList<bool> &available, const QStringList &templates) {
     const QSignalBlocker blocker(m_bannerPattern);
     int first = -1;
     for (int i = 0; i < m_bannerPattern->count(); ++i) {
+        auto *item = m_bannerPattern->item(i);
         const bool enabled = available.value(i, true);
-        model->item(i)->setEnabled(enabled);
-        view->setRowHidden(i, !enabled);
+        const QString name = item->data(Qt::AccessibleTextRole).toString();
+        const QString material = templates.value(i);
+        const QString tooltip = material.isEmpty() ? name : tr("%1\n所需模板：%2").arg(name, material);
+        item->setToolTip(tooltip);
+        item->setData(Qt::AccessibleDescriptionRole, tooltip);
+        item->setFlags(enabled ? item->flags() | Qt::ItemIsEnabled : item->flags() & ~Qt::ItemIsEnabled);
+        item->setHidden(!enabled);
         if (enabled && first < 0) first = i;
     }
-    const int current = m_bannerPattern->currentIndex();
-    if (current < 0 || !available.value(current, true)) m_bannerPattern->setCurrentIndex(first);
-    m_bannerAdd->setEnabled(first >= 0 && m_bannerLayers.size() < 6);
+    const int current = m_bannerPattern->currentRow();
+    if (current < 0 || !available.value(current, true)) {
+        m_bannerPattern->setCurrentRow(first);
+        m_bannerDraftPending = false;
+    }
+    syncBannerAdd();
 }
 
 void ToolboxPage::setBannerLayers(const QStringList &layers) {
     m_bannerLayers = layers;
+    m_bannerDraftPending = false;
     m_bannerUndoStack.clear();
     syncBannerList();
 }
@@ -3429,7 +3602,7 @@ QWidget *ToolboxPage::buildTrimPanel() {
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(6);
     // 精修：和其余八页同一个表头（标题 + 一句说明）。
-    // 左：输入（版本 + 四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
+    // 左：输入（四件 × 三行下拉框）与结果；右：一块柔和面板装预览和资源操作。
     auto *body = new QHBoxLayout; body->setSpacing(16);
     auto *left = new QVBoxLayout; left->setSpacing(14);
     auto *form = new QGridLayout; form->setHorizontalSpacing(8); form->setVerticalSpacing(10);
@@ -3458,15 +3631,8 @@ QWidget *ToolboxPage::buildTrimPanel() {
             });
         }
     }
-    // 「目标版本」在盔甲格子上方：它管的是下面八格纹饰的可用性（只在结果里提一句，
-    // 不悄悄改动已经选好的搭配 —— 与旗帜 / 酿造同一套判据）。
-    FormGrid versionForm(panel);
-    versionForm.grid->setColumnMinimumWidth(0, kFormLabelWidth - 24);
-    auto *trimVersion = new QComboBox(panel);
-    trimVersion->setObjectName(trimVersionComboName());
-    trimVersion->setMinimumWidth(160);
-    versionForm.addRow(tr("目标版本"), {trimVersion});
-    left->addLayout(versionForm.grid);
+    // 纹饰与旗帜 / 酿造同一套判据层；不再单列「目标版本」下拉框（#410）：某枚模板或
+    // 材料需要较新版本时，由判据层在结果里给一句提示。
     left->addLayout(form);
     ResultBox result = makeResultBox(panel, tr("准备清单"), trimResultName());
     m_trimResult = result.headline;
@@ -3534,7 +3700,6 @@ QWidget *ToolboxPage::buildTrimPanel() {
         connect(combo,&QComboBox::currentIndexChanged,this,[oldChanged](int){oldChanged();});
     connect(m_trimPieces,&QSpinBox::valueChanged,this,[oldChanged](int){oldChanged();});
     connect(m_trimWholeSet,&QCheckBox::toggled,this,[oldChanged](bool){oldChanged();});
-    connect(trimVersion,&QComboBox::currentIndexChanged,this,[oldChanged](int){oldChanged();});
     return panel;
 }
 
@@ -3663,23 +3828,6 @@ void ToolboxPage::setTrimMaterials(const QStringList &names) {
     const QSignalBlocker blocker(m_trimMaterial);
     m_trimMaterial->clear();
     m_trimMaterial->addItems(names);
-}
-
-void ToolboxPage::setTrimVersions(const QStringList &versions) {
-    auto *combo = findChild<QComboBox *>(trimVersionComboName());
-    if (combo == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    for (const auto &version : versions) {
-        combo->addItem(version.isEmpty() ? tr("不限版本") : version, version);
-    }
-}
-
-QString ToolboxPage::trimVersion() const {
-    const auto *combo = findChild<QComboBox *>(trimVersionComboName());
-    return combo != nullptr ? combo->currentData().toString() : QString();
 }
 
 void ToolboxPage::setTrimResult(const QString &text) {

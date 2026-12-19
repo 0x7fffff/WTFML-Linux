@@ -81,9 +81,9 @@ void MainWindow::startQuickPlayNow(const QString &versionId, const QuickPlay::Ta
     // 用户回到实例设置页点了「加入世界」）。这一发不能排进 `m_pendingQuickPlay` ——
     // 正在走的那一趟在开头就把待办取走了，这里排上的会一直留到**下一次**用户自己点
     // 「启动」时才被消费：游戏莫名其妙地进了一个他早就忘了的世界。直接丢掉并说一句。
-    if (m_launchController->isStarting()) {
+    if (m_launchController->launchInProgress()) {
         InlineMessage::warning(m_ui->overlay(), tr("正在启动"),
-                               tr("启动流程正在进行中（校验凭据与运行时），请稍候。"));
+                               tr("启动任务正在进行中，请稍候。"));
         return;
     }
     QComboBox *combo = m_ui->getInstalledVersionCombo();

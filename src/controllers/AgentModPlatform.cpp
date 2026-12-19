@@ -12,6 +12,7 @@
 #include "net/HttpClient.hpp"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -69,11 +70,37 @@ QList<QPair<QByteArray, QByteArray>> headersFor(ResourceCatalog::Source source,
     return headers;
 }
 
-QString requestProblem(const ResourceCatalog::Source source, const HttpClient::Reply &reply) {
+QString requestProblem(const ResourceCatalog::Source source, const HttpClient::Reply &reply,
+                       bool hasKey) {
     const QString platform = platformLabel(source);
-    return reply.networkError.isEmpty()
-               ? tr("%1 版本列表回了 HTTP %2。").arg(platform).arg(reply.status)
-               : tr("%1 版本列表没连上：%2").arg(platform, reply.networkError);
+    if (!reply.networkError.isEmpty()) {
+        QString text = tr("%1 版本列表没连上：%2").arg(platform, reply.networkError);
+        if (source == ResourceCatalog::Source::CurseForge && !hasKey) {
+            text += QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(false);
+        }
+        return text;
+    }
+    return tr("%1 版本列表回了 HTTP %2。").arg(platform).arg(reply.status);
+}
+
+void logQueryFailure(const char *operation, const QUrl &url, const HttpClient::Reply &reply) {
+    const QUrl safe = url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment);
+    qWarning().noquote()
+        << QStringLiteral("platform query failed: operation=%1 url=%2 http=%3 errorCode=%4 "
+                          "error=%5")
+               .arg(QString::fromLatin1(operation), QString::fromUtf8(safe.toEncoded()),
+                    QString::number(reply.status), QString::number(reply.errorCode),
+                    reply.networkError);
+}
+
+bool isPositiveDecimal(const QString &text) {
+    if (text.isEmpty()) return false;
+    for (const QChar ch : text) {
+        if (!ch.isDigit()) return false;
+    }
+    bool ok = false;
+    const qint64 value = text.toLongLong(&ok);
+    return ok && value > 0 && value <= 9007199254740991LL;
 }
 
 }  // namespace
@@ -98,11 +125,13 @@ LookupResult lookupModrinth(const LookupQuery &query) {
         const QByteArray body = ModpackExport::modrinthVersionFilesRequestBody(
             sha1s.mid(offset, kLookupChunk));
         if (body.isEmpty()) continue;
-        const HttpClient::Reply reply = HttpClient::send(
-            &network, QUrl(root + QStringLiteral("/version_files")), HttpClient::Verb::Post,
+        const QUrl url(root + QStringLiteral("/version_files"));
+        const HttpClient::Reply reply = HttpClient::sendRetrying(
+            &network, url, HttpClient::Verb::Post,
             body, QByteArrayLiteral("application/json"), QByteArray(),
             HttpClient::kDefaultTimeoutMs, headers);
         if (!reply.ok()) {
+            logQueryFailure("modrinth-lookup", url, reply);
             result.problem = reply.networkError.isEmpty()
                                  ? tr("Modrinth 反查回了 HTTP %1。").arg(reply.status)
                                  : tr("Modrinth 反查没连上：%1").arg(reply.networkError);
@@ -150,14 +179,16 @@ VersionListResult listVersions(const VersionQuery &query) {
     QNetworkAccessManager network;
     const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
     const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
+    const bool hasKey = !query.apiKey.trimmed().isEmpty();
     const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
                                                 source, root));
-    const HttpClient::Reply reply = HttpClient::send(
+    const HttpClient::Reply reply = HttpClient::sendRetrying(
         &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
         HttpClient::kDefaultTimeoutMs, headers);
     result.httpStatus = reply.status;
     if (!reply.ok()) {
-        result.problem = requestProblem(source, reply);
+        logQueryFailure("versions", url, reply);
+        result.problem = requestProblem(source, reply, hasKey);
         return result;
     }
     result.versions = ResourceCatalog::parseVersions(reply.raw);
@@ -188,16 +219,41 @@ TargetResult resolveTarget(const TargetQuery &query) {
     QNetworkAccessManager network;
     const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
     const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
-    const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
-                                                source, root));
-    const HttpClient::Reply reply = HttpClient::send(
-        &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
-        HttpClient::kDefaultTimeoutMs, headers);
-    if (!reply.ok()) {
-        result.problem = requestProblem(source, reply);
-        return result;
+    const bool hasKey = !query.apiKey.trimmed().isEmpty();
+    QList<ResourceCatalog::VersionEntry> versions;
+    if (source == ResourceCatalog::Source::CurseForge &&
+        isPositiveDecimal(query.projectId) && isPositiveDecimal(query.versionId)) {
+        const QUrl fileUrl =
+            ResourceCatalog::curseForgeFileUrl(query.projectId, query.versionId, root);
+        const HttpClient::Reply fileReply = HttpClient::sendRetrying(
+            &network, fileUrl, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
+            HttpClient::kDefaultTimeoutMs, headers);
+        if (fileReply.ok()) {
+            versions = ResourceCatalog::parseCurseForgeFile(fileReply.raw);
+            if (versions.size() != 1 || versions.constFirst().id != query.versionId) {
+                versions.clear();
+            }
+        } else if (fileReply.status != 404) {
+            // 只有 404（镜像可能没实现单文件接口）或答复解析不合格才退回完整版本列表；
+            // 429/401/5xx/断连已经用尽重试预算，再换接口重发只会放大失败。
+            logQueryFailure("resolve-target", fileUrl, fileReply);
+            result.problem = requestProblem(source, fileReply, hasKey);
+            return result;
+        }
     }
-    const QList<ResourceCatalog::VersionEntry> versions = ResourceCatalog::parseVersions(reply.raw);
+    if (versions.isEmpty()) {
+        const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion,
+                                                    query.loader, source, root));
+        const HttpClient::Reply reply = HttpClient::sendRetrying(
+            &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
+            HttpClient::kDefaultTimeoutMs, headers);
+        if (!reply.ok()) {
+            logQueryFailure("resolve-target", url, reply);
+            result.problem = requestProblem(source, reply, hasKey);
+            return result;
+        }
+        versions = ResourceCatalog::parseVersions(reply.raw);
+    }
     if (versions.isEmpty()) {
         result.problem = tr("这个项目没有可用的版本。");
         return result;

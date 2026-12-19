@@ -59,6 +59,8 @@ MainWindow::~MainWindow() {
     if (m_downloadBatches) m_downloadBatches->shutdown();
     // 日志窗没有父窗口。等事件循环退出后，在这里收掉仍由控制器跟踪的窗口。
     m_gameSessionController->closeAllGameLogWindows();
+    // 服务端控制台同理：没有主窗（见 `ServerConsoleController::open()`），Qt 不会跟着这一层一起删。
+    m_serverConsole->closeAll();
     // 体检那一趟可能还在跑（几千次 stat，慢盘上要好几秒）。**先把收手旗子举起来再等它**
     // —— worker 每比几条看一眼那面旗，看到就退（见 submitIntegrityCheck 里那段）。
     //
@@ -124,8 +126,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         return;
     }
     // 窗口大小先落盘（节流那一发可能还没到点）；关窗被取消也无妨，值本来就该是这个。
-    if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
-    m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
+    // 最小化关窗时用最后一次正常尺寸，避免把 Qt 当前几何写进设置。
+    saveWindowSizeNow();
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
     if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();

@@ -42,6 +42,7 @@ public:
         case VersionIcons::Action::Settings: return VersionIcons::gear(side, ink);
         case VersionIcons::Action::Edit: return VersionIcons::pen(side, ink);
         case VersionIcons::Action::Folder: return VersionIcons::folderMark(side, ink);
+        case VersionIcons::Action::Remove: return VersionIcons::removeMark(side, ink);
         case VersionIcons::Action::Details: return VersionIcons::infoMark(side, ink);
         case VersionIcons::Action::Delete:
         case VersionIcons::Action::QuietDelete: return VersionIcons::trash(side, ink);
@@ -786,6 +787,22 @@ QPixmap VersionIcons::folderMark(int size, const QColor &color) {
     });
 }
 
+QPixmap VersionIcons::removeMark(int size, const QColor &color) {
+    if (size <= 0) return {};
+    return cached(QStringLiteral("removeMark-line/%1/%2").arg(size).arg(color.name()), [size, color]() {
+        QPixmap image(size, size);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size / 24.0, size / 24.0);
+        painter.setPen(QPen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(5, 5), QPointF(19, 19));
+        painter.drawLine(QPointF(19, 5), QPointF(5, 19));
+        return image;
+    });
+}
+
 QPixmap VersionIcons::trash(int size, const QColor &color) {
     if (size <= 0) return {};
     return cached(QStringLiteral("trash-line/%1/%2").arg(size).arg(color.name()), [size, color]() {
@@ -1132,10 +1149,13 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("warn"), QStringLiteral("M12 4.5 20.5 19h-17zM12 10v4M12 16.8h.01")},
         {QStringLiteral("open"), QStringLiteral("M14 4.5h5.5V10M19.5 4.5 11 13M18 14v5.5H4.5V6H10")},
         {QStringLiteral("log"), QStringLiteral("M5 4.5h14v15H5zM8.5 9h7M8.5 12.5h7M8.5 16h4")},
+        {QStringLiteral("process-power"), QStringLiteral("M12 3.5v8M7 5.8a8 8 0 1 0 10 0")},
+        {QStringLiteral("process-log"), QStringLiteral("M6 3.5h8.5L18 7v13.5H6zM14.5 3.5V7H18M9 11h6M9 15h6")},
         {QStringLiteral("java"), QStringLiteral("M9 4.5c2 1.6-2 3 0 4.8M13 4c2.5 2-2.5 3.6 0 5.8M6 13h11v1.5a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4zM17 14h1.5a2 2 0 0 1 0 4H16.5M5 21h13")},
         {QStringLiteral("pause"), QStringLiteral("M9 6v12M15 6v12")},
         {QStringLiteral("okc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.2l2.7 2.7L16 9.6")},
         {QStringLiteral("xc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6")},
+        {QStringLiteral("cancelc"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12h7")},
         {QStringLiteral("dots"), QStringLiteral("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h.01M12 12h.01M16 12h.01")},
         {QStringLiteral("up"), QStringLiteral("M7 14.5l5-5 5 5")},
         {QStringLiteral("down"), QStringLiteral("M7 9.5l5 5 5-5")},
@@ -1158,7 +1178,7 @@ const QHash<QString, QString> &linePaths() {
 
 namespace VersionIcons {
 
-void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke) {
+void paintLine(QPainter &painter, const QString &name, const QRectF &box, const QColor &color, qreal stroke, bool fill) {
     const auto it = linePaths().constFind(name);
     if (it == linePaths().constEnd()) return;
     static QHash<QString, QPainterPath> cache;
@@ -1170,18 +1190,18 @@ void paintLine(QPainter &painter, const QString &name, const QRectF &box, const 
     painter.scale(box.width() / 24.0, box.height() / 24.0);
     // 线宽按 24 网格给（设计稿 1.6），和 SVG 一样随图标大小缩放。
     painter.setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.setBrush(fill || name == QLatin1String("play") ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawPath(*cached);
     painter.restore();
 }
 
-QPixmap line(const QString &name, int size, const QColor &color, qreal stroke) {
+QPixmap line(const QString &name, int size, const QColor &color, qreal stroke, bool fill) {
     const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.0;
     QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
-    paintLine(p, name, QRectF(0, 0, size, size), color, stroke);
+    paintLine(p, name, QRectF(0, 0, size, size), color, stroke, fill);
     return pixmap;
 }
 

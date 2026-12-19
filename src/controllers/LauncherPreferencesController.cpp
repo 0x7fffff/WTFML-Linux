@@ -204,11 +204,36 @@ void LauncherPreferencesController::warnMissingDependenciesChanged() {
            : tr("仅下载所选版本，跳过依赖检查。"));
 }
 
-void LauncherPreferencesController::showGameLogChanged() {
-    const bool show = m_ui->getShowGameLogCheck()->isChecked();
-    m_settings->setShowGameLog(show);
-    log(show ? tr("游戏日志：启动游戏时打开日志窗口。")
-             : tr("游戏日志：不再自动打开日志窗口。"));
+void LauncherPreferencesController::gameLogWindowModeChanged() {
+    QComboBox *combo = m_ui->getGameLogWindowModeCombo();
+    if (combo == nullptr) return;
+    const auto mode = static_cast<GameLogWindowMode>(combo->currentData().toInt());
+    m_settings->setGameLogWindowMode(mode);
+    switch (mode) {
+    case GameLogWindowMode::Hidden:
+        log(tr("游戏日志：不显示日志窗口。"));
+        break;
+    case GameLogWindowMode::AutoCloseOnExit:
+        log(tr("游戏日志：显示，游戏正常退出后自动关闭。"));
+        break;
+    case GameLogWindowMode::KeepOpen:
+        log(tr("游戏日志：显示，保持打开。"));
+        break;
+    }
+}
+
+void LauncherPreferencesController::serverConsoleStyleChanged() {
+    QComboBox *combo = m_ui->getServerConsoleStyleCombo();
+    if (combo == nullptr) return;
+    m_settings->setServerConsoleStyle(
+        static_cast<ServerConsoleStyle>(combo->currentData().toInt()));
+}
+
+void LauncherPreferencesController::serverConsoleBehaviorChanged() {
+    QComboBox *combo = m_ui->getServerConsoleBehaviorCombo();
+    if (combo == nullptr) return;
+    m_settings->setServerConsoleBehavior(
+        static_cast<ServerConsoleBehavior>(combo->currentData().toInt()));
 }
 
 void LauncherPreferencesController::warnDuplicateLaunchChanged() {
@@ -230,8 +255,11 @@ void LauncherPreferencesController::gameWindowSizeChanged() {
 }
 
 void LauncherPreferencesController::gameWindowModeChanged() {
-    m_settings->setGameWindowMode(
-        GameWindowMode(m_ui->getGameWindowModeCombo()->currentData().toInt()));
+    QComboBox *combo = m_ui->getGameWindowModeCombo();
+    if (combo == nullptr || combo->currentIndex() < 0) return;
+    const int value = combo->currentData().toInt();
+    if (value < int(GameWindowMode::Windowed) || value > int(GameWindowMode::Fullscreen)) return;
+    m_settings->setGameWindowMode(static_cast<GameWindowMode>(value));
     updateGameWindowSizeEnabled();
 }
 

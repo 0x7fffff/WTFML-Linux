@@ -1,5 +1,6 @@
 #pragma once
 #include "RequestBudget.hpp"
+#include "HttpClient.hpp"
 #include <QElapsedTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
@@ -23,11 +24,13 @@ public:
     /// @param maxBodyBytes 正文最多收多少；超了当场 abort（这一发按失败收场，不会把
     ///        半个 JSON 交给解析器）。少数接口（平台兼容查询的版本表带着 changelog 正文）
     ///        天然比 2 MiB 大，由调用方显式抬高。
+    /// @param maxAttempts 瞬时断连（含 HTTP 5xx）时最多发几次；默认 1 = 单发。
+    ///        重试仍共用同一个整项截止，`finished` 只在最后一次收尾时回调一次。
     static ControlGet *start(QObject *owner, QNetworkAccessManager *manager,
                              const QNetworkRequest &request, int timeoutMs, Completion completion,
-                             int maxBodyBytes = kDefaultBodyLimit) {
+                             int maxBodyBytes = kDefaultBodyLimit, int maxAttempts = 1) {
         return new ControlGet(owner, manager, request, timeoutMs, std::move(completion),
-                              qMax(1, maxBodyBytes), {}, false);
+                              qMax(1, maxBodyBytes), {}, false, qMax(1, maxAttempts));
     }
     /// 带正文的那一发。只给"拿一批元数据"的 POST 用（CurseForge 的 `/mods`、
     /// `/mods/files`，Modrinth 的 `/version_files`）：正文按值存进作业，作业删掉就没了；
@@ -35,9 +38,9 @@ public:
     static ControlGet *startPost(QObject *owner, QNetworkAccessManager *manager,
                                  const QNetworkRequest &request, const QByteArray &body,
                                  int timeoutMs, Completion completion,
-                                 int maxBodyBytes = kDefaultBodyLimit) {
+                                 int maxBodyBytes = kDefaultBodyLimit, int maxAttempts = 1) {
         return new ControlGet(owner, manager, request, timeoutMs, std::move(completion),
-                              qMax(1, maxBodyBytes), body, true);
+                              qMax(1, maxBodyBytes), body, true, qMax(1, maxAttempts));
     }
     ~ControlGet() override {
         if (m_reply) {
@@ -50,22 +53,25 @@ public:
 private:
     ControlGet(QObject *owner, QNetworkAccessManager *manager, QNetworkRequest request,
                int timeoutMs, Completion completion, int maxBodyBytes, QByteArray body,
-               bool isPost)
+               bool isPost, int maxAttempts)
         : QObject(owner), m_manager(manager), m_request(std::move(request)),
           m_timeout(qMax(1, timeoutMs)), m_maxBodyBytes(maxBodyBytes),
-          m_completion(std::move(completion)), m_body(std::move(body)), m_isPost(isPost) {
+          m_completion(std::move(completion)), m_body(std::move(body)), m_isPost(isPost),
+          m_maxAttempts(qMax(1, maxAttempts)) {
         if (manager) connect(manager, &QObject::destroyed, this, [this] {
             // 管理器常在 owner 的析构中先释放；不向已开始析构的业务对象回调。
             m_done = true;
             m_completion = {};
             m_reply = nullptr;
-            m_poll.stop(); m_deadline.stop();
+            m_poll.stop(); m_deadline.stop(); m_retry.stop();
             if (m_lease) m_lease->release();
             deleteLater();
         });
         m_elapsed.start();
         m_poll.setInterval(25);
         m_deadline.setSingleShot(true);
+        m_retry.setSingleShot(true);
+        connect(&m_retry, &QTimer::timeout, this, [this] { dispatch(); });
         connect(&m_poll, &QTimer::timeout, this, [this] { dispatch(); });
         connect(&m_deadline, &QTimer::timeout, this, [this] {
             // 到点时回复可能已经完成，只是 `finished` 还没派送到我们这一格（同一个事件
@@ -94,6 +100,7 @@ private:
         if (!lease) { m_poll.start(); return; }
         m_poll.stop();
         m_lease = std::move(lease);
+        ++m_attempts;
         // 传输空闲截止不能比整项剩余的时间更长。
         m_request.setTransferTimeout(remaining);
         auto *reply = m_isPost ? m_manager->post(m_request, m_body) : m_manager->get(m_request);
@@ -114,8 +121,32 @@ private:
     }
     void finish(QNetworkReply *reply, const QString &error) {
         if (m_done) return;
+        const int httpStatus =
+            reply != nullptr && reply == m_reply
+                ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()
+                : 0;
+        if (reply != nullptr && reply == m_reply && error.isEmpty() &&
+            !reply->property(kDeadlineExpiredProperty).toBool() &&
+            reply->error() != QNetworkReply::OperationCanceledError &&
+            (reply->error() != QNetworkReply::TimeoutError || httpStatus >= 400) &&
+            m_attempts < m_maxAttempts && m_elapsed.elapsed() < m_timeout &&
+            httpStatus != HttpClient::kStatusTooManyRequests &&
+            HttpClient::transientReply(reply)) {
+            const int remaining = m_timeout - int(m_elapsed.elapsed());
+            const int delay = HttpClient::retryDelayMs(
+                m_attempts - 1, reply->rawHeader(QByteArrayLiteral("Retry-After")));
+            if (delay >= 0 && remaining > delay + 100) {
+                QObject::disconnect(reply, nullptr, this, nullptr);
+                if (m_lease) m_lease->release();
+                m_lease.reset();
+                m_reply = nullptr;
+                reply->deleteLater();
+                m_retry.start(delay);
+                return;
+            }
+        }
         m_done = true;
-        m_poll.stop(); m_deadline.stop();
+        m_poll.stop(); m_deadline.stop(); m_retry.stop();
         if (m_lease) m_lease->release();
         const QPointer<ControlGet> alive(this);
         auto completion = std::move(m_completion);
@@ -130,9 +161,11 @@ private:
     Completion m_completion;
     QByteArray m_body;
     bool m_isPost;
+    int m_maxAttempts = 1;
+    int m_attempts = 0;
     Lease m_lease;
     QElapsedTimer m_elapsed;
-    QTimer m_poll, m_deadline;
+    QTimer m_poll, m_deadline, m_retry;
     bool m_done = false;
 };
 }

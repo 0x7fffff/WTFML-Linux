@@ -13,6 +13,8 @@
 #include <QElapsedTimer>
 #include <algorithm>
 
+#include "util/PowerShell.hpp"
+
 namespace ArmorTrimAssets {
 struct Result { QHash<QString, QImage> images; QString error; QString source; };
 
@@ -127,8 +129,7 @@ try {
     // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) { args->flags |= 0x08000000; });
 #endif
-    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
-    process.start(QStringLiteral("powershell.exe"), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+    process.start(PowerShell::executable(), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
         QStringLiteral("-EncodedCommand"), QString::fromLatin1(encoded.toBase64())});
     bool completed = process.waitForStarted(5000);
     QElapsedTimer deadline; deadline.start();

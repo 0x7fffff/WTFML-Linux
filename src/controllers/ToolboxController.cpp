@@ -25,12 +25,15 @@
 #include "tools/CoordConvert.hpp"
 #include "tools/GameVersion.hpp"
 #include "tools/TextFormat.hpp"
+#include "util/AppPaths.hpp"
 #include "util/ImageDecode.hpp"
 #include "util/ServerPing.hpp"
 
 #include <QBoxLayout>
 #include <QColor>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QMetaObject>
 #include <QPalette>
@@ -107,6 +110,60 @@ ToolboxController::ToolboxController(OverlayHost *overlay, QWidget *pageHost, Ho
     m_directDownload = new DirectDownloadController(m_host.activity, overlay, this);
 }
 
+QString ToolboxController::bannerArchiveCandidate() const {
+    // 当前选中的客户端 JAR 缺失时，退到已安装版本目录里最新的一份客户端 JAR。
+    const QDir versions(AppPaths::versionsDir());
+    const auto dirs = versions.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+    for (const QFileInfo &dirInfo : dirs) {
+        const QDir dir(dirInfo.absoluteFilePath());
+        const QFileInfo versionJar(dir.filePath(dirInfo.fileName() + QStringLiteral(".jar")));
+        if (versionJar.isFile()) return versionJar.absoluteFilePath();
+        const QFileInfoList jars = dir.entryInfoList({QStringLiteral("*.jar")}, QDir::Files, QDir::Time);
+        if (!jars.isEmpty()) return jars.constFirst().absoluteFilePath();
+    }
+    return {};
+}
+
+void ToolboxController::ensureBannerTextures() {
+    if (m_page == nullptr || m_bannerTextureLoading || !m_bannerTextures.isEmpty()) return;
+    QString archive = m_host.currentClientJar ? m_host.currentClientJar() : QString();
+    if (archive.isEmpty() || !QFileInfo(archive).isFile()) archive = bannerArchiveCandidate();
+    if (archive.isEmpty()) {
+        m_bannerTextureNotice =
+            tr("没有找到已下载的游戏文件，请先下载游戏，或手动选择游戏 JAR / 资源包。");
+        refreshBannerPreview(m_page->bannerBaseColor(), m_page->bannerLayers());
+        return;
+    }
+    loadBannerTextures(archive);
+}
+
+void ToolboxController::loadBannerTextures(const QString &archive) {
+    if (m_page == nullptr || m_bannerTextureLoading || archive.isEmpty()) return;
+    m_bannerTextureLoading = true;
+    m_bannerTextureNotice.clear();
+    m_page->setBannerPreview({}, tr("正在后台读取本地旗帜贴图…"));
+    auto result = QSharedPointer<BannerTextures::Result>::create();
+    auto *worker = QThread::create([result, archive] { *result = BannerTextures::load(archive); });
+    connect(worker, &QThread::finished, this, [this, result] {
+        m_bannerTextureLoading = false;
+        if (m_page == nullptr) return;
+        if (!result->error.isEmpty()) {
+            m_bannerTextureNotice = result->error;
+            m_page->setBannerPreview({}, result->error);
+            return;
+        }
+        m_bannerTextures = result->images;
+        m_bannerTextureNotice.clear();
+        QList<QIcon> icons;
+        for (int i = 0; i < Banner::patternCount(); ++i)
+            icons.append(QIcon(QPixmap::fromImage(BannerRender::compose(0, {{i, 15}}, m_bannerTextures))));
+        m_page->setBannerPatternIcons(icons);
+        refreshBanner(m_page->bannerBaseColor(), m_page->bannerLayers());
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
 void ToolboxController::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
                                                 std::function<bool(bool, const QVariantMap &)> edit) {
     m_loadGameDefaults = std::move(load);
@@ -130,6 +187,7 @@ void ToolboxController::ensurePage() {
     connect(m_page, &ToolboxPage::toolShown, this, [this](ToolboxPage::Tool tool) {
         if (tool == ToolboxPage::Tool::Trim) m_trimPreview->ensureLocal();
         if (tool == ToolboxPage::Tool::Download) m_directDownload->panelShown();
+        if (tool == ToolboxPage::Tool::Banner) ensureBannerTextures();
     });
     connect(m_page, &ToolboxPage::beamRequested, this, [this](const QList<int> &glass) {
         const auto result = BeaconBeam::calculate(glass);
@@ -151,22 +209,7 @@ void ToolboxController::ensurePage() {
         if (m_bannerTextureLoading) return;
         const QString archive = QFileDialog::getOpenFileName(m_page, tr("选择原版游戏 JAR 或旗帜资源包"), {}, tr("游戏资源 (*.jar *.zip)"));
         if (archive.isEmpty()) return;
-        m_bannerTextureLoading = true;
-        m_page->setBannerPreview({}, tr("正在后台读取本地旗帜贴图…"));
-        auto result = QSharedPointer<BannerTextures::Result>::create();
-        auto *worker = QThread::create([result, archive] { *result = BannerTextures::load(archive); });
-        connect(worker, &QThread::finished, this, [this, result] {
-            m_bannerTextureLoading = false;
-            if (!result->error.isEmpty()) { m_page->setBannerPreview({}, result->error); return; }
-            m_bannerTextures = result->images;
-            QList<QIcon> icons;
-            for (int i = 0; i < Banner::patternCount(); ++i)
-                icons.append(QIcon(QPixmap::fromImage(BannerRender::compose(0, {{i, 15}}, m_bannerTextures))));
-            m_page->setBannerPatternIcons(icons);
-            refreshBanner(m_page->bannerBaseColor(), m_page->bannerLayers());
-        });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
+        loadBannerTextures(archive);
     });
 
     connect(m_page, &ToolboxPage::bannerSaveRequested, this, [this] {
@@ -226,6 +269,9 @@ void ToolboxController::ensurePage() {
             [this](int potion, bool extended, bool level2, int formIndex, int bottles) {
                 refreshBrewing(potion, extended, level2, formIndex, bottles);
             });
+    connect(m_page, &ToolboxPage::bannerDraftChanged, this, [this] {
+        refreshBannerPreview(m_page->bannerBaseColor(), m_page->bannerLayers());
+    });
     connect(m_page, &ToolboxPage::bannerRequested, this,
             [this](int baseColor, const QStringList &layers) { refreshBanner(baseColor, layers); });
     // 这几个信号还留着（隐藏的迁移适配器与验证工程用），但结果只看四列现在摆的装备。
@@ -288,8 +334,12 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
         break;
     case Tool::Beacon: {
         QStringList beamNames;
-        for (int i = 0; i < Banner::colorCount(); ++i) beamNames.append(Banner::colorName(i));
-        m_page->setBeamColors(beamNames);
+        QList<QColor> beamSwatches;
+        for (int i = 0; i < Banner::colorCount(); ++i) {
+            beamNames.append(Banner::colorName(i));
+            beamSwatches.append(BeaconBeam::dyeColor(i));
+        }
+        m_page->setBeamColors(beamNames, beamSwatches);
         m_page->beamRequested({});
         // 底座材质表的出处在 `Beacon` 里，这一层只翻成字符串。
         m_page->setBeaconMaterials(Beacon::materialNames());
@@ -302,8 +352,6 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
             brewForms.append(Brewing::formName(Brewing::Form(index)));
         }
         m_page->setBrewingForms(brewForms);
-        // 版本表和旗帜 / 纹饰共用一份（`GameVersion` 是唯一出处）。
-        m_page->setBrewingVersions(GameVersion::versions());
         break;
     }
     case Tool::Banner: {
@@ -335,8 +383,6 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
         m_page->setTrimParts(trimParts);
         m_page->setTrimPatterns(ArmorTrim::patternNames());
         m_page->setTrimMaterials(ArmorTrim::trimMaterialNames());
-        // 纹饰与旗帜 / 酿造同一套版本表（`GameVersion` 是唯一出处）。
-        m_page->setTrimVersions(GameVersion::versions());
         break;
     }
     case Tool::Download:
@@ -881,25 +927,20 @@ void ToolboxController::refreshBrewing(int potionIndex, bool extended, bool leve
         form = Brewing::Form(formIndex);
     }
     const Brewing::Plan plan = Brewing::plan(potionIndex, extended, level2, form, bottles);
-    // 目标版本里还没有这一瓶时，先摆一句人话，路线照旧列在下面 —— 与旗帜那一页同一套
-    // 判据（`GameVersion::availableIn()`），不悄悄把选中的药水换掉。
+    // 去掉「目标版本」那一格之后（#409）：选中某一瓶才把它的版本要求摆出来 ——
+    // 绝大多数药水各版本都有（`since` 为空），只有 1.21 加的那四瓶需要点名。
     QString prefix;
-    const QString version = m_page->brewingVersion();
-    if (potionIndex >= 0 && potionIndex < Brewing::potionCount()
-        && !Brewing::available(potionIndex, version)) {
-        prefix = tr("目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。\n\n")
-                     .arg(version,
-                          Brewing::potionAt(potionIndex).name,
-                          Brewing::potionSince(potionIndex));
+    if (potionIndex >= 0 && potionIndex < Brewing::potionCount()) {
+        const QString since = Brewing::potionSince(potionIndex);
+        if (!since.isEmpty()) {
+            prefix = tr("需要 %1 及之后版本。\n\n").arg(since);
+        }
     }
     m_page->setBrewingResult(prefix + plan.detailText());
 }
 
-void ToolboxController::refreshBanner(int baseColor, const QStringList &layers) {
-    if (m_page == nullptr) {
-        return;
-    }
-    // 页面上每层是 `图案下标:颜色下标`；认不出来的那一段原样变成 -1，由 `Banner` 回一句人话。
+namespace {
+QList<Banner::Layer> parseBannerLayers(const QStringList &layers) {
     QList<Banner::Layer> parsed;
     for (const QString &entry : layers) {
         const QStringList parts = entry.split(QChar(':'));
@@ -908,24 +949,42 @@ void ToolboxController::refreshBanner(int baseColor, const QStringList &layers) 
         layer.colorIndex = parts.value(1).toInt();
         parsed.append(layer);
     }
+    return parsed;
+}
+}
+
+void ToolboxController::refreshBanner(int baseColor, const QStringList &layers) {
+    const auto parsed = parseBannerLayers(layers);
     // 目标版本也进判据层：1.20.5 起 `/give` 的图案写法换成物品组件（见 `Banner::plan`）。
     const QString version = m_page->bannerVersion();
     const Banner::Plan plan = Banner::plan(baseColor, parsed, version);
     QList<bool> availability;
-    for (int i = 0; i < Banner::patternCount(); ++i) availability.append(BannerDesign::available(i, version));
-    m_page->setBannerPatternAvailability(availability);
+    QStringList templates;
+    for (int i = 0; i < Banner::patternCount(); ++i) {
+        availability.append(BannerDesign::available(i, version));
+        templates.append(Banner::patternMaterial(i, version));
+    }
+    m_page->setBannerPatternAvailability(availability, templates);
     QStringList unsupported;
     for (const auto &layer : parsed) {
         if (!BannerDesign::available(layer.patternIndex, version)) unsupported.append(Banner::patternAt(layer.patternIndex).name);
     }
     m_page->setBannerResult((unsupported.isEmpty() ? QString() : tr("目标版本 %1 不支持：%2。已保留图层，请调整设计或目标版本。\n\n").arg(version, unsupported.join(QCoreApplication::translate("ToolboxController", "、")))) + plan.detailText());
     m_page->setBannerCommand(plan.ok && unsupported.isEmpty() ? plan.command : QString());
+    if (plan.ok) refreshBannerPreview(baseColor, layers);
+    else m_page->setBannerPreview({}, plan.error);
+}
+
+void ToolboxController::refreshBannerPreview(int baseColor, const QStringList &layers) {
+    QStringList previewLayers = layers;
+    const QString draft = m_page->bannerDraftLayer();
+    if (!draft.isEmpty()) previewLayers.append(draft);
+    const auto parsed = parseBannerLayers(previewLayers);
     QString notice;
-    const auto image = plan.ok ? BannerRender::compose(baseColor, parsed, m_bannerTextures, &notice) : QImage();
-    if (!plan.ok) notice = plan.error;
-    // 一句就够：下面的「加载贴图…」按钮紧跟在这句之下（走查 j05 之后），重新加载怎么办不用再写一遍。
-    // 文案短到一行放得下 —— 四十个字挤在卡里会折三行，断句还落在词中间。
-    if (m_bannerTextures.isEmpty() && parsed.isEmpty()) notice = tr("加载本地游戏贴图后可预览图案。");
+    const auto image = BannerRender::compose(baseColor, parsed, m_bannerTextures, &notice);
+    if (m_bannerTextureLoading) notice = tr("正在后台读取本地旗帜贴图…");
+    else if (m_bannerTextures.isEmpty() && !m_bannerTextureNotice.isEmpty()) notice = m_bannerTextureNotice;
+    else if (m_bannerTextures.isEmpty() && parsed.isEmpty()) notice = tr("加载本地游戏贴图后可预览图案。");
     m_page->setBannerPreview(image, notice);
 }
 
@@ -934,8 +993,6 @@ void ToolboxController::refreshTrim() {
         return;
     }
     QStringList notes;
-    QStringList unsupported;
-    const QString version = m_page->trimVersion();
     QString error;
     // 每件选了什么都写在上面那三排下拉框里；结果区只留提示，不列材料账（UI 问题 #18）。
     int equippedCount = 0;
@@ -952,19 +1009,6 @@ void ToolboxController::refreshTrim() {
         ++equippedCount;
         if (selection.pattern < 0) {
             continue;
-        }
-        const auto pattern = ArmorTrim::patternAt(selection.pattern);
-        const auto material = ArmorTrim::trimMaterialAt(selection.material);
-        // 目标版本边界：判据在 `ArmorTrim` 里（与旗帜 / 酿造同一套 `GameVersion`）。
-        // 已经选好的搭配**不改** —— 只在结果最上面提一句，让人自己换或换目标版本。
-        if (!pattern.name.isEmpty() && !ArmorTrim::patternAvailable(selection.pattern, version)) {
-            const QString name = tr("%1纹饰").arg(pattern.name);
-            if (!unsupported.contains(name)) unsupported.append(name);
-        }
-        if (!material.name.isEmpty() &&
-            !ArmorTrim::trimMaterialAvailable(selection.material, version)) {
-            const QString name = tr("%1纹饰材料").arg(material.name);
-            if (!unsupported.contains(name)) unsupported.append(name);
         }
         // 提示（这枚模板从哪来 / 哪个版本才有 / 模板可以复制）只从判据层拿：
         // 每件各算一条单件计划，只取它那几条 notes，材料账仍按四列合起来算。
@@ -990,24 +1034,16 @@ void ToolboxController::refreshTrim() {
         m_trimPreview->refresh();
         return;
     }
-    if (notes.isEmpty() && unsupported.isEmpty()) {
+    if (notes.isEmpty()) {
         m_page->setTrimResult(tr("尚未选择纹饰"));
         m_trimPreview->refresh();
         return;
     }
-    QString text;
-    if (!unsupported.isEmpty()) {
-        text = tr("目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。")
-                   .arg(version, unsupported.join(QCoreApplication::translate("ToolboxController", "、")));
+    QString text = tr("提示：\n");
+    for (const QString &note : notes) {
+        text += tr("• %1\n").arg(note);
     }
-    if (!notes.isEmpty()) {
-        if (!text.isEmpty()) text += QStringLiteral("\n\n");
-        text += tr("提示：\n");
-        for (const QString &note : notes) {
-            text += tr("• %1\n").arg(note);
-        }
-        text.chop(1);
-    }
+    text.chop(1);
     m_page->setTrimResult(text);
     m_trimPreview->refresh();
 }

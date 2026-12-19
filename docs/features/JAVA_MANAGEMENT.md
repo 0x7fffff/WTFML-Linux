@@ -4,6 +4,8 @@
 
 ## Java 发现
 
+设置页「游戏 → 运行时 → Java 版本」是全局 Java 的选择入口：下拉框列出「自动选择」、扫描到的各主版本，以及末尾的「Java 管理…」；选中主版本写入全局手动路径，选中自动恢复自动档后仍保留上次选中的路径缓存。管理页负责查看同一主版本的多条路径、下载、登记和移除。
+
 「Java 管理」页与启动前的自动选择共用 `GlobalJavaSettings::scanLocalJavaVersions()`：
 
 - 先扫启动器目录的 `WTFML/java/<主版本>`；旧版留在默认/当前游戏目录 `java/` 下的运行时也会补扫，已找到的主版本不覆盖；原版启动器的 `runtime/<组件>` 同样复用。
@@ -24,12 +26,14 @@
 - Oracle GraalVM（EE）：取 Oracle 官方 `download.oracle.com/graalvm/<主版本>/latest/` 归档。
 
 运行时统一装到 `<启动器目录>/WTFML/java/<主版本>`，先解压到同目录下的临时暂存目录、核过主版本后再替换旧目录；
-下载、解压失败或取消都不会留下半套运行时。GraalVM 两档只提供 17 / 21 / 25，其他主版本的下载钮会置灰，
-批量下载也跳过它们。下载来源选择存在 `Java/DownloadSource`。
+下载、解压失败或取消都不会留下半套运行时。整包在解压前核对官方 SHA-256（Temurin 元数据、Microsoft
+`.sha256sum.txt`、Oracle/GraalVM `.sha256`、Azul API 等），压缩包经 `ZipUtil::extractArchives` 的受限
+解压路径处理；没有可信校验和或校验不通过的包不安装，也不执行其中任何二进制。GraalVM 两档只提供
+17 / 21 / 25，其他主版本的下载钮会置灰，批量下载也跳过它们。下载来源选择存在 `Java/DownloadSource`。
 
 ## 垃圾回收器与 JVM 参数
 
-设置 → 启动 → 高级 → JVM 参数里有两级：
+设置 → 游戏 → 高级 → JVM 参数里有两级：
 
 - 「垃圾回收器」存 `Java/GcMode`，可选 G1GC（默认）、ZGC、ShenandoahGC、ParallelGC、SerialGC 和由 JVM 决定。
   `LauncherManager::generateJvmArguments()` 在 `-Xms` / `-Xmx` 之后、额外参数之前写入对应选项；

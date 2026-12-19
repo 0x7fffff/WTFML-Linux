@@ -92,7 +92,7 @@ int UiRunStateColorsChecks() {
                       MainWindowUI::folderDangerColor(dark),
               "红那一档复用 folderDangerColor()（两种主题都是同一个红）");
 
-        // ---- 那张图本身：一个**实心**方块（用户写的就是 ■）----
+        // ---- 那张图本身：收起 / 展开共用的那一枚 play 线稿图标（#402），只按状态换色 ----
         // 四档全走一遍（4 = `RunStateMark` 现在的档数：漏一档这里就少画一遍，而下面那几条
         // "两两不同"仍然会绿 —— 所以枚举加一档就要回来把它加一）。
         for (int i = 0; i < 4; ++i) {
@@ -100,19 +100,25 @@ int UiRunStateColorsChecks() {
             const QPixmap pixmap = MainWindowUI::runStateMarkPixmap(state, light);
             const QColor want = MainWindowUI::runStateMarkColor(state, light);
             const QImage image = pixmap.toImage();
-            check(!image.isNull() && image.width() == MainWindowUI::runStateMarkSize() &&
-                      image.height() == MainWindowUI::runStateMarkSize(),
-                  QStringLiteral("四档都画出一张 %1x%1 的图")
+            // `VersionIcons::line()` 按设备像素比出图：这里比的是**逻辑边长**，不是物理像素数。
+            const qreal dpr = pixmap.devicePixelRatio() > 0 ? pixmap.devicePixelRatio() : 1.0;
+            const double side = MainWindowUI::runStateMarkSize() * dpr;
+            check(!image.isNull() && std::abs(image.width() - side) < 0.5 &&
+                      std::abs(image.height() - side) < 0.5,
+                  QStringLiteral("四档都画出一张 %1x%1 的图（逻辑像素）")
                       .arg(MainWindowUI::runStateMarkSize()),
-                  QStringLiteral("%1x%2").arg(image.width()).arg(image.height()));
-            // 设计稿的状态点是圆点：圆心满色、四角透明。
-            const int c = image.width() / 2;
-            check(image.pixelColor(c, c) == want,
-                  QStringLiteral("四档那颗圆点圆心是那个色、完全不透明"),
-                  QStringLiteral("state=%1 量到 %2").arg(i).arg(image.pixelColor(c, c).name(QColor::HexArgb)));
-            check(image.pixelColor(0, 0).alpha() == 0 &&
+                  QStringLiteral("%1x%2 @%3x").arg(image.width()).arg(image.height()).arg(dpr));
+            // 它就是那一枚 play 图标（收起轨和展开轨画的是同一张），颜色跟着状态走。
+            const QImage expected =
+                VersionIcons::line(QStringLiteral("play"), MainWindowUI::runStateMarkSize(), want)
+                    .toImage();
+            check(!image.isNull() && image == expected,
+                  QStringLiteral("四档那枚运行图标就是 play 线稿按状态色画出来的那一张"),
+                  QStringLiteral("state=%1").arg(i));
+            // 三角形画在透明底上：四角仍是透明的（它是一枚图标，不是一块铺满的底）。
+            check(!image.isNull() && image.pixelColor(0, 0).alpha() == 0 &&
                       image.pixelColor(image.width() - 1, image.height() - 1).alpha() == 0,
-                  QStringLiteral("四档那张图是圆点（四角透明）"), QString::number(i));
+                  QStringLiteral("四档那枚图标四角透明"), QString::number(i));
         }
         // 四张图**两两不是同一张**（不然"变色"这件事根本没发生，而上面那些色相断言还是会绿）
         const QImage imgGrey = MainWindowUI::runStateMarkPixmap(

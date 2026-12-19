@@ -629,29 +629,50 @@ void runResourceDetailTests() {
                 entry(QStringLiteral("b"), {QStringLiteral("1.20.1"), QStringLiteral("1.21.4")}),
                 entry(QStringLiteral("c"), {QStringLiteral("1.20.6")}),
                 entry(QStringLiteral("d"), {QStringLiteral("1.21.2-pre1")}),
-                entry(QStringLiteral("e"), {QStringLiteral("24w14a")}),
+                entry(QStringLiteral("e"), {QStringLiteral("25w46a")}),
                 entry(QStringLiteral("f"), {QStringLiteral("b1.7.3")}),
+                entry(QStringLiteral("g"), {QStringLiteral("1.20.1"), QStringLiteral("25w46a")}),
+                entry(QStringLiteral("h"), {}),
             };
             const auto ids = [](const QList<ResourceCatalog::VersionEntry> &list) {
                 QStringList out;
                 for (const auto &e : list) out.append(e.id);
                 return out.join(QLatin1Char(','));
             };
-            check(ids(ResourceCatalog::versionsForSeries(entries, QString(), false)) == "a,b,c,d,e,f",
-                  "★★ Z8h 按大版本筛：空串 = 不筛");
+            const auto allWithoutSnapshots =
+                ResourceCatalog::versionsForSeries(entries, QString(), false);
+            check(ids(allWithoutSnapshots) == "a,b,c,d,f,g,h",
+                  "Z8h 全部：隐藏仅支持 25w46a 的文件，保留混合声明与缺少版本信息的文件");
+            check(ids(ResourceCatalog::versionsForSeries(entries, QString(), true)) == "a,b,c,d,e,f,g,h",
+                  "Z8h 全部：勾选后显示仅支持 25w46a 的文件");
             check(ids(ResourceCatalog::versionsForSeries(entries, QStringLiteral("1.21"), false)) ==
                       "a,b,d",
                   "★★ Z8h 按 1.21 筛：1.21.1、跨 1.20/1.21 的那条、1.21.2-pre1 都在，1.20.6 不在",
                   ids(ResourceCatalog::versionsForSeries(entries, QStringLiteral("1.21"), false)));
             check(ids(ResourceCatalog::versionsForSeries(entries, QStringLiteral("1.20"), false)) ==
-                      "b,c",
-                  "Z8h 按 1.20 筛：跨档的那条两边都在");
+                      "b,c,g",
+                  "Z8h 按 1.20 筛：保留跨档文件和同时支持 25w46a 的正式版文件");
             check(ids(ResourceCatalog::versionsForSeries(entries, ResourceCatalog::otherSeriesKey(),
-                                                         true)) == "e,f",
+                                                         true)) == "e,f,g",
                   "Z8h 勾快照时「其他」= 周快照和旧测试版");
             check(ids(ResourceCatalog::versionsForSeries(entries, ResourceCatalog::otherSeriesKey(),
                                                          false)) == "f",
                   "Z8h 不勾快照时周快照不参与「其他」");
+
+            const auto hiddenGroups = ResourceCatalog::groupVersions(entries, false);
+            const auto visibleGroups = ResourceCatalog::groupVersions(entries, true);
+            check(std::none_of(hiddenGroups.cbegin(), hiddenGroups.cend(), [](const auto &group) {
+                      return group.gameVersion == QStringLiteral("25w46a");
+                  }), "Z8h 不勾选时隐藏 25w46a 分组");
+            check(std::any_of(hiddenGroups.cbegin(), hiddenGroups.cend(), [&ids](const auto &group) {
+                      return group.gameVersion == QStringLiteral("1.20.1") && ids(group.versions) == "g";
+                  }), "Z8h 混合声明的文件按可见的正式版分组");
+            check(std::any_of(hiddenGroups.cbegin(), hiddenGroups.cend(), [&ids](const auto &group) {
+                      return group.gameVersion.isEmpty() && ids(group.versions) == "h";
+                  }), "Z8h 缺少版本信息的文件保留在通用分组");
+            check(std::any_of(visibleGroups.cbegin(), visibleGroups.cend(), [&ids](const auto &group) {
+                      return group.gameVersion == QStringLiteral("25w46a") && ids(group.versions) == "e,g";
+                  }), "Z8h 勾选后显示 25w46a 分组和对应文件");
         }
 
         // ---- ：真清单说了算 ----

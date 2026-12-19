@@ -7,7 +7,6 @@
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
 #include "OverlayHost.hpp"
-#include "Popups.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "TaskCenterPanel.hpp"
@@ -29,7 +28,6 @@
 #include <memory>
 #include <QTimer>
 #include <QDesktopServices>
-#include <QMenu>
 #include <QUrl>
 #include "ItemViewContextMenu.hpp"
 #include "ListRowDelegate.hpp"
@@ -250,8 +248,8 @@ void ConnectionsController::setup() {
         m_owner->m_javaSettingsController->resetDiscovery();
         m_owner->m_versionManager->clearVersionJsonCache();
         // 版本列表、实例列表、按钮文字、底栏全都对着新根目录重来一遍。
-        // 分组**不需要**在这里重置或重读：InstanceGroupStore 每个访问器都会比一下
-        // "这次问的是哪一份 .minecraft"，不一样就自己重读（见它的文件头）。
+        // 分组与收藏是启动器级账本（`<exe>/WTFML/wtfml.folders`），换游戏文件夹时路径
+        // 不变、数据保持，不需要在这里重置或重读（见 InstanceGroupStore 的文件头）。
         m_owner->refreshInstalledVersions();
         // 换游戏文件夹也算"点击左边栏、右边栏跟着变"（用户 ：「除了切换页面，
         // 点击左边栏导致右边栏发生变化的时候也要加动画」）。
@@ -361,7 +359,8 @@ void ConnectionsController::setup() {
     // （和加载器树上那个「取消」小叉、下载页那几个刷新圈完全同一个路数）。
     m_owner->m_ui->getInstanceList()->viewport()->installEventFilter(m_owner);
     // 实例行悬停快捷操作（ListRowDelegate::actionTriggered，由 eventFilter 在按下时发出）：
-    // 文件夹 = 打开实例目录；启动 = 选中它并启动；更多 = 实例设置 / 收藏 / 删除（原行尾三颗）。
+    // 文件夹 = 打开实例目录；收藏星标 = 收藏 / 取消收藏；垃圾桶 = 确认后删除；启动 = 选中它并启动。
+    // 实例设置通过单击整行进入，行尾不再有「更多」菜单。
     if (auto *rowDelegate = qobject_cast<ListRowDelegate *>(m_owner->m_ui->getInstanceList()->itemDelegate())) {
         connect(rowDelegate, &ListRowDelegate::actionTriggered, m_owner,
                 [this](const QModelIndex &index, ListRowDelegate::Action action) {
@@ -380,29 +379,23 @@ void ConnectionsController::setup() {
                 }
                 return;
             }
-            QTreeWidget *tree = m_owner->m_ui->getInstanceList();
-            auto *menu = new QMenu(tree);
-            menu->setObjectName(MainWindowUI::instanceRowMenuName());
-            menu->setAttribute(Qt::WA_DeleteOnClose);
-            menu->addAction(MainWindowUI::rowInstanceSettingsTipText(), m_owner,
-                            [this, id] { m_owner->openInstanceSettings(id); });
-            const bool canPin = index.data(MainWindowUI::rowPinRole()).toBool();
-            const bool canUnpin = index.data(MainWindowUI::rowUnpinRole()).toBool();
-            if (canPin || canUnpin) {
-                menu->addAction(canUnpin ? MainWindowUI::rowUnpinTipText() : MainWindowUI::rowPinTipText(), m_owner,
-                                [this, id, canUnpin] { canUnpin ? m_owner->unpinInstance(id) : m_owner->pinInstance(id); });
+            if (action == ListRowDelegate::Action::Favorite) {
+                const bool canPin = index.data(MainWindowUI::rowPinRole()).toBool();
+                const bool canUnpin = index.data(MainWindowUI::rowUnpinRole()).toBool();
+                if (canUnpin) {
+                    m_owner->unpinInstance(id);
+                } else if (canPin) {
+                    m_owner->pinInstance(id);
+                }
+                return;
             }
-            menu->addSeparator();
-            menu->addAction(MainWindowUI::rowDeleteInstanceTipText(), m_owner,
-                            [this, id] { m_owner->confirmDeleteInstance(id); });
-            const QRect more = ListRowDelegate::actionRect(tree->visualRect(index), ListRowDelegate::Action::More);
-            const QRect moreGlobal(tree->viewport()->mapToGlobal(more.topLeft()), more.size());
-            Popups::suppressAnchorReplay(menu, moreGlobal, tree->viewport());
-            menu->popup(tree->viewport()->mapToGlobal(more.bottomLeft()));
+            if (action == ListRowDelegate::Action::Delete) {
+                m_owner->confirmDeleteInstance(id);
+            }
         });
     }
-    // 菜单键 / Shift+F10（鼠标右键同走这里）：实例行弹「更多」那份菜单，组行弹齿轮那份菜单，
-    // 都落在当前行附近（落点见 ItemViewContextMenu）。
+    // 组行的菜单键 / Shift+F10 与鼠标右键：弹那颗齿轮那份菜单，落在当前行附近（落点见
+    // ItemViewContextMenu）。实例行的右键菜单已按 #412 删除，右键没有任何反应。
     {
         QTreeWidget *instanceTree = m_owner->m_ui->getInstanceList();
         instanceTree->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -413,10 +406,6 @@ void ConnectionsController::setup() {
             if (item == nullptr) return;
             if (item->data(0, MainWindowUI::rowGroupGearRole()).toBool()) {
                 m_owner->openGroupMenuFor(item);
-                return;
-            }
-            if (auto *rowDelegate = qobject_cast<ListRowDelegate *>(instanceTree->itemDelegate())) {
-                emit rowDelegate->actionTriggered(instanceTree->indexFromItem(item), ListRowDelegate::Action::More);
             }
         });
     }
@@ -440,7 +429,7 @@ void ConnectionsController::setup() {
     if (QLineEdit *search = m_owner->m_ui->getInstanceSearchEdit()) {
         connect(search, &QLineEdit::textChanged, m_owner, [this] { m_owner->rebuildInstanceTree(); });
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         const auto which = static_cast<MainWindowUI::InstanceFilterButton>(i);
         QPushButton *button = m_owner->m_ui->getInstanceFilterButton(which);
         if (button == nullptr) {
@@ -448,7 +437,7 @@ void ConnectionsController::setup() {
         }
         connect(button, &QPushButton::clicked, m_owner, [this, which] {
             // 原版 / 模组**互斥**：点一颗就把另一颗摘掉（用户点的是"我要看哪一类"，
-            // 不是"再加一条条件"）。另外两颗（可更新 / 最近运行）各管各的、不动别人。
+            // 不是"再加一条条件"）。另外一颗（最近运行）各管各的、不动别人。
             const bool pair = which == MainWindowUI::InstanceFilterButton::Vanilla
                               || which == MainWindowUI::InstanceFilterButton::Modded;
             if (pair) {
@@ -880,10 +869,8 @@ void ConnectionsController::setup() {
                 }
             });
     // ---------- 设置页 ----------
-    // 「Java 版本」那一格现在是一颗按钮：点开「Java 管理」那一页去看/去装。
-    // 那一页自己只发信号（它不认识 Java），点哪一行、点哪颗按钮都在下面这几个槽里落地。
-    connect(m_owner->m_ui->getJavaManageButton(), &QPushButton::clicked, m_owner,
-            &MainWindow::openJavaManage);
+    // 设置页的 Java 版本下拉框由 JavaSettingsController 自己接线；管理页入口也由它
+    // 通过 Host 的 openManage 回调走 openJavaManage()。
     // 「实例预设」那一页 搬进了实例页的模式行（第三档），设置页里那颗门跟着撤了 ——
     // 接线在下面「模式切换」那一段（三颗 chip 同一个槽）。
     // 「实例指定的 Java 版本不符时提醒」这个总闸。管的是**启动时那个三岔口**
@@ -938,10 +925,13 @@ void ConnectionsController::setup() {
     // 「下载缺前置时提醒」：同一条路 —— 改完立刻生效（点下载那一刻现读）。
     connect(m_owner->m_ui->getWarnMissingDependenciesCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onWarnMissingDependenciesChanged);
-    // 「启动选项」那三项。三项都是"下一次启动才读"的设置（日志那个例外：见
-    // showGameLogLine 的说明），所以槽里只落盘，不去碰任何正在跑的东西。
-    connect(m_owner->m_ui->getShowGameLogCheck(), &QCheckBox::toggled, m_owner,
-            &MainWindow::onShowGameLogChanged);
+    // 启动选项 / 服务端控制台：改完立刻落盘，不去碰正在跑的东西。
+    connect(m_owner->m_ui->getGameLogWindowModeCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onGameLogWindowModeChanged);
+    connect(m_owner->m_ui->getServerConsoleStyleCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onServerConsoleStyleChanged);
+    connect(m_owner->m_ui->getServerConsoleBehaviorCombo(), &QComboBox::currentIndexChanged,
+            m_owner, &MainWindow::onServerConsoleBehaviorChanged);
     // 「每日一言」（设置 → 个性化 → 外观）：关掉立刻不显示也不请求，打开立刻取。
     connect(m_owner->m_ui->getDailyQuoteCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onDailyQuoteChanged);

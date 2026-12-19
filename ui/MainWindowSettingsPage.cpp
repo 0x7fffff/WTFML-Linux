@@ -59,29 +59,6 @@ QWidget *MainWindowUI::setupSettingsTab() {
 
 namespace {
 
-/// 单击（按下与松开基本在同一点，拖选文字不算）标签 = 点一下那颗按钮。
-class LabelClickToButton : public QObject {
-public:
-    LabelClickToButton(QObject *parent, QAbstractButton *button) : QObject(parent), m_button(button) {}
-
-protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease) return false;
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() != Qt::LeftButton) return false;
-        if (event->type() == QEvent::MouseButtonPress) {
-            m_press = mouse->position().toPoint();
-        } else if (m_button != nullptr && (mouse->position().toPoint() - m_press).manhattanLength() <= 4) {
-            m_button->click();
-        }
-        return false;
-    }
-
-private:
-    QPointer<QAbstractButton> m_button;
-    QPoint m_press;
-};
-
 struct SettingsPanel {
     QScrollArea *scroll = nullptr;
     QWidget *form = nullptr;
@@ -321,23 +298,13 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
 
     // ---------- 运行时 ----------
     SettingsGroup *runtime = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行时"));
-    javaManageButton = textButton(QCoreApplication::translate("MainWindowSettingsPage", "Java 管理…"), form);
-    javaManageButton->setObjectName(javaManageButtonName());
-    runtime->setHeaderAction(javaManageButton);
-    javaPathLabel = new QLabel(form);
-    javaPathLabel->setObjectName(javaPathLabelName());
-    javaPathLabel->setWordWrap(true);
-    // 宽度只听这一行给的（#178）：没有空格的长路径不按整串宽撑开设置页。
-    javaPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    // 控件外观（淡底圆角，同输入框一族），点一下 = 点「Java 管理…」。路径仍可框选复制，
-    // 单击（没拖动）才算点：按下与松开在同一点。
-    javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    javaPathLabel->setProperty("wtfmlFieldLabel", true);
-    javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
-    javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
+    javaVersionCombo = new QComboBox(form);
+    javaVersionCombo->setObjectName(javaVersionComboName());
+    WheelGuard::install(javaVersionCombo);
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
-    // 要不要改用匹配的（开关在「启动前」分组）。
-    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaPathLabel, Placement::Wide, QString(),
+    // 要不要改用匹配的（开关在「启动前」分组）。下拉框末尾的「Java 管理…」还会打开管理页。
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaVersionCombo,
+           Placement::Column, QString(),
            QCoreApplication::translate("MainWindowSettingsPage", "自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。"));
 
     // ---------- 内存 ----------
@@ -397,7 +364,9 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     gameWindowModeCombo = new QComboBox(form);
     gameWindowModeCombo->setObjectName(gameWindowModeComboName());
     WheelGuard::install(gameWindowModeCombo);
-    addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口模式"), gameWindowModeCombo);
+    addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口模式"), gameWindowModeCombo,
+           Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage", "只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。"));
     {
         gameWindowWidthSpin = new QSpinBox(form);
         gameWindowWidthSpin->setObjectName(gameWindowWidthSpinName());
@@ -405,6 +374,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         gameWindowWidthSpin->setSingleStep(windowSizeStep());
         gameWindowWidthSpin->setSuffix(QStringLiteral(" px"));
         gameWindowWidthSpin->setFixedWidth(kWindowSizeSpinWidth + 22);
+        gameWindowWidthSpin->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "宽度（像素）"));
         WheelGuard::install(gameWindowWidthSpin);
         gameWindowSizeTimesLabel = new QLabel(QStringLiteral("×"), form);
         gameWindowSizeTimesLabel->setObjectName(gameWindowSizeTimesLabelName());
@@ -414,6 +384,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         gameWindowHeightSpin->setSingleStep(windowSizeStep());
         gameWindowHeightSpin->setSuffix(QStringLiteral(" px"));
         gameWindowHeightSpin->setFixedWidth(kWindowSizeSpinWidth + 22);
+        gameWindowHeightSpin->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "高度（像素）"));
         WheelGuard::install(gameWindowHeightSpin);
         // 「恢复默认」（UI 问题 #11）：回到出厂的那一对 854×480。风格、尺寸照 155 那颗
         // （设置·个性化·外观里的「启动器窗口大小 · 恢复默认」），摆在这一行最右边。
@@ -434,7 +405,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         addRow(windowGroup, QCoreApplication::translate("MainWindowSettingsPage", "窗口大小"),
                hbox(form, {gameWindowWidthSpin, gameWindowSizeTimesLabel, gameWindowHeightSpin,
                            gameWindowSizeResetButton}, kWindowSizeRowSpacing),
-               Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "游戏可能沿用自身保存的尺寸。"),
+               Placement::Natural,
+               QCoreApplication::translate("MainWindowSettingsPage", "可直接输入像素数值；游戏可能沿用自身保存的尺寸。"),
                QCoreApplication::translate("MainWindowSettingsPage", "退出全屏后使用此尺寸。"));
         syncGameWindowSizeResetButton();
     }
@@ -446,14 +418,28 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     WheelGuard::install(launcherBehaviourCombo);
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "启动后"), launcherBehaviourCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "隐藏启动器仅隐藏窗口，游戏不受影响。"));
-    showGameLogCheck = new QCheckBox(showGameLogCheckText(), form);
-    showGameLogCheck->setObjectName(showGameLogCheckName());
-    addSwitch(runGroup, showGameLogCheck, showGameLogRowText(), QCoreApplication::translate("MainWindowSettingsPage", "关闭后仍写入日志文件。"));
+    gameLogWindowModeCombo = new QComboBox(form);
+    gameLogWindowModeCombo->setObjectName(gameLogWindowModeComboName());
+    WheelGuard::install(gameLogWindowModeCombo);
+    addRow(runGroup, gameLogWindowModeRowText(), gameLogWindowModeCombo, Placement::Column,
+           gameLogWindowModeHelpText());
     processPriorityCombo = new QComboBox(form);
     processPriorityCombo->setObjectName(processPriorityComboName());
     WheelGuard::install(processPriorityCombo);
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "进程优先级"), processPriorityCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "提高进程优先级可能影响其他程序。"));
+
+    // ---------- 服务端控制台 ----------
+    SettingsGroup *serverConsoleGroup =
+        addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "服务端控制台"));
+    serverConsoleStyleCombo = new QComboBox(form);
+    serverConsoleStyleCombo->setObjectName(serverConsoleStyleComboName());
+    WheelGuard::install(serverConsoleStyleCombo);
+    addRow(serverConsoleGroup, serverConsoleStyleRowText(), serverConsoleStyleCombo, Placement::Column);
+    serverConsoleBehaviorCombo = new QComboBox(form);
+    serverConsoleBehaviorCombo->setObjectName(serverConsoleBehaviorComboName());
+    WheelGuard::install(serverConsoleBehaviorCombo);
+    addRow(serverConsoleGroup, serverConsoleBehaviorRowText(), serverConsoleBehaviorCombo, Placement::Column);
 
     // ---------- 启动前 ----------
     SettingsGroup *beforeLaunch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
@@ -464,7 +450,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
     warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
     addSwitch(beforeLaunch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
+              QCoreApplication::translate("MainWindowSettingsPage", "再次启动同一实例时询问。"));
     warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
     warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
     addSwitch(beforeLaunch, warnWorldLossCheck, warnWorldLossRowText(),
@@ -923,14 +909,19 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
 
     auto *mode = new QComboBox(form);
     mode->setObjectName(QStringLiteral("modNameModeCombo"));
-    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "默认"), QStringLiteral("default"));
+    mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名 · 原名（仅搜索结果）"),
+                  QStringLiteral("default"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "模组原名"), QStringLiteral("original"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名"), QStringLiteral("chinese"));
     mode->addItem(QCoreApplication::translate("MainWindowSettingsPage", "中文名（原名）"), QStringLiteral("both"));
     const QString nameModeKey = QStringLiteral("Resource/ModNameMode");
     mode->setCurrentIndex(qMax(0, mode->findData(QSettings().value(nameModeKey))));
     WheelGuard::install(mode);
-    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"), mode, Placement::Column);
+    const QString nameModeHelp = QCoreApplication::translate(
+        "MainWindowSettingsPage", "控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。");
+    mode->setAccessibleDescription(nameModeHelp);
+    addRow(files, QCoreApplication::translate("MainWindowSettingsPage", "模组显示名"),
+           mode, Placement::Column, nameModeHelp);
     QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [mode, nameModeKey] {
         QSettings().setValue(nameModeKey, mode->currentData());
     });

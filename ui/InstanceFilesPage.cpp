@@ -293,20 +293,29 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             const auto selected = m_list->selectedItems();
             if (selected.size() == 1) path = selected.first()->data(pathRole()).toString();
         }
+        const QFileInfo info(path);
+        const bool exists = !path.isEmpty() && info.exists();
         QMenu menu(this);
+        // 「打开方式」只对文件有意义；目录上点它什么都不会弹（世界/存档那一页右键正好是目录）。
+        // 目录只保留「在文件管理器中显示」。
+        QAction *openWith = nullptr;
+        if (!path.isEmpty() && !info.isDir()) {
 #ifdef Q_OS_WIN
-        QAction *openWith = menu.addAction(tr("打开方式…"));
+            openWith = menu.addAction(tr("打开方式…"));
+#else
+            openWith = menu.addAction(tr("用默认应用打开"));
+#endif
+            openWith->setEnabled(exists);
+        }
+#ifdef Q_OS_WIN
         QAction *reveal = menu.addAction(tr("在资源管理器中显示"));
 #else
-        QAction *openWith = menu.addAction(tr("用默认应用打开"));
         QAction *reveal = menu.addAction(tr("在文件管理器中显示"));
 #endif
-        const bool exists = !path.isEmpty() && QFileInfo::exists(path);
-        openWith->setEnabled(exists);
         reveal->setEnabled(exists);
         QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen == nullptr || path.isEmpty()) return;
-        if (chosen == openWith) {
+        if (openWith != nullptr && chosen == openWith) {
             ShellOpenWith::openWithDialog(this, path);
         } else if (chosen == reveal) {
             ShellOpenWith::revealPath(path);
@@ -556,6 +565,8 @@ void InstanceFilesPage::setBatchDelete(bool enabled) {
 void InstanceFilesPage::setModMenu(bool enabled) {
     m_modMenu = enabled;
     m_selectionBar->setToolTip(enabled ? tr("选择仅针对当前筛选结果。删除模组不清理配置。") : QString());
+    // 「更多」和资源包/数据包/光影包那三颗直接动作之间的显隐由这一位决定。
+    if (m_actionStack != nullptr) updateSelectionBar();
 }
 
 void InstanceFilesPage::setDetailAction(bool enabled) {

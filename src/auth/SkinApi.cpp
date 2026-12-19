@@ -214,7 +214,8 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
         return;
     }
     QNetworkRequest request{QUrl(baseUrl() + profilePath())};
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("Authorization", QByteArrayLiteral("Bearer ") + token.toUtf8());
     auto *job = RequestBudget::ControlGet::start(

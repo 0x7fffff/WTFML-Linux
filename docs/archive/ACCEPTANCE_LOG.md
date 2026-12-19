@@ -513,3 +513,8 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-15｜Java 管理分开添加与选用，客户端和服务端共用候选｜core-java 321/321，core-servers、main-window、java-manage、ui-bootstrap、ui-language、window-chrome 6/6 通过，文档、布局、翻译和界面登记检查通过｜验证同版本多路径、移除保留文件、服务端恢复跟随全局及异步扫描保留手输路径。中断后重建未写完的主窗口测试库。
 2026-12-16｜把主仓库 dev（2b72deff，431 个提交）合进 Linux 分支｜Windows 上 MinGW 严格告警编译主程序通过，verification 配置全量编过，非视觉测试 64/64 通过（分 1–22、23–44、45–65 三段）；check-i18n、check-doc-links、check-repo-layout PASS｜Linux 专属分支和 X11/Wayland 路径没有本机编译环境，交给 PR 上的 Linux CI 复核。
 2026-12-17｜主仓库 dev 合入 Linux 分支的 PR 复核｜Linux CI 62/62 非视觉测试通过（构建、离屏首启、dbus-run-session 下的密钥环与全套隔离测试），Windows CI 的 ci-app / ci-core / ci-ui / ci-integration 与规则检查全通过｜合并后补了七处 Linux 侧修正：离线账号 find() 的合并残留、Linux zip 后端的嵌套声明与gunzip、Elevation 的非 Windows 判据、Linux 按钮被 CJK 行高撑到 35px、嵌套 JAR 与 Java 管理夹具的平台路径、authlib 提示几何等待布局、更新检查空目标原断言的时序。
+2026-12-19｜重绘进程操作图标并修正侧栏空状态及进度对齐｜ui、ui-language、popups、popups-scale 4/4 通过，控制器编译及文档、布局、翻译检查通过｜回归覆盖二倍像素密度的图标尺寸、百分比和任务名的左边线，以及额外任务计数同时显示。
+2026-12-19｜目录占用提示指向系统托盘，模组显示名首项说明搜索结果样式｜input-widths 通过，单文件在隔离配置下成功显示冲突提示并退出，原启动器仍运行｜验收自动选择退出，保留测试目录的锁。
+2026-12-19｜修复资源详情「全部」列表漏出周快照｜core-resources 1154/1154，文档链接、仓库布局与翻译检查通过｜用 25w46a 复现旧行为，验证关闭时隐藏纯快照文件，并保留同时支持正式版的文件。
+2026-12-19｜校正批量操作栏的图标展开测试基准｜本地独立模组操作栏测试通过｜复现 CI 原用例失败，改为测量带字按钮宽度后验证隐藏动作不影响展开。
+2026-12-19｜修复 HTTP 200 响应正文中途断开后被当成成功｜core-agent、core-resources、core-accounts、core-downloads 和凭据保护故障验证 5/5 通过，静态 EXE 从 ZIP 解压后隔离启动通过｜本机接口由单次半截响应误报无版本，变为两次请求并成功读取版本。

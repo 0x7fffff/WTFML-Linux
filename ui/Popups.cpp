@@ -3,9 +3,8 @@
  * @brief 浮层那一套（tooltip / 下拉弹层 / 菜单）的实现在这里，对外只有 `Popups.hpp` 那几个口子。
  *
  * 这一层**不碰窗口**：`Glass` 那一份失焦磨砂、`WindowChrome` 的边框 / 圆角都不归这里管。
- * 这里只借 `Glass::systemBackdrop()` 问一句"系统背板现在能不能用"，然后给**浮层自己的
- * 顶层窗口**挂 DWM 瞬态亚克力（`DWMSBT_TRANSIENTWINDOW`）；挂不上（Win10 / 关透明 /
- * 高对比度）就只剩自绘的那层着色玻璃 —— 观感仍是"一块磨砂"，只是背后不是真模糊。
+ * 浮层自己的圆角由 `paintSurface()` 画；DWM 只用来关掉系统边框和系统圆角，免得
+ * 两套圆角半径叠在一起，在圆角外侧露出一圈没画过的系统背板。
  */
 
 #include "Popups.hpp"
@@ -13,10 +12,10 @@
 
 #include "Animations.hpp"
 #include "ElidedLabel.hpp"
-#include "Glass.hpp"
 #include "GlassPopover.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "WindowEdge.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -89,11 +88,10 @@ constexpr int kShadowSpread = 18;       // 浮层阴影向四周铺开的宽度
 constexpr int kShadowDropY = 4;         // 阴影整体下移
 
 // ---------------------------------------------------------------------------
-// 真·透桌面那一档：给浮层自己的 HWND 挂 DWM 瞬态亚克力
+// 浮层自己的 DWM 窗口样式：去掉系统边框，关掉系统圆角（圆角由 paintSurface 自绘）
 // ---------------------------------------------------------------------------
 
-void applyTransientBackdrop(QWidget *popup) {
-// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+void applyPopupDwmStyle(QWidget *popup) {
 #ifdef Q_OS_WIN
     if (QGuiApplication::platformName() != QLatin1String("windows")) {
         return;  // offscreen 那类平台给的 winId 不是真 HWND
@@ -122,10 +120,17 @@ void applyTransientBackdrop(QWidget *popup) {
     if (hwnd == nullptr) {
         return;
     }
-    const int transient = 3;  // DWMSBT_TRANSIENTWINDOW：弹出层 / 菜单专门那一档亚克力
-    setAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &transient, sizeof(transient));
-    const int round = 2;      // DWMWCP_ROUND
-    setAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round));
+    // 浮层自己画 14px 圆角；DWM 再套一层 8px 圆角并铺系统背板时，两套圆角之间会露出
+    // 一条月牙形系统背板/边框，深色主题叠在浅色系统上就是白弧。这里不让 DWM 管圆角，
+    // 也不给浮层挂系统背板；面全部由 paintSurface() 自绘（本来就是不透明的页底色 + 玻璃）。
+    const BOOL dark = Theme::tokens().page.lightness() < 128 ? TRUE : FALSE;
+    setAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    const int noRound = 1;  // DWMWCP_DONOTROUND
+    setAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &noRound, sizeof(noRound));
+    if (WindowEdge::enabled()) {
+        const COLORREF none = 0xFFFFFFFEu;  // DWMWA_COLOR_NONE
+        setAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &none, sizeof(none));
+    }
 #else
     Q_UNUSED(popup);
 #endif
@@ -1828,10 +1833,10 @@ void Popups::preparePopup(QWidget *popup) {
     }
     popup->setAttribute(Qt::WA_TranslucentBackground, true);
     popup->setAttribute(Qt::WA_NoSystemBackground, true);
-    // DWM 那层要真 HWND：`applyTransientBackdrop()` 里有 `winId()`，在弹层还没上屏时调它
+    // DWM 那一层要真 HWND：`applyPopupDwmStyle()` 里有 `winId()`，在弹层还没上屏时调它
     // 会**提前**把原生窗口造出来（挂在控件树里当子窗口，主窗口的「没有原生子窗口」那条就红了）。
-    if (Glass::systemBackdrop() && popup->windowHandle() != nullptr) {
-        applyTransientBackdrop(popup);
+    if (popup->windowHandle() != nullptr) {
+        applyPopupDwmStyle(popup);
     }
 }
 

@@ -162,6 +162,12 @@ void runAuthlibTests() {
     {
         AuthlibMemoryNetwork network;
         const auto root = sampleServer().apiRoot;
+        network.parts = {QByteArrayLiteral("{}")};
+        const auto policyReply = HttpClient::send(&network, root, HttpClient::Verb::Get);
+        check(policyReply.ok() && network.last != nullptr &&
+                  network.last->request().attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() ==
+                      int(QNetworkRequest::SameOriginRedirectPolicy),
+              "ZM0 带凭据的同步请求只允许同源重定向，跨源重定向会被拒绝");
         const int before = RequestBudget::snapshot().control;
         const auto send = [&](int limit, HttpClient::ResponseFormat format) {
             return HttpClient::send(&network, root, HttpClient::Verb::Get, {}, {}, {}, 2000,

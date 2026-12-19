@@ -262,6 +262,7 @@ void MainWindow::expandToFull() {
     show();
     raise();
     activateWindow();
+    ensureMainWindowOnScreen();
 }
 
 QWidget *MainWindow::activeSurface() const {

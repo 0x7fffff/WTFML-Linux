@@ -204,29 +204,20 @@ int UiToolboxLayoutCheck(QApplication &app) {
                 auto *scroll = page->findChild<QScrollArea *>(ToolboxPage::toolPageName(tool));
                 check(scroll != nullptr && scroll->isVisible(), "工具页可见", key);
                 if (tool == ToolboxPage::Tool::Banner) {
-                    // 走查 j05：说明句原先与「加载贴图…」并排，可用宽只剩 252，四十个字折成三行、
-                    // 按钮悬在折行文字右边。判据落在**画出来之后**的几何上：说明句占满卡宽、
-                    // 一两行读完，按钮在它下面另起一行、左对齐。
                     auto *notice = page->findChild<QLabel *>(QStringLiteral("bannerVisualNotice"));
-                    auto *loadButton = page->findChild<QPushButton *>(QStringLiteral("bannerLoadTextures"));
-                    check(notice != nullptr && loadButton != nullptr && notice->parentWidget() == loadButton->parentWidget(),
-                          "旗帜页：说明句与「加载贴图…」在同一张图层卡里", sizeText);
-                    if (notice != nullptr && loadButton != nullptr && notice->parentWidget() == loadButton->parentWidget()) {
-                        QWidget *card = notice->parentWidget();
-                        const QMargins margins = card->layout()->contentsMargins();
-                        const int inner = card->width() - margins.left() - margins.right();
-                        const int lines = notice->height() / qMax(1, notice->fontMetrics().lineSpacing());
-                        const QPoint noticeAt = notice->mapTo(card, QPoint(0, 0));
-                        const QPoint buttonAt = loadButton->mapTo(card, QPoint(0, 0));
-                        check(notice->width() * 5 >= inner * 4,
-                              QStringLiteral("旗帜页 %1：说明句占满卡宽（≥ 80%）").arg(sizeText),
-                              QStringLiteral("说明句 %1 / 卡内宽 %2").arg(notice->width()).arg(inner));
-                        check(lines <= 2, QStringLiteral("旗帜页 %1：说明句一两行读完").arg(sizeText),
-                              QStringLiteral("%1 行，宽 %2").arg(lines).arg(notice->width()));
-                        check(buttonAt.x() == noticeAt.x() && buttonAt.y() >= noticeAt.y() + notice->height(),
-                              QStringLiteral("旗帜页 %1：「加载贴图…」在说明句下方的左端").arg(sizeText),
-                              QStringLiteral("按钮 (%1,%2) 说明句 (%3,%4) 高 %5")
-                                  .arg(buttonAt.x()).arg(buttonAt.y()).arg(noticeAt.x()).arg(noticeAt.y()).arg(notice->height()));
+                    auto *load = page->findChild<QPushButton *>(QStringLiteral("bannerLoadTextures"));
+                    auto *preview = page->findChild<QLabel *>(QStringLiteral("bannerVisualPreview"));
+                    auto *list = page->findChild<QListWidget *>(ToolboxPage::bannerListName());
+                    auto *copy = page->findChild<QPushButton *>(QStringLiteral("toolboxBannerCopy"));
+                    check(notice && load && preview && list && copy &&
+                              notice->parentWidget() == preview->parentWidget() &&
+                              list->parentWidget() == preview->parentWidget() &&
+                              copy->parentWidget() == preview->parentWidget(),
+                          "旗帜页：右侧预览卡保留贴图入口、图层清单和复制指令", sizeText);
+                    if (notice && load && preview) {
+                        check(notice->x() >= preview->geometry().right() &&
+                                  load->x() == notice->x() && load->y() >= notice->geometry().bottom(),
+                              "旗帜页：贴图提示紧靠预览，加载按钮在提示下方", sizeText);
                     }
                 }
                 if (tool == ToolboxPage::Tool::Download) {
@@ -261,8 +252,16 @@ int UiToolboxLayoutCheck(QApplication &app) {
                           QStringLiteral("%1 > %2").arg(panel ? panel->minimumSizeHint().width() : -1).arg(scroll->viewport()->width()));
                     check(panel != nullptr && noChildClipped(panel, &why),
                           QStringLiteral("%1 %2：没有控件被右侧裁掉").arg(key, sizeText), why);
-                    // 游戏选项随页面纵向滚动；其余工具在最小窗口下整页放得下。
-                    if (tool == ToolboxPage::Tool::GameSettings || tool == ToolboxPage::Tool::Anvil) {
+                    // 旗帜预览有六层时，下方内容可随页面滚动。横向空间仍受上面三个断言约束。
+                    if (tool == ToolboxPage::Tool::Banner) {
+                        auto *add = page->findChild<QPushButton *>(ToolboxPage::bannerAddName());
+                        auto *up = page->findChild<QPushButton *>(ToolboxPage::bannerUpName());
+                        const auto fits = [scroll](QWidget *button) {
+                            return button && button->mapTo(scroll->viewport(), QPoint(0, button->height())).y()
+                                <= scroll->viewport()->height();
+                        };
+                        check(fits(add) && fits(up), "旗帜页：主操作在首屏内", sizeText);
+                    } else if (tool == ToolboxPage::Tool::GameSettings || tool == ToolboxPage::Tool::Anvil) {
                         check(scroll->verticalScrollBar()->maximum() > 0, QStringLiteral("%1：页面可纵向滚动").arg(key));
                     } else if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
                         check(scroll->verticalScrollBar()->maximum() == 0,

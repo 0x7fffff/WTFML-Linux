@@ -88,6 +88,12 @@ void runElevationTests() {
     // 授权要用当前用户的 SID 作为受托人：取不到 SID 就等于弹了 UAC 也没法授权。
     const QString sid = Elevation::currentUserSid();
     check(sid.startsWith(QStringLiteral("S-1-")), "EV5 取到当前用户 SID", sid);
+#ifdef Q_OS_WIN
+    check(Elevation::runGrantAclChild(fixture.path(), QStringLiteral("S-1-1-0")) == 14,
+          "EV6 提权子进程拒绝不是当前用户的 SID");
+    check(Elevation::runGrantAclChild(qEnvironmentVariable("SystemRoot") +
+                                          QStringLiteral("/System32"), sid) == 15,
+          "EV6 提权子进程拒绝未配置为游戏根目录的系统目录");
 #else
     // Linux：根目录不是普通用户能写的（以 root 跑测试时按可写跳过）。
     const Elevation::WriteAccess rootAccess = Elevation::probeWrite(QStringLiteral("/"));

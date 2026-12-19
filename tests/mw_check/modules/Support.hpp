@@ -700,20 +700,18 @@ void runOfflineDefaultSkinTests();
 // 那是 mw_check 的一次性探针 auth-live，不是这一节。
 void runBottomBarPanelTests();
 
-/// AJ. 启动前那两条提醒（设置页「启动提醒」那一组）。
+/// AJ. 启动互斥与启动前那两条提醒（设置页「游戏 → 启动前」那一组）。
 ///
-/// 要求：「设置里加两条 在10s内用同一用户启动同一实例时弹出提示：已经有
-/// 一个相同的运行中游戏进程了！（小字写 可以在设置中关闭此提示）下方 取消/仍要启动 在启动
-/// 同一个实例时（在前面选择仍要启动的情况下/不同账户）弹出进入单人世界可能会丢失进度的
-/// 提示…也写明可以关掉，下方 取消/仍要启动」。
+/// 要求：上一个启动任务完成前不允许开始下一个启动任务，最近 / 收藏的播放钮一并禁用；
+/// 同一个实例已经有运行中的会话时，再次启动先弹确认框（重复启动时确认 / 同一实例已运行时提醒）。
 ///
 /// 这一节量三层：
+/// · **启动互斥**：启动任务进行中再点启动不弹框、不起进程、不建第二个任务，主页入口禁用；
+///   停掉那一份进程让任务进入终态后入口恢复；
 /// · **接线**：点「启动游戏」那一下真的会走到这两问（`onStartButtonClicked()` 里那处调用）；
 /// · **拦得住 / 放得行**：选「取消」⇒ 一份新的游戏进程都没起来；选「仍要启动」⇒ 那条路
-/// 照旧走到底（这里用**假 java** 真起一份进程来证，和 AG 那一节同一套办法 —— 只看
-/// "框收掉了没有"是分不出"放行"和"静静地把启动掐掉"的）；
-/// · **两条各自的判据**：十秒窗口的两侧、同不同一个身份、同不同一个实例，以及
-/// "① 之后接着问 ②"那个配对（要求要的就是"前后两个框"，不是二选一）。
+///   照旧走到底（这里用**假 java** 真起一份进程来证，和 AG 那一节同一套办法 —— 只看
+///   "框收掉了没有"是分不出"放行"和"静静地把启动掐掉"的）。
 ///
 /// 全程离线：身份是一个**离线账号**（不碰令牌、一个请求都不发），实例指着沙盒里的假 java。
 void runLaunchGuardTests();
@@ -949,11 +947,12 @@ static bool dropFilesOn(QWidget *target, const QStringList &paths, bool enterOnl
 /// · 不在那一页 ⇒ 弹的是**那一句原话**，答"不装"⇒ 盘上什么都不多；
 /// · 认不出来的东西 ⇒ 一句人话，别静默；
 /// · 同名文件 ⇒ 问一句，答"不盖"⇒ 旧那份一个字节没动；
-/// · 没开实例设置时 ⇒ 问"装到哪个实例"，而"一行都没选中"**不算**选了第一个。
+/// · 没开实例设置时 ⇒ 问"装到哪个实例"，而"一行都没选中"**不算**选了第一个；
+/// · 拖入整合包 ⇒ 先弹启动器自己的目标游戏目录页面，不落系统文件夹框；
+///   选中已配置目录后切过去并继续问实例名，取消则不导入。
 ///
-/// **一个原生框都不点**：整合包那一路第一步是 `QFileDialog::getExistingDirectory`
-/// （选游戏文件夹），测试里点下去就是卡死 —— 所以这一节不拖整合包（那两条路
-/// ——"离开实例设置"和"选文件夹"—— 在别的节里量过它们的零件）。
+/// **一个原生框都不点**：整合包那一路先在启动器的目标游戏目录页里选，只有点
+/// 「其他文件夹…」才会打开系统目录框；测试里不点那颗。
 void runDroppedFileTests();
 
 // ---------------------------------------------------------------------------
@@ -1068,7 +1067,7 @@ int MwWorkspaceCheck(QApplication &app);
 int MwNonInteractiveInstallCheck(QApplication &app);
 int MwPlayerSkinChecks(MainWindow &window);
 int MwHomeQuickCollapseChecks(MainWindow &window);
-int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushButton * &javaManageButton, QLabel * &javaLabel, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider);
+int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QComboBox * &javaVersionCombo, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider);
 int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kDecorated, MainWindow &window, QComboBox * &installed, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, SettingsParts::CommitOnFocusOut * &applyJvm, MemorySlider * &maxSlider);
 int MwJavaSelectionChecks(const QDir &root);
 int MwFolderSwitchingChecks(const QDir &root, MainWindow &window);
@@ -1090,7 +1089,7 @@ int MwAccountAppearanceChecks();
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava);
 int MwTaskSummaryChecks(MainWindow &window);
 int MwTaskStressChecks(MainWindow &window);
-int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QCheckBox * &showLogCheck, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes);
+int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComboBox * &gameLogWindowModeCombo, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes);
 
 
 

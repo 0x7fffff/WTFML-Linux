@@ -36,7 +36,9 @@ public:
     void downloadProxyManualChanged();
     void downloadAutoIntoInstanceChanged();
     void warnMissingDependenciesChanged();
-    void showGameLogChanged();
+    void gameLogWindowModeChanged();
+    void serverConsoleStyleChanged();
+    void serverConsoleBehaviorChanged();
     void warnDuplicateLaunchChanged();
     void warnWorldLossChanged();
     void processPriorityChanged();

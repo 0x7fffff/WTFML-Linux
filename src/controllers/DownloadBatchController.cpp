@@ -311,6 +311,23 @@ void DownloadBatchController::complete(bool success) {
     // it must recheck compatibility and review substitutions on an explicit action.
     const bool refreshPreset = !success && intent.value("kind") == "preset-mods";
     const bool continuation = (success || refreshPreset) && m_restoring && m_continue && !intent.isEmpty();
+    if (continuation && intent.value("kind") == "resource-install") {
+        // 没有安装器要跑：文件补齐后直接把安装记录/撤销备份补上并结束任务。
+        if (m_continue(id, intent)) {
+            m_downloads->forgetCheckpoint();
+            m_records.remove(id);
+            m_activity->tasks()->setRecovery(id, {}, false);
+            m_activity->finish(id, true, QString(), false);
+        } else {
+            m_activity->tasks()->setDetail(id, tr("文件已补齐，但补写安装记录失败；可再次继续重试。"));
+            m_activity->finish(id, false, tr("补写安装记录失败。"), false);
+            m_activity->tasks()->setRecovery(id, QFileInfo(m_records.value(id)).fileName(), true);
+            m_downloads->releaseCheckpoint();
+        }
+        m_current = Tasks::invalidTaskId();
+        m_restoring = false;
+        return;
+    }
     if (continuation) {
         if (!m_downloads->deferCheckpointContinuation(refreshPreset)) {
             m_activity->finish(id, false, tr("文件已保留，但安装接续记录未能保存；未执行安装器，请再次继续或重新预览。"), false);

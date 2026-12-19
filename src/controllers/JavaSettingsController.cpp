@@ -24,6 +24,8 @@
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+#include <functional>
 #include <utility>
 
 namespace {
@@ -39,6 +41,10 @@ JavaSettingsController::JavaSettingsController(MainWindowUI *ui, GlobalJavaSetti
                                                QWidget *dialogParent, Host host, QObject *parent)
     : QObject(parent), m_ui(ui), m_settings(settings), m_runtime(runtime),
       m_dialogParent(dialogParent), m_host(std::move(host)) {
+    if (QComboBox *combo = m_ui->getJavaVersionCombo()) {
+        connect(combo, &QComboBox::currentIndexChanged, this,
+                &JavaSettingsController::onJavaVersionComboChanged);
+    }
     connect(runtime, &JavaRuntimeController::busyChanged, this, [this](bool busy) {
         if (m_page != nullptr) m_page->setBusy(busy);
     });
@@ -56,6 +62,7 @@ JavaSettingsController::JavaSettingsController(MainWindowUI *ui, GlobalJavaSetti
             m_page->setInventory(inventory.paths, inventory.details, inventory.added);
             m_page->setSelection(m_settings->autoSelectJava(), m_settings->javaPath());
         }
+        refreshVersionCombo();
         emit discoveryFinished();
     });
     connect(runtime, &JavaRuntimeController::runtimeFinished, this,
@@ -219,6 +226,7 @@ void JavaSettingsController::queueDiscovery(std::function<QMap<int, QString>()> 
 }
 
 void JavaSettingsController::pushRows() {
+    refreshVersionCombo();
     if (m_page == nullptr) return;
     for (int major : JavaManageDialog::managedMajors())
         m_page->setRuntime(major, m_versions.value(major));
@@ -227,18 +235,63 @@ void JavaSettingsController::pushRows() {
     m_page->setSelection(m_settings->autoSelectJava(), m_settings->javaPath());
 }
 
+void JavaSettingsController::refreshVersionCombo() {
+    QComboBox *combo = m_ui->getJavaVersionCombo();
+    if (combo == nullptr) return;
+    QSignalBlocker blocker(combo);
+    combo->clear();
+    combo->addItem(tr("自动选择"), QStringLiteral("__auto__"));
+
+    const auto addMajor = [this, combo](int major) {
+        const QString path = m_versions.value(major).trimmed();
+        if (path.isEmpty()) return;
+        const int index = combo->count();
+        combo->addItem(tr("Java %1").arg(major), path);
+        combo->setItemData(index, path, Qt::ToolTipRole);
+    };
+    QList<int> majors = JavaManageDialog::managedMajors();
+    for (int major : majors) addMajor(major);
+    // 管理页固定列出五个主版本；扫描到别的版本时也让它能在这里被选中，顺序仍从新到旧。
+    QList<int> extra = m_versions.keys();
+    std::sort(extra.begin(), extra.end(), std::greater<int>());
+    for (int major : extra)
+        if (!majors.contains(major)) addMajor(major);
+
+    const QString current = m_settings->javaPath().trimmed();
+    if (!m_settings->autoSelectJava()) {
+        int currentIndex = current.isEmpty() ? -1 : combo->findData(current);
+        if (currentIndex < 0) {
+            currentIndex = combo->count();
+            combo->addItem(tr("手动指定"), current);
+            if (!current.isEmpty()) combo->setItemData(currentIndex, current, Qt::ToolTipRole);
+        }
+        combo->addItem(tr("Java 管理…"), QStringLiteral("__manage__"));
+        combo->setCurrentIndex(currentIndex);
+    } else {
+        combo->addItem(tr("Java 管理…"), QStringLiteral("__manage__"));
+        combo->setCurrentIndex(0);
+    }
+}
+
+void JavaSettingsController::onJavaVersionComboChanged(int index) {
+    QComboBox *combo = m_ui->getJavaVersionCombo();
+    if (combo == nullptr || index < 0) return;
+    const QString data = combo->itemData(index).toString();
+    if (data == QLatin1String("__manage__")) {
+        refreshVersionCombo();
+        if (m_host.openManage) m_host.openManage();
+        else openManagePage();
+        return;
+    }
+    if (data == QLatin1String("__auto__")) useAuto();
+    else usePath(data);
+}
+
 void JavaSettingsController::updatePathLabel() {
-    QLabel *label = m_ui->getJavaPathLabel();
-    const QString path = m_settings->javaPath();
-    if (!m_settings->autoSelectJava())
-        label->setText(path.isEmpty() ? tr("手动指定：未选择路径，启动将失败。")
-                                      : tr("手动指定：%1").arg(path));
-    else
-        label->setText(tr("自动选择"));
+    refreshVersionCombo();
 }
 
 void JavaSettingsController::useAuto() {
-    if (m_page == nullptr) return;
     m_settings->setAutoSelectJava(true);
     m_settings->save();
     updatePathLabel();
@@ -250,7 +303,7 @@ void JavaSettingsController::useRuntime(int major) {
 }
 
 void JavaSettingsController::usePath(const QString &path) {
-    if (!m_page || path.isEmpty() || m_page->isBusy()) return;
+    if (path.isEmpty() || (m_page != nullptr && m_page->isBusy())) return;
     m_settings->setAutoSelectJava(false);
     m_settings->setJavaPath(path);
     m_settings->save();

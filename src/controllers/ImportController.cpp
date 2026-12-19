@@ -1959,12 +1959,32 @@ void ImportController::importDroppedModpack(const QString &zipPath, const QStrin
                                    tr("另一个整合包仍在导入，请待其结束后再试。"));
         return;
     }
-    // 用户点名要的第一步：「让用户选择安装的文件夹」。手法和「复制实例」那一处**逐字
-    // 相同**（原生目录选择框 —— `ui/` 不碰 AppPaths，"该默认到哪儿"只有这一层知道；
-    // 那一处那段 NOTE 就是这条的出处）。
-    const QString folder = QFileDialog::getExistingDirectory(
-        m_owner, tr("选择目标游戏目录"), AppPaths::minecraftDir(),
-        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+    // 第一步在启动器自己的页面里选目标游戏目录：列出已配置的游戏目录，也可以点
+    // 「其他文件夹…」再走系统目录框。和拖入资源的实例选择器同一个形状，默认不离开启动器。
+    QString folder;
+    {
+        const FlowGuard picking(m_importFlow);
+        QList<MainWindowUI::HomePickerFolder> folderRows;
+        const QString currentFolder = m_owner->m_folderManager->currentFolder();
+        for (const QString &path : m_owner->m_folderManager->folders()) {
+            if (!QFileInfo(path).isDir()) continue;
+            MainWindowUI::HomePickerFolder row;
+            row.path = path;
+            row.title = m_owner->folderTitle(path);
+            row.subtitle = QDir::toNativeSeparators(path);
+            row.current = path == currentFolder;
+            folderRows.append(row);
+        }
+        bool otherFolder = folderRows.isEmpty();
+        if (!otherFolder) {
+            folder = m_owner->m_ui->chooseModpackTargetFolder(folderRows, &otherFolder);
+        }
+        if (otherFolder) {
+            folder = QFileDialog::getExistingDirectory(
+                m_owner, tr("选择目标游戏目录"), AppPaths::minecraftDir(),
+                QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+        }
+    }
     if (folder.isEmpty()) {
         m_owner->appendLog(tr("未导入 %1：用户已取消。").arg(QFileInfo(zipPath).fileName()));
         return;  // 用户取消
@@ -1998,8 +2018,8 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
         results.append(DroppedResource::classify(path));
     }
 
-    // 整合包：和实例设置那一档走同一条（选文件夹 + 问名字）。这里不用"离开某一页"，
-    // 本来就没有页开着。
+    // 整合包：和实例设置那一档走同一条（在启动器内选目标游戏目录 + 问名字）。这里不用
+    // "离开某一页"，本来就没有页开着。
     for (const DroppedResource::Result &result : results) {
         if (result.known && result.kind == ResourceCatalog::Kind::Modpack) {
             m_owner->importDroppedModpack(result.path, QFileInfo(result.path).completeBaseName());

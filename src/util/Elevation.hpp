@@ -25,6 +25,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 
 namespace Elevation {
 
@@ -62,6 +63,8 @@ bool grantWriteAcl(const QString &root, QString *problem = nullptr);
 
 /// `main.cpp` 的 `--fs-grant-acl=` 分支调它：给 @p root 加一条授权 @p sidText 可修改的
 /// 继承 ACE，失败则扫一遍子树逐个补。返回进程退出码（0 = 成功）。
-int runGrantAclChild(const QString &root, const QString &sidText);
+/// @p parentPid 是调用方启动器的 PID（由 `--fs-grant-parent=` 传入）；非 0 时核对父进程
+/// 确实是本程序的普通启动器进程，防止任意本机程序直接构造命令行借 UAC 授权。
+int runGrantAclChild(const QString &root, const QString &sidText, quint32 parentPid = 0);
 
 }  // namespace Elevation

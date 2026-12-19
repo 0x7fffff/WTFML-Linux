@@ -81,6 +81,105 @@ bool realWindowsPlatform() { return QGuiApplication::platformName() == QLatin1St
 bool keepBackdropActive() {
     return Glass::systemBackdrop() && qEnvironmentVariable("WTFML_KEEP_BACKDROP_ACTIVE") != QLatin1String("0");
 }
+
+/// 窗口最小尺寸换算成新 DPI 下的外框物理尺寸（含当前窗框差）。
+QSize minimumFrameSizePhysical(const QWidget *window, UINT dpi) {
+    if (window == nullptr) return QSize();
+    const QSize minClient = window->minimumSize();
+    if (minClient.isEmpty()) return QSize();
+    const QSize extra = window->frameGeometry().size() - window->size();
+    const qreal factor = dpi > 0 ? qreal(dpi) / 96.0 : window->devicePixelRatioF();
+    return QSize(qCeil(minClient.width() * factor) + qMax(0, qRound(extra.width() * factor)),
+                 qCeil(minClient.height() * factor) + qMax(0, qRound(extra.height() * factor)));
+}
+
+/// 这个 RECT 是不是落在某块显示器上的正常矩形；-32000 附近是最小化哨兵，不当正常位置。
+bool rectOnAnyMonitor(const RECT &rect) {
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return false;
+    if (rect.left <= -30000 || rect.top <= -30000) return false;
+    return MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) != nullptr;
+}
+
+bool dpiSuggestedRectUsable(const QWidget *window, const RECT &rect, UINT newDpi) {
+    if (!rectOnAnyMonitor(rect)) return false;
+    const QSize minFrame = minimumFrameSizePhysical(window, newDpi);
+    if (minFrame.isEmpty()) return true;
+    return rect.right - rect.left >= minFrame.width() && rect.bottom - rect.top >= minFrame.height();
+}
+
+/// Qt 处理 WM_DPICHANGED 前把屏外 / 最小化哨兵 / 小于最小尺寸的 suggested rect 夹回
+/// 某个可用区里的正常外框矩形：旧正常矩形按新旧 DPI 缩放；旧矩形也不可信时按窗口
+/// 正常逻辑尺寸在显示器可用区内居中。
+RECT safeDpiSuggestedRect(const QWidget *window, HWND hwnd, UINT newDpi, const RECT &suggested) {
+    const UINT oldDpi = hwnd != nullptr ? GetDpiForWindow(hwnd) : 0;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    RECT base{};
+    bool haveBase = false;
+    if (hwnd != nullptr && GetWindowPlacement(hwnd, &wp)) {
+        if (IsIconic(hwnd) || wp.showCmd == SW_SHOWMINIMIZED) {
+            base = wp.rcNormalPosition;
+            haveBase = rectOnAnyMonitor(base);
+        } else if (GetWindowRect(hwnd, &base)) {
+            haveBase = rectOnAnyMonitor(base);
+        }
+    }
+    if (haveBase) {
+        const qreal scale = oldDpi > 0 && newDpi > 0 ? qreal(newDpi) / qreal(oldDpi) : 1.0;
+        const LONG width = qMax<LONG>(1, LONG(qRound((base.right - base.left) * scale)));
+        const LONG height = qMax<LONG>(1, LONG(qRound((base.bottom - base.top) * scale)));
+        base = RECT{base.left, base.top, base.left + width, base.top + height};
+    } else {
+        HMONITOR monitor = hwnd != nullptr ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+        if (monitor == nullptr) monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (monitor == nullptr || !GetMonitorInfoW(monitor, &mi)) return suggested;
+        QSize logical = window != nullptr ? window->normalGeometry().size() : QSize();
+        if (window != nullptr && (logical.isEmpty() || logical.width() < window->minimumWidth() ||
+                                  logical.height() < window->minimumHeight())) {
+            logical = window->minimumSize();
+        }
+        if (logical.isEmpty()) logical = QSize(1024, 620);
+        const qreal factor = newDpi > 0 ? qreal(newDpi) / 96.0
+                                       : (window != nullptr ? window->devicePixelRatioF() : 1.0);
+        const QSize extra = window != nullptr ? window->frameGeometry().size() - window->size() : QSize();
+        const LONG width = qMax<LONG>(1, LONG(qCeil(logical.width() * factor)) +
+                                             qMax(0, qRound(extra.width() * factor)));
+        const LONG height = qMax<LONG>(1, LONG(qCeil(logical.height() * factor)) +
+                                              qMax(0, qRound(extra.height() * factor)));
+        const LONG workW = mi.rcWork.right - mi.rcWork.left;
+        const LONG workH = mi.rcWork.bottom - mi.rcWork.top;
+        const LONG widthClamped = qBound<LONG>(1, width, qMax<LONG>(1, workW));
+        const LONG heightClamped = qBound<LONG>(1, height, qMax<LONG>(1, workH));
+        const LONG left = mi.rcWork.left + qMax<LONG>(0, (workW - widthClamped) / 2);
+        const LONG top = mi.rcWork.top + qMax<LONG>(0, (workH - heightClamped) / 2);
+        base = RECT{left, top, left + widthClamped, top + heightClamped};
+    }
+
+    HMONITOR monitor = MonitorFromRect(&base, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (monitor == nullptr || !GetMonitorInfoW(monitor, &mi)) return base;
+    const LONG workW = qMax<LONG>(1, mi.rcWork.right - mi.rcWork.left);
+    const LONG workH = qMax<LONG>(1, mi.rcWork.bottom - mi.rcWork.top);
+    const QSize minFrame = minimumFrameSizePhysical(window, newDpi);
+    LONG width = base.right - base.left;
+    LONG height = base.bottom - base.top;
+    if (!minFrame.isEmpty()) {
+        width = qMax(width, qMin<LONG>(minFrame.width(), workW));
+        height = qMax(height, qMin<LONG>(minFrame.height(), workH));
+    }
+    width = qBound<LONG>(1, width, workW);
+    height = qBound<LONG>(1, height, workH);
+    LONG left = base.left;
+    LONG top = base.top;
+    if (left + width > mi.rcWork.right) left = mi.rcWork.right - width;
+    if (top + height > mi.rcWork.bottom) top = mi.rcWork.bottom - height;
+    if (left < mi.rcWork.left) left = mi.rcWork.left;
+    if (top < mi.rcWork.top) top = mi.rcWork.top;
+    return RECT{left, top, left + width, top + height};
+}
 #endif
 
 #ifdef Q_OS_LINUX
@@ -212,6 +311,13 @@ void WindowChrome::applyFrame() {
     // （实测：旧 HWND 的 GetWindowLong 全是 0，AdjustWindowRect 算出 customMargins = 0，重贴等于没贴）。
     const HWND hwnd = reinterpret_cast<HWND>(m_window->windowHandle()->winId());
     if (hwnd == nullptr) return;
+    // 最小化时不要改 customMargins / 重贴几何：Qt/Win32 可能把最小化哨兵和最小尺寸
+    // 写进正常位置；等还原到非 iconic 后再补贴（见 eventFilter 的 WindowStateChange）。
+    if (IsIconic(hwnd)) {
+        m_frameApplyPending = true;
+        return;
+    }
+    m_frameApplyPending = false;
 
     // 1) 标题栏收进客户区：顶上那一段非客户区（标题 + 上边框）给负的 customMargins。
     // 左右下三边留着 —— 那是系统那圈看不见的缩放边（外面那 1px 可见边 DWM 总画在客户区外，
@@ -278,10 +384,30 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
     if (m_window == nullptr || message == nullptr || result == nullptr) return false;
     MSG *msg = static_cast<MSG *>(message);
     switch (msg->message) {
-    case WM_DPICHANGED:
+    case WM_MOVE:
+        // Windows 把最小化窗口移到 -32000 附近会发 WM_MOVE；最小化期间不让它流进 Qt
+        // 几何状态（handleMoved 自己也有 IsIconic，这里在 Qt 消息 switch 之前挡掉）。
+        if (IsIconic(msg->hwnd)) return true;
+        return false;
+    case WM_SIZE:
+        // 最小化窗口仍可能收到 SIZE_RESTORED / SIZE_MAXIMIZED（显示器热插拔 / DPI 变化时
+        // 实测会出现）：Qt 的 handleResized 对这两档没有 IsIconic 保护，会读 rcNormalPosition
+        // 并把 Qt windowState 翻成 WindowNoState。这里只放行 SIZE_MINIMIZED。
+        if (IsIconic(msg->hwnd) && msg->wParam != SIZE_MINIMIZED) return true;
+        return false;
+    case WM_DPICHANGED: {
+        // suggested rect 可能是 -32000 最小化哨兵，或小于最小尺寸：交给 Qt 前夹回屏内正常
+        // 矩形，避免 handleDpiChanged 的 SetWindowPos 把 rcNormalPosition 写坏。
+        if (msg->lParam != 0) {
+            RECT *suggested = reinterpret_cast<RECT *>(msg->lParam);
+            const UINT newDpi = HIWORD(msg->wParam);
+            if (!dpiSuggestedRectUsable(m_window, *suggested, newDpi))
+                *suggested = safeDpiSuggestedRect(m_window, msg->hwnd, newDpi, *suggested);
+        }
         // 标题栏高度跟着 DPI 变，等 Qt 把这一条处理完再按新 DPI 重收一次。
         QTimer::singleShot(0, this, [this] { applyFrame(); });
         return false;
+    }
     case WM_NCACTIVATE:
         // 失焦也按激活交给系统：DWM 只在激活态画亚克力 / 云母（文件头【失焦不退色】）。焦点、键盘走 WM_ACTIVATE，不受影响。
         if (!keepBackdropActive()) return false;
@@ -491,6 +617,9 @@ bool WindowChrome::eventFilter(QObject *watched, QEvent *event) {
         case QEvent::WinIdChange:
             m_marginsApplied = false;
             applyFrame();
+            break;
+        case QEvent::WindowStateChange:
+            if (m_frameApplyPending) applyFrame();
             break;
         default:
             break;

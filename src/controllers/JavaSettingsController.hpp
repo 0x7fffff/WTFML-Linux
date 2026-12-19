@@ -21,6 +21,8 @@ public:
         std::function<void(const QString &)> log;
         /// 可选扫描提供方，在工作线程执行；必须只捕获可独立存活的值。
         std::function<QMap<int, QString>(const QString &)> scanJava = {};
+        /// 下拉框末尾的「Java 管理…」入口；走主窗口的「等覆盖层空闲再开」路径。
+        std::function<void()> openManage = {};
     };
 
     JavaSettingsController(MainWindowUI *ui, GlobalJavaSettings *settings,
@@ -57,6 +59,9 @@ signals:
 
 private:
     void browseManualJava();
+    /// 按扫描结果重建「Java 版本」下拉框；末尾保留管理页入口。
+    void refreshVersionCombo();
+    void onJavaVersionComboChanged(int index);
     /// 「添加扫描目录…」那一颗：开系统选目录框，选完交给 `addScanDir()`。
     void browseScanDir();
     void usePath(const QString &path);

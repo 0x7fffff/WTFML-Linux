@@ -1,6 +1,6 @@
 #include "Support.hpp"
+#include <QHoverEvent>
 #include <QMenu>
-#include <QPointer>
 int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
     // 直接往沙盒里写 wtfml.folders。产品里写它的是对话框的「确定」；那一步 2026-11-02
     // 起可以驱动了（开页改成非阻塞，见 TGD 那一段），前面这些节仍然直接写文件 ——
@@ -1146,21 +1146,21 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                   QStringLiteral("T16 临时实例 %1 删干净了").arg(kSortTemp));
         }
 
-        // ---- T17 实例行行尾那三颗按钮：齿轮=实例设置 / 上箭头=置顶 / 垃圾桶=删除实例 ----
+        // ---- T17 实例行行尾快捷操作：文件夹 / 收藏星标 / 删除垃圾桶 / 启动 ----
         //
-        // 要求：「实例页面，实例设置也是放在每一条的右侧，鼠标悬停时右侧
-        // 显示上箭头和垃圾桶，分别对应 置顶和删除实例，删除前需要弹窗提示，直接点空白区域
-        // （和左边图标版本名）进入实例设置，为每个版本预设一个图标（默认下载时就带，原版
-        // 草块，forge铁砧等，现有的没有就补上）」。
+        // #412：实例设置通过单击整行进入，行尾不再有「⋯」菜单；右键实例行没有任何反应
+        // （不弹菜单，行尾按钮照常显示）。收藏星标点一下 = 收藏 / 取消收藏；
+        // 删除垃圾桶先弹确认框，答「删除」才真的删。
         //
-        // 四件事各占一段，验的都是**产品那条路**：那三颗是代理画出来的（行里一个控件都没有），
+        // 四件事各占一段，验的都是**产品那条路**：那几颗是代理画出来的（行里一个控件都没有），
         // 认下那一下的是 MainWindow::eventFilter()，所以这里往视口上**真发鼠标事件**，不是去
-        // 点某个按钮 —— 判定用的格子也是产品那一个出处（InstanceGroupDelegate::instanceXxxRect）。
+        // 点某个按钮 —— 判定用的格子也是产品那一个出处（ListRowDelegate::actionRect 的
+        // Instance 布局）。
         //
         // ① 每一条前面那个图标是"这个版本该有的那一个"，含"meta 里没写 type 时回实例自己的
         // json 读"那条路（在那之前它对每个实例都退化成草方块，而用户这一轮要的正是图标）；
-        // ② 点行尾那颗**齿轮**、以及点这一行的**别的地方**，开的都是这个实例的设置页；
-        // ③ 点**上箭头** = 把它挪进置顶组（哪一组当家见 InstanceGroupStore::pinnedGroupId）；
+        // ② 点这一行的**别的地方**开这个实例的设置页；
+        // ③ 点**星标** = 收藏 / 取消收藏（哪一组当家见 InstanceGroupStore::pinnedGroupId）；
         // ④ 点**垃圾桶** = 先问一句，答「删除」才真的删，答「取消」一个字节都不动。
         {
             const QString kPinGroup = QStringLiteral("g-置顶组");
@@ -1228,7 +1228,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
             };
             // 往视口上真发一次"按下 + 松开"。两发都要发：产品那条"这一行被激活了"走的是
             // QTreeWidget::itemClicked，而它只在按下的项和松开的项是同一个时才发（见
-            // ui/RowActivation.hpp 文件头那段）。行尾那三颗**按下就动手**，松开那一发只是
+            // ui/RowActivation.hpp 文件头那段）。行尾快捷操作**按下就动手**，松开那一发只是
             // 被 eventFilter 吃掉（不会漏给"点中了这一行"）。
             const auto clickRowAt = [](QTreeWidget *tree, const QPoint &pos) {
                 QWidget *viewport = tree->viewport();
@@ -1241,23 +1241,11 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 send(QEvent::MouseButtonRelease);
                 QApplication::processEvents();
             };
-            // UI 7b：实例设置 / 收藏 / 删除收进行尾「⋯」菜单。点 ⋯ 那一格（真发鼠标），在弹出的
-            // 菜单里按文字挑一项触发；找不到那一项 = 那一格本来就没有这个动作。
-            const auto pickRowMenu = [&clickRowAt](QTreeWidget *tree, const QRect &row, const QStringList &texts) {
-                clickRowAt(tree, ListRowDelegate::actionRect(row, ListRowDelegate::Action::More).center());
-                QPointer<QMenu> menu = tree->findChild<QMenu *>(MainWindowUI::instanceRowMenuName());
-                if (menu.isNull()) return false;
-                menu->setObjectName(QString());
-                QAction *hit = nullptr;
-                for (QAction *action : menu->actions()) {
-                    if (texts.contains(action->text())) hit = action;
-                }
-                if (hit != nullptr) hit->trigger();
-                if (!menu.isNull()) menu->close();
-                QApplication::processEvents();
-                return hit != nullptr;
+            const auto clickInstanceAction = [&clickRowAt](QTreeWidget *tree, const QRect &row,
+                                                           ListRowDelegate::Action action) {
+                clickRowAt(tree, ListRowDelegate::actionRect(
+                                    row, action, ListRowDelegate::ActionLayout::Instance).center());
             };
-            const QStringList pinTexts{MainWindowUI::rowPinTipText(), MainWindowUI::rowUnpinTipText()};
             // 盘上那份成员表（读的是**文件**：这一节验的正是"落盘了没有"，问 store 等于自己
             // 验自己）。**按值数、不按键找**：键是 instanceKey() 给的 —— 有稳定 id 的实例
             // 按 id 存、没有的按目录名存，而"哪个实例已经有稳定 id 了"取决于它之前有没有被
@@ -1383,19 +1371,16 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                   "那个老 bug 回来",
                   QStringLiteral("快照下标=%1").arg(snapIndex));
 
-            // ---- ② 点齿轮 / 点这一行别的地方 = 进这个实例的设置页 ----
-            //
-            // 两处都验：行尾那颗**齿轮**是"常显的那个入口"，行里别的地方（这里点的是版本名
-            // 左边那一截空白）是要求里那条"直接点空白区域（和左边图标版本名）"。
+            // ---- ② 点这一行别的地方 = 进这个实例的设置页（行尾不再有「⋯」菜单）----
             {
                 QTreeWidgetItem *target = rowOfInstanceId(tree, QStringLiteral("1.20.1"));
                 const QRect row = target != nullptr ? tree->visualItemRect(target) : QRect();
                 check(row.width() > 0, "T17 前提：这一行在树上");
                 QString pageTitle;
-                pickRowMenu(tree, row, {MainWindowUI::rowInstanceSettingsTipText()});
+                clickTreeRow(tree, target);
                 closeInstanceSettingsPage(&pageTitle);
                 check(pageTitle.contains(QStringLiteral("我的整合包")),
-                      "★ 点行尾那颗齿轮：开的是**这一行**那个实例的设置页（页眉上写着它）",
+                      "★ 点实例行身：开的是**这一行**那个实例的设置页（页眉上写着它）",
                       pageTitle);
                 check(g_modalTitle.isEmpty(),
                       "T17 而且只有这一页，没有别的框跟着冒出来", g_modalTitle);
@@ -1403,13 +1388,18 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
             {
                 QTreeWidgetItem *target = rowOfInstanceId(tree, kSnapTemp);
                 const QRect row = target != nullptr ? tree->visualItemRect(target) : QRect();
-                // 行里靠左那一截（版本名/图标那一片）—— 和行尾三颗按钮离得远远的。
+                // 行里靠左那一截（版本名/图标那一片）—— 和行尾四颗快捷操作离得远远的。
                 const QPoint bodyPos(row.left() + row.width() / 3, row.center().y());
+                const auto instanceRect = [&row](ListRowDelegate::Action action) {
+                    return ListRowDelegate::actionRect(row, action,
+                                                       ListRowDelegate::ActionLayout::Instance);
+                };
                 check(row.width() > 0 && row.contains(bodyPos) &&
-                          !ListRowDelegate::actionRect(row, ListRowDelegate::Action::Folder).contains(bodyPos) &&
-                          !ListRowDelegate::actionRect(row, ListRowDelegate::Action::More).contains(bodyPos) &&
-                          !ListRowDelegate::actionRect(row, ListRowDelegate::Action::Launch).contains(bodyPos),
-                      "T17 前提：要点的那个点在行里，而且不在行尾那三颗按钮的任何一格上",
+                          !instanceRect(ListRowDelegate::Action::Folder).contains(bodyPos) &&
+                          !instanceRect(ListRowDelegate::Action::Favorite).contains(bodyPos) &&
+                          !instanceRect(ListRowDelegate::Action::Delete).contains(bodyPos) &&
+                          !instanceRect(ListRowDelegate::Action::Launch).contains(bodyPos),
+                      "T17 前提：要点的那个点在行里，而且不在行尾四颗按钮的任何一格上",
                       QStringLiteral("点 (%1,%2) / 行 %3,%4 %5x%6")
                           .arg(bodyPos.x())
                           .arg(bodyPos.y())
@@ -1426,7 +1416,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 // 鼠标消息泵，`QApplication::sendEvent()` 造出的两发事件可能落在这个窗口里：
                 // 行内坐标、命中项都验过是对的，但视图根本没进 `QAbstractItemView::
                 // mousePressEvent`，于是 `itemClicked` 一发都不发（这一条在本机 100% 复现，
-                // 与产品逻辑无关）。行内坐标和"不在三颗按钮上"仍由上面那条前提钉住；
+                // 与产品逻辑无关）。行内坐标和"不在四颗按钮上"仍由上面那条前提钉住；
                 // 信号路才是"点了这一行之后产品做了什么"的判据。
                 clickTreeRow(tree, target);
                 closeInstanceSettingsPage(&pageTitle);
@@ -1436,29 +1426,62 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                       pageTitle);
             }
 
-            // ---- ②c 菜单键 / Shift+F10（#70 第二批 ②）：键盘来源的 ContextMenu 弹出当前行的「⋯」菜单 ----
+            // ---- ②c 右键 / 菜单键：实例行没有菜单，行尾按钮照常显示（#412）----
             {
                 QTreeWidgetItem *target = rowOfInstanceId(tree, QStringLiteral("26.3"));
-                check(target != nullptr, "#70 ② 前提：树上有 26.3 那一行");
+                check(target != nullptr, "#412 前提：树上有 26.3 那一行");
                 if (target != nullptr) {
                     tree->setCurrentItem(target);
-                    tree->setFocus(Qt::OtherFocusReason);
+                    tree->clearFocus();
                     QApplication::processEvents();
                     const QRect row = tree->visualItemRect(target);
-                    // Qt 对键盘来源的 ContextMenu 给的坐标不可靠（取输入法光标矩形的中心），故意给个错位置。
-                    QContextMenuEvent keyMenu(QContextMenuEvent::Keyboard, QPoint(0, 0), tree->mapToGlobal(QPoint(0, 0)));
+                    const QRect launch = ListRowDelegate::actionRect(
+                        row, ListRowDelegate::Action::Launch, ListRowDelegate::ActionLayout::Instance);
+                    const QPoint pillProbe(launch.left() + 4, launch.center().y());
+                    const QColor primary = Theme::tokens().primary;
+                    const QImage plainShot = tree->viewport()->grab().toImage();
+                    check(plainShot.pixelColor(pillProbe) != primary,
+                          "#412 前提：不悬停、没有键盘焦点时行尾快捷操作不露出来",
+                          plainShot.pixelColor(pillProbe).name());
+                    const QPoint hoverAt = row.center();
+                    QHoverEvent hover(QEvent::HoverMove, QPointF(hoverAt),
+                                      QPointF(tree->viewport()->mapToGlobal(hoverAt)), QPointF(-1, -1));
+                    QApplication::sendEvent(tree->viewport(), &hover);
+                    QApplication::processEvents();
+                    const QImage hoverShot = tree->viewport()->grab().toImage();
+                    check(hoverShot.pixelColor(pillProbe) == primary,
+                          "★ #412 悬停实例行时行尾快捷操作露出来（启动胶囊是主色）",
+                          hoverShot.pixelColor(pillProbe).name());
+
+                    // 键盘来源 ContextMenu（菜单键 / Shift+F10）不再弹任何菜单。
+                    QContextMenuEvent keyMenu(QContextMenuEvent::Keyboard, QPoint(0, 0),
+                                              tree->mapToGlobal(QPoint(0, 0)));
                     QApplication::sendEvent(tree, &keyMenu);
                     QApplication::processEvents();
-                    QPointer<QMenu> menu = tree->findChild<QMenu *>(MainWindowUI::instanceRowMenuName());
-                    const QPoint at = menu.isNull() ? QPoint(-1, -1) : tree->viewport()->mapFromGlobal(menu->pos());
-                    check(!menu.isNull() && at.y() >= row.top() && at.y() <= row.bottom() + 2,
-                          "★ #70 ② 菜单键在当前实例行弹出「⋯」菜单，落在这一行附近（不是视口左上角）",
-                          QStringLiteral("菜单在 %1,%2，当前行 y %3..%4").arg(at.x()).arg(at.y()).arg(row.top()).arg(row.bottom()));
-                    if (!menu.isNull()) {
-                        menu->setObjectName(QString());
-                        menu->close();
-                    }
+                    check(tree->findChild<QMenu *>() == nullptr,
+                          "★ #412 菜单键 / Shift+F10 在实例行不再弹菜单");
+
+                    // 鼠标右键：右键按下 / 松开 + 平台那发 ContextMenu，全部没有反应。
+                    const QPoint rowCenter = row.center();
+                    const QPoint global = tree->viewport()->mapToGlobal(rowCenter);
+                    const auto sendRight = [&](QEvent::Type type) {
+                        QMouseEvent event(type, QPointF(rowCenter), QPointF(global),
+                                          Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+                        QApplication::sendEvent(tree->viewport(), &event);
+                    };
+                    sendRight(QEvent::MouseButtonPress);
+                    sendRight(QEvent::MouseButtonRelease);
+                    QContextMenuEvent rightMenu(QContextMenuEvent::Mouse, rowCenter, global);
+                    QApplication::sendEvent(tree, &rightMenu);
                     QApplication::processEvents();
+                    const QImage afterRight = tree->viewport()->grab().toImage();
+                    check(tree->findChild<QMenu *>() == nullptr && tree->currentItem() == target &&
+                              afterRight.pixelColor(pillProbe) == primary,
+                          "★ #412 右键实例行没有任何反应：不弹菜单、当前项不动、行尾按钮也不消失",
+                          QStringLiteral("菜单=%1 当前项=%2 胶囊=%3")
+                              .arg(tree->findChild<QMenu *>() == nullptr ? 0 : 1)
+                              .arg(tree->currentItem() == target ? 1 : 0)
+                              .arg(afterRight.pixelColor(pillProbe).name()));
                 }
             }
 
@@ -1474,7 +1497,15 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                       QStringLiteral("成员 %1 条、指到置顶组的 %2 条")
                           .arg(membersInFile().size())
                           .arg(membersPointingAt(kPinGroup)));
-                check(pickRowMenu(tree, row, pinTexts), "T17 ⋯ 菜单里有「收藏」那一项");
+                const auto favoriteTip = InstanceGroupDelegate::rowActionTip(
+                    tree->indexFromItem(target),
+                    row,
+                    ListRowDelegate::actionRect(row, ListRowDelegate::Action::Favorite,
+                                                ListRowDelegate::ActionLayout::Instance).center());
+                check(favoriteTip == MainWindowUI::rowPinTipText(),
+                      "T17 星标那一格的悬停提示是「收藏」",
+                      favoriteTip);
+                clickInstanceAction(tree, row, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPinGroup) == 1 && membersInFile().size() == 3,
                       "★ 点一下上箭头：这一条**落盘进了置顶组**（用户原话「置顶以后进选了这个"
                       "的组」），而且只多出这一条",
@@ -1554,7 +1585,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                           !moved->data(0, MainWindowUI::rowPinRole()).toBool(),
                       "★ 已经在置顶组里的那一条：那一格挂的是**取消置顶**（悬停画下箭头），"
                       "两个角色互斥（上面那条老断言守的就是它的另一半）");
-                pickRowMenu(tree, movedRow, pinTexts);
+                clickInstanceAction(tree, movedRow, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPinGroup) == 0 && membersInFile().size() == 2,
                       "★ 点一下下箭头：这一条**挪出了置顶组**（落盘）—— 而它是「置顶前没表过"
                       "态」那一种，所以文件里那一条归属被**删掉**了（不是写成「明确选了未"
@@ -1586,7 +1617,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 // 再点一次（这回它又是上箭头了）：来回一趟回到原处 —— 这两颗**必须落在
                 // 同一格上**，不然上一节的取舍（"一行里塞不下第四颗"）就白讲了。
                 const QRect backRow = back != nullptr ? tree->visualItemRect(back) : QRect();
-                pickRowMenu(tree, backRow, pinTexts);
+                clickInstanceAction(tree, backRow, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPinGroup) == 1 && membersInFile().size() == 3,
                       "★ 再点一次那颗刚换回上箭头的：又回到置顶组里（同一格上的一对反义词）",
                       QStringLiteral("指到置顶组的 %1 条").arg(membersPointingAt(kPinGroup)));
@@ -1610,7 +1641,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                           .arg(membersInFile().size())
                           .arg(membersPointingAt(kPlainGroup))
                           .arg(originCount(kPlainGroup)));
-                pickRowMenu(tree, plainRow, pinTexts);
+                clickInstanceAction(tree, plainRow, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPinGroup) == 2 && membersPointingAt(kPlainGroup) == 1 &&
                           originCount(kPlainGroup) == 1,
                       "★ 置顶「普通组」里的那一条：它进了置顶组，而且**记下了「置顶之前它属于"
@@ -1623,7 +1654,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 const QRect inPinRow = inPin != nullptr ? tree->visualItemRect(inPin) : QRect();
                 check(inPin != nullptr && inPin->data(0, MainWindowUI::rowUnpinRole()).toBool(),
                       "T17 前提：它现在在置顶组里（那一格挂的是下箭头）");
-                pickRowMenu(tree, inPinRow, pinTexts);
+                clickInstanceAction(tree, inPinRow, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPlainGroup) == 2 && membersPointingAt(kPinGroup) == 1 &&
                           membersInFile().size() == 3 && originCount(kPlainGroup) == 0,
                       "★ 点一下下箭头：它**回到了置顶之前待的那一组**"
@@ -1719,7 +1750,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 check(stuffed != nullptr &&
                           stuffed->data(0, MainWindowUI::rowUnpinRole()).toBool(),
                       "T17 前提：它在置顶组里（那一格挂的是下箭头）");
-                pickRowMenu(tree, stuffedRow, pinTexts);
+                clickInstanceAction(tree, stuffedRow, ListRowDelegate::Action::Favorite);
                 check(membersPointingAt(kPinGroup) == 1 && membersInFile().size() == 4,
                       "★ 点一下下箭头：没有记录 ⇒ 落**未分类**，而且写的是「明确选了未分组」"
                       "那条**保留值**（不是把这一条删掉）—— 于是它下一次刷新不会被自动归类"
@@ -1748,7 +1779,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                 check(row.width() > 0, "T17 前提：这一行在树上");
 
                 dismissNextPrompt();  // 最后一颗 = 「取消」
-                pickRowMenu(tree, row, {MainWindowUI::rowDeleteInstanceTipText()});
+                clickInstanceAction(tree, row, ListRowDelegate::Action::Delete);
                 check(g_modalTitle == QStringLiteral("删除实例"),
                       "★ 点垃圾桶：先弹一句才动手（用户原话「删除前需要弹窗提示」）", g_modalTitle);
                 check(g_modalText.contains(kSnapTemp) &&
@@ -1762,7 +1793,7 @@ pressRowAt(tree, InstanceGroupDelegate::gearGlyphRect(tree->visualItemRect(rest)
                       "★ 答「取消」：盘上那个目录、树上那一条，都一个字节没动");
 
                 answerNextPrompt(0);  // 第一颗 = 「删除」
-                pickRowMenu(tree, row, {MainWindowUI::rowDeleteInstanceTipText()});
+                clickInstanceAction(tree, row, ListRowDelegate::Action::Delete);
                 check(!QDir(versionsDir.filePath(kSnapTemp)).exists(),
                       "★ 答「删除」：整个目录真的没了（jar / json / 它自己的设置一起）");
                 check(rowOfInstanceId(tree, kSnapTemp) == nullptr,

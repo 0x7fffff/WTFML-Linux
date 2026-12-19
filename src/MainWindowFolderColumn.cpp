@@ -12,8 +12,8 @@
  *
  * 【判据不在这一层】
  *
- * 文件夹清单与增删在 `FolderManager`；显示名（含"目录名即身份"那个坑）在
- * `folderDisplayNameOf()` 里一条规则说完；默认目录的形状在 `util/AppPaths`。
+ * 文件夹清单与增删在 `FolderManager`；显示名的四档规则在 `folderTitle()` 里一条说完；
+ * 默认目录的形状在 `util/AppPaths`。
  */
 
 #include "MainWindow.hpp"
@@ -47,7 +47,7 @@ void MainWindow::onFolderSelectionChanged() {
 }
 
 /**
- * @brief 一个没起过名字的游戏文件夹在列表**上面那行**默认显示什么。
+ * @brief 一个没起过名字、也不是自带 / 官方启动器那两份的文件夹在列表**上面那行**显示什么。
  * @param path 根目录的绝对路径。
  * @return 目录名（`D:\MC\.minecraft` → `.minecraft`）。取不出目录名时（`D:\` 这种根）
  * 返回整条路径 —— 那一行总得有字，空的会变成一个看不出是什么的空白行。
@@ -59,14 +59,27 @@ static QString folderDisplayNameOf(const QString &path) {
     return name.isEmpty() ? path : name;
 }
 
+/// 这个路径是不是官方启动器默认那一份（`%APPDATA%\.minecraft`）。
+/// 按路径认人，不要求已经在 `folders()` 里 —— 用户把这一份加进列表后，默认名也该是它。
+static bool isOfficialLauncherFolderPath(const QString &path) {
+    const QString official = FolderManager::officialLauncherFolder();
+    if (path.isEmpty() || official.isEmpty()) {
+        return false;
+    }
+    return QDir::cleanPath(path).compare(QDir::cleanPath(official), Qt::CaseInsensitive) == 0;
+}
+
 QString MainWindow::folderTitle(const QString &path) const {
-    // 三档，从最具体的往最泛的排：用户起的名字 → 自带那份那个固定说法 → 目录名。
+    // 四档，从最具体的往最泛的排：用户起的名字 → 自带那份 → 官方启动器目录 → 目录名。
     const QString custom = m_folderManager->displayName(path);
     if (!custom.isEmpty()) {
         return custom;
     }
     if (FolderManager::isDefaultFolder(path)) {
         return MainWindowUI::folderAssistantTitle();
+    }
+    if (isOfficialLauncherFolderPath(path)) {
+        return MainWindowUI::folderOfficialLauncherTitle();
     }
     return folderDisplayNameOf(path);
 }

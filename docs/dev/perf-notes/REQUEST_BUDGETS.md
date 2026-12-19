@@ -16,19 +16,20 @@
 - **额度归还**：完成、失败、取消、回复销毁都归还名额；完成回调之前先还，避免回调里再发请求时拿不到。
 - **正文上限**：默认 2 MiB（`kDefaultBodyLimit`），超了当场 abort，这一发按失败收场，不无界缓冲。上限是 `start()` 的逐作业参数，平台版本表这一路抬到 8 MiB。
 - **POST**：`ControlGet::startPost()`，正文按值存进作业，与 GET 走同一套排队/截止/取消；`Content-Type` 仍由调用方设在 `QNetworkRequest` 上。
+- **瞬时断连重试**：`ControlGet::start()` / `startPost()` 的 `maxAttempts` 默认 1；资源商店没有备用入口的元数据（CurseForge、自定义基址，以及没有回退分支的项目名/精确前置/检查更新）传 3，走 Modrinth 官方→MCIM 回退的搜索与版本表仍是各 1 次。重试共用同一个整项截止，瞬时断连与 5xx（含 408）重试，429 与其余 4xx、证书错误、超限和取消不重试；每次重试释放并重新申请 Control 名额。
 - QNAM 不换：各调用方继续用自己原来的 QNetworkAccessManager（连接池，不是名额），代理和来源沿用用户设置。
 
 ## 渠道 × 名额 × 截止
 
 | 渠道 | 调用点 | 每次尝试截止 | 正文上限 | 没回复时 |
 | --- | --- | --- | --- | --- |
-| 加载器版本 | `VersionManager` 五类加载器版本查询 | 30 秒；NeoForge 镜像回退是新一次尝试 | 2 MiB | 同一句"拿不到……检查网络后重试" |
+| 加载器版本 | `VersionManager` 五类加载器版本查询 | 30 秒；NeoForge 与（选了镜像源的）Forge 的镜像回退是并发的一发 | 2 MiB | 同一句"拿不到……检查网络后重试" |
 | 加载器安装 | `VersionManagerLoaderInstall`：Fabric/Quilt 版本表与 profile、Forge/NeoForge 版本表（镜像↔官方双向兜底）、OptiFine 版本表与广告页 token | 30 秒 | 2 MiB | `replyReason()`；换源判据 `transientJobFailure()`，镜像回退只退一次 |
 | 服务端安装 | `ServerInstallController`：Paper 构建列表、版本清单、版本 json（含镜像失败退官方） | 15 秒（`HttpClient::kDefaultTimeoutMs`） | 2 MiB | `unansweredText()`，界面文案与超时相同 |
 | Java 管理 | `GlobalJavaSettings::downloadJavaFromMojang` 的 Adoptium 列表 | 30 秒 | 2 MiB | 同步返回 `bool`（嵌套事件循环里等作业收尾） |
 | 预设兼容 | `Presets::PlatformCompatibilityProvider`：Modrinth `/project/{id}/version`、CurseForge `/mods/{id}/files` | 12 秒（`m_transferTimeoutMs`） | **8 MiB**（`kVersionBodyLimit`，版本表每发带 changelog 全文） | 结论「查询超时，暂时无法确认」，不算缺失，不再挂重试 |
 | 皮肤 | `PlayerSkinStore::refreshForUuid()`（档案）、`fetchTexture()`（贴图） | 10 秒（`kTransferTimeoutMs`） | 2 MiB | 发 `failed()`，`PlayerSkinController` 靠它复位「正在获取」 |
-| 资源商店 | `ResourceStore`：搜索、版本表、批量项目（CurseForge `POST /mods`）、`POST /version_files`、精确前置版本/文件、检查更新 `POST /version_files/update` | 15 秒 | 2 MiB | 带 `unansweredText(what, jobError)` 的收尾；检查更新记入 `LatestRun::problem` |
+| 资源商店 | `ResourceStore`：搜索、版本表、批量项目（CurseForge `POST /mods`）、`POST /version_files`、精确前置版本/文件、检查更新 `POST /version_files/update` | 15 秒；无备用入口时最多 3 次尝试共用同一截止，走 Modrinth 官方→MCIM 回退的搜索/版本表各 1 次 | 2 MiB | 带 `unansweredText(what, jobError)` 的收尾；检查更新记入 `LatestRun::problem` |
 | 资源商店图标 | `ResourceStore::startIconRequest()` | 8 秒（`kIconTimeoutMs`） | 2 MiB | 记一次失败并发回占位图（`iconReady` 契约：每一发都回一次） |
 
 仍自己管超时、不走 ControlGet 的联网：普通下载（Bulk）、Java 运行时压缩包（`downloadFileToLocal()`，几十到两百兆）、`SkinApi` 的 POST/PUT/DELETE（带令牌的写操作）。`resourceRequest()` / `iconRequest()` 里的 `setTransferTimeout()` 保留，出发时被作业按剩余时间覆盖。

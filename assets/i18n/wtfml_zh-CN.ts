@@ -1699,6 +1699,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>上一步只改了「%1」，%2 这类证据不受影响；直接沿用当时采的那份，没有重新采集。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>收集信息</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2654,10 +2658,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 不在 %2（Minecraft %3）的可用版本列表中。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>共 %1 个可用加载器版本，最新为 %2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3232,6 +3232,10 @@
         </message>
         <message>
             <source>正在安装…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器版本号 %1 不可用：%2</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -7541,7 +7545,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此%1来源：%2；复制需%3。</source>
+            <source>%1来自%2；复制需%3。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9291,7 +9295,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 块%2 = %3 个%4（每块 %5 个）</source>
+            <source>%1 块%2 = %3 个%4 = 64×%5 + %6（每块 %7 个）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9589,7 +9593,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>烈焰粉（燃料） × %1（1 个烈焰粉可酿造 20 次）</source>
+            <source>烈焰粉 × %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10364,10 +10368,12 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此数据目录已被另一个启动器占用，请先关闭该窗口。
+            <source>此数据目录已被另一个启动器占用。
 %1
 
-如确认没有其他启动器在运行（上次为崩溃或强制结束），请删除此文件后重试：
+找不到启动器窗口时，请在任务栏右下角的系统托盘（含隐藏图标）找到 WTFML，右键选择「打开完整界面」。
+
+若确认启动器已退出，且上次因崩溃或强制结束留下了锁文件，可删除此文件后重试：
 %2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -10381,6 +10387,14 @@
     </context>
     <context>
         <name>DownloadBatchController</name>
+        <message>
+            <source>文件已补齐，但补写安装记录失败；可再次继续重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>补写安装记录失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>部分暂存文件未补齐，等待明确继续以重新查询平台地址和兼容性；未自动部署。</source>
             <translation type="unfinished"></translation>
@@ -11179,7 +11193,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11490,7 +11507,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 启动」中调低内存分配。</source>
+            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 游戏」中调低内存分配。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11530,7 +11547,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>游戏进程退出前未生成日志。请在「设置 → 启动」中确认 Java 路径及内存分配。</source>
+            <source>游戏进程退出前未生成日志。请在「设置 → 游戏」中确认 Java 路径及内存分配。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17817,6 +17834,18 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>Java %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java 管理…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>手动指定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Java %1 运行时下载失败</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17843,14 +17872,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>无法打开 Java 管理页：界面已被另一页占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>手动指定：未选择路径，启动将失败。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>手动指定：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18003,7 +18024,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「重复启动时确认」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18017,7 +18038,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「同一实例已运行时提醒」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18527,7 +18548,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 启动 → Java 管理」中指定 Java。</source>
+            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 游戏 → Java 管理」中指定 Java。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18591,14 +18612,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>下载：下载模组 / 光影包前，先检查目标实例是否缺少前置。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏日志：启动游戏时打开日志窗口。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏日志：不再自动打开日志窗口。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18677,6 +18690,18 @@ Minecraft %2 / %3 %4</source>
             <source>已保存垃圾回收器：%1</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>游戏日志：不显示日志窗口。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志：显示，游戏正常退出后自动关闭。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志：显示，保持打开。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>ListRowDelegate</name>
@@ -18735,6 +18760,58 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>%1 已停止（退出码 %2）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这不是无界面资源安装的续传记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录的安装 id 无效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录指向的实例不存在。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，无法补写这次安装记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录的资源类型无效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录包含非法文件路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录包含越界文件路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传完成的文件不存在或无法读取：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传完成的文件与下载记录不一致：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>续传记录里没有需要登记的文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法补写安装记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已补写安装记录，但撤销备份失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知错误</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20115,7 +20192,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>启动服务端 %1：%2 个模组、存档 %3 MB，停止时最多等待 %4 秒。</source>
+            <source>启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20534,6 +20611,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -20755,7 +20836,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
+            <source>启动任务正在进行中，请稍候。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21902,6 +21983,38 @@ Minecraft 版本：%3
             <source>无法解锁已保存账号</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>不显示日志窗口</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>显示，游戏正常退出后自动关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>显示，保持打开</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用系统原生控制台</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用启动器内置控制台</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动服务端时自动打开，停止时自动关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>手动打开和关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动服务端时自动打开，手动关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21969,14 +22082,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Java 管理…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>点击打开 Java 管理</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>Java 版本</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22013,6 +22118,22 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22037,19 +22158,11 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>关闭后仍写入日志文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>进程优先级</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>提高进程优先级可能影响其他程序。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏可能沿用自身保存的尺寸。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22081,7 +22194,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
+            <source>再次启动同一实例时询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22389,10 +22502,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>默认</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>模组原名</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22425,11 +22534,23 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>中文名 · 原名（仅搜索结果）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>垃圾回收器</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端控制台</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -22940,6 +23061,10 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>官方启动器文件夹</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>分组设置…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22961,10 +23086,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>原版</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23033,10 +23154,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>固定此版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>启动</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23119,10 +23236,6 @@ Minecraft 版本：%3
         <message>
             <source>模组</source>
             <comment>instance filter</comment>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23485,11 +23598,11 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
+            <source>另有 %1 项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>另有 %1 项</source>
+            <source>%1 个任务需要处理</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23746,10 +23859,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>游戏日志窗口</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>重复启动时确认</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23819,6 +23928,10 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>服务端运行中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无任务</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23903,6 +24016,42 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>选择导入实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择目标游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请选择要在其中创建新实例的游戏目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下一步</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用的游戏目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏日志窗口</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>隐藏窗口后仍会写入日志文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制台样式</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>控制台行为</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -33202,6 +33351,10 @@ Minecraft %2 / %3
     <context>
         <name>ResourcePageController</name>
         <message>
+            <source>此资源仅支持快照版，勾选「显示快照版」查看。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在打开 %1。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33298,18 +33451,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>版本列表无法解析（接口返回的内容不是版本清单）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>
-
-公共接口连接受限。可在设置页「下载」中配置个人 CurseForge API Key。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>
-
-CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33764,7 +33905,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目录：%1/（%2 MB）。</source>
+            <source>目录：%1/（%2）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33855,14 +33996,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>当前筛选下无日志。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无匹配的日志。请更换关键词，或清空搜索框。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>在此控制台中搜索…（不区分大小写）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33888,6 +34021,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>%1 · 服务端控制台</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此窗口显示本次运行的服务端日志。关闭窗口后，服务端会继续运行。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -34016,7 +34153,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     <context>
         <name>ServerInstallController</name>
         <message>
-            <source>未找到可运行服务端安装器的 Java。请在「设置 → 启动 → Java 管理」中选择兼容版本。</source>
+            <source>未找到可运行服务端安装器的 Java。请在「设置 → 游戏 → Java 管理」中选择兼容版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -34973,6 +35110,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>ServerSettingsPage</name>
+        <message>
+            <source>请选择版本</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>添加世界</source>
             <translation type="unfinished"></translation>
@@ -36371,6 +36512,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>没有找到已下载的游戏文件，请先下载游戏，或手动选择游戏 JAR / 资源包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>保存旗帜设计</source>
             <translation type="unfinished"></translation>
         </message>
@@ -36467,7 +36612,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。
+            <source>需要 %1 及之后版本。
 
 </source>
             <translation type="unfinished"></translation>
@@ -36487,16 +36632,8 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>提示：
 </source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1纹饰</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36529,10 +36666,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>例如 `mc.hypixel.net` 或 `127.0.0.1:25565`。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1纹饰材料</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36627,6 +36760,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>ToolboxPage</name>
+        <message>
+            <source>天空</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>信标</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>头盔</source>
             <translation type="unfinished"></translation>
@@ -36908,7 +37049,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未搭建</source>
+            <source>无</source>
             <translation type="unfinished"></translation>
         </message>
         <message numerus="yes">
@@ -36977,14 +37118,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>升一级（荧石）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>步骤</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>底色</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37072,7 +37205,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>光柱配色 · 自下而上</source>
+            <source>光柱配色 · 自上而下</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37093,14 +37226,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>载入设计…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保存 / 导出旗帜设计</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>载入 / 导入旗帜设计</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37161,15 +37286,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>复制指令</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>指令</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>材料</source>
-            <comment>banner materials tab</comment>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37299,6 +37415,31 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>纹样</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>旗帜预览</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>纹样颜色</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>旗帜底色</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待添加</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1
+所需模板：%2</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

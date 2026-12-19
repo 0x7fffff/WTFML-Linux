@@ -12,7 +12,7 @@ inline QString preamble() {
         "  echo Missing WTFML_MC_ACCESS_TOKEN. Supply a valid token in this process environment.\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "powershell.exe -NoProfile -NonInteractive -Command \"if ($env:WTFML_MC_ACCESS_TOKEN -notmatch '^[A-Za-z0-9._-]+$') { exit 1 }\"\r\n"
+        "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"if ($env:WTFML_MC_ACCESS_TOKEN -notmatch '^[A-Za-z0-9._-]+$') { exit 1 }\"\r\n"
         "if errorlevel 1 (\r\n"
         "  echo Invalid token format or unable to validate token.\r\n"
         "  exit /b 1\r\n"

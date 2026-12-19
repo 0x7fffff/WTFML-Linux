@@ -14,6 +14,9 @@ public:
         TaskCenter,     ///< 任务中心（或主页启动卡片 #65）的「取消」
     };
     QString launchIdentityKey() const;
+    /// 现在是否已有一次启动走在半路，或还有一项启动任务没走到终态。
+    /// 有的话 `onStartButtonClicked()` 直接拒绝开始下一次启动，主页启动入口也据此禁用。
+    bool launchInProgress() const;
     bool confirmLaunchWhileRunning(const QString &versionId);
     QStringList launchArguments(const QString &versionId, const QJsonObject &versionJson, const EffectiveJavaSettings &javaSettings, const QString &token, bool offlineMode, const QuickPlay::Target &quickPlay) const;
     void onStartButtonClicked();

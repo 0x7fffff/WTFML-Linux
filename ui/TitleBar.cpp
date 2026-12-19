@@ -535,7 +535,7 @@ void TitleBar::applyColors() {
     m_applyingColors = true;
     const Theme::Tokens t = Theme::tokens();
     QPalette railPalette = QApplication::palette();
-    // 只改可用 / 非活动两组：Disabled 那一档灰要留着（轨底的实例状态方块「没在跑」就取它）。
+    // 只改可用 / 非活动两组：Disabled 那一档灰要留着（轨底那枚运行图标「无任务」就取它）。
     railPalette.setColor(QPalette::Active, QPalette::WindowText, t.text);
     railPalette.setColor(QPalette::Inactive, QPalette::WindowText, t.text);
     setPalette(railPalette);

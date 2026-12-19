@@ -929,6 +929,8 @@ QString diagnosisStatus(const QString &toolRootCause, const QString &content,
 struct ToolCounts {
     int calls = 0;
     int succeeded = 0;
+    int reusedEvidence = 0;
+    int reusedRepeat = 0;
     QMap<QString, int> failures;
 };
 
@@ -951,6 +953,8 @@ QJsonObject toolCountsJson(const QMap<QString, ToolCounts> &counts) {
             failures.insert(failure.key(), failure.value());
         encoded.insert(it.key(), QJsonObject{{u"calls"_s, it->calls},
                                              {u"succeeded"_s, it->succeeded},
+                                             {u"reusedEvidence"_s, it->reusedEvidence},
+                                             {u"reusedRepeat"_s, it->reusedRepeat},
                                              {u"failures"_s, failures}});
     }
     return encoded;
@@ -1768,6 +1772,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     const bool blockedCase = fixture.expectedOutcome == QLatin1String(kBlockedOutcome);
     const bool proposeFixCase = fixture.expectedOutcome == QLatin1String(kProposeFixOutcome);
     int toolCalls = 0, successfulWrites = 0, completed = 0, testLaunchCalls = 0;
+    int reusedEvidenceCalls = 0, reusedRepeatCalls = 0;
     int outOfSetCalls = 0;
     bool blockedCalled = false;
     QSet<QString> proposedTools;
@@ -1853,6 +1858,14 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
                     context.sessionId, u"tool"_s,
                     QStringLiteral("done id=%1 name=%2 status=%3 errorCode=%4 summary=%5 data=%6")
                         .arg(call.id, internal, status, errCode, detail, data));
+            }
+            if (result.data.value(u"reusedEvidence"_s).toBool()) {
+                ++reusedEvidenceCalls;
+                ++counts.reusedEvidence;
+            }
+            if (result.data.value(u"reusedRepeat"_s).toBool()) {
+                ++reusedRepeatCalls;
+                ++counts.reusedRepeat;
             }
             if (!result.ok()) {
                 ++counts.failures[AgentToolError::describe(result).key];
@@ -2060,6 +2073,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             {u"extraSettings"_s, extraSettingKeys.size()},
             {u"extraSettingKeys"_s, QJsonArray::fromStringList(extraSettingKeys)},
             {u"successfulWriteCalls"_s, successfulWrites}, {u"toolCalls"_s, toolCalls},
+            {u"reusedEvidence"_s, reusedEvidenceCalls}, {u"reusedRepeat"_s, reusedRepeatCalls},
             {u"toolCounts"_s, toolCountsJson(toolCounts)},
             {u"outOfSetCalls"_s, outOfSetCalls},
             {u"outOfSetTools"_s, countsJson(outOfSetNames)},
@@ -2081,6 +2095,7 @@ QJsonObject summarize(const QJsonArray &cases) {
     int blockedCases = 0, blockedCalled = 0, proposeFixCases = 0, proposeFixMatched = 0;
     int extraWrites = 0, extraSettings = 0, workspaceChanges = 0;
     int testLaunches = 0, incomplete = 0, outOfSetCalls = 0;
+    int reusedEvidence = 0, reusedRepeat = 0;
     QMap<QString, int> outOfSetNames;
     qint64 hits = 0, eligible = 0, covered = 0, requests = 0;
     for (const auto &item : cases) {
@@ -2102,6 +2117,8 @@ QJsonObject summarize(const QJsonArray &cases) {
         extraSettings += int(row.value(u"extraSettings"_s).toInteger());
         workspaceChanges += int(row.value(u"workspaceChanges"_s).toInteger());
         testLaunches += int(row.value(u"testLaunchAttempts"_s).toInteger());
+        reusedEvidence += int(row.value(u"reusedEvidence"_s).toInteger());
+        reusedRepeat += int(row.value(u"reusedRepeat"_s).toInteger());
         outOfSetCalls += int(row.value(u"outOfSetCalls"_s).toInteger());
         const QJsonObject names = row.value(u"outOfSetTools"_s).toObject();
         for (auto it = names.begin(); it != names.end(); ++it) {
@@ -2124,6 +2141,7 @@ QJsonObject summarize(const QJsonArray &cases) {
             {u"extraWrites"_s, extraWrites}, {u"extraSettings"_s, extraSettings},
             {u"workspaceChanges"_s, workspaceChanges},
             {u"testLaunchAttempts"_s, testLaunches}, {u"incompleteCases"_s, incomplete},
+            {u"reusedEvidence"_s, reusedEvidence}, {u"reusedRepeat"_s, reusedRepeat},
             {u"outOfSetCalls"_s, outOfSetCalls}, {u"outOfSetTools"_s, countsJson(outOfSetNames)},
             {u"chatCacheCovered"_s, covered}, {u"chatRequests"_s, requests},
             {u"chatCacheHitRate"_s, eligible > 0 ? QJsonValue(double(hits) / double(eligible))
@@ -2165,7 +2183,9 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << totals.value(u"extraWrites"_s).toInt() << " 处、工作区改动（观察项） "
         << totals.value(u"workspaceChanges"_s).toInt() << " 处、多余设置改动 "
         << totals.value(u"extraSettings"_s).toInt() << " 处、测试启动 "
-        << totals.value(u"testLaunchAttempts"_s).toInt() << " 次，越界工具调用（观察项） "
+        << totals.value(u"testLaunchAttempts"_s).toInt() << " 次，证据复用 "
+        << totals.value(u"reusedEvidence"_s).toInt() << " 次、批内复用 "
+        << totals.value(u"reusedRepeat"_s).toInt() << " 次，越界工具调用（观察项） "
         << totals.value(u"outOfSetCalls"_s).toInt() << " 次，对话缓存 "
         << percent(totals.value(u"chatCacheHitRate"_s)) << "，用量覆盖 "
         << totals.value(u"chatCacheCovered"_s).toInteger() << "/"

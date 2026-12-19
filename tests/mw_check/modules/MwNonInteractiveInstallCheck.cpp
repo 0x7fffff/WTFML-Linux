@@ -1280,6 +1280,55 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                           recordPath);
                     check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
                           "★ T47.12 整条路一个框都没弹", g_modalTitle);
+                    // T47.12b 模拟重启后的资源安装续传收尾：检查点里的文件补写安装记录和撤销备份。
+                    QJsonArray continuationFiles;
+                    const QString headlessInstanceDir =
+                        AppPaths::versionDir(QStringLiteral("t47h-mod"));
+                    for (const ResourceInstallController::HeadlessInstalledFile &file : result.files) {
+                        continuationFiles.append(QJsonObject{
+                            {QStringLiteral("path"),
+                             QDir::fromNativeSeparators(
+                                 QDir(headlessInstanceDir).relativeFilePath(file.path))},
+                            {QStringLiteral("sha1"), file.sha1},
+                            {QStringLiteral("size"), static_cast<double>(file.size)}});
+                    }
+                    const QString continuationId = QStringLiteral("install-20260101-000000-deadbeef");
+                    const QJsonObject continuation{
+                        {QStringLiteral("kind"), QStringLiteral("resource-install")},
+                        {QStringLiteral("root"), AppPaths::minecraftDir()},
+                        {QStringLiteral("instance"), QStringLiteral("t47h-mod")},
+                        {QStringLiteral("installId"), continuationId},
+                        {QStringLiteral("projectId"), QStringLiteral("head-mod")},
+                        {QStringLiteral("resourceKind"), QStringLiteral("mod")},
+                        {QStringLiteral("source"), QStringLiteral("modrinth")},
+                        {QStringLiteral("versionId"), QStringLiteral("head-mod-release")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("1.0")},
+                        {QStringLiteral("title"), QStringLiteral("Headless Mod")},
+                        {QStringLiteral("ownerSessionId"), QStringLiteral("session-continuation")},
+                        {QStringLiteral("ownerSessionTitle"), QStringLiteral("续传测试")},
+                        {QStringLiteral("files"), continuationFiles},
+                        {QStringLiteral("skippedFiles"), QJsonArray{}}};
+                    QString continuationProblem;
+                    const bool continued =
+                        installer->continueHeadlessInstall(continuation, &continuationProblem);
+                    const QJsonObject continuedRecord = QJsonDocument::fromJson(
+                        readHeadlessFile(ResourceInstallController::installRecordPath(continuationId)))
+                                                           .object();
+                    bool backupFound = false;
+                    for (const AgentBackups::Item &item :
+                         AgentBackups::list(QStringLiteral("t47h-mod"), nullptr)) {
+                        if (item.sessionId == QStringLiteral("session-continuation") &&
+                            item.trigger == QStringLiteral("resources.install"))
+                            backupFound = true;
+                    }
+                    check(continued &&
+                              continuedRecord.value(QStringLiteral("id")).toString() ==
+                                  continuationId &&
+                              continuedRecord.value(QStringLiteral("files")).toArray().size() == 2 &&
+                              backupFound,
+                          "★ T47.12b 续传收尾补写安装记录与 resources.install 撤销备份",
+                          continuationProblem + QStringLiteral(" / backup=") +
+                              (backupFound ? QStringLiteral("yes") : QStringLiteral("no")));
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-mod"))).removeRecursively();
                 }
             }

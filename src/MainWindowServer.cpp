@@ -1121,6 +1121,7 @@ void MainWindow::onServerStatusChanged(const QString &serverId, ServerModel::Sta
     } else if (status == ServerModel::Status::Starting) {
         m_serverConsole->clearLog(serverId);
     }
+    m_serverConsole->onServerStateChanged(serverId, status);
     updateServerRow(serverId);
     updateServerConsole();
     // 设置页正开着这一个服务端：顶上那两句状态和整页只读闸要同一次跟着翻。**只翻这一套**

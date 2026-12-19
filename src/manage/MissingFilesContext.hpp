@@ -6,7 +6,8 @@
  * `VersionManager::onAllDownloadsFinished()` 只列前 10 条失败路径，其余折成「……还有 N 个」。
  * 交给智能体的那一份要**全部**在，所以单独拼一份，不复用那两句截断文案。
  *
- * 限制：不转发下载地址（`DownloadManager::FailedJob::url`）—— 第三方镜像地址可能带凭据。
+ * 限制：不转发下载地址（`DownloadManager::FailedJob::url`）—— 第三方镜像地址可能带凭据；
+ * 逐条路径只保留实例内相对路径或文件名，盘符、用户目录和自定义游戏根目录不进模型。
  */
 
 #pragma once

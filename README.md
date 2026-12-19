@@ -76,7 +76,7 @@ Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run i
 
 **Where is my data stored?**
 
-Game files stay in the game folder you selected (default: `~/.local/share/WTFML/.minecraft`). The launcher keeps its logs, downloaded Java, skin cache, task history and download recovery records in `~/.local/share/WTFML`; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The launcher's own settings and account list follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`; sign-in tokens go into the system keyring, which must be unlocked.
+Game files stay in the game folder you selected (default: `~/.local/share/WTFML/.minecraft`). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `~/.local/share/WTFML`; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`; sign-in tokens go into the system keyring, which must be unlocked.
 
 **Where is the log?**
 

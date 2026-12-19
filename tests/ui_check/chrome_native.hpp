@@ -9,8 +9,10 @@
 #pragma once
 
 #include <QPoint>
+#include <QString>
 
 class QWidget;
+class WindowChrome;
 
 /// 平台插件是不是真 windows。
 bool chromeNativeAvailable();
@@ -43,3 +45,8 @@ int chromeHtCaption();
 /// HTTOP（HTTOPLEFT、HTTOPRIGHT 紧跟在后面）。
 int chromeHtTop();
 int chromeHtClient();
+
+/// 最小化窗口上的原生消息保护：WM_MOVE / SIZE_RESTORED 被消费，SIZE_MINIMIZED 放行，
+/// WM_DPICHANGED 的 -32000 最小化哨兵建议矩形被夹回显示器。
+/// 没有真 windows 平台或临时窗口没进入最小化时返回 false，@p detail 写明原因。
+bool chromeNativeIconicMessagesGuarded(WindowChrome *chrome, QString *detail = nullptr);
