@@ -21,7 +21,7 @@
  *  · 检查运行状态：调用方先把「游戏在跑 / 正被别的文件操作占用」判完并置 `inUse`；
  *    这一层再守一道数据目录会话锁（另一份启动器开着就不动盘）。
  *  · 保留双方：换下来的「现在这一份」改名到旁边的 `.wtfml-restore-previous-<uuid>`，
- *    **不删**；记录保持 `published` 留在 `cache/restore-transactions`，由「中断恢复
+ *    **不删**；记录保持 `published` 留在 `versions/.wtfml/cache/restore-transactions`，由「中断恢复
  *    检查」显示、由「标记已检查」归档。
  *  · 不清理未知暂存：这一层一个 `removeTree` 都不调，也不碰 `OwnedStaging` 的任何目录。
  *
@@ -58,7 +58,7 @@ struct Result {
     QString problem;
     /// 换下来的「现在这一份」留在哪儿。**只有目标原来存在时才非空**；成功后它仍在盘上。
     QString retainedPath;
-    /// 这一趟写（或改写）的事务记录。成功后仍在 `cache/restore-transactions`。
+    /// 这一趟写（或改写）的事务记录。成功后仍在 `versions/.wtfml/cache/restore-transactions`。
     QString journalPath;
     /// 不影响成败、但用户该看见的几句（记录没能更新成「已发布」之类）。
     QStringList notes;

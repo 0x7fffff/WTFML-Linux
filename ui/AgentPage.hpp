@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QPointer>
+#include <QStringList>
 
 class QListWidgetItem;
 class QPoint;
@@ -36,6 +37,7 @@ class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 class AgentApprovalCard;
+class AgentAttachmentStrip;
 class AgentAutoExecutedCard;
 class AgentComposer;
 class AgentMessageView;
@@ -117,6 +119,14 @@ public:
     AgentComposer *composer() const { return m_composer; }
     QListWidget *sessionList() const { return m_sessionList; }
     AgentApprovalCard *approvalCard() const { return m_approvalCard; }
+    /// 输入框上方那条待发附件（#389）。空表时整条收着。
+    AgentAttachmentStrip *attachmentStrip() const { return m_strip; }
+    /// 现在摆在附件条里的那几份（发送时连同正文一起交给控制器）。
+    const QList<AgentView::PendingAttachment> &pendingAttachments() const { return m_pending; }
+    /// 往附件条里加几份（粘贴 / 拖入 / 选文件都走这一条）。
+    void addPendingAttachments(const QList<AgentView::PendingAttachment> &attachments);
+    /// 发送成功后由控制器调；被预检拦下时不清。
+    void clearPendingAttachments();
     /// ⋯ 菜单、实例下拉与权限档菜单（测试和验收图用；没弹过时下拉为空）。
     QWidget *moreMenu() const { return m_moreMenu; }
     QWidget *instanceMenu() const { return m_instanceMenu; }
@@ -136,7 +146,7 @@ signals:
     void sessionPinRequested(const QString &sessionId, bool pinned);
     void sessionDeleteRequested(const QString &sessionId);
     void sessionExportRequested(const QString &sessionId);
-    void sendRequested(const QString &text);
+    void sendRequested(const QString &text, const QList<AgentView::PendingAttachment> &attachments);
     void stopRequested();
     void settingsRequested();
     void retryRequested(const QString &messageId);
@@ -156,6 +166,10 @@ signals:
     void autoExecutedUndoRequested(const QString &recordId);
     /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
     void reasoningLevelChosen(const QString &level);
+    /// 点了输入框底栏的「添加图片」：请求控制器弹文件选择。
+    void attachmentsPickRequested();
+    /// 拖进来（或粘贴进来）的本地文件路径：控制器走文件选择同一段。
+    void attachmentFilesProvided(const QStringList &paths);
 
 private:
     /// 强制回到底部并恢复"跟随最新"（切会话、发消息、Ctrl+End）。
@@ -240,6 +254,9 @@ private:
     bool m_strictEgress = false;
     QString m_permissionMode = QStringLiteral("auto");
     AgentComposer *m_composer = nullptr;
+    QPushButton *m_attach = nullptr;
+    AgentAttachmentStrip *m_strip = nullptr;
+    QList<AgentView::PendingAttachment> m_pending;
     QLabel *m_keyHint = nullptr;
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;

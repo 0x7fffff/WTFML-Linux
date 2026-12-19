@@ -25,6 +25,9 @@ bool migrateLegacyDataDir(QString *problem = nullptr);
 QString sessionsDir();
 QString artifactsRootDir();
 QString artifactDir(const QString &sessionId);
+/// 用户显式附加的图片与文本（#389）：`agent/attachments/<sessionId>/`，删会话一起删。
+QString attachmentsRootDir();
+QString attachmentDir(const QString &sessionId);
 QString recoveryRootDir();
 QString recoveryDir(const QString &sessionId);
 QString maintenanceBackupDir();

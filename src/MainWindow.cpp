@@ -502,7 +502,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_themeSettingsController = new ThemeSettingsController(m_ui, m_settings, this, this);
     m_javaSettingsController = new JavaSettingsController(
         m_ui, m_javaSettings, m_javaRuntimeController, this,
-        JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }}, this);
+        JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }, {},
+                                     [this] { openJavaManage(); }},
+        this);
     // 「实例预设」那一页：页面、增删改、提取、计划、备份、落盘
     // 全在 PresetController 里；这儿只把"实例叫什么 / 在不在跑 / 日志往哪儿写"三样递过去，
     // 以及实例页第三档那个宿主（页面由 controller 自己塞进去）。
@@ -570,7 +572,12 @@ MainWindow::MainWindow(QWidget *parent)
     m_toolboxController = new ToolboxController(
         m_ui->overlay(), m_ui->toolboxTab(),
         ToolboxController::Host{
-            [this](const QString &text) { appendLog(text); }, m_activityCenter},
+            [this](const QString &text) { appendLog(text); }, m_activityCenter,
+            [this]() {
+                QComboBox *combo = m_ui->getInstalledVersionCombo();
+                const QString id = combo != nullptr ? combo->currentData().toString() : QString();
+                return id.isEmpty() ? QString() : AppPaths::versionJarPath(id);
+            }},
         this);
     m_ui->setToolboxToolHandler(
         [this](const QString &key) { m_toolboxController->open(key); });
@@ -637,11 +644,12 @@ MainWindow::MainWindow(QWidget *parent)
     // 任务详情和实例设置写侧已经各自持有页面/状态/业务判断。MainWindow 只保留跨域协调所需的
     // Host 回调和兼容入口；具体所有权与生命周期约束写在各 Controller 的文件头，不在这里重复。
     m_serverConsole = new ServerConsoleController(
-        m_serverWorkspace, m_ui, this,
+        m_serverWorkspace, m_ui,
         ServerConsoleController::Host{
             [this](const QString &text) { appendLog(text); },
             [this](const QString &id) { m_serverRun->stop(id); },
-            [this](const QString &id) { m_serverRun->forceKill(id); }},
+            [this](const QString &id) { m_serverRun->forceKill(id); },
+            [this]() { return m_settings->serverConsoleBehavior(); }},
         this);
     m_folderController = new FolderController(
         m_folderManager, m_launcherManager, m_ui, this,
@@ -834,7 +842,7 @@ MainWindow::MainWindow(QWidget *parent)
             }},
         this);
     // 上一次会话留下的、已经没有报告在用的本模块暂存，启动时收掉（只碰自己的目录名）。
-    m_fileRecovery->cleanupStaleStaging(AppPaths::minecraftDir());
+    m_fileRecovery->cleanupStaleStaging(AppPaths::launcherGameDataDir(), AppPaths::minecraftDir());
     m_instanceDialogController = new InstanceDialogController(this);
     m_toolboxController->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
         [this](bool keys, const QVariantMap &edits) {
@@ -1066,7 +1074,13 @@ MainWindow::MainWindow(QWidget *parent)
     m_ui->setTaskCenterRowActivatedHandler([this](const QString &key) { openTaskDetailPage(key); });
     // 主页启动卡片（#65）：数据只有任务中心那一份（阶段 / 进度 / 失败原因），卡片和任务中心说的是同一件事。
     connect(m_activityCenter->tasks(), &Tasks::TaskManager::taskChanged, this,
-            [this](Tasks::TaskId id) { syncLaunchCard(id); });
+            [this](Tasks::TaskId id) {
+                syncLaunchCard(id);
+                if (m_launchController != nullptr
+                    && m_activityCenter->tasks()->snapshot(id).kind == Tasks::TaskKind::Launch) {
+                    syncLaunchAvailability();
+                }
+            });
     m_ui->setLaunchCardActionHandler([this](quint64 id, MainWindowUI::LaunchCardAction action) {
         if (action == MainWindowUI::LaunchCardAction::Details) {
             openTaskDetailPage(QString::number(id));
@@ -1165,18 +1179,23 @@ MainWindow::MainWindow(QWidget *parent)
     // 清单请求要不要走镜像就是在这一步交给 VersionManager 的。
     applySettingsToUi();
     // 主窗口按上次记住的大小开（只记大小不记位置）。改大小节流 400 ms 落盘：进程被直接杀掉
-    // 最多丢最后一次改动；正常关窗 closeEvent 里再补一次。
+    // 最多丢最后一次改动；正常关窗 closeEvent 里再补一次。最小化/离屏期间只记最后一次正常
+    // 尺寸，不把 Qt 当前被污染的 geometry() 写进设置。
     MainWindowUI::restoreWindowSize(this, m_settings->mainWindowSize());
+    m_lastGoodWindowSize = size().expandedTo(minimumSize());
     m_windowSizeSaveTimer = new QTimer(this);
     m_windowSizeSaveTimer->setSingleShot(true);
     m_windowSizeSaveTimer->setInterval(400);
-    connect(m_windowSizeSaveTimer, &QTimer::timeout, this,
-            [this] { m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this)); });
-    m_ui->setWindowSizeHandler([this] { m_windowSizeSaveTimer->start(); });
+    connect(m_windowSizeSaveTimer, &QTimer::timeout, this, &MainWindow::saveWindowSizeNow);
+    m_ui->setWindowSizeHandler([this] {
+        rememberWindowSizeIfUsable();
+        m_windowSizeSaveTimer->start();
+    });
     connect(m_ui->getWindowSizeResetButton(), &QPushButton::clicked, this, [this] {
         MainWindowUI::resetWindowSize(this);
         m_windowSizeSaveTimer->stop();
-        m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
+        m_lastGoodWindowSize = MainWindowUI::rememberedWindowSize(this, m_lastGoodWindowSize);
+        saveWindowSizeNow();
     });
     // 主页那一行到这一步才决定：盘上关着就什么都不发；开着先显示缓存 / 池 / 兜底，
     // 网络回来再替换（不阻塞首帧）。
@@ -1356,9 +1375,25 @@ MainWindow::MainWindow(QWidget *parent)
     setupHud();
 }
 
-// ---------- 窗口的生命周期（析构里的四趟后台活 / 外框消息 / 关窗那一刻）----------
-// 在 `src/MainWindowLifecycle.cpp`（同一个类，另一个翻译单元）。
+// ---------- 窗口生命周期（尺寸保存 / 外框消息 / 关窗那一刻）----------
+// 析构与关窗在 `src/MainWindowLifecycle.cpp`（同一个类，另一个翻译单元）。
 
+void MainWindow::rememberWindowSizeIfUsable() {
+    m_lastGoodWindowSize = MainWindowUI::rememberedWindowSize(this, m_lastGoodWindowSize);
+}
+
+void MainWindow::saveWindowSizeNow() {
+    if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
+    const QSize size = m_lastGoodWindowSize.isValid() ? m_lastGoodWindowSize : m_settings->mainWindowSize();
+    if (size.isValid()) m_settings->setMainWindowSize(size);
+}
+
+void MainWindow::ensureMainWindowOnScreen() {
+    if (m_ui != nullptr && MainWindowUI::ensureWindowOnScreen(this, m_lastGoodWindowSize) &&
+        m_ui->chrome() != nullptr) {
+        m_ui->chrome()->applyFrame();
+    }
+}
 
 void MainWindow::setupConnections() {
     m_connectionsController->setup();

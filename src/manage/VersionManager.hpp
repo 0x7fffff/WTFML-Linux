@@ -428,6 +428,19 @@ public:
     static int loaderIndexForKind(LoaderKind kind);
 
     /**
+     * @brief 「列这个加载器的版本」要不要同时问镜像。纯判据，不碰下载器状态，测试可直接核。
+     * @param kind 哪一种加载器。
+     * @param mirrorPreferred 用户是不是选了镜像源（`DownloadManager::mirrorPreferred()`）。
+     * @return 要同时问镜像就 true。
+     *
+     * NeoForge 无条件问：官方 host 在国内直连不上，镜像那份与官方同一份。
+     * Forge 只在用户选了镜像源时问 —— 官方源那一档不额外去问别人的服务。
+     * Fabric / Quilt 的 host 镜像不认（`mirrorUrl()` 原样返回），OptiFine 两条路的正文格式
+     * 不一样（镜像 JSON / 官方网页），都不掺和。
+     */
+    static bool loaderVersionListWantsMirror(LoaderKind kind, bool mirrorPreferred);
+
+    /**
      * @brief 装一个带模组加载器的版本。
      * @param gameVersion 它基于的**原版**版本号（必须在"可安装版本"那张清单里）。
      * @param kind 装哪一种加载器。
@@ -444,7 +457,7 @@ public:
      * 【Forge / NeoForge】它们装出来的东西里有**二进制补丁**（拿原版的客户端 jar 打出一份
      * srg 名 jar、再打出一份 client jar），不是靠下载能凑出来的，所以这条路是：
      * 1. 拉版本表（Forge 是 promotions_slim.json、NeoForge 是 maven-metadata.xml）→ 挑一个；
-     * 2. 把它们的安装器 jar 下到 <数据目录>/cache/installers/；
+     * 2. 把它们的安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/；
      * 3. **另起一个 Java 进程**跑 `java -jar <安装器> --installClient <游戏目录>`
      * （异步 QProcess + 心跳 + 硬超时，见 runInstaller）；
      * 4. 核对它留下的那份版本 json（目录名与 inheritsFrom，见 checkInstallerResult）；
@@ -459,7 +472,7 @@ public:
      * 1. 拉版本表（下载源是镜像就问 BMCLAPI 的 JSON 接口，否则读官方那 203 KB 的下载页）
      * → 挑一个**正式版**（两边的挑法不一样，见那两个纯函数）；
      * 2. 官方源还多一步：真文件在广告页后面，先把它那条带 token 的地址抠出来；
-     * 3. 安装器 jar 下到 <数据目录>/cache/installers/（和 Forge 共用一个缓存目录）；
+     * 3. 安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/（和 Forge 共用一个缓存目录）；
      * 4. **先把原版补齐** —— 安装器要拿原版的客户端 jar 当输入，这一点和 Forge
      * （装完再补）正好相反；
      * 5. 在系统临时目录里建一个**假的 .minecraft**（原版的 json / jar 各拷一份进去，
@@ -553,14 +566,14 @@ public:
                             const QList<ResourceFile> &instanceFiles = {});
 
     /**
-     * @brief 为实例升级/换版本在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     * @brief 为实例升级/换版本在隔离暂存目录 `versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>/`
      *        准备纯原版扁平核心，全程不在 `versions/` 下新建或改动任何目录。
      */
     void prepareStagedVanillaCore(const QString &stageId, const QString &stageDir,
                                   const QString &gameVersion);
 
     /**
-     * @brief 为实例升级/换加载器在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     * @brief 为实例升级/换加载器在隔离暂存目录 `versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>/`
      *        准备带加载器的扁平核心，全程不在 `versions/` 下新建或改动任何目录。
      */
     void prepareStagedLoaderCore(const QString &stageId, const QString &stageDir,
@@ -1414,7 +1427,8 @@ public:
      */
     bool downloadResourceFiles(const QString &destinationDir, const QString &busyInstanceId,
                                const QString &label, const QList<ResourceFile> &files,
-                               bool preserveExisting = false);
+                               bool preserveExisting = false,
+                               const QJsonObject &continuation = QJsonObject());
 
 signals:
     void versionsFetched(const QStringList &versions);
@@ -1569,7 +1583,7 @@ private:
         /// 安装器 jar 要下的地址，以及它落在盘上的哪个文件。两条路都在拉完版本表时填好。
         QString installerUrl;
         QString installerPath;
-        /// 它在 cache/installers/ 里叫什么名字。
+        /// 它在 versions/.wtfml/cache/installers/ 里叫什么名字。
         ///
         /// 为什么不从 installerUrl 的最后一段取（Forge/NeoForge 就是那么干的）：OptiFine
         /// 走镜像源时那个地址的最后两段是 `type`/`patch`（`/optifine/1.18.2/HD_U/H9`），
@@ -1596,7 +1610,7 @@ private:
 
         /// 扁平单目录输出目标（空 = 独立调用 installLoaderVersion()，落到 versions/<loaderId>/）。
         /// 整合包 / 命名加载器指定 targetId=实例名、targetDir=versions/<实例名>；
-        /// 实例升级指定 targetId=<uuid>、targetDir=cache/instance-upgrades/core-staging/<uuid>。
+        /// 实例升级指定 targetId=<uuid>、targetDir=versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>。
         QString targetId;
         QString targetDir;
         /// 是否在 finishLoaderInstall() 时写入 wtfml.meta（外层整合包/命名安装/升级自管 meta 时为 false）。
@@ -1605,7 +1619,7 @@ private:
         QJsonObject vanillaJson;
         /// 加载器 profile json（仅保存在内存，用于与 vanillaJson 扁平合并）。
         QJsonObject loaderJson;
-        /// 外部安装器隔离工作区路径（<minecraftDir>/cache/loader-work/<uuid>）。
+        /// 外部安装器隔离工作区路径（<当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>）。
         QString workDir;
 
         bool active() const { return phase != Phase::Idle; }
@@ -1806,7 +1820,7 @@ private:
     /// @return 真的退了（调用方应当直接 return，等下一发回复）返回 true。
     bool retryInstallerListFromOfficial();
     void onInstallerListReply(QNetworkReply *reply, const QString &jobError, bool fromMirror);
-    // 把安装器 jar 下到 cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
+    // 把安装器 jar 下到 versions/.wtfml/cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
     void startInstallerDownload();
     // 前置检查 + 起那个 Java 子进程。**异步**：它不阻塞界面，结果由 onInstallerFinished 收。
     // Forge/NeoForge 会**先**探一次 `--help`（见 probeInstallerOptions），探完才跑真正的安装。
@@ -1856,7 +1870,7 @@ private:
     // （这一点和 Forge 装完再补正好相反）。判据和 startParentOrLoaderFiles() 一样：
     // 版本 json + 客户端 jar 两份文件都在。
     void prepareInstallerParent();
-    // 在 <minecraftDir>/cache/loader-work/<uuid>/ 中为 Forge / NeoForge / OptiFine 建立隔离工作区：
+    // 在 <当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>/ 中为 Forge / NeoForge / OptiFine 建立隔离工作区：
     // 写入最小 launcher_profiles.json、内存原版 json、同卷硬链/复制原版客户端 jar 及已有共享库，
     // 绝不触碰 versions/ 目录，绝不使用 junction。
     bool prepareLoaderWorkDir(QString *errorOut);
@@ -1981,6 +1995,8 @@ private:
         bool running = false;
         bool preserveExisting = false;
         QString label;
+        /// 无界面智能体安装的续传意图（重启后补安装记录/撤销备份）；普通资源下载为空。
+        QJsonObject continuation;
         /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
         /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
         QSet<QString> targetPaths;
@@ -2055,9 +2071,8 @@ private:
 
     // 官方那条地址问不通时该换哪个镜像地址；没得换返回空串。
     //
-    // 只有 NeoForge 一支成立：它的 maven-metadata.xml 在 BMCLAPI 上是**同一份**
-    // （实测全量），而官方 host 在国内**直接连不上**。Forge 那个同名文件
-    // 镜像上是旧的，换过去会得出"没有 Forge"的假结论。理由全文在 .cpp 里。
+    // 判据在 loaderVersionListWantsMirror()（纯函数，测试直接核）；这里只负责换地址：
+    // 认不出来的 host `mirrorUrl()` 原样返回，等于没有回退。
     QString loaderVersionsMirrorFallback(LoaderKind kind, const QString &officialUrl) const;
     // @p fromMirror 决定这条回复的解析格式。
     void fetchLoaderVersions(LoaderKind kind, const QString &url, bool fromMirror,
@@ -2091,7 +2106,7 @@ private:
     /// 这个安装器认哪些命令行开关（探完 `--help` 才有结论；没探到时按"宁可信其有"）。
     InstallerOptions m_installerOptions;
     // 外部安装器（Forge / NeoForge / OptiFine）的隔离工作区路径与目录锁。
-    // 落在 <minecraftDir>/cache/loader-work/<uuid>/，装完或失败/析构时安全清理。
+    // 落在 <当前游戏目录>/versions/.wtfml/cache/loader-work/<uuid>/，装完或失败/析构时安全清理。
     QString m_loaderWorkDir;
     std::unique_ptr<QLockFile> m_loaderWorkLock;
     QTimer *installerTimer = nullptr;

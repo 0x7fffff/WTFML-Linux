@@ -257,7 +257,7 @@ QStringList hints(const Facts &facts) {
     // ② 内存。**超过物理内存**和**接近打满**分开说：前者是"一定分不到"，后者是"抢起来会不够"。
     if (facts.xmxMb > 0 && facts.totalMemoryMb > 0) {
         if (static_cast<qint64>(facts.xmxMb) > facts.totalMemoryMb) {
-            say(QCoreApplication::translate("GameExitDiagnosis", "分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 启动」中调低内存分配。")
+            say(QCoreApplication::translate("GameExitDiagnosis", "分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 游戏」中调低内存分配。")
                     .arg(facts.xmxMb)
                     .arg(facts.totalMemoryMb));
         } else if (static_cast<qint64>(facts.xmxMb) * 4 > facts.totalMemoryMb * 3) {
@@ -328,7 +328,7 @@ QStringList hints(const Facts &facts) {
         // 这句**不能**把原因归到「显示游戏日志」那个开关上 ——
         // 进程输出另有一份和窗无关的底账（`GameSessionController::sessionLogTail`），
         // 开关关着也照样收得到。真的一行都没有，那是游戏自己没打到能收的地方。
-        say(QCoreApplication::translate("GameExitDiagnosis", "游戏进程退出前未生成日志。请在「设置 → 启动」中确认 Java 路径及内存分配。"));
+        say(QCoreApplication::translate("GameExitDiagnosis", "游戏进程退出前未生成日志。请在「设置 → 游戏」中确认 Java 路径及内存分配。"));
     }
 
     return out;

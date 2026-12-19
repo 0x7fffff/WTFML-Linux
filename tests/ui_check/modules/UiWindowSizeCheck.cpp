@@ -46,6 +46,45 @@ int UiWindowSizeCheck(QApplication &app) {
     check(window.size() == avail.expandedTo(min), "155 记的值过大：启动时夹到屏幕可用区",
           QStringLiteral("%1x%2").arg(window.width()).arg(window.height()));
 
+    // ---- 最小化 / 离屏污染不能当作可保存尺寸；离屏窗口还原时拉回当前屏 ----
+    {
+        QMainWindow probe;
+        probe.setMinimumSize(min);
+        probe.resize(1100, 700);
+        probe.show();
+        pump();
+        const QSize good(1100, 700);
+        const QSize backup(1234, 777);
+        check(MainWindowUI::windowOnSomeScreen(&probe) &&
+                  MainWindowUI::rememberedWindowSize(&probe, backup) == good,
+              "★ 155 正常在屏窗口：可保存尺寸取当前正常大小",
+              QStringLiteral("记 %1x%2").arg(MainWindowUI::rememberedWindowSize(&probe, backup).width())
+                  .arg(MainWindowUI::rememberedWindowSize(&probe, backup).height()));
+        probe.showMinimized();
+        pump();
+        check(MainWindowUI::rememberedWindowSize(&probe, backup) == backup,
+              "★ 155 最小化期间不把当前几何当可保存尺寸，沿用最后一次正常尺寸",
+              QStringLiteral("%1x%2").arg(MainWindowUI::rememberedWindowSize(&probe, backup).width())
+                  .arg(MainWindowUI::rememberedWindowSize(&probe, backup).height()));
+        probe.showNormal();
+        pump();
+        probe.setGeometry(-20000, -20000, min.width(), min.height());
+        pump();
+        check(!MainWindowUI::windowOnSomeScreen(&probe) && MainWindowUI::rememberedWindowSize(&probe, backup) == backup,
+              "★ 155 离屏几何不算可保存尺寸");
+        const QScreen *target = probe.screen();
+        const QSize expected = MainWindowUI::fittedWindowSize(
+            good, target != nullptr ? target->availableGeometry().size() : QSize());
+        check(MainWindowUI::ensureWindowOnScreen(&probe, good) && MainWindowUI::windowOnSomeScreen(&probe) &&
+                  probe.size() == expected,
+              "★ 155 离屏窗口按最后一次正常尺寸拉回当前屏可用区",
+              QStringLiteral("几何 %1,%2 %3x%4 / 期望 %5x%6")
+                  .arg(probe.x()).arg(probe.y()).arg(probe.width()).arg(probe.height())
+                  .arg(expected.width()).arg(expected.height()));
+        probe.close();
+        pump();
+    }
+
     // ---- 窗口大小一变就通知；最大化时记还原后的大小 ----
     int notified = 0;
     ui.setWindowSizeHandler([&notified] { ++notified; });

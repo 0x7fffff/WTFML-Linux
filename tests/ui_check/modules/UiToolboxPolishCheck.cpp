@@ -1,4 +1,7 @@
 #include "Support.hpp"
+#include <QGridLayout>
+#include <QListView>
+#include <QListWidget>
 #include <QTextEdit>
 int UiToolboxPolishCheck(QApplication &app) {
 
@@ -32,6 +35,100 @@ int UiToolboxPolishCheck(QApplication &app) {
                "revisiting a tool keeps the built page instead of rebuilding");
         for (const auto tool : {ToolboxPage::Tool::Beacon, ToolboxPage::Tool::Brewing, ToolboxPage::Tool::Trim, ToolboxPage::Tool::Server})
             page.showTool(tool);
+        {
+            auto *beaconFrom = page.findChild<QSpinBox *>(ToolboxPage::beaconFromSpinName());
+            expect(beaconFrom != nullptr && beaconFrom->specialValueText() == QStringLiteral("无"),
+                   "beacon current level 0 reads 无 (#407)");
+            expect(page.findChild<QComboBox *>(QStringLiteral("toolboxBrewingVersion")) == nullptr
+                       && page.findChild<QComboBox *>(QStringLiteral("toolboxTrimVersion")) == nullptr,
+                   "brewing and trim panels no longer have target version combos");
+            auto *potion = page.findChild<QComboBox *>(ToolboxPage::brewingPotionComboName());
+            if (potion != nullptr) {
+                page.setBrewingPotions({QStringLiteral("迅捷药水"), QStringLiteral("盘丝药水")});
+                potion->resize(500, 36);
+                QResizeEvent resizeEvent(potion->size(), QSize());
+                QCoreApplication::sendEvent(potion, &resizeEvent);
+                auto *view = qobject_cast<QListView *>(potion->view());
+                const int cellWidth = view != nullptr ? view->gridSize().width() : 0;
+                expect(view != nullptr && view->flow() == QListView::LeftToRight
+                           && view->isWrapping() && cellWidth > 0
+                           && cellWidth * 2 <= potion->width()
+                           && cellWidth * 3 > potion->width(),
+                       "brewing potion popup lays out two columns (#409)");
+            } else {
+                expect(false, "brewing potion combo exists");
+            }
+        }
+        {
+            ToolboxPage sample;
+            sample.showTool(ToolboxPage::Tool::Text);
+            QList<ToolboxPage::PaletteEntry> entries;
+            for (int i = 0; i < 16; ++i)
+                entries.append({QString::number(i, 16), QString::number(i), QStringLiteral("#4488cc"), true});
+            sample.setTextPalette(entries);
+            auto *textPalette = sample.findChild<QWidget *>(QStringLiteral("textPalette"));
+            auto *layout = textPalette ? qobject_cast<QGridLayout *>(textPalette->layout()) : nullptr;
+            auto *colors = layout && layout->itemAtPosition(0, 1)
+                ? qobject_cast<QGridLayout *>(layout->itemAtPosition(0, 1)->layout()) : nullptr;
+            bool exact = colors && colors->rowCount() == 2 && colors->columnCount() == 8;
+            if (exact) {
+                for (int i = 0; i < 16; ++i) {
+                    auto *cell = colors->itemAtPosition(i / 8, i % 8);
+                    exact &= cell && cell->widget() && cell->widget()->objectName()
+                        == QStringLiteral("textCode_%1").arg(i, 1, 16);
+                }
+            }
+            expect(exact, "text formatting palette is two rows of eight colors");
+        }
+        {
+            ToolboxPage sample;
+            sample.showTool(ToolboxPage::Tool::Banner);
+            sample.setBannerPatterns({QStringLiteral("Cross"), QStringLiteral("Skull")});
+            sample.setBannerColors({QStringLiteral("White"), QStringLiteral("Red")}, {Qt::white, Qt::red});
+            sample.setBannerPatternAvailability({true, true}, {QString(), QStringLiteral("Skull item")});
+            auto *gallery = sample.findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+            auto *palette = sample.findChild<QWidget *>(ToolboxPage::bannerPaletteName());
+            auto *list = sample.findChild<QListWidget *>(ToolboxPage::bannerListName());
+            auto *add = sample.findChild<QPushButton *>(ToolboxPage::bannerAddName());
+            auto *up = sample.findChild<QPushButton *>(ToolboxPage::bannerUpName());
+            auto *down = sample.findChild<QPushButton *>(ToolboxPage::bannerDownName());
+            auto *copy = sample.findChild<QPushButton *>(QStringLiteral("toolboxBannerCopy"));
+            auto *baseMode = sample.findChild<QPushButton *>(QStringLiteral("bannerBaseMode"));
+            const auto swatches = palette ? palette->findChildren<QPushButton *>() : QList<QPushButton *>{};
+            const bool ready = gallery && list && add && up && down && copy && baseMode && swatches.size() == 2;
+            expect(ready, "banner gallery, palette, layer actions and command copy exist");
+            if (ready) {
+                expect(gallery->item(0)->toolTip() == QStringLiteral("Cross")
+                           && gallery->item(1)->toolTip().contains(QStringLiteral("Skull item"))
+                           && !gallery->item(1)->text().contains(QStringLiteral("Skull item")),
+                       "only required banner pattern items appear in the tooltip");
+                add->click();
+                gallery->setCurrentRow(1);
+                swatches.at(1)->click();
+                expect(sample.bannerDraftLayer() == QStringLiteral("1:1") && sample.bannerLayers().size() == 1,
+                       "a new banner draft does not change committed layers");
+                add->click();
+                list->setCurrentRow(1);
+                up->click();
+                expect(sample.bannerLayers() == QStringList{QStringLiteral("1:1"), QStringLiteral("0:0")}
+                           && list->currentRow() == 0 && down->isEnabled(),
+                       "moving a banner layer up preserves its selection");
+                down->click();
+                expect(sample.bannerLayers() == QStringList{QStringLiteral("0:0"), QStringLiteral("1:1")}
+                           && list->currentRow() == 1,
+                       "moving down restores the stacking order");
+                baseMode->click();
+                swatches.at(1)->click();
+                expect(sample.bannerBaseColor() == 1 && sample.bannerLayers().size() == 2,
+                       "the palette can set the base without changing existing layers");
+                const QString command = QStringLiteral("/give @s minecraft:red_banner");
+                sample.setBannerCommand(command);
+                copy->click();
+                expect(QGuiApplication::clipboard()->text() == command && copy->parentWidget() == up->parentWidget(),
+                       "banner command copy remains in the preview and layers panel");
+            }
+        }
+
         const QStringList names{QStringLiteral("coordResult"), ToolboxPage::beaconResultName(),
                                 ToolboxPage::brewingResultName(), ToolboxPage::trimResultName()};
         for (const auto &name : names) {

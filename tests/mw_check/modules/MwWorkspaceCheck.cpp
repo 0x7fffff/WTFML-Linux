@@ -9,6 +9,7 @@
 #include "controllers/ImportController.hpp"
 #include "controllers/LauncherPreferencesController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "controllers/InstanceDialogController.hpp"
 #include "SettingsPageParts.hpp"
 #include <QKeyEvent>
 #include <QScopeGuard>
@@ -117,6 +118,15 @@ int MwWorkspaceCheck(QApplication &app) {
                           button && button->isVisible() && runtime && runtime->body()->isHidden() &&
                           people && people->body()->isHidden() && releases.requests == 0,
                       "关于页首屏显示版本和检查入口，详情折叠，打开时不联网");
+                // 用户协议：正文由 LauncherPreferencesController 读运行时资源后交给界面。
+                const auto *agreementSection = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    MainWindowUI::aboutUserAgreementSectionName());
+                const auto *agreement = aboutWindow.findChild<QLabel *>(
+                    MainWindowUI::aboutUserAgreementLabelName());
+                check(agreementSection != nullptr && !agreementSection->isHidden() && agreement != nullptr &&
+                          agreement->text().contains(QStringLiteral("再分发")),
+                      "关于页的用户协议折叠节显示正文",
+                      agreement != nullptr ? agreement->text().left(24) : QString());
                 if (button && status && link) {
                     const QString releaseList = MainWindowUI::aboutSourceUrl() + QStringLiteral("/releases");
                     const auto checkResponse = [&](const QByteArray &body, int httpStatus,
@@ -455,6 +465,47 @@ int MwWorkspaceCheck(QApplication &app) {
             check(!installKeys->isEnabled() && !installKeys->isChecked() && installOptions->isEnabled() &&
                       jump->text() == QStringLiteral("空格"),
                   "resetting the last key override clears the corresponding installer selection");
+        }
+        {
+            // #405：下载新实例第一次落自定义设置时要把语言与无障碍导览开关一并补上；
+            // 已有 options.txt 的实例不动语言与导览开关。
+            const QString freshId = QStringLiteral("workspace-defaults-fresh");
+            const QString freshDir = AppPaths::versionDir(freshId);
+            QDir().mkpath(freshDir);
+            QFile::remove(freshDir + QStringLiteral("/options.txt"));
+            const QString problem = InstanceDialogController::applyGameDefaults(
+                freshId, QVariantMap{{QStringLiteral("fov"), QStringLiteral("0.6")},
+                                     {QStringLiteral("key_key.jump"), QStringLiteral("key.keyboard.r")}});
+            QFile freshFile(freshDir + QStringLiteral("/options.txt"));
+            const QByteArray fresh = freshFile.open(QIODevice::ReadOnly) ? freshFile.readAll() : QByteArray{};
+            const int langPos = fresh.indexOf("lang:");
+            const int langEnd = langPos >= 0 ? fresh.indexOf('\n', langPos) : -1;
+            const QString langLine = langPos >= 0 && langEnd > langPos
+                ? QString::fromUtf8(fresh.mid(langPos, langEnd - langPos)) : QString();
+            check(problem.isEmpty() && fresh.contains("onboardAccessibility:false")
+                      && fresh.contains("fov:0.6")
+                      && fresh.contains("key_key.jump:key.keyboard.r")
+                      && langLine.startsWith(QStringLiteral("lang:"))
+                      && langLine.size() > 6 && langLine.contains(QLatin1Char('_'))
+                      && langLine == langLine.toLower(),
+                  "下载新实例首次落自定义设置时同时补上语言与 onboardAccessibility:false",
+                  QString::fromUtf8(fresh));
+
+            const QString existingId = QStringLiteral("workspace-defaults-existing");
+            const QString existingPath = AppPaths::versionDir(existingId) + QStringLiteral("/options.txt");
+            QDir().mkpath(AppPaths::versionDir(existingId));
+            writeFileAt(existingPath, QByteArrayLiteral(
+                "lang:fr_fr\nonboardAccessibility:true\nfov:0.3\nkey_mod.menu:key.keyboard.q\n"));
+            const QString existingProblem = InstanceDialogController::applyGameDefaults(
+                existingId, QVariantMap{{QStringLiteral("fov"), QStringLiteral("0.6")}});
+            QFile existingFile(existingPath);
+            const QByteArray existing = existingFile.open(QIODevice::ReadOnly) ? existingFile.readAll() : QByteArray{};
+            check(existingProblem.isEmpty() && existing.contains("lang:fr_fr")
+                      && existing.contains("onboardAccessibility:true")
+                      && existing.contains("fov:0.6")
+                      && existing.contains("key_mod.menu:key.keyboard.q"),
+                  "已有 options.txt 的实例应用自定义选项时不覆盖语言与无障碍导览开关",
+                  QString::fromUtf8(existing));
         }
         {
             auto *activity = window.findChild<ActivityCenterController *>();

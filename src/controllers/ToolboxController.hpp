@@ -15,7 +15,7 @@
  * 这里只做"把页面上的控件读成参数 → 调 `src/tools/` → 把结果翻成页面认的那几个字符串"。
  *
  * 不改现有游戏文件。「高速下载」由 DirectDownloadController 写用户指定目标；
- * 纹饰预览资源由 ArmorTrimPreviewController 写独立 cache/preview-resources，不安装或执行客户端。
+ * 纹饰预览资源由 ArmorTrimPreviewController 写独立 versions/.wtfml/cache/preview-resources，不安装或执行客户端。
  *
  * 【为什么那几张表由 controller 喂给页面】
  *
@@ -56,6 +56,8 @@ public:
         /// 写一行日志（这一层自己只记"问了什么、算出了什么"这种一行）。
         std::function<void(const QString &)> log;
         ActivityCenterController *activity = nullptr;
+        /// 当前选中实例的客户端 JAR；没有选中或还没下载游戏时回空串。
+        std::function<QString()> currentClientJar;
     };
 
     /// @param pageHost 工具箱选项卡的页面容器（页首次打开时挂进它的布局）。
@@ -93,6 +95,10 @@ private:
     std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QHash<QString, QImage> m_bannerTextures;
     bool m_bannerTextureLoading = false;
+    QString m_bannerTextureNotice;
+    void ensureBannerTextures();
+    void loadBannerTextures(const QString &archive);
+    QString bannerArchiveCandidate() const;
     // ---------- 附魔顺序助手 ----------
     void runAnvilPlan();
     // ---------- 文本生成器 ----------
@@ -112,6 +118,7 @@ private:
     void refreshBrewing(int potionIndex, bool extended, bool level2, int formIndex, int bottles);
     // ---------- 旗帜设计 / 纹饰搭配 ----------
     void refreshBanner(int baseColor, const QStringList &layers);
+    void refreshBannerPreview(int baseColor, const QStringList &layers);
     /// 按四列里每一件的选择重算结果（材料账 + 判据层给的提示）。
     void refreshTrim();
 

@@ -5,6 +5,7 @@
 int main(int argc, char *argv[]) {
     if (argc == 2 && QByteArrayView(argv[1]) == "-version") return 1;  // Java 探测失败夹具
     QCoreApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setApplicationName("WTFML");
     // 组织名故意不叫 WTFML：产品的设置是 `HKCU\Software\WTFML\WTFML`，测试自称 WTFML 的话，
     // 只要哪一节把默认格式切回 NativeFormat，写下去的就是用户的真设置（#552）。
@@ -26,6 +27,7 @@ int main(int argc, char *argv[]) {
     requireIsolatedSettings(processSandbox.path(), "verify");
     const StillIsolatedOnExit stillIsolated("verify");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath("default-game"));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     const QString repoRoot = QStringLiteral(REPO_ROOT_PATH);
     const QString metaDir = repoRoot + "/tests/meta";
     // Per-process legacy driver fixture; never delete a shared build-local game tree.

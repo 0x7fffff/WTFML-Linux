@@ -121,7 +121,7 @@ bool isSafeRelativePath(const QString &path) {
 
 }  // namespace
 
-QString rootDir() { return AppPaths::minecraftDir() + QStringLiteral("/cache/update-rollback"); }
+QString rootDir() { return AppPaths::updateRollbackDir(); }
 
 QString snapshotDir(const QString &instanceId) {
     return rootDir() + QLatin1Char('/') + safeSegment(instanceId);

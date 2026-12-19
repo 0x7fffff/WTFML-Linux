@@ -222,7 +222,7 @@ public:
     }
     static QString switchButtonText() { return tr("切换到所选"); }
     static QString removeButtonText() { return tr("删除所选"); }
-    static QString refreshButtonText() { return tr("刷新外观"); }
+    static QString refreshButtonText() { return tr("刷新档案"); }
     static QString uploadButtonText() { return tr("上传皮肤…"); }
     /// 离线账号那一颗（见 `setOfflineSkinState()`）。用词和图片选择框/Coding plan 里那句
     /// 「更换皮肤…」一致 —— 它换的只是**启动器里**显示的那张，不是游戏里那张脸。

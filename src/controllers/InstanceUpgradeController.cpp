@@ -25,7 +25,7 @@
 
 namespace {
 
-/// 从隔离核心暂存目录 `cache/instance-upgrades/core-staging/<uuid>/` 读取扁平核心，
+/// 从隔离核心暂存目录 `versions/.wtfml/cache/instance-upgrades/core-staging/<uuid>/` 读取扁平核心，
 /// 全程不读取也不锁定 `versions/`。
 bool loadStagedCore(const QString &stagedCoreDir, const QString &stageId,
                     InstanceUpgrade::Core *coreOut) {

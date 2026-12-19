@@ -7,6 +7,7 @@
 #include "net/ControlGet.hpp"
 #include "net/HttpClient.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/UserAgreement.hpp"
 #include "InlineMessage.hpp"
 
 #include <QCheckBox>
@@ -48,6 +49,8 @@ LauncherPreferencesController::LauncherPreferencesController(
       m_versions(versions), m_resources(resources), m_host(std::move(host)) {
     connect(m_ui->aboutCheckUpdateButton(), &QPushButton::clicked,
             this, &LauncherPreferencesController::checkLauncherUpdate);
+    // 「关于」页的用户协议：正文是运行时资源，这一层读完交给界面（ui/ 不 include src/）。
+    m_ui->setAboutUserAgreement(UserAgreement::text());
 }
 
 void LauncherPreferencesController::log(const QString &message) const {
@@ -201,11 +204,36 @@ void LauncherPreferencesController::warnMissingDependenciesChanged() {
            : tr("仅下载所选版本，跳过依赖检查。"));
 }
 
-void LauncherPreferencesController::showGameLogChanged() {
-    const bool show = m_ui->getShowGameLogCheck()->isChecked();
-    m_settings->setShowGameLog(show);
-    log(show ? tr("游戏日志：启动游戏时打开日志窗口。")
-             : tr("游戏日志：不再自动打开日志窗口。"));
+void LauncherPreferencesController::gameLogWindowModeChanged() {
+    QComboBox *combo = m_ui->getGameLogWindowModeCombo();
+    if (combo == nullptr) return;
+    const auto mode = static_cast<GameLogWindowMode>(combo->currentData().toInt());
+    m_settings->setGameLogWindowMode(mode);
+    switch (mode) {
+    case GameLogWindowMode::Hidden:
+        log(tr("游戏日志：不显示日志窗口。"));
+        break;
+    case GameLogWindowMode::AutoCloseOnExit:
+        log(tr("游戏日志：显示，游戏正常退出后自动关闭。"));
+        break;
+    case GameLogWindowMode::KeepOpen:
+        log(tr("游戏日志：显示，保持打开。"));
+        break;
+    }
+}
+
+void LauncherPreferencesController::serverConsoleStyleChanged() {
+    QComboBox *combo = m_ui->getServerConsoleStyleCombo();
+    if (combo == nullptr) return;
+    m_settings->setServerConsoleStyle(
+        static_cast<ServerConsoleStyle>(combo->currentData().toInt()));
+}
+
+void LauncherPreferencesController::serverConsoleBehaviorChanged() {
+    QComboBox *combo = m_ui->getServerConsoleBehaviorCombo();
+    if (combo == nullptr) return;
+    m_settings->setServerConsoleBehavior(
+        static_cast<ServerConsoleBehavior>(combo->currentData().toInt()));
 }
 
 void LauncherPreferencesController::warnDuplicateLaunchChanged() {
@@ -227,8 +255,11 @@ void LauncherPreferencesController::gameWindowSizeChanged() {
 }
 
 void LauncherPreferencesController::gameWindowModeChanged() {
-    m_settings->setGameWindowMode(
-        GameWindowMode(m_ui->getGameWindowModeCombo()->currentData().toInt()));
+    QComboBox *combo = m_ui->getGameWindowModeCombo();
+    if (combo == nullptr || combo->currentIndex() < 0) return;
+    const int value = combo->currentData().toInt();
+    if (value < int(GameWindowMode::Windowed) || value > int(GameWindowMode::Fullscreen)) return;
+    m_settings->setGameWindowMode(static_cast<GameWindowMode>(value));
     updateGameWindowSizeEnabled();
 }
 
@@ -292,6 +323,15 @@ void LauncherPreferencesController::syncCatalogCredentials() {
 void LauncherPreferencesController::curseForgeApiKeyEdited() {
     m_settings->setCurseForgeApiKey(m_ui->getCurseForgeApiKeyEdit()->text());
     syncCatalogCredentials();
+}
+
+void LauncherPreferencesController::garbageCollectorChanged() {
+    const QComboBox *combo = m_ui->getGarbageCollectorCombo();
+    if (combo == nullptr) return;
+    const QString mode = combo->currentData().toString();
+    m_javaSettings->setGarbageCollector(mode);
+    m_javaSettings->save();
+    log(tr("已保存垃圾回收器：%1").arg(combo->currentText()));
 }
 
 void LauncherPreferencesController::applyExtraJvmArgs() {

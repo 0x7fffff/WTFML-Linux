@@ -8,6 +8,8 @@
 #include <QJsonObject>
 #include <QProcess>
 
+#include "util/PowerShell.hpp"
+
 namespace BannerTextures {
 struct Result { QHash<QString, QImage> images; QString error; };
 // 只读本地归档的指定 PNG，不解压到用户目录，不执行 JAR。工作线程调用。
@@ -44,7 +46,7 @@ try {
 #ifdef Q_OS_WIN
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) { args->flags |= 0x08000000; }); // CREATE_NO_WINDOW
 #endif
-    process.start(QStringLiteral("powershell.exe"), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+    process.start(PowerShell::executable(), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
         QStringLiteral("-EncodedCommand"), QString::fromLatin1(encoded.toBase64())});
     if (!process.waitForStarted(5000) || !process.waitForFinished(30000)) {
         process.kill(); process.waitForFinished(3000);

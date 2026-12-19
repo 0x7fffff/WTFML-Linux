@@ -166,7 +166,7 @@ bool InstanceSettingsController::rename(const QString &oldId, const QString &new
         m_settings->setLastSelectedVersion(name);
     }
 
-    // 配置回退（`cache/config-backups/<id>`）、资源包顺序备份、存档 level.dat 的
+    // 配置回退（`versions/.wtfml/cache/config-backups/<id>`）、资源包顺序备份、存档 level.dat 的
     // 自动备份（格子名里带实例目录名和世界目录绝对路径的哈希）都是按目录名认人的。
     // 不搬的后果很具体：改名之后新名字底下**一个备份都查不到**、清理也够不着它们，
     // 界面上就是"改个名，自动备份全没了"—— 而磁盘上那份其实还在。

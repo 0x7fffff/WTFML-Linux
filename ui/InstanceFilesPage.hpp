@@ -6,7 +6,7 @@
  * 上面一排（路径 + 下载新的 / 刷新 / 打开文件夹），行尾两颗按钮（启用·禁用 / 删除）**。
  * 差别只有五条：
  * - 列出什么（存档只列文件夹，别的文件文件夹都列）；
- * - 能不能启用·禁用（只有模组 / 资源包 / 光影包 —— 游戏会自己扫这三个目录）；
+ * - 能不能启用·禁用（只有模组靠改名 `.disabled` 表达启停）；
  * - 能不能删（存档不行，见下面 setCanDelete() 那段）；
  * - 顶上有没有那颗「下载新 X」（只有下载页里真有对应一栏的那四页有，
  * 见 setDownloadText()）；
@@ -145,9 +145,8 @@ public:
     /// 再藏 —— 藏起来的控件仍然占着布局里那一格）。
     void setRowIconsVisible(bool visible);
 
-    /// 行尾要不要那颗「启用 / 禁用」。**只有游戏会自己扫的那三个目录给 true**
-    /// （模组 / 资源包 / 光影包）—— 数据包里那些要自己搬进存档、原理图要 Litematica
-    /// 主动去读、存档根本不是一个文件，改了名都只会让用户以为生效了。
+    /// 行尾要不要那颗「启用 / 禁用」。**只有模组给 true** —— 资源包走「启用与顺序」，
+    /// 数据包要自己搬进存档，光影包一次只能启用一个，改名的启停不是它们的概念。
     void setCanToggle(bool canToggle);
 
     /// 行尾要不要那颗「删除」。**存档那一页给 false**：存档是用户手里唯一那份，
@@ -213,7 +212,8 @@ public:
 
     /// 批量行按钮的图标（文件页和服务器列表的批量行共用同一套线稿与按钮档位）。
     enum class SelectionIcon { Enable = 0, Disable = 1, Update = 2, CopyTo = 3, MoveTo = 4, Delete = 5, More = 6,
-                               Join = 13, Edit = 14, Favorite = 15, ClearSelection = 12 };
+                               Join = 13, Edit = 14, Favorite = 15, ClearSelection = 12,
+                               Details = 16, Website = 17, Location = 18 };
     /// 把一颗按钮摆成批量行的样子：图标 + 字（字记在 `actionLabel` 上，排不下时只留图标），
     /// 删除是危险档、更新与加入是主题色档、其余一般档。
     static void markSelectionAction(QPushButton *button, SelectionIcon icon);
@@ -305,7 +305,7 @@ public:
     ///
     /// NOTE: 「全选 / 反选 / 取消」只作用于**当前筛出来的那些行** —— 屏幕上看得见的那几条
     /// 才能被选中（见 .cpp 里 rebuildRows 那段把选择收窄到显示集的那一句）。
-    /// NOTE: 数据包那一页没有开关（`InstanceSettingsDialog::fileKeyCanToggle` 对它给 false）
+    /// NOTE: 数据包 / 光影包没有开关（`InstanceSettingsDialog::fileKeyCanToggle` 只对模组给 true）
     /// ⇒ 那一页的「禁用 / 启用」两颗**藏着**。
     /// 「禁用 / 启用」这两颗**对称**：
     /// **摆着，不适用就灰着**，和批量行上其余每一颗逐字同一条规矩。整颗不见会让用户
@@ -1267,6 +1267,11 @@ private:
     /// 批量行里的「复制到… / 移动到…」。
     QPushButton *m_copyTo = nullptr;
     QPushButton *m_moveTo = nullptr;
+    /// 非模组批量页（资源包 / 数据包 / 光影包）把「更多」里的三项直接摆在操作条上。
+    QPushButton *m_detailActionButton = nullptr;
+    QPushButton *m_websiteActionButton = nullptr;
+    QPushButton *m_locationActionButton = nullptr;
+    QPushButton *m_moreActionsButton = nullptr;
     /// 顶上那几排「来源」下拉框的容器（**只有「结构/原理图」那一页会露**，见
     /// setStructureSources）。摆在路径那一排**之下**、状态那一排之上。
     QWidget *m_structureRows = nullptr;

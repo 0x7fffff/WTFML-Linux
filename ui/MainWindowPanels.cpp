@@ -201,7 +201,7 @@ public:
                 button->setMinimumWidth(kPanelActionTextWidth);
             } else {
                 button->setIcon(QIcon(action.icon));
-                button->setIconSize(action.icon.size());
+                button->setIconSize(action.icon.deviceIndependentSize().toSize());
                 button->setFixedSize(MainWindowUI::bottomBarPanelActionSize(),
                                      MainWindowUI::bottomBarPanelActionSize());
                 // 只有图标那几颗是**自己的边长**（22）—— 得报一句，不然会被
@@ -448,7 +448,7 @@ public:
     QSize minimumSizeHint() const override { return layout() ? layout()->totalMinimumSize() : QPushButton::minimumSizeHint(); }
 };
 
-/// 轨底「运行状态」那颗按钮。展开轨里是整格（状态方块 + 两行字，装在 `runStateText` 里）；
+/// 轨底「运行状态」那颗按钮。展开轨里是整格（运行图标 + 两行字，装在 `runStateText` 里）；
 /// 图标轨里（宽度 < 80，判据和工具箱那颗一致）文字收起，只画一枚运行图标和进程数徽标。
 /// 两种样子只看**此刻的宽度**，所以轨在 64 和 208 之间做宽度动画时，交接是连续的、没有切换那一帧。
 /// 这一格常驻（issue #85）：进程起停时轨上不增减元素、几何不变；空闲时图标轨画弱化的同一枚图标、不带数字。
@@ -489,10 +489,15 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         if (compact()) {
-            // 取主题的 ok 色（浅色主题是加深的 #2E875A）：图标和徽标没有字那样的容错，浅色底上要 3:1。
-            const QColor ok = m_count > 0 ? Theme::tokens().ok : Theme::tokens().disabled;
-            const QRectF icon((width() - 20) / 2.0, (height() - 20) / 2.0, 20, 20);
-            VersionIcons::paintLine(p, QStringLiteral("play"), icon, ok);
+            // 和展开态同一张图（MainWindowUI::runStateMarkPixmap 的唯一出处），
+            // 所以收起 / 展开之间换的是布局，不是图标形状或色值。
+            const MainWindowUI::RunStateMark mark =
+                m_count > 0 ? MainWindowUI::RunStateMark::Running : MainWindowUI::RunStateMark::Idle;
+            const QPalette appPalette = QApplication::palette();
+            const QColor ok = MainWindowUI::runStateMarkColor(mark, appPalette);
+            const int side = MainWindowUI::runStateMarkSize();
+            const QRectF icon((width() - side) / 2.0, (height() - side) / 2.0, side, side);
+            p.drawPixmap(icon.toRect(), MainWindowUI::runStateMarkPixmap(mark, appPalette));
             const int count = m_count;
             if (count > 0) {
                 const QString text = count > 99 ? QStringLiteral("99+") : QString::number(count);
@@ -757,6 +762,14 @@ public:
         const auto dispatch = [this, deferContext, onAction](int action) {
             const QString path = m_path;
             close();
+            if (action == MainWindowUI::FolderActionRename) {
+                // 重命名弹窗是主窗口内容区里的模态提示：先把文件夹浮层收起，免得列表压在
+                // 弹框底下（#403）。只收 Qt::Popup 那一层，主窗口本身不动。
+                QWidget *const popup = deferContext != nullptr ? deferContext->window() : nullptr;
+                if (popup != nullptr && popup != this && popup->windowType() == Qt::Popup) {
+                    popup->hide();
+                }
+            }
             if (!onAction) {
                 return;
             }
@@ -798,6 +811,8 @@ public:
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Edit));
             else if (a == MainWindowUI::FolderActionOpen)
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Folder));
+            else if (a == MainWindowUI::FolderActionRemove)
+                button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Remove));
             else if (a == MainWindowUI::FolderActionDelete)
                 button->setIcon(VersionIcons::actionIcon(VersionIcons::Action::Delete));
             button->setIconSize(QSize(iconSize, iconSize));
@@ -1119,13 +1134,10 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // ---------- 左：当前实例运行状态 ----------
     // 第一行是状态正文，第二行是实例名。**在主页且选中的就是正在跑的那个实例**时
     // 只显示第一行 —— 那种情况下用户眼前就是那个实例，再说一遍名字是废话。
-    // 最左边那颗**状态方块**（红/黄/绿， 加的）。它是**第一行的一部分**，
-    // 所以下面把第一行做成"方块 + 文字"的一个横排，而不是把方块摆在整格的最左边 ——
-    // 摆整格最左边的话，显示第二行时方块会停在两行的中间（VB 居中那一档），
-    // 看着不属于任何一行。
+    // 左边是运行图标（收起时那枚 play），展开时也画同一枚，和导航项 / 工具箱同宽同距。
     //
     // NOTE: 这里**只是把图摆出来**，颜色由 MainWindow 按状态来要（runStateMarkPixmap()）。
-    // 方块自己不知道现在是哪个状态 —— 那件事的判据在 MainWindow::updateBottomBar()
+    // 图标自己不知道现在是哪个状态 —— 那件事的判据在 MainWindow::updateBottomBar()
     // 里（"有没有正在启动的会话、有没有正在跑的进程"），这儿是 ui/ 层，看不到那些。
     runStateMarkLabel = new QLabel(bottomBar);
     runStateMarkLabel->setObjectName(runStateMarkName());
@@ -1143,14 +1155,9 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     runStateDetailLabel = new ElidedLabel(bottomBar);
     runStateDetailLabel->setObjectName(runStateDetailLabelName());
     runStateDetailLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    // 这一格的宽度上限 = **第一行那个数 + 方块那一段**。两行的"少掉 16 px"不是一回事：
-    // 第一行那个方块是布局里**单独的控件**（它占的是上限**之外**的位置，所以那 136 全是
-    // 给字的），第二行的缩进走的是 contentsMargins —— 那 16 px 是**从上限里面**扣的。
-    // 加回一段之后：两行留给字的宽度都是 136，整格的总宽也都是 152。
+    // 第二行缩进图标那一段，两行文字的左边才对得齐。
     runStateDetailLabel->setMaximumWidth(MainWindowUI::bottomBarRunStateTextWidth() +
                                          MainWindowUI::bottomBarRunStateMarkWidth());
-    // 第二行**缩进方块那一段**，两行文字的左边才对得齐。不缩进的话第一行比第二行多出
-    // 16 px，两行会看着像各说各的。
     runStateDetailLabel->setContentsMargins(MainWindowUI::bottomBarRunStateMarkWidth(), 0, 0, 0);
     // 第二行小一号、灰一点，跟第一行区分开。字号按当前字号减 1（不用点值，
     // 免得不支持点值的平台出现负字号）；颜色用调色板里的 PlaceholderText。
@@ -1161,9 +1168,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     detailPalette.setColor(QPalette::WindowText, detailPalette.color(QPalette::PlaceholderText));
     runStateDetailLabel->setPalette(detailPalette);
 
-    // 第一行 = 方块 + 文字。方块那一格**不带 stretch**（它是固定的 10 px），文字那格带 1。
-    // 竖直方向上文字是 VCenter、方块也是 VCenter，两者因此居中对齐 —— 方块比文字矮一号，
-    // 居中之后看着就跟这一行是一体的。
+    // 第一行 = 图标 + 文字；图标与文字竖直居中对齐，和导航项同一行高。
     QHBoxLayout *runStateTitleRow = new QHBoxLayout();
     runStateTitleRow->setContentsMargins(0, 0, 0, 0);
     runStateTitleRow->setSpacing(MainWindowUI::runStateMarkSpacing());
@@ -1200,9 +1205,11 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     runStateButton->setToolTip(MainWindowUI::bottomBarRunPanelTip());
     applyBottomBarButtonStyle(runStateButton, bottomBar->palette());
     QHBoxLayout *runStateRow = new QHBoxLayout(runStateButton);
-    runStateRow->setContentsMargins(12, 4, 8, 4);
-    runStateRow->setSpacing(MainWindowUI::bottomBarChevronSpacing());
-    // 文字那一块装在一个透明格子里：图标轨里整块收起（见 RunStateButton），只画图标和进程数。
+    runStateRow->setContentsMargins(MainWindowUI::bottomBarRailRowInset(), 2,
+                                    MainWindowUI::bottomBarRailRowRightPadding(), 2);
+    runStateRow->setSpacing(0);
+    // 图标和文字那一块装在一个透明格子里：图标轨里整块收起（见 RunStateButton），
+    // 只画图标和进程数；展开时图标与第一行同一套 20 / 14 的间距。
     auto *runStateTextBox = new QWidget(runStateButton);
     runStateTextBox->setObjectName(RunStateButton::textBoxName());
     runStateTextBox->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -1210,9 +1217,9 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     runStateRow->addWidget(runStateTextBox, 1);
     // 右侧不挂朝上的小箭头（体验反馈 8）：点得开由悬停底色、手型指针和悬停提示说明。
 
-    // 没有实例在跑时这几样藏着。**藏的是字和那颗方块，不是格子** —— 格子（上面那颗
+    // 没有实例在跑时这几样藏着。**藏的是字和那枚运行图标，不是格子** —— 格子（上面那颗
     // 按钮）永远占着那 170 px（宽度是 bottomBarRunStateColumnWidth()）。
-    // NOTE: 方块和那两行一起 hide() 是初值：产品里 MainWindow 每次重画底栏都会摆一个状态
+    // NOTE: 运行图标和那两行一起 hide() 是初值：产品里 MainWindow 每次重画底栏都会摆一个状态
     // （三个状态各有一句话，见 updateBottomBar()），所以这之后它一直是亮的。
     runStateMarkLabel->hide();
     runStateLabel->hide();
@@ -1229,22 +1236,21 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskSummaryButton->setToolTip(MainWindowUI::taskSummaryTip());
     applyBottomBarButtonStyle(taskSummaryButton, bottomBar->palette());
 
-    // 里面一列两样：上面"标题 + 右边那句小字 + 箭头"，下面那根进度条。
-    // 设计稿：左边 28 的进度环，右边两行（任务名 13 / 「还有 N 项」+ 百分比 12）。
+    // 左边是任务中心图标（进度环），和导航项 / 运行状态 / 工具箱同一套 20 / 14 的间距。
     auto *taskCard = new QHBoxLayout(taskSummaryButton);
-    taskCard->setContentsMargins(10, 8, 10, 8);
+    taskCard->setContentsMargins(MainWindowUI::bottomBarRailRowInset(), 8,
+                                 MainWindowUI::bottomBarRailRowRightPadding() + 2, 8);
     // 按钮的尺寸跟着这套布局走，见 TaskSummaryButton。
-    taskCard->setSpacing(10);
+    taskCard->setSpacing(MainWindowUI::bottomBarRailIconGap());
     // 两行字装在一个透明格子里：导航轨折成图标轨时整格收起，只剩那枚环。
     auto *taskTextBox = new QWidget(taskSummaryButton);
     taskTextBox->setObjectName(QStringLiteral("taskSummaryText"));
     taskTextBox->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    QVBoxLayout *taskLayout = new QVBoxLayout(taskTextBox);
+    auto *taskLayout = new QGridLayout(taskTextBox);
     taskLayout->setContentsMargins(0, 0, 0, 0);
-    taskLayout->setSpacing(0);
-    QHBoxLayout *taskTextRow = new QHBoxLayout();
-    taskTextRow->setContentsMargins(0, 0, 0, 0);
-    taskTextRow->setSpacing(MainWindowUI::bottomBarChevronSpacing());
+    taskLayout->setVerticalSpacing(0);
+    taskLayout->setHorizontalSpacing(MainWindowUI::bottomBarChevronSpacing());
+    taskLayout->setColumnStretch(1, 1);
 
     // 「还没看过的一次失败」那颗红点：**收起来的**（布局里宽度是 0，所以不显示的时候
     // 右边那几样不会跟着挪）。它是个真控件，不是拼进文字里的字符 —— 图的颜色得能跟着
@@ -1254,7 +1260,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskFailureDot->setFixedSize(MainWindowUI::taskCenterPanelFailureDotSize(),
                                  MainWindowUI::taskCenterPanelFailureDotSize());
     taskFailureDot->hide();
-    taskTextRow->addWidget(taskFailureDot, 0, Qt::AlignVCenter);
+    taskLayout->addWidget(taskFailureDot, 0, 0, Qt::AlignVCenter);
 
     statusLabel = new ElidedLabel(taskSummaryButton);
     statusLabel->setObjectName(statusLabelName());
@@ -1268,11 +1274,8 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // NOTE: 它是 ElidedLabel（**不是**普通 QLabel）：中间那格比这句长的时候（任务标题长、
     // 窗口窄）普通 QLabel 是**硬裁**的 —— 最后一个字被切掉一半就杵在那儿。
     // 超出去的部分由它自己截成省略号。上下两个宽度一夹，布局就钉死了。
-    taskTextRow->addWidget(statusLabel, 0, Qt::AlignVCenter);
-
-    // 弹簧摆在**标题和小字之间**（不是小字右边）：要的是「在**右侧**写'另有 2 项'」，
-    // 而标题那一格有自己的上限（320），弹簧在中间才把那句小字推到右边去。
-    taskTextRow->addStretch(1);
+    statusLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    taskLayout->addWidget(statusLabel, 0, 1, 1, 2);
 
     // 「另有 N 项」那句小字。宽度封顶（`taskExtraTextWidth()`）—— 它要是能被一句长话顶宽，
     // 中间那格就会把旁边那颗按钮挤走（E5 那一段量的就是这件事）。
@@ -1291,24 +1294,16 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     }
     // 这一格不再挂朝上的小箭头：它离那句状态隔了大半条底栏，看上去是一个不知所指的「^」。
     // 整格本身就是按钮（悬停有底色、有提示），点开任务中心不靠那颗箭头提示。
-    taskLayout->addLayout(taskTextRow);
-
-    // 下面那一行：自绘的细轨道 + 右边一格百分比（底栏 / 面板 / 详情页三处统一到
-    // 同一条自绘组件上）。条**不自己画数**（`TaskProgressBar` 只管画轨道）—— 所以数挪到
-    // 它右边这一格里，和任务详情页那一行（条在左、数在右）同构。
-    auto *taskProgressRow = new QHBoxLayout();
-    taskProgressRow->setContentsMargins(0, 0, 0, 0);
-    taskProgressRow->setSpacing(8);
-    taskProgressRow->addWidget(taskExtraLabel, 0, Qt::AlignVCenter);
-    taskProgressRow->addStretch(1);
+    taskLayout->addWidget(taskExtraLabel, 1, 2, Qt::AlignRight | Qt::AlignVCenter);
     progressBar = new TaskProgressBar(taskSummaryButton);
     progressBar->setObjectName(progressBarName());
     progressBar->setRange(0, 100);
     progressBar->setValue(0);
     progressBar->setRing(true);
-    progressBar->setFixedSize(28, 28);
+    progressBar->setFixedSize(MainWindowUI::bottomBarRailIconSize(),
+                              MainWindowUI::bottomBarRailIconSize());
     // 导航收起时任务卡只剩这枚环、标题前那颗红点跟着字藏了：未读失败改挂到环的右上角。
-    // 它是环的子控件、落在环那 28×28 之内 —— 裁不掉，也不进布局（不会把图标轨撑宽）。
+    // 它是环的子控件、落在环那一格里 —— 裁不掉，也不进布局（不会把图标轨撑宽）。
     taskFailureBadge = new QLabel(progressBar);
     taskFailureBadge->setObjectName(MainWindowUI::taskSummaryBadgeName());
     taskFailureBadge->setFixedSize(MainWindowUI::taskCenterPanelFailureDotSize(),
@@ -1325,19 +1320,16 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
         pctFont = Theme::textFont(pctFont, Theme::TextRole::Caption);
         taskPercentLabel->setFont(pctFont);
     }
-    // 等宽数字、按「100%」定宽右对齐：数字跳的时候这一格不伸缩。
+    // 标题与百分比共用起始列，未读失败圆点出现时两行一起让位。
     Theme::tabularDigits(taskPercentLabel);
-    taskPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    taskPercentLabel->setFixedWidth(
-        taskPercentLabel->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
-    taskProgressRow->addWidget(taskPercentLabel, 0, Qt::AlignVCenter);
-    taskLayout->addLayout(taskProgressRow);
+    taskPercentLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    taskLayout->addWidget(taskPercentLabel, 1, 1);
 
-    // 一开始一项任务都没有：那一句低强调度的占位话 + **不显示空进度条**。
+    // 一开始一项任务都没有：占位文字「无任务」和进度环（图标轨里它就是任务中心
+    // 图标，展开态也留着，和另外两颗入口对齐）。
     // 产品里 MainWindow 每次重画底栏都会摆一份真的进来（updateBottomBar()），
     // 这里这个初值管的是**还没被谁摆过**的时候（独立构造 MainWindowUI 的地方吃它）。
     taskExtraLabel->hide();
-    progressBar->hide();
     taskPercentLabel->hide();
     setBottomBarTaskSummary(BottomBarTaskSummary());
     Theme::follow(statusLabel, [this]() { setBottomBarTaskSummary(m_lastTaskSummary); });
@@ -1529,8 +1521,8 @@ QString MainWindowUI::folderActionTooltip(int action) {
 }
 
 QPixmap MainWindowUI::folderActionIcon(int action, int size, const QColor &color) {
-    // 刷新和 X 用的是树上早就有的那两个字形（同一个"转一圈回来"、同一个"×"），
-    // 另外三个是本轮新画的（见 VersionIcons 里那三个函数的说明）。
+    // 刷新、重命名、打开、移除、删除各有一个细线字形；菜单里这些按钮还会换成
+    // Theme-aware 的 actionIcon（Normal / Disabled 现算主题色）。
     switch (action) {
     case FolderActionRefresh:
         return VersionIcons::refresh(size, color);
@@ -1539,7 +1531,7 @@ QPixmap MainWindowUI::folderActionIcon(int action, int size, const QColor &color
     case FolderActionOpen:
         return VersionIcons::folderMark(size, color);
     case FolderActionRemove:
-        return VersionIcons::cross(size, color);
+        return VersionIcons::removeMark(size, color);
     case FolderActionDelete:
         return VersionIcons::trash(size, color);
     }
@@ -1666,8 +1658,10 @@ QColor MainWindowUI::runStateMarkColor(RunStateMark state, const QPalette &palet
 }
 
 QPixmap MainWindowUI::runStateMarkPixmap(RunStateMark state, const QPalette &palette) {
-    // 图按 (边长, 颜色) 缓存（VersionIcons 里那套），所以这个函数每次重画底栏都能随便调。
-    return VersionIcons::runStateMark(runStateMarkSize(), runStateMarkColor(state, palette));
+    // 图按 (名字, 边长, 颜色) 缓存（VersionIcons::line 里那套），所以这个函数每次重画
+    // 底栏都能随便调。收起轨和展开轨画的是同一张 play 图标。
+    return VersionIcons::line(QStringLiteral("play"), runStateMarkSize(),
+                              runStateMarkColor(state, palette));
 }
 
 void MainWindowUI::setFolderRows(const QList<FolderRow> &rows) {
@@ -2128,9 +2122,11 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
         taskSummaryButton->setToolTip(tip);
     }
     progressBar->setToolTip(tip);
+    const bool attention = MainWindowUI::taskSummaryShowsAttentionCount(summary);
     // ---------- 那一行字 ----------
     // 占位那一档（一项任务都没有）用调色板里的 PlaceholderText：要的是**低强调度**
-    // 的一句"暂无后台任务"，和"真有一件事在跑"的标题不能长成一个样子。
+    // 的一句「无任务」，和"真有一件事在跑"的标题不能长成一个样子。有需要处理的
+    // 任务时那句不再是占位话，改用正文色。
     //
     // NOTE: 色的底取 `QApplication::palette()`，不取这个标签自己的 —— 它装在一颗挂了
     // QSS 的按钮里（applyBottomBarButtonStyle()），带样式表那句 `border: none;
@@ -2139,15 +2135,18 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
     // "底栏的调色板"是同一个顾虑）。取应用那一份就不必操心谁先收到事件。
     QPalette textPalette = QApplication::palette();
     textPalette.setColor(QPalette::WindowText,
-                         textPalette.color(summary.hasTask ? QPalette::WindowText
-                                                           : QPalette::PlaceholderText));
+                         textPalette.color(summary.hasTask || attention ? QPalette::WindowText
+                                                                       : QPalette::PlaceholderText));
     statusLabel->setPalette(textPalette);
-    statusLabel->setText(summary.hasTask ? MainWindowUI::taskSummaryText(summary.title, summary.state)
-                                         : MainWindowUI::taskSummaryNoTaskText());
+    statusLabel->setText(attention
+                             ? MainWindowUI::taskSummaryAttentionText(summary.attentionCount)
+                             : summary.hasTask
+                                   ? MainWindowUI::taskSummaryText(summary.title, summary.state)
+                                   : MainWindowUI::taskSummaryNoTaskText());
 
     // 「失败」那一档整句染红：这一格只有一行字，"那次没办成"是它最要紧的信息。
     // （面板里那一行才有地方挂红点，见 ui/TaskCenterPanel.cpp。）
-    if (summary.state == TaskCenter::State::Failed
+    if (summary.unreadFailure || summary.state == TaskCenter::State::Failed
         || summary.state == TaskCenter::State::Interrupted) {
         QPalette failedPalette = statusLabel->palette();
         failedPalette.setColor(QPalette::WindowText, folderDangerColor(textPalette));
@@ -2175,7 +2174,7 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
 
     // ---------- 右边那句小字（「另有 N 项」） ----------
     if (taskExtraLabel != nullptr) {
-        if (summary.extraCount > 0) {
+        if (!attention && summary.extraCount > 0) {
             taskExtraLabel->setText(MainWindowUI::taskSummaryMoreText(summary.extraCount));
             taskExtraLabel->show();
         } else {
@@ -2184,21 +2183,21 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
         }
     }
 
-    // ---------- 下面那一行（条 + 右边那个数） ----------
-    // 右边那格百分比是**低强调度**的（和那句「另有 N 项」一个待遇），色的底取应用那一份
+    // ---------- 第二行的进度 ----------
+    // 百分比与「另有 N 项」同样使用低强调度文字色，色的底取应用那一份
     // （理由同上面 statusLabel 那段：这一格装在一颗挂着 QSS 的按钮里）。
     if (taskPercentLabel != nullptr) {
         QPalette pctPalette = QApplication::palette();
         pctPalette.setColor(QPalette::WindowText, pctPalette.color(QPalette::PlaceholderText));
         taskPercentLabel->setPalette(pctPalette);
     }
-    // 「无任务时不显示空进度条」。所以没任务时**这一整行**（条 + 数）都是**藏着的**
-    // （不是复位之后留着）。
-    if (!summary.hasTask) {
+    // 没有活动任务可画进度时（空闲，或只剩「N 个任务需要处理」），环停在 0、
+    // **不进入不确定态** —— 否则旧失败会让任务中心图标一直转。那枚环收起 / 展开都留着，
+    // 它是任务中心图标。
+    if (!summary.hasTask || attention) {
         progressBar->setRange(0, 100);
         Anim::smoothProgress(progressBar, 0);
-        // 展开态不摆空进度条；图标轨里这颗环就是任务中心图标，必须留着。
-        progressBar->setVisible(m_railCollapsed);
+        progressBar->setVisible(true);
         if (taskPercentLabel != nullptr) {
             taskPercentLabel->clear();
             taskPercentLabel->hide();
@@ -2273,7 +2272,7 @@ void MainWindowUI::setRunPanelAvailable(bool available) {
         return;
     }
     m_runPanelAvailable = available;
-    // 点不动的那一格仍收鼠标：悬停要能显示「未运行」（图标轨里这一格没有字，靠它说明状态）。
+    // 点不动的那一格仍收鼠标，便于在图标轨里悬停查看「未运行」。
     // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉悬停 / 按下底色。
     // 不用 setEnabled：那会让里面的字跟着变灰；焦点策略也不随状态变。
     runStateButton->setProperty("wtfmlIdle", !available);

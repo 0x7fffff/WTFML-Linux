@@ -11,10 +11,12 @@
 
 #include <functional>
 
+#include "server/ServerModel.hpp"
+#include "settings/LauncherSettings.hpp"
+
 class MainWindowUI;
 class ServerConsolePage;
 class ServerWorkspaceController;
-class QWidget;
 
 class ServerConsoleController final : public QObject {
     Q_OBJECT
@@ -28,13 +30,17 @@ public:
         std::function<void(const QString &)> stop;
         /// 强制结束（`ServerRunController::forceKill`）—— 页上那颗「强制结束」。
         std::function<void(const QString &)> forceKill;
+        /// 设置页选的控制台行为；空 = 手动打开和关闭。
+        std::function<ServerConsoleBehavior()> consoleBehavior;
     };
 
-    ServerConsoleController(ServerWorkspaceController *workspace, MainWindowUI *ui,
-                            QWidget *pageParent, Host host, QObject *parent = nullptr);
+    ServerConsoleController(ServerWorkspaceController *workspace, MainWindowUI *ui, Host host,
+                            QObject *parent = nullptr);
 
     /// 开启对应服务端的控制台，已有窗口时将其带到前台。
     void open(const QString &serverId);
+    /// 按「控制台行为」处理服务端状态变化：自动开窗 / 停止后自动关窗。
+    void onServerStateChanged(const QString &serverId, ServerModel::Status status);
     void refresh();
     void clearLog(const QString &serverId);
     void appendLine(const QString &serverId, const QString &line);
@@ -43,11 +49,11 @@ public:
     void closeAll();
 
 private:
+    void openInternal(const QString &serverId, bool automatic);
     void exportLog(ServerConsolePage *page, const QString &serverId);
 
     ServerWorkspaceController *m_workspace = nullptr;
     MainWindowUI *m_ui = nullptr;
-    QWidget *m_pageParent = nullptr;
     Host m_host;
     QHash<QString, QPointer<ServerConsolePage>> m_windows;
 };

@@ -56,8 +56,8 @@
             <translation>Remove account</translation>
         </message>
         <message>
-            <source>刷新外观</source>
-            <translation>Refresh appearance</translation>
+            <source>刷新档案</source>
+            <translation>Refresh profile</translation>
         </message>
         <message>
             <source>上传皮肤…</source>
@@ -787,6 +787,10 @@ The current account's sign-in credentials were kept.</translation>
             <source>描述遇到的问题…</source>
             <translation>Describe your issue…</translation>
         </message>
+        <message>
+            <source>粘贴的图片</source>
+            <translation>Pasted image</translation>
+        </message>
     </context>
     <context>
         <name>AgentCompositeToolEngine</name>
@@ -1333,6 +1337,86 @@ This server runs with your Windows user privileges and can access local files an
             <source>已按崩溃急救流程处理。</source>
             <translation>Handled with the Crash rescue workflow.</translation>
         </message>
+        <message>
+            <source>添加图片</source>
+            <translation>Add image</translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp *.bmp)</source>
+            <translation>Images (*.png *.jpg *.jpeg *.webp *.bmp)</translation>
+        </message>
+        <message>
+            <source>不支持这种格式：%1</source>
+            <translation>Unsupported format: %1</translation>
+        </message>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation>This image can't be read</translation>
+        </message>
+        <message>
+            <source>有 %1 个附件发不出去：</source>
+            <translation>Attachments that can't be sent: %1</translation>
+        </message>
+        <message>
+            <source>已保留在输入框。换成支持图片的模型，或删掉这些附件后再发送。</source>
+            <translation>Kept in the composer. Use a model that accepts images, or remove them and send again.</translation>
+        </message>
+        <message>
+            <source>附件不能发送</source>
+            <translation>Attachments can't be sent</translation>
+        </message>
+        <message>
+            <source>%1 张图片将发送到 %2。</source>
+            <translation>Images to send: %1. Destination: %2.</translation>
+        </message>
+        <message>
+            <source>图片将以重新编码后的画面发送（长边不超过 %1 像素），单张约 %2 KB。</source>
+            <translation>Images are sent re-encoded (long edge at most %1 px), about %2 KB each.</translation>
+        </message>
+        <message>
+            <source>之后每一轮对话都会重发。</source>
+            <translation>They are resent on every turn.</translation>
+        </message>
+        <message>
+            <source>图片不经过文本脱敏：画面里的账号、密钥、聊天内容都不会被遮挡。</source>
+            <translation>Images aren't covered by text redaction: accounts, keys, or chat content in the picture stay visible.</translation>
+        </message>
+        <message>
+            <source>发送后可在此配置里不再提示。</source>
+            <translation>You can stop this prompt for this configuration after sending.</translation>
+        </message>
+        <message>
+            <source>无法显示外发确认，未发送。</source>
+            <translation>The send confirmation couldn't be shown; nothing was sent.</translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation>These attachments will be sent to the model provider</translation>
+        </message>
+        <message>
+            <source>发送</source>
+            <translation>Send</translation>
+        </message>
+        <message>
+            <source>有附件读不到，本轮没有发给模型。</source>
+            <translation>Some attachments couldn't be read and weren't sent this turn.</translation>
+        </message>
+        <message>
+            <source>按你的设置处理</source>
+            <translation>Handled as you configured</translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为支持图片输入</source>
+            <translation>Marked in the catalog as accepting images</translation>
+        </message>
+        <message>
+            <source>该模型在目录中标记为不支持图片输入</source>
+            <translation>Marked in the catalog as not accepting images</translation>
+        </message>
+        <message>
+            <source>无法确认该模型是否支持图片输入，发送图片前会拦下</source>
+            <translation>Can't confirm whether this model accepts images; images will be blocked before sending</translation>
+        </message>
     </context>
     <context>
         <name>AgentEgressPolicy</name>
@@ -1470,6 +1554,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。</source>
             <translation>The instance hasn't changed since %1, so that evidence was reused and nothing was collected again.</translation>
+        </message>
+        <message>
+            <source>上一步只改了「%1」，%2 这类证据不受影响；直接沿用当时采的那份，没有重新采集。</source>
+            <translation>The previous step only changed “%1”, which does not affect the evidence from %2; that evidence was reused without collecting again.</translation>
         </message>
         <message>
             <source>收集信息</source>
@@ -1849,8 +1937,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No launch record for this instance; it may never have launched.</translation>
         </message>
         <message>
-            <source>未找到日志文件（实例目录的 logs/latest.log 或数据根的 logs/latest.log、logs/wtfml.log）。</source>
-            <translation>No log file found (checked logs/latest.log in the instance folder, and logs/latest.log or logs/wtfml.log in the data directory).</translation>
+            <source>未找到日志文件（实例目录的 logs/latest.log 或启动器目录的 logs/wtfml.log）。</source>
+            <translation>No log file found (checked logs/latest.log in the instance folder or logs/wtfml.log in the launcher folder).</translation>
         </message>
         <message>
             <source>mods 目录不存在。</source>
@@ -2904,6 +2992,10 @@ Location: %4
         <message>
             <source>正在安装…</source>
             <translation>Installing…</translation>
+        </message>
+        <message>
+            <source>加载器版本号 %1 不可用：%2</source>
+            <translation>Loader version %1 cannot be used: %2</translation>
         </message>
     </context>
     <context>
@@ -4373,6 +4465,10 @@ Start a new chat for each separate problem.</translation>
             <source>删除</source>
             <translation>Delete</translation>
         </message>
+        <message>
+            <source>添加图片</source>
+            <translation>Add image</translation>
+        </message>
     </context>
     <context>
         <name>AgentPaths</name>
@@ -5011,6 +5107,14 @@ Start a new chat for each separate problem.</translation>
             <source>助手</source>
             <translation>Assistant</translation>
         </message>
+        <message>
+            <source>文本</source>
+            <translation>Text</translation>
+        </message>
+        <message>
+            <source>图片</source>
+            <translation>Image</translation>
+        </message>
     </context>
     <context>
         <name>AgentSessionStore</name>
@@ -5559,6 +5663,26 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>上下文上限 %1 token（来自接口）。</source>
             <translation>Context limit %1 tokens (from the endpoint).</translation>
+        </message>
+        <message>
+            <source>图片输入</source>
+            <translation>Image input</translation>
+        </message>
+        <message>
+            <source>自动</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>支持</source>
+            <translation>Supported</translation>
+        </message>
+        <message>
+            <source>不支持</source>
+            <translation>Not supported</translation>
+        </message>
+        <message>
+            <source>「自动」按内置厂商目录判定；目录里查不到的模型发送图片前会拦下。</source>
+            <translation>Automatic follows the built-in provider catalog; models missing from it are blocked before sending images.</translation>
         </message>
     </context>
     <context>
@@ -7095,8 +7219,8 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 Armor Trim Smithing Template</translation>
         </message>
         <message>
-            <source>此%1来源：%2；复制需%3。</source>
-            <translation>%1 source: %2; duplicate with %3.</translation>
+            <source>%1来自%2；复制需%3。</source>
+            <translation>%1 from %2; duplicate with %3.</translation>
         </message>
         <message>
             <source>%1自 Java 版 %2 起可用。</source>
@@ -7265,11 +7389,11 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>将从 Mojang 官方下载 Java 1.21.4 客户端压缩包（27.0 MiB），校验后仅在内存读取预览纹理。
-缓存保存在游戏目录 cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
+缓存保存在游戏目录的 versions/.wtfml/cache/preview-resources；不安装实例、不执行 JAR、不下载依赖库。
 
 请确认你有权使用这些游戏资源，并阅读 Minecraft EULA。用户下载不代表获得额外的分发授权。</source>
             <translation>Downloads the official Java 1.21.4 client archive (27.0 MiB) from Mojang, verifies it, and reads preview textures in memory only.
-Cached in cache/preview-resources in your game directory; no instance is installed, no JAR is run, and no libraries are downloaded.
+Cached in versions/.wtfml/cache/preview-resources under the game folder; no instance is installed, no JAR is run, and no libraries are downloaded.
 
 Confirm you have the right to use these game assets and have read the Minecraft EULA. Downloading does not grant redistribution rights.</translation>
         </message>
@@ -8042,8 +8166,8 @@ Previous folder kept at:
             <translation>Marked checked</translation>
         </message>
         <message>
-            <source>两份目录均未改动，日志已保存在 cache/restore-reviewed。</source>
-            <translation>Neither folder was modified; logs saved in cache/restore-reviewed.</translation>
+            <source>两份目录均未改动，日志已保存在 versions/.wtfml/cache/restore-reviewed。</source>
+            <translation>Neither folder was modified; logs saved in versions/.wtfml/cache/restore-reviewed.</translation>
         </message>
         <message>
             <source>正在后台检查备份清单……</source>
@@ -8885,8 +9009,8 @@ Pre-restore snapshot saved at:
             <translation>Invalid beacon base block (%1).</translation>
         </message>
         <message>
-            <source>%1 块%2 = %3 个%4（每块 %5 个）</source>
-            <translation>%1x %2 = %3x %4 (%5 per block)</translation>
+            <source>%1 块%2 = %3 个%4 = 64×%5 + %6（每块 %7 个）</source>
+            <translation>%1x %2 = %3x %4 = 64×%5 + %6 (%7 per block)</translation>
         </message>
         <message>
             <source>信标等级须为 1 – 4（当前为 %1）。</source>
@@ -9183,8 +9307,8 @@ Pre-restore snapshot saved at:
             <translation>Steps (%1 total):</translation>
         </message>
         <message>
-            <source>烈焰粉（燃料） × %1（1 个烈焰粉可酿造 20 次）</source>
-            <translation>Blaze Powder (fuel) × %1 (1 powers 20 brews)</translation>
+            <source>烈焰粉 × %1</source>
+            <translation>Blaze Powder × %1</translation>
         </message>
         <message>
             <source>产出：%1 × %2 瓶（酿造 %3 次）</source>
@@ -9971,15 +10095,19 @@ Reports may not exist if the process was force-stopped or exited before generati
             <translation>No data directory specified; operation didn't continue.</translation>
         </message>
         <message>
-            <source>此数据目录已被另一个启动器占用，请先关闭该窗口。
+            <source>此数据目录已被另一个启动器占用。
 %1
 
-如确认没有其他启动器在运行（上次为崩溃或强制结束），请删除此文件后重试：
+找不到启动器窗口时，请在任务栏右下角的系统托盘（含隐藏图标）找到 WTFML，右键选择「打开完整界面」。
+
+若确认启动器已退出，且上次因崩溃或强制结束留下了锁文件，可删除此文件后重试：
 %2</source>
-            <translation>This data directory is in use by another launcher. Close that window first.
+            <translation>This data directory is in use by another launcher.
 %1
 
-If you're sure no other launcher is running (the previous one crashed or was force-stopped), delete this file and try again:
+If you can't find the launcher window, look for WTFML in the Windows system tray, including hidden icons. Right-click WTFML and select Open full window.
+
+If the launcher has closed and left a lock file after a crash or forced exit, you can delete this file and try again.
 %2</translation>
         </message>
         <message>
@@ -9995,6 +10123,14 @@ Lock file: %2</translation>
     </context>
     <context>
         <name>DownloadBatchController</name>
+        <message>
+            <source>文件已补齐，但补写安装记录失败；可再次继续重试。</source>
+            <translation>The files are complete, but writing the install record failed; continue again to retry.</translation>
+        </message>
+        <message>
+            <source>补写安装记录失败。</source>
+            <translation>Could not write the install record.</translation>
+        </message>
         <message>
             <source>部分暂存文件未补齐，等待明确继续以重新查询平台地址和兼容性；未自动部署。</source>
             <translation>Some staged files are incomplete; waiting to continue to re-fetch URLs and compatibility. Not deployed automatically.</translation>
@@ -10801,8 +10937,14 @@ Removing the current game directory switches to "%1".</translation>
             <translation>Rename game directory</translation>
         </message>
         <message>
-            <source>当前显示名称为「%1」。仅修改启动器列表中的名称。留空可恢复默认名称。</source>
-            <translation>Current display name: "%1". Only changes the name in the launcher list. Leave blank to restore the default name.</translation>
+            <source>游戏目录：%1
+当前显示名称：「%2」
+
+仅修改启动器列表中的显示名称，不修改磁盘上的目录。留空恢复默认名称。</source>
+            <translation>Game directory: %1
+Current display name: "%2"
+
+Only changes the display name in the launcher list; the folder on disk is left untouched. Leave blank to restore the default name.</translation>
         </message>
         <message>
             <source>游戏目录恢复默认名称：%1</source>
@@ -11117,8 +11259,8 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>"%1" requires Java %2, but launched with Java %3.</translation>
         </message>
         <message>
-            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 启动」中调低内存分配。</source>
-            <translation>Game is allocated %1 MB heap memory, while system memory is %2 MB. The game may fail to launch or exit unexpectedly. Lower memory allocation in "Settings → Launch".</translation>
+            <source>分配给游戏的堆内存为 %1 MB，设备总内存为 %2 MB。游戏可能无法启动或在运行中退出。请在「设置 → 游戏」中调低内存分配。</source>
+            <translation>Game is allocated %1 MB heap memory, while system memory is %2 MB. The game may fail to launch or exit unexpectedly. Lower memory allocation in "Settings → Game".</translation>
         </message>
         <message>
             <source>游戏分配了 %1 MB 堆内存，超过设备总内存 %2 MB 的四分之三。请为系统和其他程序预留内存。</source>
@@ -11157,8 +11299,8 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>No ERROR or Fatal found in log. Confirm whether the game exited normally or the world save is open elsewhere.</translation>
         </message>
         <message>
-            <source>游戏进程退出前未生成日志。请在「设置 → 启动」中确认 Java 路径及内存分配。</source>
-            <translation>Game exited before generating logs. Check Java path and memory settings under "Settings → Launch".</translation>
+            <source>游戏进程退出前未生成日志。请在「设置 → 游戏」中确认 Java 路径及内存分配。</source>
+            <translation>Game exited before generating logs. Check Java path and memory settings under "Settings → Game".</translation>
         </message>
     </context>
     <context>
@@ -17436,8 +17578,8 @@ File changes:
             <translation>Detect Java</translation>
         </message>
         <message>
-            <source>手动指定 java.exe…</source>
-            <translation>Select java.exe…</translation>
+            <source>添加 Java…</source>
+            <translation>Add Java…</translation>
         </message>
         <message>
             <source>自动（按版本选择）</source>
@@ -17464,8 +17606,8 @@ File changes:
             <translation> (current)</translation>
         </message>
         <message>
-            <source>下载 Adoptium 运行时至 java/&lt;版本&gt; 目录，不影响系统环境。</source>
-            <translation>Downloads Adoptium runtimes to java/&lt;version&gt; without changing system settings.</translation>
+            <source>添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。</source>
+            <translation>Click Use to pin a runtime. Removing an entry keeps its files. Downloads go to the WTFML folder next to the launcher.</translation>
         </message>
         <message>
             <source>Java 管理</source>
@@ -17480,12 +17622,72 @@ File changes:
             <translation>Manually choose a local java.exe file.</translation>
         </message>
         <message>
-            <source>重新下载 Java %1 并替换已安装的版本。</source>
-            <translation>Redownload Java %1 and replace the installed copy.</translation>
+            <source>重新下载启动器管理的 Java %1，不修改外部安装。</source>
+            <translation>Redownload the launcher-managed Java %1. Other installations are unaffected.</translation>
         </message>
         <message>
             <source>下载并安装 Java %1。</source>
             <translation>Download and install Java %1.</translation>
+        </message>
+        <message>
+            <source>重新下载 Java %1 并替换已安装的版本。</source>
+            <translation>Redownload Java %1 and replace the installed version.</translation>
+        </message>
+        <message>
+            <source>添加扫描目录…</source>
+            <translation>Add folder…</translation>
+        </message>
+        <message>
+            <source>清除扫描目录</source>
+            <translation>Clear folders</translation>
+        </message>
+        <message>
+            <source>Azul Zulu</source>
+            <translation>Azul Zulu</translation>
+        </message>
+        <message>
+            <source>GraalVM CE</source>
+            <translation>GraalVM CE</translation>
+        </message>
+        <message>
+            <source>Oracle GraalVM（EE）</source>
+            <translation>Oracle GraalVM (EE)</translation>
+        </message>
+        <message>
+            <source>Temurin（Adoptium）</source>
+            <translation>Temurin (Adoptium)</translation>
+        </message>
+        <message>
+            <source>下载来源</source>
+            <translation>Download source</translation>
+        </message>
+        <message>
+            <source>GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。</source>
+            <translation>GraalVM CE and EE provide Java 17, 21, and 25 only. ZGC and ShenandoahGC need newer Java versions.</translation>
+        </message>
+        <message>
+            <source>选择要递归扫描 Java 的目录。</source>
+            <translation>Choose a folder to scan recursively for Java runtimes.</translation>
+        </message>
+        <message>
+            <source>额外扫描目录：%1</source>
+            <translation>Extra scan folders: %1</translation>
+        </message>
+        <message>
+            <source>该下载来源不提供 Java %1。</source>
+            <translation>This download source does not provide Java %1.</translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation>Remove</translation>
+        </message>
+        <message>
+            <source>仅移除手动记录。移除正在选用的 Java 后，全局设置将恢复自动选择。</source>
+            <translation>Remove this entry only. Removing the selected runtime restores automatic global selection.</translation>
+        </message>
+        <message>
+            <source>不可用，请检查文件路径。</source>
+            <translation>Unavailable. Check the file path.</translation>
         </message>
     </context>
     <context>
@@ -17552,6 +17754,18 @@ An incompatible Java version may prevent launching. Switching to a compatible ve
         <source>自动选择</source>
         <translation>Automatic</translation>
     </message>
+        <message>
+            <source>Java %1</source>
+            <translation>Java %1</translation>
+        </message>
+        <message>
+            <source>Java 管理…</source>
+            <translation>Manage Java…</translation>
+        </message>
+        <message>
+            <source>手动指定</source>
+            <translation>Manual</translation>
+        </message>
         <message>
             <source>Java %1 运行时下载失败</source>
             <translation>Couldn't download Java %1 runtime</translation>
@@ -17696,6 +17910,48 @@ Select a working java.exe from a Java installation's bin folder.</translation>
             <source>未知</source>
             <translation>Unknown</translation>
         </message>
+        <message>
+            <source>Java %1 运行时下载失败。
+请重试，或在安装 Java 后选择「检测已有 Java」。也可在实例设置中指定 Java。</source>
+            <translation>Java %1 download failed.
+Retry, or install Java and choose "Detect Java". You can also pick a runtime in the instance settings.</translation>
+        </message>
+        <message>
+            <source>未找到扫描目录：%1</source>
+            <translation>Scan folder not found: %1</translation>
+        </message>
+        <message>
+            <source>该扫描目录已存在或无法添加：%1</source>
+            <translation>This scan folder already exists or can not be added: %1</translation>
+        </message>
+        <message>
+            <source>已添加 Java 扫描目录：%1</source>
+            <translation>Added Java scan folder: %1</translation>
+        </message>
+        <message>
+            <source>已清除额外的 Java 扫描目录。</source>
+            <translation>Cleared extra Java scan folders.</translation>
+        </message>
+        <message>
+            <source>选择要扫描的 Java 目录</source>
+            <translation>Choose a folder to scan for Java</translation>
+        </message>
+        <message>
+            <source>无法添加 Java</source>
+            <translation>Could not add Java</translation>
+        </message>
+        <message>
+            <source>无法移除 Java</source>
+            <translation>Could not remove Java</translation>
+        </message>
+        <message>
+            <source>无法保存 Java 列表。</source>
+            <translation>Could not save the Java list.</translation>
+        </message>
+        <message>
+            <source>已添加 Java %1：%2</source>
+            <translation>Added Java %1: %2</translation>
+        </message>
     </context>
     <context>
         <name>KeyCapture</name>
@@ -17723,8 +17979,8 @@ Select a working java.exe from a Java installation's bin folder.</translation>
             <translation>Launch anyway</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
-            <translation>Turn this off in Settings → Launch → Before launch → Confirm rapid relaunch.</translation>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「重复启动时确认」）。</source>
+            <translation>Turn this off in Settings → Game → Before launch → Confirm rapid relaunch.</translation>
         </message>
         <message>
             <source>进入单人世界可能会丢失进度</source>
@@ -17739,8 +17995,8 @@ Select a working java.exe from a Java installation's bin folder.</translation>
 Opening the same world simultaneously will let later saves overwrite earlier changes and may corrupt the world save.</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
-            <translation>Turn this off in Settings → Launch → Before launch → Warn if already running.</translation>
+            <source>可以在设置中关闭此提示（设置 → 游戏 → 启动前 →「同一实例已运行时提醒」）。</source>
+            <translation>Turn this off in Settings → Game → Before launch → Warn if already running.</translation>
         </message>
         <message>
             <source>启动已取消：启动器正在关闭。</source>
@@ -18275,8 +18531,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>%1 games are already running (limit %2). Close some before launching another.</translation>
         </message>
         <message>
-            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 启动 → Java 管理」中指定 Java。</source>
-            <translation>Java not found: none set in Settings and no java in system PATH. Set one in Settings → Launch → Manage Java.</translation>
+            <source>未找到 Java：设置中未指定 Java 路径，系统 PATH 中也无 java。请在「设置 → 游戏 → Java 管理」中指定 Java。</source>
+            <translation>Java not found: none set in Settings and no java in system PATH. Set one in Settings → Game → Manage Java.</translation>
         </message>
         <message>
             <source>未找到 Java 可执行文件：%1</source>
@@ -18413,6 +18669,22 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>当前已是最新正式版。</source>
             <translation>You have the latest stable release.</translation>
         </message>
+        <message>
+            <source>已保存垃圾回收器：%1</source>
+            <translation>Garbage collector saved: %1</translation>
+        </message>
+        <message>
+            <source>游戏日志：不显示日志窗口。</source>
+            <translation>Game log: don't show the log window.</translation>
+        </message>
+        <message>
+            <source>游戏日志：显示，游戏正常退出后自动关闭。</source>
+            <translation>Game log: show it and close it after the game exits normally.</translation>
+        </message>
+        <message>
+            <source>游戏日志：显示，保持打开。</source>
+            <translation>Game log: show it and keep it open.</translation>
+        </message>
     </context>
     <context>
         <name>ListRowDelegate</name>
@@ -18437,6 +18709,58 @@ Change its Java path in Instance settings or switch to Global.</translation>
     </context>
     <context>
         <name>MainWindow</name>
+        <message>
+            <source>这不是无界面资源安装的续传记录。</source>
+            <translation>This is not a headless resource-install recovery record.</translation>
+        </message>
+        <message>
+            <source>续传记录的安装 id 无效。</source>
+            <translation>The recovery record's install id is invalid.</translation>
+        </message>
+        <message>
+            <source>续传记录指向的实例不存在。</source>
+            <translation>The instance in the recovery record does not exist.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，无法补写这次安装记录。</source>
+            <translation>The game directory has changed, so this install record cannot be written.</translation>
+        </message>
+        <message>
+            <source>续传记录的资源类型无效。</source>
+            <translation>The recovery record's resource type is invalid.</translation>
+        </message>
+        <message>
+            <source>续传记录包含非法文件路径。</source>
+            <translation>The recovery record contains an invalid file path.</translation>
+        </message>
+        <message>
+            <source>续传记录包含越界文件路径。</source>
+            <translation>The recovery record contains a file path outside the instance.</translation>
+        </message>
+        <message>
+            <source>续传完成的文件不存在或无法读取：%1</source>
+            <translation>A recovered file does not exist or cannot be read: %1</translation>
+        </message>
+        <message>
+            <source>续传完成的文件与下载记录不一致：%1</source>
+            <translation>A recovered file does not match the download record: %1</translation>
+        </message>
+        <message>
+            <source>续传记录里没有需要登记的文件。</source>
+            <translation>The recovery record has no files to record.</translation>
+        </message>
+        <message>
+            <source>无法补写安装记录。</source>
+            <translation>Could not write the install record.</translation>
+        </message>
+        <message>
+            <source>已补写安装记录，但撤销备份失败：%1</source>
+            <translation>The install record was written, but the undo backup failed: %1</translation>
+        </message>
+        <message>
+            <source>未知错误</source>
+            <translation>Unknown error</translation>
+        </message>
     <message>
         <source>无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。</source>
         <translation>Could not read the Java requirement for Minecraft %1. Check your connection or choose a runtime in Java Manager.</translation>
@@ -19940,8 +20264,8 @@ Delete it?</translation>
             <translation>This server requires Java %1; using %2 on launch.</translation>
         </message>
         <message>
-            <source>启动服务端 %1：%2 个模组、存档 %3 MB，停止时最多等待 %4 秒。</source>
-            <translation>Starting server %1: %2 mods, world %3 MB, stop timeout %4 s.</translation>
+            <source>启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。</source>
+            <translation>Starting server %1: %2 mods, world %3, stop timeout %4 s.</translation>
         </message>
         <message>
             <source>正在等待服务端就绪…</source>
@@ -20374,6 +20698,10 @@ The rollback point is kept so you can retry.</translation>
             <translation>Downloaded %1 / %2 files</translation>
         </message>
         <message>
+            <source>核验下载列表中</source>
+            <translation>Verifying download list</translation>
+        </message>
+        <message>
             <source>，失败 %1</source>
             <translation>, %1 failed</translation>
         </message>
@@ -20608,8 +20936,8 @@ This game directory and other instances won't be affected.</translation>
             <translation>Launching</translation>
         </message>
         <message>
-            <source>启动流程正在进行中（校验凭据与运行时），请稍候。</source>
-            <translation>Launch is in progress (verifying account and Java runtime).</translation>
+            <source>启动任务正在进行中，请稍候。</source>
+            <translation>A launch task is in progress. Wait for it to finish.</translation>
         </message>
         <message>
             <source>实例未找到</source>
@@ -21779,6 +22107,62 @@ Exit details: %4
 
 %5</translation>
         </message>
+        <message>
+            <source>G1GC（默认）</source>
+            <translation>G1GC (default)</translation>
+        </message>
+        <message>
+            <source>ZGC</source>
+            <translation>ZGC</translation>
+        </message>
+        <message>
+            <source>ShenandoahGC</source>
+            <translation>ShenandoahGC</translation>
+        </message>
+        <message>
+            <source>ParallelGC</source>
+            <translation>ParallelGC</translation>
+        </message>
+        <message>
+            <source>SerialGC</source>
+            <translation>SerialGC</translation>
+        </message>
+        <message>
+            <source>由 JVM 决定</source>
+            <translation>JVM default</translation>
+        </message>
+    <message>
+        <source>不显示日志窗口</source>
+        <translation>Do not show log window</translation>
+    </message>
+    <message>
+        <source>显示，游戏正常退出后自动关闭</source>
+        <translation>Show; close after the game exits normally</translation>
+    </message>
+    <message>
+        <source>显示，保持打开</source>
+        <translation>Show; keep open</translation>
+    </message>
+    <message>
+        <source>使用系统原生控制台</source>
+        <translation>Use system console</translation>
+    </message>
+    <message>
+        <source>使用启动器内置控制台</source>
+        <translation>Use built-in launcher console</translation>
+    </message>
+    <message>
+        <source>启动服务端时自动打开，停止时自动关闭</source>
+        <translation>Open automatically when the server starts; close when it stops</translation>
+    </message>
+    <message>
+        <source>手动打开和关闭</source>
+        <translation>Open and close manually</translation>
+    </message>
+    <message>
+        <source>启动服务端时自动打开，手动关闭</source>
+        <translation>Open automatically when the server starts; close manually</translation>
+    </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21890,6 +22274,22 @@ Exit details: %4
             <translation>Game window</translation>
         </message>
         <message>
+            <source>只作用于游戏窗口，不影响启动器窗口；下次启动游戏生效。</source>
+            <translation>Applies to the game window only, not the launcher window; takes effect on the next game launch.</translation>
+        </message>
+        <message>
+            <source>可直接输入像素数值；游戏可能沿用自身保存的尺寸。</source>
+            <translation>Type pixel values directly; the game may use its own saved window size.</translation>
+        </message>
+        <message>
+            <source>宽度（像素）</source>
+            <translation>Width (pixels)</translation>
+        </message>
+        <message>
+            <source>高度（像素）</source>
+            <translation>Height (pixels)</translation>
+        </message>
+        <message>
             <source>窗口模式</source>
             <translation>Window mode</translation>
         </message>
@@ -21958,8 +22358,8 @@ Exit details: %4
             <translation>When off, incompatible Java versions may still cause launch failures.</translation>
         </message>
         <message>
-            <source>10 秒内再次启动同一实例时询问。</source>
-            <translation>Ask when relaunching the same instance within 10 seconds.</translation>
+            <source>再次启动同一实例时询问。</source>
+            <translation>Ask when launching the same instance again.</translation>
         </message>
         <message>
             <source>同时运行可能损坏存档。</source>
@@ -22174,6 +22574,10 @@ Exit details: %4
             <translation>Version</translation>
         </message>
         <message>
+            <source>用户协议</source>
+            <translation>User Agreement</translation>
+        </message>
+        <message>
             <source>查看许可证</source>
             <translation>View license</translation>
         </message>
@@ -22296,6 +22700,26 @@ Exit details: %4
         <message>
             <source>模组显示名</source>
             <translation>Mod display name</translation>
+        </message>
+        <message>
+            <source>中文名 · 原名（仅搜索结果）</source>
+            <translation>Chinese · Original (search results only)</translation>
+        </message>
+        <message>
+            <source>控制搜索结果、详情页和实例列表中的模组名称。首项在详情页沿用原名，实例列表沿用文件名。</source>
+            <translation>Sets mod names in search results, on detail pages, and in instance lists. The first option keeps the original name on detail pages and the filename in instance lists.</translation>
+        </message>
+        <message>
+            <source>垃圾回收器</source>
+            <translation>Garbage collector</translation>
+        </message>
+        <message>
+            <source>ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。</source>
+            <translation>ZGC needs Java 15 or newer; ShenandoahGC needs Java 17 or newer. Unsupported versions are skipped.</translation>
+        </message>
+        <message>
+            <source>服务端控制台</source>
+            <translation>Server console</translation>
         </message>
     </context>
     <context>
@@ -22805,6 +23229,10 @@ Exit details: %4
             <translation>Current folder</translation>
         </message>
         <message>
+            <source>官方启动器文件夹</source>
+            <translation>Official launcher folder</translation>
+        </message>
+        <message>
             <source>分组设置…</source>
             <translation>Group settings…</translation>
         </message>
@@ -22827,10 +23255,6 @@ Exit details: %4
         <message>
             <source>原版</source>
             <translation>Vanilla</translation>
-        </message>
-        <message>
-            <source>可更新</source>
-            <translation>Updatable</translation>
         </message>
         <message>
             <source>最近运行</source>
@@ -22899,10 +23323,6 @@ Exit details: %4
         <message>
             <source>固定此版本</source>
             <translation>Pin version</translation>
-        </message>
-        <message>
-            <source>启动</source>
-            <translation>Launch</translation>
         </message>
         <message>
             <source>停止</source>
@@ -22985,10 +23405,6 @@ Exit details: %4
             <source>模组</source>
             <comment>instance filter</comment>
             <translation>Modded</translation>
-        </message>
-        <message>
-            <source>仅显示已检查更新且有可更新版本的实例。</source>
-            <translation>Show checked instances with available updates only.</translation>
         </message>
         <message>
             <source>启动</source>
@@ -23355,12 +23771,16 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Logs</translation>
         </message>
         <message>
-            <source>暂无后台任务</source>
-            <translation>No background tasks</translation>
+            <source>任务中心</source>
+            <translation>Task center</translation>
         </message>
         <message>
             <source>另有 %1 项</source>
             <translation>%1 more</translation>
+        </message>
+        <message>
+            <source>%1 个任务需要处理</source>
+            <translation>Needs attention: %1</translation>
         </message>
         <message>
             <source>（已完成）</source>
@@ -23617,10 +24037,6 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Check dependencies</translation>
         </message>
         <message>
-            <source>游戏日志窗口</source>
-            <translation>Game log window</translation>
-        </message>
-        <message>
             <source>重复启动时确认</source>
             <translation>Confirm rapid relaunch</translation>
         </message>
@@ -23691,6 +24107,10 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>服务端运行中</source>
             <translation>Server running</translation>
+        </message>
+        <message>
+            <source>无任务</source>
+            <translation>No tasks</translation>
         </message>
         <message>
             <source>未运行</source>
@@ -23775,6 +24195,46 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>选择导入实例</source>
             <translation>Choose an instance for this world</translation>
+        </message>
+        <message>
+            <source>选择目标游戏目录</source>
+            <translation>Select target game directory</translation>
+        </message>
+        <message>
+            <source>请选择要在其中创建新实例的游戏目录。</source>
+            <translation>Choose the game directory where the new instance will be created.</translation>
+        </message>
+        <message>
+            <source>下一步</source>
+            <translation>Next</translation>
+        </message>
+        <message>
+            <source>搜索游戏目录</source>
+            <translation>Search game directories…</translation>
+        </message>
+        <message>
+            <source>没有可用的游戏目录</source>
+            <translation>No game directories available</translation>
+        </message>
+        <message>
+            <source>启动游戏时启动游戏日志窗口</source>
+            <translation>Open the game log window when launching a game</translation>
+        </message>
+        <message>
+            <source>游戏日志窗口</source>
+            <translation>Game log window</translation>
+        </message>
+        <message>
+            <source>隐藏窗口后仍会写入日志文件。</source>
+            <translation>The game log is still written to a file while the window is hidden.</translation>
+        </message>
+        <message>
+            <source>控制台样式</source>
+            <translation>Console style</translation>
+        </message>
+        <message>
+            <source>控制台行为</source>
+            <translation>Console behavior</translation>
         </message>
     </context>
     <context>
@@ -33140,6 +33600,10 @@ Wait a minute or two and retry.</translation>
     <context>
         <name>ResourcePageController</name>
         <message>
+            <source>此资源仅支持快照版，勾选「显示快照版」查看。</source>
+            <translation>This project only supports snapshots. Select “Show snapshots” to view them.</translation>
+        </message>
+        <message>
             <source>正在打开 %1。</source>
             <translation>Opening %1.</translation>
         </message>
@@ -33697,8 +34161,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>The world folder is created on first launch.</translation>
         </message>
         <message>
-            <source>目录：%1/（%2 MB）。</source>
-            <translation>Folder: %1/ (%2 MB).</translation>
+            <source>目录：%1/（%2）。</source>
+            <translation>Folder: %1/ (%2).</translation>
         </message>
         <message>
             <source>目录：%1/。</source>
@@ -33805,14 +34269,6 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Saves world data and exits cleanly (recommended).</translation>
         </message>
         <message>
-            <source>当前筛选下无日志。</source>
-            <translation>No logs match the current filter.</translation>
-        </message>
-        <message>
-            <source>无匹配的日志。请更换关键词，或清空搜索框。</source>
-            <translation>No matching logs. Try another keyword or clear the search box.</translation>
-        </message>
-        <message>
             <source>在此控制台中搜索…（不区分大小写）</source>
             <translation>Search console… (case-insensitive)</translation>
         </message>
@@ -33839,6 +34295,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>%1 · 服务端控制台</source>
             <translation>%1 · Server Console</translation>
+        </message>
+        <message>
+            <source>此窗口显示本次运行的服务端日志。关闭窗口后，服务端会继续运行。</source>
+            <translation>This window shows the server log for this run. The server keeps running after the window closes.</translation>
         </message>
     </context>
     <context>
@@ -33966,8 +34426,8 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>ServerInstallController</name>
         <message>
-            <source>未找到可运行服务端安装器的 Java。请在「设置 → 启动 → Java 管理」中选择兼容版本。</source>
-            <translation>No Java found to run the server installer. Choose a compatible version in Settings → Launch → Manage Java.</translation>
+            <source>未找到可运行服务端安装器的 Java。请在「设置 → 游戏 → Java 管理」中选择兼容版本。</source>
+            <translation>No Java found to run the server installer. Choose a compatible version in Settings → Game → Manage Java.</translation>
         </message>
         <message>
             <source>服务端安装超过 %1 秒，已停止。部分文件已保留，请检查网络后修复。</source>
@@ -34925,6 +35385,10 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>ServerSettingsPage</name>
+        <message>
+            <source>请选择版本</source>
+            <translation>Choose a version</translation>
+        </message>
         <message>
             <source>添加世界</source>
             <translation>Add world</translation>
@@ -36314,6 +36778,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Loading local banner textures…</translation>
         </message>
         <message>
+            <source>没有找到已下载的游戏文件，请先下载游戏，或手动选择游戏 JAR / 资源包。</source>
+            <translation>No downloaded game files were found. Download the game first, or select a game JAR / resource pack manually.</translation>
+        </message>
+        <message>
             <source>保存旗帜设计</source>
             <translation>Save banner design</translation>
         </message>
@@ -36438,10 +36906,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>%1 ms</translation>
         </message>
         <message>
-            <source>目标版本 %1 不含%2。此药水自 Java 版 %3 起可用。
+            <source>需要 %1 及之后版本。
 
 </source>
-            <translation>%2 isn't available in %1 (added in Java Edition %3).
+            <translation>Requires %1 or later.
 
 </translation>
         </message>
@@ -36460,10 +36928,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>尚未选择纹饰</source>
             <translation>No trim selected</translation>
-        </message>
-        <message>
-            <source>目标版本 %1 不支持以下内容：%2。当前搭配已保留，可调整纹饰或材料，也可更换目标版本。</source>
-            <translation>%1 doesn't support: %2. Your selection was kept; change the trim, material, or target version.</translation>
         </message>
         <message>
             <source>提示：
@@ -36632,6 +37096,14 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>ToolboxPage</name>
+        <message>
+            <source>天空</source>
+            <translation>Sky</translation>
+        </message>
+        <message>
+            <source>信标</source>
+            <translation>Beacon</translation>
+        </message>
         <message>
             <source>头盔</source>
             <translation>Helmet</translation>
@@ -36941,7 +37413,7 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Pinging…</translation>
         </message>
         <message>
-            <source>未搭建</source>
+            <source>无</source>
             <translation>None</translation>
         </message>
         <message numerus="yes">
@@ -37131,8 +37603,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Target level</translation>
         </message>
         <message>
-            <source>光柱配色 · 自下而上</source>
-            <translation>Beam colors · bottom to top</translation>
+            <source>光柱配色 · 自上而下</source>
+            <translation>Beam colors · top to bottom</translation>
         </message>
         <message>
             <source>将所选玻璃添加到最上层</source>
@@ -37355,6 +37827,32 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。</source>
             <translation>Choose the minimum enchantment levels for the result. The anvil skips enchantments that cannot be applied.</translation>
+        </message>
+        <message>
+            <source>纹样</source>
+            <translation>Pattern</translation>
+        </message>
+        <message>
+            <source>旗帜预览</source>
+            <translation>Banner preview</translation>
+        </message>
+        <message>
+            <source>纹样颜色</source>
+            <translation>Pattern color</translation>
+        </message>
+        <message>
+            <source>旗帜底色</source>
+            <translation>Base color</translation>
+        </message>
+        <message>
+            <source>待添加</source>
+            <translation>Pending layer</translation>
+        </message>
+        <message>
+            <source>%1
+所需模板：%2</source>
+            <translation>%1
+Required pattern item: %2</translation>
         </message>
     </context>
     <context>
@@ -40102,6 +40600,111 @@ This world can only be viewed and backed up because its save data couldn't be re
 %1</source>
             <translation>The lock file is still in use by the system and could not be deleted:
 %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentPolicy</name>
+        <message>
+            <source>一次最多附 %1 个附件</source>
+            <translation>At most %1 attachments per message</translation>
+        </message>
+        <message>
+            <source>文件名像凭据文件，不允许作为附件</source>
+            <translation>The file name looks like a credential file</translation>
+        </message>
+        <message>
+            <source>这个文件在启动器数据目录里，不允许作为附件</source>
+            <translation>The file is inside the launcher data directory</translation>
+        </message>
+        <message>
+            <source>单个文本附件超过 %1 KB</source>
+            <translation>Text attachment is larger than %1 KB</translation>
+        </message>
+        <message>
+            <source>单张图片超过 %1 MB</source>
+            <translation>Image is larger than %1 MB</translation>
+        </message>
+        <message>
+            <source>本次附件合计超过 %1 MB</source>
+            <translation>Attachments total more than %1 MB</translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation>This conversation already holds %1 MB of attachments</translation>
+        </message>
+        <message>
+            <source>当前模型不支持图片输入</source>
+            <translation>This model doesn't accept images</translation>
+        </message>
+        <message>
+            <source>无法确认当前模型是否支持图片输入</source>
+            <translation>Can't confirm whether this model accepts images</translation>
+        </message>
+        <message>
+            <source>这些附件会发送给模型服务</source>
+            <translation>These attachments will be sent to the model provider</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStore</name>
+        <message>
+            <source>无法读取这张图片</source>
+            <translation>This image can't be read</translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 像素长边上限</source>
+            <translation>Image is %1×%2, over the %3 px long-edge limit</translation>
+        </message>
+        <message>
+            <source>原图 %1×%2 超过 %3 百万像素上限</source>
+            <translation>Image is %1×%2, over the %3 megapixel limit</translation>
+        </message>
+        <message>
+            <source>附件内容只包含凭据，未添加。</source>
+            <translation>The attachment only contains credentials and wasn't added.</translation>
+        </message>
+        <message>
+            <source>附件缺少会话 ID。</source>
+            <translation>The attachment has no conversation ID.</translation>
+        </message>
+        <message>
+            <source>附件内容为空，未写入磁盘。</source>
+            <translation>The attachment is empty and wasn't written to disk.</translation>
+        </message>
+        <message>
+            <source>附件加密失败，未写入磁盘。</source>
+            <translation>The attachment couldn't be encrypted and wasn't written to disk.</translation>
+        </message>
+        <message>
+            <source>无法创建附件目录。</source>
+            <translation>The attachment folder couldn't be created.</translation>
+        </message>
+        <message>
+            <source>附件写入失败。</source>
+            <translation>The attachment couldn't be written.</translation>
+        </message>
+        <message>
+            <source>附件读不到：%1</source>
+            <translation>The attachment can't be read: %1</translation>
+        </message>
+        <message>
+            <source>附件解密失败：%1</source>
+            <translation>The attachment couldn't be decrypted: %1</translation>
+        </message>
+        <message>
+            <source>会话附件已占满 %1 MB</source>
+            <translation>This conversation already holds %1 MB of attachments</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAttachmentStrip</name>
+        <message>
+            <source>%1 个字符</source>
+            <translation>%1 characters</translation>
+        </message>
+        <message>
+            <source>移除这个附件</source>
+            <translation>Remove this attachment</translation>
         </message>
     </context>
     </TS>

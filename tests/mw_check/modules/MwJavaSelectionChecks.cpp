@@ -23,15 +23,18 @@ int MwJavaSelectionChecks(const QDir &root) {
             MainWindow w5;
             w5.show();
             QApplication::processEvents();
-            QLabel *label5 = w5.findChild<QLabel *>(MainWindowUI::javaPathLabelName());
+            QComboBox *java5 = comboByObjectName(&w5, MainWindowUI::javaVersionComboName());
             QComboBox *source5 = comboByObjectName(&w5, MainWindowUI::downloadSourceComboName());
             QComboBox *conc5 =
                 comboByObjectName(&w5, MainWindowUI::downloadConcurrencyComboName());
-            check(label5 != nullptr && source5 != nullptr, "第五个窗口的设置页控件找得到");
-            if (label5 != nullptr && source5 != nullptr) {
-                check(label5->text().contains(QStringLiteral("手动指定")) &&
-                          label5->text().contains(pinnedJava),
-                      "说明文字照实说是「手动指定」+ 那条路径", label5->text());
+            check(java5 != nullptr && source5 != nullptr, "第五个窗口的设置页控件找得到");
+            if (java5 != nullptr && source5 != nullptr) {
+                check(java5->currentText() == QStringLiteral("手动指定") &&
+                          java5->currentData().toString() == pinnedJava &&
+                          java5->currentData(Qt::ToolTipRole).toString() == pinnedJava,
+                      "下拉框显示「手动指定」，选项值和悬停提示里保留那条路径",
+                      QStringLiteral("文本=%1 值=%2")
+                          .arg(java5->currentText(), java5->currentData().toString()));
                 check(source5->currentData().toInt() == int(DownloadSource::Mirror),
                       "上一节存下的镜像源，冷启动就选上了（读盘那条路也走了 syncDownloadSource）",
                       QString::number(source5->currentData().toInt()));

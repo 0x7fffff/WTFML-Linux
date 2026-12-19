@@ -127,11 +127,11 @@ QByteArray manifestToJson(const Manifest &manifest);
 /// 格式对不上是两句不同的错）。
 Manifest manifestFromJson(const QByteArray &bytes, bool *ok = nullptr);
 
-/// 备份根：`<当前游戏文件夹>/cache/backups`（= `AppPaths::backupDir()`，那边写了为什么
+/// 备份根：`<当前游戏目录>/versions/.wtfml/cache/backups`（= `AppPaths::backupDir()`，那边写了为什么
 /// 是 `cache/` 底下而不是实例里面）。
 QString backupRoot();
-/// 备份落在哪个子目录：世界 `cache/backups/worlds`、实例 `cache/backups/instances`、
-/// 文件 `cache/backups/files`。
+/// 备份落在哪个子目录：世界 `versions/.wtfml/cache/backups/worlds`、实例 `versions/.wtfml/cache/backups/instances`、
+/// 文件 `versions/.wtfml/cache/backups/files`。
 QString backupDir(Kind kind);
 /// 某个 label 的备份文件名**都**以它开头（`<换了非法字符的 label>-`）。
 ///

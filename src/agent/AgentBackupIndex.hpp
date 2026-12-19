@@ -73,7 +73,7 @@ private:
 
 class AgentRepairTransactionStore;
 
-/// 智能体备份的统一视图：新格式是当前游戏文件夹 `cache/backups/files` 下的 Files 备份，
+/// 智能体备份的统一视图：新格式是当前游戏目录 `versions/.wtfml/cache/backups/files` 下的 Files 备份，
 /// 旧格式是上面冻结的维护备份库（只认 owner=agent 的条目）。
 namespace AgentBackups {
 

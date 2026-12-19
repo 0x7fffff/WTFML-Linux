@@ -4,7 +4,8 @@
  *
  * 给 `AgentLauncherHostImpl` 的 `AgentModHost` 用：把 SHA-1 批量问 Modrinth 拿身份与版本
  * 元数据；按项目号/版本号解析下载地址。**只在线程里调用** —— 这里自己建 QNAM、用
- * `HttpClient::send`（内嵌事件循环），和 `InstanceIconLookup` 同一个理由与写法。
+ * `HttpClient::sendRetrying()`（内嵌事件循环，整项 15 秒预算内重试瞬时断连与 5xx），
+ * 和 `InstanceIconLookup` 同一个理由与写法。
  *
  * 复用现成的请求/解析纯函数（`ModpackExport::` / `ResourceCatalog::`），不另写一套响应解析；
  * 地址根与 `InstanceIconLookup` 同一条规矩：验证工程的口子优先，否则官方地址。
@@ -56,7 +57,8 @@ struct TargetResult {
     QString problem;
 };
 
-/// 阻塞：`GET {root}/project/{id}/version` 或 CurseForge `/mods/{id}/files` → 按版本/哈希挑文件。
+/// 阻塞：`GET {root}/project/{id}/version`；CurseForge 已知项目号与 versionId 时先走
+/// `/mods/{id}/files/{fileId}`（404 或解析不合格再退回 `/mods/{id}/files`）→ 按版本/哈希挑文件。
 TargetResult resolveTarget(const TargetQuery &query);
 /// 兼容旧调用名的 Modrinth 专用入口。
 TargetResult resolveModrinth(const TargetQuery &query);

@@ -62,7 +62,7 @@ inline bool acknowledge(const QString &gameDir, const Item &expected, QString *p
         || current.retained != expected.retained || current.target.isEmpty()
         || !QFileInfo(current.target).isDir() || !QFileInfo(current.retained).isDir())
         return fail(QCoreApplication::translate("RecoveryReview", "目录或日志已变化，或两份目录未同时保留，请重新检查。"));
-    const QString archiveDir = QDir(root).filePath(QStringLiteral("cache/restore-reviewed"));
+    const QString archiveDir = AppPaths::launcherCacheDirFor(root) + QStringLiteral("/restore-reviewed");
     const QString archive = QDir(archiveDir).filePath(journal.fileName());
     if (!RestoreJournal::ordinaryPath(root, archive) || QFileInfo::exists(archive)
         || !QDir().mkpath(archiveDir) || !QFile::rename(expected.journal, archive))

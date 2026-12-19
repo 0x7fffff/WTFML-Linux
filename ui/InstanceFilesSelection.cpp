@@ -88,13 +88,20 @@ QIcon panelActionIcon(int action, const QColor &color) {
         path.moveTo(4, 12); path.lineTo(4, 9); path.lineTo(14, 9); path.lineTo(14, 12);
         break;
     case 8:
+    case 17:  // 打开项目网页
         painter.drawEllipse(QRectF(2, 2, 14, 14));
         painter.drawEllipse(QRectF(6, 2, 6, 14));
         path.moveTo(2, 9); path.lineTo(16, 9);
         break;
     case 9:
+    case 18:  // 打开文件位置
         path.moveTo(2, 15); path.lineTo(2, 3); path.lineTo(7, 3);
         path.lineTo(9, 5); path.lineTo(16, 5); path.lineTo(16, 15); path.closeSubpath();
+        break;
+    case 16:  // 查看详情：圆圈里一个小写 i
+        painter.drawEllipse(QRectF(2, 2, 14, 14));
+        painter.drawEllipse(QPointF(9, 5), 0.9, 0.9);
+        path.moveTo(9, 7); path.lineTo(9, 14);
         break;
     case 10:
         painter.drawRoundedRect(QRectF(3, 2, 12, 14), 1, 1);
@@ -200,6 +207,11 @@ bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int rese
     if (bar->layout() != nullptr) bar->layout()->activate();
     int labeled = bar->sizeHint().width() + reserve;
     for (auto *button : buttons) {
+        // 这一页用不上的按钮（资源包/数据包/光影包的启用禁用、模组的复制移动等）是显式藏着的；
+        // 它们不占布局宽度，也不能参与「带字时排不排得下」的判定。否则当前收成图标时，它们
+        // 的标签宽度会被算进去，展开阈值被抬高，而带字后又不算 —— 同一个宽度下出现来回翻的
+        // 死区（用户反馈：默认宽度收着，拉宽一点才展开）。
+        if (button->isHidden()) continue;
         const QVariant label = button->property("actionLabel");
         if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
     }
@@ -306,8 +318,53 @@ void InstanceFilesPage::buildActionPanel() {
     auto *remove = selectionButtonAt(static_cast<int>(SelectionAction::Delete));
     markAction(remove, 5);
     bar->addWidget(remove);
+    // 资源包 / 数据包 / 光影包没有模组那套「更多」菜单（改名、迁移、依赖检查）；
+    // 它们只剩的三项直接摆在操作条上，不再多一次「更多」点击。模组页仍走原来的菜单。
+    {
+        const struct {
+            const char *objectName;
+            int icon;
+        } directActions[] = {
+            {"instanceFilesDetailAction", 16},
+            {"instanceFilesWebsiteAction", 17},
+            {"instanceFilesLocationAction", 18},
+        };
+        for (const auto &spec : directActions) {
+            const QString label = spec.icon == 16 ? tr("查看详情")
+                                  : spec.icon == 17 ? tr("打开项目网页")
+                                                    : tr("打开文件位置");
+            auto *button = new QPushButton(label, m_selectionBar);
+            button->setObjectName(QString::fromLatin1(spec.objectName));
+            InstanceFilesPageInternals::markPageAction(button);
+            button->setToolTip(label);
+            markAction(button, spec.icon);
+            bar->addWidget(button);
+            button->hide();
+            if (spec.icon == 16) {
+                connect(button, &QPushButton::clicked, this, [this] {
+                    const QStringList paths = selectedPathList();
+                    if (paths.size() == 1) emit detailRequested(paths.first());
+                });
+                m_detailActionButton = button;
+            } else if (spec.icon == 17) {
+                connect(button, &QPushButton::clicked, this, [this] {
+                    const QStringList paths = selectedPathList();
+                    if (paths.size() == 1) emit projectWebsiteRequested(paths.first());
+                });
+                m_websiteActionButton = button;
+            } else {
+                connect(button, &QPushButton::clicked, this, [this] {
+                    const QStringList paths = selectedPathList();
+                    if (!paths.isEmpty())
+                        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(paths.first()).absolutePath()));
+                });
+                m_locationActionButton = button;
+            }
+        }
+    }
     auto *more = new QPushButton(tr("更多"), m_selectionBar);
     more->setObjectName(QStringLiteral("modMoreActions"));
+    m_moreActionsButton = more;
     InstanceFilesPageInternals::markPageAction(more);
     more->setToolTip(more->text());
     markAction(more, 6);
@@ -526,6 +583,23 @@ void InstanceFilesPage::updateSelectionBar() {
     if (QPushButton *remove = buttonFor(SelectionAction::Delete)) {
         remove->setVisible(m_canDelete || m_batchDelete);
         remove->setEnabled(!m_selectedPaths.isEmpty());
+    }
+    {
+        const bool directActions = m_batchMode && !m_modMenu;
+        const QStringList paths = selectedPathList();
+        const auto setDirect = [directActions](QPushButton *button, bool enabled) {
+            if (button == nullptr) return;
+            button->setVisible(directActions);
+            button->setEnabled(directActions && enabled);
+        };
+        const bool oneRecognized = paths.size() == 1 && m_resourceTips.contains(identityPath(paths.first()));
+        setDirect(m_detailActionButton, oneRecognized);
+        setDirect(m_websiteActionButton, oneRecognized);
+        setDirect(m_locationActionButton, !paths.isEmpty());
+        if (m_moreActionsButton != nullptr) {
+            // 模组页的「更多」里有改名 / 跨实例 / 依赖；这三项之外的页面已经直接摆出来了。
+            m_moreActionsButton->setVisible(m_batchMode && m_modMenu);
+        }
     }
     for (QPushButton *button : {m_copyTo, m_moveTo}) {
         if (button == nullptr) continue;

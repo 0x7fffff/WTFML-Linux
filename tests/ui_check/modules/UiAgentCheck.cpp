@@ -7,6 +7,7 @@
 #include "Support.hpp"
 
 #include "AgentMarkdown.hpp"
+#include "AgentAttachmentStrip.hpp"
 #include "AgentComposer.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentMcpPage.hpp"
@@ -25,18 +26,21 @@
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontDatabase>
 #include <QComboBox>
 #include <QGroupBox>
 #include <QHoverEvent>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QFormLayout>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -48,6 +52,7 @@
 #include <QThread>
 #include <QTest>
 #include <QToolButton>
+#include <QUrl>
 
 namespace {
 AgentView::Message messageFor(bool user, const QString &text, AgentView::MessageStatus status) {
@@ -58,6 +63,11 @@ AgentView::Message messageFor(bool user, const QString &text, AgentView::Message
     message.status = status;
     return message;
 }
+
+/// `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
+struct ComposerProbe : AgentComposer {
+    using AgentComposer::insertFromMimeData;
+};
 }  // namespace
 
 int UiAgentCheck() {
@@ -259,6 +269,76 @@ int UiAgentCheck() {
               QStringLiteral("圆内 %1 / 钮外 %2").arg(inside.name(), outside.name()));
     }
     page->setStreaming(false);
+
+    // ---------- #389：粘贴图片 / 长文本、拖入文件、附件条与删除 ----------
+    {
+        ComposerProbe probe;
+        int provided = 0;
+        QList<AgentView::PendingAttachment> got;
+        QStringList dropped;
+        QObject::connect(&probe, &AgentComposer::attachmentsProvided, &probe,
+                         [&](const QList<AgentView::PendingAttachment> &list) {
+                             provided += list.size();
+                             got = list;
+                         });
+        QObject::connect(&probe, &AgentComposer::filesProvided, &probe,
+                         [&](const QStringList &paths) { dropped = paths; });
+
+        QImage pasted(320, 240, QImage::Format_RGB32);
+        pasted.fill(QColor(20, 120, 200));
+        QMimeData imageMime;
+        imageMime.setImageData(pasted);
+        probe.insertFromMimeData(&imageMime);
+        check(provided == 1 && !got.isEmpty() && !got.constFirst().image.isNull() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：粘贴图片变附件，不插文本");
+
+        QMimeData shortText;
+        shortText.setText(QString(AgentComposer::pasteAttachmentChars() - 1, QLatin1Char('a')));
+        probe.insertFromMimeData(&shortText);
+        check(provided == 1 && probe.toPlainText().size() == AgentComposer::pasteAttachmentChars() - 1,
+              "#389 输入框：1999 字符照常插入");
+        probe.clear();
+
+        QMimeData longText;
+        longText.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('b')));
+        probe.insertFromMimeData(&longText);
+        check(provided == 2 && probe.toPlainText().isEmpty() &&
+                  got.constFirst().name == QStringLiteral("pasted-text-1.txt") &&
+                  !got.constFirst().text.isEmpty(),
+              "#389 输入框：2000 字符转成文本附件");
+
+        QMimeData fileMime;
+        fileMime.setUrls({QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("dropped.png")))});
+        probe.insertFromMimeData(&fileMime);
+        check(dropped.size() == 1 && dropped.constFirst().endsWith(QStringLiteral("dropped.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：本地文件只发路径，不读盘");
+
+        // 页面那一侧：附件条、发送按钮与删除。
+        page->composer()->clear();
+        page->clearPendingAttachments();
+        QApplication::processEvents();
+        AgentAttachmentStrip *strip = page->attachmentStrip();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty(),
+              "#389 附件条：空表时整条收着");
+
+        AgentView::PendingAttachment pending;
+        pending.name = QStringLiteral("截图.png");
+        pending.image = pasted;
+        page->addPendingAttachments({pending});
+        QApplication::processEvents();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1 &&
+                  page->composer()->toPlainText().isEmpty() && send != nullptr && send->isEnabled(),
+              "#389 附件条：只带附件时发送可用");
+
+        auto *remove = page->findChild<QPushButton *>(QStringLiteral("agentAttachmentRemove"));
+        if (remove != nullptr) remove->click();
+        QApplication::processEvents();
+        check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty() &&
+                  send != nullptr && !send->isEnabled(),
+              "#389 附件条：删掉最后一份后条子收起、发送灰");
+    }
 
     QList<AgentView::SessionMeta> sessions;
     for (int i = 0; i < 2; ++i) {
@@ -1559,6 +1639,64 @@ int UiAgentCheck() {
             settingsPage.setModelsError(QStringLiteral("接口返回 500。"));
             check(modelCombo->count() >= 2 && note->text().endsWith(QStringLiteral("已显示内置清单。")),
                   "#456 有内置清单的厂商失败后回落内置清单", note->text());
+        }
+        settingsPage.close();
+    }
+    // #389：换厂商后一定去接口拉最新模型列表（地址没变时 textChanged 不响，原来会漏拉）；
+    // 接口没列出来的当前模型不从下拉里消失；接口给的显示名用在下拉标签上；接口声明的收图能力读得出来。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+        int requests = 0;
+        QObject::connect(&settingsPage, &AgentSettingsPage::modelsRequested, &settingsPage,
+                         [&requests] { ++requests; });
+        const auto settle = [] {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 900) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                QThread::msleep(10);
+            }
+        };
+        if (baseUrl != nullptr) baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+        settle();
+        // 换厂商但地址没变（「自定义」不改地址）：也要去拉一次最新的列表。
+        requests = 0;
+        if (provider != nullptr) provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+        settle();
+        check(requests == 1, "#389 换厂商后一定去拉最新模型列表（地址没变也拉）",
+              QString::number(requests));
+        if (modelCombo != nullptr) {
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")},
+                                             AgentView::ModelInfo{QStringLiteral("m-b")}});
+            QApplication::processEvents();
+            modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("m-b")));
+            QApplication::processEvents();
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("m-a")}});
+            QApplication::processEvents();
+            check(modelCombo->findData(QStringLiteral("m-b")) >= 0 &&
+                      settingsPage.profile().model == QStringLiteral("m-b"),
+                  "#389 接口没列出的当前模型仍留在下拉里，不会因为一次刷新而消失",
+                  settingsPage.profile().model);
+            AgentView::ModelInfo named;
+            named.id = QStringLiteral("named-model");
+            named.name = QStringLiteral("显示名");  // i18n-ignore
+            named.supportsImages = true;
+            modelCombo->setCurrentIndex(-1);  // 先取消选中：不然上一条「当前模型」会被补进新列表
+            QApplication::processEvents();
+            settingsPage.setAvailableModels({named});
+            QApplication::processEvents();
+            check(modelCombo->count() == 1 &&
+                      modelCombo->itemText(0).contains(QStringLiteral("显示名")) &&  // i18n-ignore
+                      settingsPage.declaredImageSupport(QStringLiteral("named-model")) ==
+                          std::optional<bool>(true) &&
+                      !settingsPage.declaredImageSupport(QStringLiteral("m-a")).has_value(),
+                  "#389 接口给的显示名与收图声明都读得出来",
+                  modelCombo->count() == 1 ? modelCombo->itemText(0) : QString());
         }
         settingsPage.close();
     }

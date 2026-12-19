@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 
 #include "AgentComposer.hpp"
+#include "AgentAttachmentStrip.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
@@ -397,10 +398,23 @@ void AgentPage::updateComposerHint() {
 
 void AgentPage::updateSendEnabled() {
     const bool hasText = !m_composer->toPlainText().trimmed().isEmpty();
-    m_send->setEnabled(m_configured && hasText && !m_streaming);
+    m_send->setEnabled(m_configured && (hasText || !m_pending.isEmpty()) && !m_streaming);
     // 生成中只露停止；否则配好了是发送、没配好是「配置 API」。
     m_send->setVisible(m_configured && !m_streaming);
     m_configure->setVisible(!m_configured && !m_streaming);
+}
+
+void AgentPage::addPendingAttachments(const QList<AgentView::PendingAttachment> &attachments) {
+    if (attachments.isEmpty()) return;
+    m_pending.append(attachments);
+    if (m_strip != nullptr) m_strip->setAttachments(m_pending);
+    updateSendEnabled();
+}
+
+void AgentPage::clearPendingAttachments() {
+    m_pending.clear();
+    if (m_strip != nullptr) m_strip->setAttachments(m_pending);
+    updateSendEnabled();
 }
 
 void AgentPage::resizeEvent(QResizeEvent *event) {

@@ -46,6 +46,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
+#include <QLocale>
 #include <QSet>
 #include <QSaveFile>
 #include <atomic>
@@ -507,6 +508,17 @@ QString InstanceDialogController::applyGameDefaults(const QString &instanceId, c
         return tr("无法读取实例的游戏选项文件。");
     }
     auto options = Presets::parseOptions(*original);
+    // 刚装出来的实例还没有 options.txt（`original` 为空）：先补上语言（跟随系统）与无障碍
+    // 导览开关，再落自定义键位/选项 —— 否则首次启动会弹无障碍导览、语言也不生效（#405）。
+    // 已有 options.txt 的实例不动这两行：玩家自己选过的语言不被覆盖。
+    if (original->isEmpty()) {
+        QString lang = QLocale::system().name().toLower();
+        if (lang.isEmpty() || lang == QLatin1String("c") || !lang.contains(QLatin1Char('_'))) {
+            lang = QStringLiteral("en_us");
+        }
+        options.setValue(QStringLiteral("lang"), lang);
+        options.setValue(QStringLiteral("onboardAccessibility"), QStringLiteral("false"));
+    }
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         const QString value = it.value().toString();
         if (!PresetOptionCatalog::find(it.key()) || !it.value().isValid() ||
@@ -1935,7 +1947,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                 QJsonArray keyArray;
                                 for (const QString &one : keys) keyArray.append(one);
                                 report.context = QJsonObject{
-                                    {QStringLiteral("dataRoot"), AppPaths::minecraftDir()},
+                                    {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
                                     {QStringLiteral("sourceDir"), sourceDir},
                                     {QStringLiteral("targetDir"), targetDir},
                                     {QStringLiteral("keys"), keyArray},
@@ -2232,18 +2244,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 report->setMinimumHeight(180); report->setMaximumHeight(300); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
             });
-    connect(&dialog, &InstanceSettingsDialog::modWebsiteRequested, &dialog,
-            [this](const QString &path) {
-                QString key;
-                if (!m_owner->m_instanceIconController->fileResourceIconKey(path, &key)) return;
-                const auto hit = m_owner->m_resourceHits.value(key);
-                const QUrl url(ResourceCatalog::projectPageUrl(hit.source, ResourceCatalog::Kind::Mod, hit.slug));
-                if (url.scheme() == QStringLiteral("https") && !url.host().isEmpty())
-                    QDesktopServices::openUrl(url);
-                else InlineMessage::information(m_owner->m_ui->overlay(), tr("项目网页"),
-                                                tr("当前资源无可用的项目网址。"));
-            });
-
     // 「更新中心」：紧挨着「检查更新」的那一颗。
     //
     // **和上面那一条相反，这一颗不收页**：它开的那一页（更新中心）自己就是盖在内容区上
@@ -3156,6 +3156,23 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     m_owner->m_instanceReturn = origin;
                 }
                 m_owner->openInstanceFileResource(targetId, pageKey, path);
+            });
+
+    // 「打开项目网页」和详情页走同一张资源身份表；项目 URL 的种类必须跟着那一页走
+    // （资源包/数据包/光影包不能一律按模组拼，否则会打开错的资源页）。
+    connect(&dialog, &InstanceSettingsDialog::fileProjectWebsiteRequested, &dialog,
+            [this](const QString &pageKey, const QString &path) {
+                QString key;
+                if (!m_owner->m_instanceIconController->fileResourceIconKey(path, &key)) return;
+                ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
+                const QString categoryKey = InstanceSettingsDialog::filesDownloadCategoryKey(pageKey);
+                if (categoryKey.isEmpty() || !ResourceCatalog::kindFromCategoryKey(categoryKey, &kind)) return;
+                const auto hit = m_owner->m_resourceHits.value(key);
+                const QUrl url(ResourceCatalog::projectPageUrl(hit.source, kind, hit.slug));
+                if (url.scheme() == QStringLiteral("https") && !url.host().isEmpty())
+                    QDesktopServices::openUrl(url);
+                else InlineMessage::information(m_owner->m_ui->overlay(), tr("项目网页"),
+                                                tr("当前资源无可用的项目网址。"));
             });
 
     // 右键菜单「复制地址」⇒ 把**完整的**地址放进剪贴板（和「隐藏服务器地址」开不开无关），

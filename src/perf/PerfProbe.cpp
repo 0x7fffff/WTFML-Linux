@@ -405,7 +405,7 @@ private:
         }
         m_steps.push_back({QStringLiteral("presets:close"), [this] { delete m_presetPage.data(); }});
         m_steps.push_back({QStringLiteral("presets:prepare-store-1000"), [this] {
-            m_storeDir = std::make_unique<QTemporaryDir>(AppPaths::minecraftDir() + QStringLiteral("/perf-presets-XXXXXX"));
+            m_storeDir = std::make_unique<QTemporaryDir>(AppPaths::launcherCacheDir() + QStringLiteral("/perf-presets-XXXXXX"));
             if (!m_storeDir->isValid()) { m_storeFailed = true; return; }
             Presets::PresetIndex index;
             for (const auto &item : m_presets) {

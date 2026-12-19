@@ -11,6 +11,7 @@
 #include "util/AppPaths.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/ManualRecovery.hpp"
+#include "manage/OwnedStaging.hpp"
 #include "manage/RecoveryReview.hpp"
 #include "InlineMessage.hpp"
 #include "InstanceSettingsDialog.hpp"
@@ -245,7 +246,7 @@ void BackupController::inspectRecovery() {
         tr("待检查还原事务：%1。历史未登记或标记异常目录需人工核对，不按名称自动删除。")
             .arg(items.size()), labels, 0, &index)) return;
     if (index == 0 || index == 1) {
-        QString directory = index == 0 ? root : QDir(root).filePath(QStringLiteral("cache/staging-records"));
+        QString directory = index == 0 ? root : OwnedStaging::directory(root);
         if (!QFileInfo::exists(directory)) directory = root;
         if (!RestoreJournal::ordinaryPath(InstanceFiles::canonicalPath(root), directory)
             || !QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))
@@ -337,7 +338,7 @@ void BackupController::inspectRecovery() {
         if (!RecoveryReview::acknowledge(root, item, &problem))
             InlineMessage::warning(m_overlay, tr("未标记已检查"), problem);
         else InlineMessage::information(m_overlay, tr("已标记检查"),
-            tr("两份目录均未改动，日志已保存在 cache/restore-reviewed。"));
+            tr("两份目录均未改动，日志已保存在 versions/.wtfml/cache/restore-reviewed。"));
     }
 }
 

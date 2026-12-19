@@ -22,7 +22,7 @@
  * 下载清单在**真正轮到这一单开始下载时**才定稿：那时才把“盘上已经有的同名文件”剔出去，
  * 也才记下“这一趟新增了哪些文件”。排队期间别人放进去的同名文件不算我们新增的，取消或失败时
  * 也不会被删。下载完按盘上的实际字节重算大小和 SHA-1；失败或校验不过时删掉本次新增的文件，
- * 不留部分安装。记录在 `<数据目录>/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
+ * 不留部分安装。记录在 `<当前游戏目录>/versions/.wtfml/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
  *
  * 限制：检查点续装能在重启后把这单下完，但内存里的任务已经不在，那些文件不会进记录，
  * 因而不能用安装记录撤销。
@@ -47,6 +47,7 @@
 #include <memory>
 
 #include "MainWindow.hpp"
+#include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
@@ -194,7 +195,7 @@ QSet<QString> localProvidedModIds(const QString &modsDir) {
 /// 的「这一条文件是哪个资源」表（键 `路径\n大小\n时间`，值 `Hit::iconCacheId()` =
 /// `<来源>-<项目号>`）。那张表在预览这一步**通常是空的** —— 它只在本会话进过这个实例的文件页
 /// 之后才有货，而智能体安装前不会去开那一页；于是这里读它的**盘上那一份**
-/// （`InstanceIconLookup` 的 `<数据目录>/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
+/// （`InstanceIconLookup` 的 `<当前游戏目录>/versions/.wtfml/cache/instance-icons/<实例>.json`，同一张表、同一把钥匙，
 /// 那边每次反查完就写回去）。`cacheOnly` 让那一趟只读这个 json：不算哈希、不发请求、不写盘。
 ///
 /// 这里只回答"缓存里有没有"；缓存里没有时由 `startHeadlessInstalledLookup()` 起一趟
@@ -287,6 +288,95 @@ QString ResourceInstallController::installRecordPath(const QString &installId) {
     if (!isInstallId(installId)) return QString();
     return QDir(AppPaths::resourceInstallRecordsDir())
         .filePath(installId + QStringLiteral(".json"));
+}
+
+bool ResourceInstallController::continueHeadlessInstall(const QJsonObject &intent,
+                                                        QString *problem) {
+    const auto fail = [problem](const QString &why) {
+        if (problem != nullptr) *problem = why;
+        return false;
+    };
+    if (intent.value(QStringLiteral("kind")).toString() != QLatin1String("resource-install"))
+        return fail(MainWindow::tr("这不是无界面资源安装的续传记录。"));
+    const QString installId = intent.value(QStringLiteral("installId")).toString();
+    if (!isInstallId(installId)) return fail(MainWindow::tr("续传记录的安装 id 无效。"));
+    const QString instanceId = intent.value(QStringLiteral("instance")).toString();
+    if (!InstanceFiles::validatePathSegment(instanceId).isEmpty() ||
+        !QDir(AppPaths::versionDir(instanceId)).exists())
+        return fail(MainWindow::tr("续传记录指向的实例不存在。"));
+    if (QDir::cleanPath(intent.value(QStringLiteral("root")).toString()) !=
+        QDir::cleanPath(AppPaths::minecraftDir()))
+        return fail(MainWindow::tr("游戏目录已切换，无法补写这次安装记录。"));
+    ResourceCatalog::Kind kind;
+    ResourceCatalog::Source source;
+    if (!ResourceCatalog::kindFromCategoryKey(intent.value(QStringLiteral("resourceKind")).toString(),
+                                               &kind) ||
+        !ResourceCatalog::sourceFromKey(intent.value(QStringLiteral("source")).toString(), &source))
+        return fail(MainWindow::tr("续传记录的资源类型无效。"));
+
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    QList<HeadlessInstalledFile> installed;
+    const QJsonArray rows = intent.value(QStringLiteral("files")).toArray();
+    for (const QJsonValue &value : rows) {
+        const QJsonObject row = value.toObject();
+        const QString relative = QDir::fromNativeSeparators(row.value(QStringLiteral("path")).toString());
+        if (relative.isEmpty() || QDir::isAbsolutePath(relative)) return fail(MainWindow::tr("续传记录包含非法文件路径。"));
+        const QString cleaned = QDir::cleanPath(relative);
+        if (cleaned == QStringLiteral(".") || cleaned == QStringLiteral("..") ||
+            cleaned.startsWith(QStringLiteral("../")) || cleaned.contains(QStringLiteral("/../")))
+            return fail(MainWindow::tr("续传记录包含越界文件路径。"));
+        const QStringList parts = cleaned.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        for (const QString &part : parts) {
+            if (!InstanceFiles::validatePathSegment(part).isEmpty())
+                return fail(MainWindow::tr("续传记录包含非法文件路径。"));
+        }
+        const QString path = QDir(instanceDir).filePath(cleaned);
+        HeadlessInstalledFile file;
+        file.path = path;
+        if (!QFileInfo(path).isFile() || !hashInstalledFile(path, &file.size, &file.sha1))
+            return fail(MainWindow::tr("续传完成的文件不存在或无法读取：%1").arg(cleaned));
+        const QString expectedSha1 = row.value(QStringLiteral("sha1")).toString();
+        const qint64 expectedSize = qint64(row.value(QStringLiteral("size")).toDouble(-1));
+        if ((!expectedSha1.isEmpty() && file.sha1.compare(expectedSha1, Qt::CaseInsensitive) != 0) ||
+            (expectedSize > 0 && file.size != expectedSize))
+            return fail(MainWindow::tr("续传完成的文件与下载记录不一致：%1").arg(cleaned));
+        installed.append(file);
+    }
+    if (installed.isEmpty()) return fail(MainWindow::tr("续传记录里没有需要登记的文件。"));
+
+    HeadlessJob job;
+    job.installId = installId;
+    job.gameRoot = intent.value(QStringLiteral("root")).toString();
+    job.projectId = intent.value(QStringLiteral("projectId")).toString();
+    job.title = intent.value(QStringLiteral("title")).toString();
+    job.request.instanceId = instanceId;
+    job.request.kind = kind;
+    job.request.source = source;
+    job.request.projectId = job.projectId;
+    job.request.title = job.title;
+    job.version.id = intent.value(QStringLiteral("versionId")).toString();
+    job.version.versionNumber = intent.value(QStringLiteral("versionNumber")).toString();
+    QString recordProblem;
+    if (!writeHeadlessRecord(job, installed, true, {}, &recordProblem))
+        return fail(recordProblem.isEmpty() ? MainWindow::tr("无法补写安装记录。") : recordProblem);
+
+    const QString sessionId = intent.value(QStringLiteral("ownerSessionId")).toString();
+    if (!sessionId.isEmpty()) {
+        QStringList added;
+        QHash<QString, QString> addedHashes;
+        for (const HeadlessInstalledFile &file : installed) {
+            const QString relative = QDir::fromNativeSeparators(QDir(instanceDir).relativeFilePath(file.path));
+            added.append(relative);
+            addedHashes.insert(relative, file.sha1);
+        }
+        QString backupProblem;
+        if (!AgentBackups::writeResourceInstall(
+                instanceId, sessionId, intent.value(QStringLiteral("ownerSessionTitle")).toString(),
+                job.title, added, addedHashes, nullptr, &backupProblem))
+            return fail(MainWindow::tr("已补写安装记录，但撤销备份失败：%1")
+                            .arg(backupProblem.isEmpty() ? MainWindow::tr("未知错误") : backupProblem));
+    }
+    return true;
 }
 
 bool ResourceInstallController::installHeadless(HeadlessInstallRequest request,
@@ -1019,6 +1109,16 @@ void ResourceInstallController::startHeadlessQueuedDownload(quint64 id, Tasks::T
             download.append(file);
         }
         job->files = download;
+        job->continuationFiles = QJsonArray{};
+        const QString instanceDir = AppPaths::versionDir(job->request.instanceId);
+        for (const VersionManager::ResourceFile &file : download) {
+            const QString dir = file.dir.isEmpty() ? job->targetDir : file.dir;
+            const QString path = QDir(dir).filePath(file.filename);
+            job->continuationFiles.append(QJsonObject{
+                {QStringLiteral("path"), QDir::fromNativeSeparators(QDir(instanceDir).relativeFilePath(path))},
+                {QStringLiteral("sha1"), file.sha1},
+                {QStringLiteral("size"), static_cast<double>(file.size)}});
+        }
     } else {
         // 续跑：按让位时记录的盘面快照 `occupiedAtYield` 区分归属。
         // 让位时还不在、续跑时已被占用的路径，是让位期间别的单子装的或用户放进去的，
@@ -1101,12 +1201,32 @@ void ResourceInstallController::startHeadlessQueuedDownload(quint64 id, Tasks::T
     const QString instanceId = job->request.instanceId;
     const QString targetDir = job->targetDir;
     const QList<VersionManager::ResourceFile> files = job->files;
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    QJsonArray skippedRelative;
+    for (const QString &path : job->skippedFiles)
+        skippedRelative.append(QDir::fromNativeSeparators(QDir(instanceDir).relativeFilePath(path)));
+    const QJsonObject continuation{
+        {QStringLiteral("kind"), QStringLiteral("resource-install")},
+        {QStringLiteral("root"), job->gameRoot},
+        {QStringLiteral("instance"), instanceId},
+        {QStringLiteral("installId"), job->installId},
+        {QStringLiteral("projectId"), job->projectId},
+        {QStringLiteral("resourceKind"), ResourceCatalog::kindKey(job->request.kind)},
+        {QStringLiteral("source"), ResourceCatalog::sourceKey(job->request.source)},
+        {QStringLiteral("versionId"), job->version.id},
+        {QStringLiteral("versionNumber"), job->version.versionNumber},
+        {QStringLiteral("title"), job->title},
+        {QStringLiteral("ownerSessionId"), job->request.ownerSessionId},
+        {QStringLiteral("ownerSessionTitle"), job->request.ownerSessionTitle},
+        {QStringLiteral("files"), job->continuationFiles},
+        {QStringLiteral("skippedFiles"), skippedRelative}};
     m_owner.m_downloadTaskLedger->setResourceLabel(label);
     m_owner.m_downloadTaskLedger->setTask(task);
     // B1：已有的同名文件已被剔出清单，所以这里只可能是新文件；`preserveExisting = true`
     // 让 `VersionManager` 不覆盖盘上那份，续跑时也不会因为"文件又在了"而拒收。
     const bool opened =
-        m_owner.m_versionManager->downloadResourceFiles(targetDir, instanceId, label, files, true);
+        m_owner.m_versionManager->downloadResourceFiles(targetDir, instanceId, label, files, true,
+                                                        continuation);
     if (opened) {
         if (m_owner.m_downloadTaskLedger->task() == task) {
             m_owner.m_downloadTaskLedger->setOwner(task);

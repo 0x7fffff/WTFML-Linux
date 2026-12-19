@@ -220,6 +220,24 @@ void runServerSettingsPageTests() {
                   propsTextOnDisk() == originalProps,
               "T42 JVM 参数写入服务端启动记录，保留 server.properties");
 
+        auto *javaCombo = page->findChild<QComboBox *>(QStringLiteral("serverSettingsJavaCombo"));
+        if (javaCombo && javaCombo->isEditable()) {
+            const auto original = page->launchSettings();
+            const QString custom = QStringLiteral("D:/custom/bin/java.exe");
+            const QString second = QStringLiteral("D:/other/bin/java.exe");
+            javaCombo->setEditText(custom);
+            page->setJavaRuntimeChoices({{21, {QStringLiteral("D:/first/bin/java.exe"), second}}});
+            check(page->launchSettings().javaPath == custom && javaCombo->count() == 3,
+                  "T42 Java 列表刷新保留手输路径和同版本的多份候选");
+            javaCombo->setCurrentIndex(javaCombo->findText(second));
+            check(page->launchSettings().javaPath == second, "T42 服务端按完整路径选用 Java");
+            javaCombo->setCurrentIndex(0);
+            check(page->launchSettings().javaPath.isEmpty(), "T42 服务端可重新跟随全局 Java");
+            page->setLaunchSettings(original);
+        } else {
+            check(false, "T42 服务端 Java 支持选择和输入");
+        }
+
         auto *nativeConsole = page->findChild<QCheckBox *>(QStringLiteral("serverSettingsNativeConsole"));
         if (nativeConsole && saveLaunch) {
             nativeConsole->setChecked(true);
@@ -726,7 +744,19 @@ void runServerSettingsPageTests() {
                   "T42.12 服务端启动中禁用列表按钮");
             if (auto *consoles = w.findChild<ServerConsoleController *>()) {
                 consoles->open(serverId);
-                if (auto *console = w.findChild<ServerConsolePage *>()) {
+                // 控制台没有主窗（见 `ServerConsoleController::open()`），所以它不是 `w` 的孩子，
+                // 得从顶层窗里挑。
+                ServerConsolePage *console = nullptr;
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (auto *candidate = qobject_cast<ServerConsolePage *>(top)) {
+                        console = candidate;
+                        break;
+                    }
+                }
+                check(console != nullptr && console->isWindow() && console->parentWidget() == nullptr &&
+                          !console->windowFlags().testFlag(Qt::WindowStaysOnTopHint),
+                      "T42.13 服务端控制台是没有主的顶层窗（有主的窗在 Windows 上永远压在主窗上面）");
+                if (console != nullptr) {
                     if (auto *stop = console->findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName())) {
                         stop->click();
                     }

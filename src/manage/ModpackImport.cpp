@@ -1973,4 +1973,11 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
     return base;
 }
 
+QString curseForgeKeyHint(bool hasKey) {
+    if (hasKey) {
+        return QObject::tr("CurseForge API 密钥无效或已失效。请在下载设置中检查密钥。");
+    }
+    return QObject::tr("社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。");
+}
+
 }  // namespace ModpackImport

@@ -61,7 +61,7 @@ void openFileLocked(const QString &logsDir) {
     if (!g_clock.isValid()) {
         g_clock.start();
     }
-    const QString dir = logsDir.isEmpty() ? AppPaths::minecraftDir() + QStringLiteral("/logs")
+    const QString dir = logsDir.isEmpty() ? AppPaths::launcherLogDir()
                                           : logsDir;
     QDir().mkpath(dir);
     g_path = QDir(dir).filePath(QStringLiteral("wtfml-download.log"));
@@ -133,7 +133,7 @@ void init(const QString &logsDir) {
     if (g_initAttempted) {
         QString dir = logsDir;
         if (dir.isEmpty()) {
-            dir = AppPaths::minecraftDir() + QStringLiteral("/logs");
+            dir = AppPaths::launcherLogDir();
         }
         const QString wanted = QDir(dir).filePath(QStringLiteral("wtfml-download.log"));
         if (g_path == wanted) {

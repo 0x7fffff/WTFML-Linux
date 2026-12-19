@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "JavaRuntimeCombo.hpp"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -29,6 +30,7 @@
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
+#include "DesignDefaults.hpp"
 #include "MainWindowUI.hpp"
 #include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
@@ -359,6 +361,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_contentTree->setAllColumnsShowFocus(true);
         m_contentTree->setSelectionMode(QAbstractItemView::SingleSelection);
         m_contentTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        // 和客户端文件列表同一套选中行：整行一块内缩圆角淡底（不是按列断开的矩形）。
+        m_contentTree->setItemDelegate(new DesignDefaults::RowDelegate(m_contentTree));
+        m_contentTree->setProperty(DesignDefaults::fileRowBlockProperty(), true);
+        m_contentTree->setMouseTracking(true);
         m_contentTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         m_contentTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         m_contentTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -714,13 +720,16 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
         auto *java = new QHBoxLayout;
-        m_launchJava = new QLineEdit;
+        m_launchJavaCombo = JavaRuntimeCombo::create(this);
+        m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
+        m_launchJavaCombo->setAccessibleName(tr("Java 路径"));
+        m_launchJava = m_launchJavaCombo->lineEdit();
         m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
         m_launchJava->setAccessibleName(tr("Java 路径"));
         m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
         m_launchBrowse = new QPushButton(tr("浏览…"));
         java->addWidget(new QLabel(tr("Java 路径")));
-        java->addWidget(m_launchJava, 1);
+        java->addWidget(m_launchJavaCombo, 1);
         java->addWidget(m_launchBrowse);
         connect(m_launchBrowse, &QPushButton::clicked, this, [this] {
             const QString path = QFileDialog::getOpenFileName(this, tr("选择 Java 可执行文件"), m_launchJava->text());
@@ -827,7 +836,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_upgradeShowSnapshots->setObjectName(QStringLiteral("serverUpgradeShowSnapshots"));
         connect(m_upgradeShowSnapshots, &QCheckBox::toggled, this, &ServerSettingsPage::upgradeSnapshotVisibilityChanged);
         m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"), m_upgradeShowSnapshots);
-        m_upgradeVersion->setPlaceholderText(QCoreApplication::translate("QObject", "请选择 Minecraft 版本"));
+        m_upgradeVersion->setPlaceholderText(MainWindowUI::loaderVersionFetchingText());
         m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
         m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
         m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
@@ -957,6 +966,10 @@ void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QStrin
     refreshSaveBar();
 }
 
+void ServerSettingsPage::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
+    JavaRuntimeCombo::fill(m_launchJavaCombo, choices, tr("跟随全局 Java 设置"));
+}
+
 void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_savedLaunch = settings;
     m_launchJava->setText(settings.javaPath);
@@ -1055,7 +1068,16 @@ void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bo
 void ServerSettingsPage::setUpgradeGameVersions(const QStringList &values) {
     const QString previous = upgradeVersion();
     setUpgradeChoices(UpgradeField::Game, values);
+    if (!values.isEmpty()) setUpgradeGamePlaceholder(upgradeGamePromptText());
     if (upgradeVersion() != previous) emit upgradeVersionEdited();
+}
+
+void ServerSettingsPage::setUpgradeGamePlaceholder(const QString &text) {
+    if (m_upgradeVersion != nullptr) m_upgradeVersion->setPlaceholderText(text);
+}
+
+QString ServerSettingsPage::upgradeGamePromptText() {
+    return QCoreApplication::translate("ServerSettingsPage", "请选择版本");
 }
 
 void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
@@ -1855,6 +1877,7 @@ void ServerSettingsPage::refreshSaveBar() {
 }
 
 void ServerSettingsPage::refreshSectionActions() {
+    m_launchJavaCombo->setEnabled(m_editable);
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);

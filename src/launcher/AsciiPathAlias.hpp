@@ -45,7 +45,7 @@
  * - 硬链接共享同一份数据（16 MB 的客户端 jar 不占第二份空间），而且"盘的这一份被换了"
  * 由文件索引判得出来（见 .cpp 里的 sameFile()）。
  *
- * 【为什么落在 cache/ascii 底下】
+ * 【为什么落在 versions/.wtfml/cache/ascii 底下】
  * 和 cache/ 里那几位同一条约定（挂数据根目录、可以整体拷走）。**不能**放进 `versions/<id>/`：
  * 那底下多出来的任何目录都会被游戏自己扫（见 AppPaths::worldBackupDir() 那段 —— 同一类坑），
  * 而且 `versions/` 底下每一个子目录都会被当成一个实例。
@@ -90,7 +90,7 @@ QString jarFileNameInAlias(const QString &fileName);
 
 /// 一个实例那套 ASCII 别名路径。纯数据，pathsFor() 只算不碰盘。
 struct Paths {
-    /// 这套别名的根：`<数据目录>/cache/ascii/<实例 id 的哈希>`。
+    /// 这套别名的根：`<当前游戏目录>/versions/.wtfml/cache/ascii/<实例 id 的哈希>`。
     QString root;
     /// 当 `--gameDir` 用的那一份（联接 → `versions/<id>`）。
     QString gameDir;

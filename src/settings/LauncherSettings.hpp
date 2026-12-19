@@ -46,6 +46,26 @@ enum class StartupView {
     Hud,  ///< HUD 小窗
 };
 
+/** 游戏日志窗口的显示行为：不显示 / 正常退出后自动关闭 / 保持打开。 */
+enum class GameLogWindowMode {
+    Hidden,          ///< 不显示日志窗口（默认）
+    AutoCloseOnExit, ///< 显示，游戏正常退出后自动关闭
+    KeepOpen,        ///< 显示，保持打开
+};
+
+/** 服务端控制台的样式：系统原生控制台或启动器内置控制台。 */
+enum class ServerConsoleStyle {
+    SystemNative,    ///< 使用系统原生控制台
+    LauncherBuiltin, ///< 使用启动器内置控制台（默认）
+};
+
+/** 服务端控制台的开关行为。 */
+enum class ServerConsoleBehavior {
+    AutoOpenAndClose,    ///< 启动服务端时自动打开，停止时自动关闭
+    Manual,              ///< 手动打开和关闭（默认）
+    AutoOpenManualClose, ///< 启动服务端时自动打开，手动关闭
+};
+
 /**
  * @brief 下载走哪个源。
  *
@@ -318,14 +338,25 @@ public:
     QString minecraftServicesBaseOverride() const { return m_minecraftServicesBaseOverride; }
 
     // ------------------------------------------------------------------
-    // 「启动选项」那三项（设置页「游戏」栏里那一组）
+    // 「启动选项」那几项（设置页「游戏」栏里那一组）
     // ------------------------------------------------------------------
 
     /// 启动游戏时要不要给它开一个日志窗。默认关（见 ui/GameLogWindow 的说明）。
-    bool showGameLog() const { return m_showGameLog; }
+    bool showGameLog() const { return m_gameLogWindowMode != GameLogWindowMode::Hidden; }
 
-    /// 设置「显示游戏日志」并立刻落盘。
+    /// 旧入口：智能体 `launch.showGameLog` 与旧配置迁移用来把「显示游戏日志」折算成档位；
+    /// 设置页已改为直接选日志窗口行为。true 时把「不显示」切到正常退出自动关闭。
     void setShowGameLog(bool show);
+
+    /// 游戏日志窗口档位。
+    GameLogWindowMode gameLogWindowMode() const { return m_gameLogWindowMode; }
+    void setGameLogWindowMode(GameLogWindowMode mode);
+
+    /// 服务端控制台样式与行为（设置页「游戏 → 服务端控制台」）。
+    ServerConsoleStyle serverConsoleStyle() const { return m_serverConsoleStyle; }
+    void setServerConsoleStyle(ServerConsoleStyle style);
+    ServerConsoleBehavior serverConsoleBehavior() const { return m_serverConsoleBehavior; }
+    void setServerConsoleBehavior(ServerConsoleBehavior behavior);
 
     /// 主页「每日一言」那一行：默认开。关掉 = 不发任何请求、主页不显示也不占位。
     /// 说明文字在设置页「个性化 → 外观」那一组里（见 MainWindowSettingsPage）。
@@ -411,7 +442,7 @@ public:
     static int mainWindowMaxExtent() { return 16384; }
 
     // ------------------------------------------------------------------
-    // 启动提醒（设置页「启动 → 启动前」）
+    // 启动提醒（设置页「游戏 → 启动前」）
     // ------------------------------------------------------------------
     // 两条都是**启动之前挡一下**的那种确认框：同一份游戏存档被两个进程同时打开，
     // 谁的进度都不算数（后写的覆盖先写的），而作者这边没有任何办法事后补救 ——
@@ -422,8 +453,8 @@ public:
     // 关掉其中一条不影响另一条 —— 它们挡的是两种不同的手滑。
     // ------------------------------------------------------------------
 
-    /// 十秒内用同一个身份再启动同一个实例时要不要拦一下。
-    /// 默认 **true**（见上）。判据与那个十秒的来历见 MainWindow::confirmLaunchWhileRunning()。
+    /// 同一个身份再启动同一个已在运行的实例时要不要拦一下。
+    /// 默认 **true**（见上）。判据见 MainWindow::confirmLaunchWhileRunning()。
     bool warnDuplicateLaunch() const { return m_warnDuplicateLaunch; }
 
     /// 设置这一项并立刻落盘。
@@ -461,6 +492,13 @@ public:
     static QString processPriorityKey(ProcessPriority priority);
     /// @return 认不出来的值一律当 Normal。
     static ProcessPriority processPriorityFromKey(const QString &key);
+
+    static QString gameLogWindowModeKey(GameLogWindowMode mode);
+    static GameLogWindowMode gameLogWindowModeFromKey(const QString &key);
+    static QString serverConsoleStyleKey(ServerConsoleStyle style);
+    static ServerConsoleStyle serverConsoleStyleFromKey(const QString &key);
+    static QString serverConsoleBehaviorKey(ServerConsoleBehavior behavior);
+    static ServerConsoleBehavior serverConsoleBehaviorFromKey(const QString &key);
 
 private:
     /**
@@ -505,7 +543,9 @@ private:
     bool m_downloadAutoIntoInstance = true;
     /// 点下载模组 / 光影包时要不要先查前置（见上面那一节）。默认勾上。
     bool m_warnMissingDependencies = true;
-    bool m_showGameLog = false;
+    GameLogWindowMode m_gameLogWindowMode = GameLogWindowMode::Hidden;
+    ServerConsoleStyle m_serverConsoleStyle = ServerConsoleStyle::LauncherBuiltin;
+    ServerConsoleBehavior m_serverConsoleBehavior = ServerConsoleBehavior::Manual;
     bool m_dailyQuote = true;
     QDate m_lastOpenedDate;
     /// 默认**小窗**：启动器发的是"照下面那两个数开一个普通窗口" ——

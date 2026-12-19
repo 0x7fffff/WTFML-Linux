@@ -215,8 +215,8 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
                                  QStringLiteral("instanceModeClient"),      QStringLiteral("instanceModeServer"),
                                  QStringLiteral("newClientButton"),
                                  QStringLiteral("newServerButton"),         QStringLiteral("instanceFilterVanilla"),
-                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterUpdatable"),
-                                 QStringLiteral("instanceFilterRecent"),    QStringLiteral("serverFilter0"),
+                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterRecent"),
+                                 QStringLiteral("serverFilter0"),
                                  QStringLiteral("serverFilter1"),           QStringLiteral("serverFilter2"),
                                  QStringLiteral("serverFilter3")};
         };
@@ -229,7 +229,7 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // UI 7b 从 11 变 14：页头那颗文件夹胶囊（instanceFolderPill，点开是文件夹浮层）
               // + 空状态那两颗（「去下载页装新版本」「导入整合包…」）。
               // 14 又变 13：空状态里的「导入整合包…」去掉（页头右上已有同一颗），只剩「去下载页装新版本」。
-              // 十一个 = 下面那三颗 + 搜索行那四颗筛选 chip + 模式行那三颗
+              // 十一个 = 下面那三颗 + 搜索行那三颗筛选 chip + 模式行那三颗
               // （客户端实例 / 服务端 / 预设）+ 右下那颗「新建服务端…」（M4）。
               // 模式行 从两颗变三颗：预设管理从「设置」里搬了过来，这一颗是三颗里的第三颗。
               // 13 变 17：预设管理入口那一排新增了四颗操作按钮。
@@ -243,18 +243,18 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // 按钮（因为都已经分别有入口了），顺便把下面的文本干掉」）—— 「分组设置…」
               // 留下来挪到框外右上角（追加答复「分组设置先放右上角框外不删了」）。
               // 从 3 变 7：正文面上方那一行**搜索与筛选** ——
-              // 一个搜索框（QLineEdit，不是按钮）+ 四颗筛选 chip（是按钮）。四颗为什么是
+              // 一个搜索框（QLineEdit，不是按钮）+ 三颗筛选 chip（是按钮）。三颗为什么是
               // 按钮：它们要"亮着/不亮"这个状态（和资源详情页那排游戏版本、文件页那四颗
-              // 筛子同一档控件），拿 QCheckBox 来摆是另一套观感。四颗的名字 / 文字 / 互斥
+              // 筛子同一档控件），拿 QCheckBox 来摆是另一套观感。三颗的名字 / 文字 / 互斥
               // 在下面 U32 那一段，这一条数的就是"这一页上到底有几颗 QPushButton"。
               // 从 7 又到 10：实例页顶部多了**模式切换**（客户端实例 | 服务端）
               // 与服务端那半页（M4）。三颗新的：模式行那两颗 chip
-              // （要"亮着/不亮"这个状态，理由同上面那四颗筛选 chip）+「新建服务端…」
+              // （要"亮着/不亮"这个状态，理由同上面那三颗筛选 chip）+「新建服务端…」
               // （用户答"服务端根目录 = 一个自己的 Servers/ 文件夹"之后，服务端那半页的
               // 建入口）。
               // 实例行行尾那三颗（齿轮/上箭头/垃圾桶）**不是按钮**：它们是代理画出来的格子，
               // 数不进来（它们的命中在 mw_check 里量）。
-              "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 四颗筛选 chip",
+              "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 三颗筛选 chip",
               (instanceButtonNames() - expectedInstanceButtons()).values().join(QLatin1Char(',')) + QStringLiteral(" / 缺：") +
                   (expectedInstanceButtons() - instanceButtonNames()).values().join(QLatin1Char(',')));
         // 「停止游戏…」删干净了没有 —— 按 objectName **反着找**（照上面「移除文件夹…」

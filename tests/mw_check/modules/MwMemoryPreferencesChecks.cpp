@@ -312,8 +312,8 @@ int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kDecorate
         jvmEdit->setPlainText(QStringLiteral("  -Xss1M  "));
         {
             GlobalJavaSettings probe;
-            check(probe.extraJvmArgs() == QStringLiteral("-XX:+UseG1GC"),
-                  "只改文本框、还没失焦时盘上的值不动（半条参数不能进命令行）",
+            check(probe.extraJvmArgs().isEmpty(),
+                  "只改文本框、还没失焦时盘上的值不动（默认空，回收器由下拉框管）",
                   probe.extraJvmArgs());
         }
         emit applyJvm->committed();

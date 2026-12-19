@@ -114,6 +114,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     }
     m_ownedClient = new OpenAiCompatibleClient(this);
     m_client = m_ownedClient;
+    wireClientSignals();
     m_loop = new AgentLoop(m_client, this);
     // 工具结果超过单次上限时整份落成模型可读 artifact，上下文里只留摘要与引用。
     m_loop->setResultArtifactSink([this](const QString &toolName, const QString &content) {
@@ -457,6 +458,8 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::newSessionRequested, this, &AgentController::onNewSession);
     connect(m_page, &AgentPage::sessionSelected, this, &AgentController::selectSession);
     connect(m_page, &AgentPage::sendRequested, this, &AgentController::onSend);
+    connect(m_page, &AgentPage::attachmentsPickRequested, this, &AgentController::onAttachmentsPick);
+    connect(m_page, &AgentPage::attachmentFilesProvided, this, &AgentController::onAttachmentFiles);
     connect(m_page, &AgentPage::stopRequested, this, &AgentController::onStop);
     connect(m_page, &AgentPage::settingsRequested, this, &AgentController::openSettings);
     connect(m_page, &AgentPage::retryRequested, this, &AgentController::onRetry);
@@ -531,7 +534,7 @@ void AgentController::wirePage() {
                                                            "早先的对话已压缩为摘要。");
                 m_session.messages.append(note);
                 if (m_page != nullptr) {
-                    upsertPageMessage(viewMessage(note));
+                    upsertPageMessage(viewMessageOf(note));
                     m_page->showNotice(QString());
                 }
                 AgentSessionLog::append(
@@ -638,6 +641,7 @@ void AgentController::shutdown() {
     if (!m_session.meta.id.isEmpty()) {
         m_store.save(m_session, false, nullptr);
     }
+    m_attachments.clearCaches();
     if (m_settingsPage != nullptr) {
         m_settingsPage->close();
     }
@@ -676,6 +680,7 @@ void AgentController::setModelClientForTest(AgentModelClient *client) {
         m_ownedClient = nullptr;
     }
     m_client = client;
+    wireClientSignals();
     m_loop->setClient(client);
 }
 
@@ -801,7 +806,7 @@ void AgentController::continueAfterElevation(bool granted, const QString &proble
 void AgentController::flushElevationRetry() {
     if (m_pendingElevationRetry.isEmpty() || m_loop == nullptr || m_loop->busy()) return;
     const QString text = std::exchange(m_pendingElevationRetry, QString());
-    onSend(text);
+    onSend(text, {});
 }
 
 void AgentController::commitApproval(bool approved) {

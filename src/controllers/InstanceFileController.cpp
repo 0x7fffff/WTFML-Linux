@@ -224,7 +224,7 @@ void recordBatchReport(const QString &instanceId, const QString &title,
     if (!report.complete) {
         report.failureReason = QObject::tr("有 %1 项未完成。").arg(report.failedFiles);
     }
-    const QString path = OperationReport::reportPath(AppPaths::minecraftDir(), report.id);
+    const QString path = OperationReport::reportPath(AppPaths::launcherGameDataDir(), report.id);
     QString problem;
     if (OperationReport::saveReport(path, report, &problem) && !report.complete) {
         OperationReport::writeFailureText(path, report);

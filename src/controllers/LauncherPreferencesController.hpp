@@ -36,7 +36,9 @@ public:
     void downloadProxyManualChanged();
     void downloadAutoIntoInstanceChanged();
     void warnMissingDependenciesChanged();
-    void showGameLogChanged();
+    void gameLogWindowModeChanged();
+    void serverConsoleStyleChanged();
+    void serverConsoleBehaviorChanged();
     void warnDuplicateLaunchChanged();
     void warnWorldLossChanged();
     void processPriorityChanged();
@@ -49,6 +51,7 @@ public:
     void syncDownloadProxy();
     void syncCatalogCredentials();
     void curseForgeApiKeyEdited();
+    void garbageCollectorChanged();
     void applyExtraJvmArgs();
     /// 「启动包装器」那一行改完（失焦 / Ctrl+Enter）：校验后落盘，并把那句结果写进日志。
     /// 校验只判"这一行拆不拆得开 / 拆开了能不能用"（`LaunchWrapper` 那一层），**不拦**

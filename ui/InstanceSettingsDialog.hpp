@@ -1917,6 +1917,15 @@ signals:
     void fileResourceRequested(const QString &pageKey, const QString &path);
 
     /**
+     * @brief 用户在某一页的**悬浮操作条**上按了「打开项目网页」：打开这一条资源的项目页。
+     *
+     * @param pageKey 哪一页发出来的（和 fileResourceRequested() 同一套键）；URL 里的资源
+     * 种类由它决定，不能一律当模组。
+     * @param path 那一条的绝对路径（身份同样在 MainWindow 的反查表里）。
+     */
+    void fileProjectWebsiteRequested(const QString &pageKey, const QString &path);
+
+    /**
      * @brief 用户在某一页的**悬浮操作条**上按了「更新」：把选中的这些升到最新版。
      *
      * @param pageKey 哪一页发出来的（和 fileResourceRequested() 同一套键）。
@@ -1945,7 +1954,6 @@ signals:
     void fileBatchDeleteRequested(const QString &pageKey, const QStringList &paths);
     void modTransferRequested(const QStringList &paths, bool move);
     void modCheckSelectedUpdatesRequested(const QStringList &paths);
-    void modWebsiteRequested(const QString &path);
     void modInspectDependenciesRequested(const QStringList &paths);
 
     /**

@@ -282,13 +282,18 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                     QApplication::processEvents();
                     auto *list = w7.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
                     QString mergedSubtitle;
+                    bool sawOtherFolderInstance = false;
+                    bool sawMergedInstance = false;
                     if (list) {
                         for (int row = 0; row < list->count(); ++row) {
-                            if (list->item(row)->data(Qt::UserRole).toString() == mergedId)
+                            if (list->item(row)->data(Qt::UserRole).toString() == mergedId) {
                                 mergedSubtitle = list->item(row)->data(Qt::UserRole + 4).toString();
-                            if (list->item(row)->data(Qt::UserRole).toString() == QStringLiteral("1.7.10")) {
+                                sawMergedInstance = true;
                                 emit list->itemClicked(list->item(row));
-                                break;
+                            }
+                            if (list->item(row)->data(Qt::UserRole).toString()
+                                == QStringLiteral("1.7.10")) {
+                                sawOtherFolderInstance = true;
                             }
                         }
                     }
@@ -298,20 +303,32 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                           "主页实例弹层右侧显示合并实例的真实版本，不把名字当版本",
                           mergedSubtitle);
                     const auto rows = instanceItemsOf(instances);
-                    check(list && pill && sameDir(manager->currentFolder(), otherRoot) &&
+                    check(list && sawMergedInstance && !sawOtherFolderInstance &&
+                              pill && sameDir(manager->currentFolder(),
+                                              AppPaths::defaultMinecraftDir()) &&
                               folderListView->currentItem() &&
-                              sameDir(folderListView->currentItem()->data(Qt::UserRole).toString(), otherRoot) &&
-                              pill->text() == QDir(otherRoot).dirName() && rows.size() == 1 &&
-                              rows.first()->data(0, Qt::UserRole).toString() == QStringLiteral("1.7.10"),
-                          "从主页选择其他目录的实例后，管理页的文件夹、胶囊和实例列表同步",
-                          QStringLiteral("picker=%1 list=%2 root=%3 pill=%4 rows=%5")
-                              .arg(picker != nullptr).arg(list != nullptr).arg(manager->currentFolder(),
-                                  pill ? pill->text() : QString()).arg(rows.size()));
-                    check(rows.size() == 1 && rows.first()->data(0, ListRowDelegate::SubtitleRole).toString().isEmpty() &&
-                              rows.first()->toolTip(0).contains(
-                                  QStringLiteral("游玩 %1").arg(LaunchHistory::playTimeText(playedMs))),
-                          "未命名实例有游玩记录时仍只显示一行，悬停可查看时长");
-                    if (!sameDir(manager->currentFolder(), otherRoot)) manager->setCurrentFolder(otherRoot);
+                              sameDir(folderListView->currentItem()->data(Qt::UserRole).toString(),
+                                      AppPaths::defaultMinecraftDir()) &&
+                              pill->text() == MainWindowUI::folderAssistantTitle() &&
+                              rows.size() == 4,
+                          "主页实例弹层只列当前游戏文件夹的实例，不列也不切到其他文件夹的幽灵实例",
+                          QStringLiteral("picker=%1 list=%2 root=%3 pill=%4 rows=%5 other=%6")
+                              .arg(picker != nullptr).arg(list != nullptr)
+                              .arg(manager->currentFolder(), pill ? pill->text() : QString())
+                              .arg(rows.size()).arg(sawOtherFolderInstance));
+                    if (!sameDir(manager->currentFolder(), otherRoot))
+                        manager->setCurrentFolder(otherRoot);
+                    QApplication::processEvents();
+                    const auto otherRows = instanceItemsOf(instances);
+                    check(otherRows.size() == 1 &&
+                              otherRows.first()->data(0, Qt::UserRole).toString() ==
+                                  QStringLiteral("1.7.10") &&
+                              otherRows.first()->data(0, ListRowDelegate::SubtitleRole)
+                                  .toString().isEmpty() &&
+                              otherRows.first()->toolTip(0).contains(
+                                  QStringLiteral("游玩 %1")
+                                      .arg(LaunchHistory::playTimeText(playedMs))),
+                          "切到另一个文件夹后未命名实例有游玩记录时仍只显示一行，悬停可查看时长");
                 }
                 // 同上：判据从"那个按钮亮了"搬到"齿轮里那一项亮了"（就是同一件事，
                 // 只是入口换了地方）。
@@ -841,6 +858,35 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 check(folderListView->count() == 4,
                       "P2 刷新不该让列表少一行多一行", QString::number(folderListView->count()));
 
+                // ---- 「重命名」：先收起游戏目录列表，弹窗提示里写明要改的是哪一份目录 ----
+                {
+                    auto *folderPill =
+                        w9.findChild<QPushButton *>(MainWindowUI::instanceFolderPillName());
+                    auto *folderPopup =
+                        w9.findChild<QWidget *>(MainWindowUI::instanceFolderPopupName());
+                    if (folderPill != nullptr && folderPopup != nullptr &&
+                        !folderPopup->isVisible()) {
+                        folderPill->click();
+                        QApplication::processEvents();
+                    }
+                    check(folderPopup != nullptr && folderPopup->isVisible(),
+                          "P2 重命名前：游戏目录列表浮层是展开的（这条才有得收）");
+                    answerNextPrompt(0);
+                    QWidget *renameMenu = openMenuOf(gearOf(otherTitle));
+                    clickAction(renameMenu, MainWindowUI::FolderActionRename);
+                    check(g_modalTitle == QStringLiteral("重命名游戏目录") &&
+                              g_modalText.contains(QDir::toNativeSeparators(otherRoot)),
+                          "P2 重命名弹窗的提示里写着当前要重命名的完整目录路径",
+                          g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                    check(folderPopup != nullptr && !folderPopup->isVisible(),
+                          "P2 点「重命名」先收起游戏目录列表（不把它留在弹窗下面）");
+                    check(currentPrompt() == nullptr,
+                          "P2 重命名弹窗确认后就收起（没有留下等答案的框）");
+                    check(folderListView->count() == 4,
+                          "P2 没改名字就确认，列表还是一行不少",
+                          QString::number(folderListView->count()));
+                }
+
                 // ---- 自带那一份：菜单弹得出来，但「移除」「删除」是灰的 ----
                 QWidget *ownMenu = openMenuOf(gearOf(MainWindowUI::folderAssistantTitle()));
                 check(ownMenu != nullptr, "P2 自带那一行的齿轮也弹得出菜单");
@@ -1034,6 +1080,53 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 LauncherSettings seed;
                 FolderManager folders(&seed);
                 check(folders.removeFolder(otherRoot), "P2b 收尾：把那一份从列表里拿掉");
+            }
+        }
+
+        // ---- issue #403：官方启动器目录默认名称 ----
+        {
+            const bool hadAppData = qEnvironmentVariableIsSet("APPDATA");
+            const QString savedAppData = qEnvironmentVariable("APPDATA");
+            const QString fakeAppData = root.filePath(QStringLiteral("official-appdata"));
+            const QString fakeOfficial = fakeAppData + QStringLiteral("/.minecraft");
+            QDir().mkpath(fakeOfficial);
+            qputenv("APPDATA", fakeAppData.toUtf8());
+            const QString official = FolderManager::officialLauncherFolder();
+            check(official.compare(QDir::cleanPath(fakeOfficial), Qt::CaseInsensitive) == 0,
+                  "P2c 临时 APPDATA 下算出来的官方启动器目录就是那一份", official);
+            {
+                LauncherSettings seed;
+                FolderManager folders(&seed);
+                check(folders.addFolder(official), "P2c 把官方启动器目录加进列表");
+            }
+            {
+                MainWindow wOfficial;
+                wOfficial.show();
+                QApplication::processEvents();
+                const int row = folderRowIndexOf(&wOfficial,
+                                                 MainWindowUI::folderOfficialLauncherTitle());
+                check(row >= 0, "P2c 没起过名字的官方启动器目录默认显示为「官方启动器文件夹」",
+                      QString::number(row));
+                check(folderRowIndexOf(&wOfficial, QStringLiteral(".minecraft")) < 0,
+                      "P2c 它不会按目录名显示成 .minecraft（同一个目录只占一行）");
+                QLabel *subtitle =
+                    row >= 0
+                        ? wOfficial.findChild<QLabel *>(MainWindowUI::folderRowSubtitleName(row))
+                        : nullptr;
+                check(subtitle != nullptr &&
+                          subtitle->text() == QDir::toNativeSeparators(official),
+                      "P2c 下面那行还是它的真实路径",
+                      subtitle != nullptr ? subtitle->text() : QString());
+            }
+            {
+                LauncherSettings seed;
+                FolderManager folders(&seed);
+                check(folders.removeFolder(official), "P2c 收尾：把官方启动器目录从列表里拿掉");
+            }
+            if (hadAppData) {
+                qputenv("APPDATA", savedAppData.toUtf8());
+            } else {
+                qunsetenv("APPDATA");
             }
         }
 

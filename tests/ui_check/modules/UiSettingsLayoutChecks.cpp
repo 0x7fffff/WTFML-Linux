@@ -25,9 +25,9 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         const QStringList categoryTexts = MainWindowUI::settingsCategoryTexts();
         check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("look"), QStringLiteral("download"),
                                            QStringLiteral("about")}) &&
-                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("个性化"), QStringLiteral("下载"),
+                  categoryTexts == QStringList({QStringLiteral("游戏"), QStringLiteral("个性化"), QStringLiteral("下载"),
                                                 QStringLiteral("关于")}),
-              "一级分类是 启动 / 个性化 / 下载 / 关于");
+              "一级分类是 游戏 / 个性化 / 下载 / 关于");
         if (settingsTabs != nullptr && categoryStack != nullptr) {
             check(settingsTabs->count() == categoryKeys.size() &&
                       categoryStack->count() == categoryKeys.size(),
@@ -93,6 +93,18 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                   QStringLiteral("%1 / %2")
                       .arg(licenseButton != nullptr ? licenseButton->toolTip() : QString(),
                            sourceButton != nullptr ? sourceButton->toolTip() : QString()));
+
+            // 用户协议：折叠节默认收着，正文由 src/ 那一层读资源后传进来（这一趟没人传，所以是空的）。
+            auto *agreementSection = aboutForm != nullptr
+                                         ? aboutForm->findChild<SettingsParts::ExpandSection *>(
+                                               MainWindowUI::aboutUserAgreementSectionName())
+                                         : nullptr;
+            auto *agreementText = aboutForm != nullptr
+                                      ? aboutForm->findChild<QLabel *>(MainWindowUI::aboutUserAgreementLabelName())
+                                      : nullptr;
+            check(agreementSection != nullptr && agreementText != nullptr && agreementSection->isHidden() &&
+                      agreementText->text().isEmpty(),
+                  "「关于」页有用户协议折叠节，正文传入前不显示");
 
             // 鸣谢与作者：一行一个人，行标题点开是对应 GitHub 主页；四条作者没有小字。
             const QStringList people = {QStringLiteral("z0z0r4"), QStringLiteral("bangbang93"),
@@ -186,19 +198,19 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         const QStringList settingNames = {
             // 「外观」那一组（「主页标题」那一格在 UI 问题 #3 里撤掉了）。
             MainWindowUI::accountSkinSettingsButtonName(),
-            MainWindowUI::javaManageButtonName(),      MainWindowUI::javaPathLabelName(),
-            MainWindowUI::javaWarnMismatchCheckName(),
+            MainWindowUI::javaVersionComboName(),      MainWindowUI::javaWarnMismatchCheckName(),
             MainWindowUI::memoryHintName(),
             MainWindowUI::memoryMaxSpinName(),         MainWindowUI::memoryMaxSliderName(),
             MainWindowUI::memoryModeComboName(),
-            MainWindowUI::launcherBehaviourComboName(), MainWindowUI::extraJvmArgsEditName(),
+            MainWindowUI::launcherBehaviourComboName(), MainWindowUI::garbageCollectorComboName(),
+            MainWindowUI::extraJvmArgsEditName(),
             MainWindowUI::downloadSourceComboName(),
             // 「同时最多下几个」：和「下载源」同一组（这一批文件怎么走）。
             MainWindowUI::downloadConcurrencyComboName(),
             // CurseForge 的 API key：和「下载源」同一组，可留空。
             MainWindowUI::curseForgeApiKeyEditName(),
             // 「启动选项」那一组。
-            MainWindowUI::showGameLogCheckName(),      MainWindowUI::processPriorityComboName(),
+            MainWindowUI::gameLogWindowModeComboName(), MainWindowUI::processPriorityComboName(),
             MainWindowUI::gameWindowWidthSpinName(),   MainWindowUI::gameWindowHeightSpinName(),
             // 「窗口模式」那一格：和上面那两格是一组。
             MainWindowUI::gameWindowModeComboName(),
@@ -299,6 +311,14 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       "「重复启动」那一格的字就是那唯一一处", duplicate->text());
                 check(worldLoss->text() == MainWindowUI::warnWorldLossCheckText(),
                       "「同一实例已运行时提醒」的文字", worldLoss->text());
+                bool foundSubtitle = false;
+                for (QLabel *label : settingsPage->findChildren<QLabel *>()) {
+                    if (label->text() == QStringLiteral("再次启动同一实例时询问。")) {
+                        foundSubtitle = true;
+                        break;
+                    }
+                }
+                check(foundSubtitle, "「重复启动时确认」下方小字是「再次启动同一实例时询问。」");
                 check(!duplicate->isChecked() && !worldLoss->isChecked(),
                       "刚搭好时两个都没勾（值是 MainWindow 从盘上灌的，界面不自己猜）");
                 // 两个勾选框都在右边那一列、各占自己那一行 —— 这一组的形状和「启动选项」
@@ -358,7 +378,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                 ui.getMemoryHint(),                ui.getMemoryMaxSpin(),
                 ui.getMemoryMaxSlider(),           ui.getLauncherBehaviourCombo(),
                 ui.getExtraJvmArgsEdit(),          ui.getDownloadSourceCombo(),
-                ui.getShowGameLogCheck(),          ui.getProcessPriorityCombo(),
+                ui.getGameLogWindowModeCombo(),    ui.getProcessPriorityCombo(),
                 ui.getGameWindowWidthSpin(),
                 ui.getGameWindowHeightSpin(),      ui.getWarnDuplicateLaunchCheck(),
                 ui.getWarnWorldLossCheck()};
@@ -503,10 +523,12 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               QString::number(ui.getExtraJvmArgsEdit() != nullptr
                                   ? ui.getExtraJvmArgsEdit()->height()
                                   : -1));
-        // 界面只搭壳：下拉框的条目和值由 MainWindow 灌（见 mw_check）
-        // NOTE: 起「Java 版本」那一格是颗按钮（`javaManageButton`）而不是
-        // 下拉框了，所以它不再出现在这一串"刚搭好时是空的"里。
-        check(ui.getLauncherBehaviourCombo()->count() == 0 &&
+        // 界面只搭壳：下拉框的条目和值由 MainWindow 灌（见 mw_check）。
+        check(ui.getJavaVersionCombo() != nullptr &&
+                  ui.getJavaVersionCombo()->count() == 0 &&
+                  ui.getLauncherBehaviourCombo()->count() == 0 &&
+                  ui.getGarbageCollectorCombo() != nullptr &&
+                  ui.getGarbageCollectorCombo()->count() == 0 &&
                   ui.getDownloadSourceCombo()->count() == 0 &&
                   // 「进程优先级」尤其要在这儿：它是**界面里唯一一个条目由 MainWindow 灌的
                   // 下拉框**，而 applySettingsToUi() 里那句 addItem 是**不去重**的 ——
@@ -744,15 +766,6 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                 check(committedCount == 1 && toast->isVisible(), "JVM 参数框失焦即存，并提示「已保存」",
                       QString::number(committedCount));
                 waitMs(1500);
-                // 开关：用户点一下就提示。
-                auto *switchCheck = ui.getShowGameLogCheck();
-                if (switchCheck != nullptr) {
-                    showTab(switchCheck);
-                    switchCheck->click();
-                    check(toast->isVisible(), "点开关后出现「已保存」");
-                    switchCheck->click();
-                    waitMs(1500);
-                }
                 jvm->clear();
                 jvm->document()->setModified(false);
             }

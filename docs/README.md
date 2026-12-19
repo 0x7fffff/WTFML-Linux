@@ -27,6 +27,7 @@
 | [MODPACK_IMPORT.md](features/MODPACK_IMPORT.md) | 整合包导入的支持范围与安全边界：声明式启动补丁（GTNH）、MCLib AssetDirector 首启资源预取、缺项报告 |
 | [PRESETS.md](features/PRESETS.md) | 实例预设的使用方式与边界：清单校验、综合预设投影、模组执行保护、查询/确认/恢复 |
 | [INSTANCE_UPGRADE.md](features/INSTANCE_UPGRADE.md) | 实例版本更新：向导、模组适配替换/声明覆盖、两种模组判断分开显示、原地升级与回滚的数据保护 |
+| [JAVA_MANAGEMENT.md](features/JAVA_MANAGEMENT.md) | Java 发现与额外扫描目录、运行时下载来源（Temurin / Zulu / GraalVM CE / EE）、垃圾回收器与 JVM 参数 |
 | [UPGRADE_ACCEPTANCE.md](features/UPGRADE_ACCEPTANCE.md) | U8 真机验收清单：1000×750 布局、兼容性弹窗、ACL/占用/空间、取消重入中断、历史回滚 |
 | [MANUAL_RECOVERY.md](features/MANUAL_RECOVERY.md) | 人工恢复目录：用旧目录替换当前目录的入口、事务登记、运行状态检查 |
 | [SECURITY_BOUNDARIES.md](features/SECURITY_BOUNDARIES.md) | 外部输入路径/图片/脚本边界，以及智能体网络、凭据、外发脱敏、文件工具与备份边界 |
@@ -36,6 +37,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [BUILDING.md](dev/BUILDING.md) | 构建（动态 / 静态单文件）、跑起来之后数据与日志在哪、源码目录结构、开发与验证的常用命令 |
+| [DATA_PATHS.md](dev/DATA_PATHS.md) | 所有固定输出文件路径总表：`WTFML/`、游戏目录、`versions/.wtfml/`、`%LOCALAPPDATA%\WTFML`、注册表与临时文件 |
 | [AGENT_AUTONOMY.md](dev/AGENT_AUTONOMY.md) | 智能体自主修复（Stage 5）开发记录：S5.0–S5.7 已完成，代码位置、数据目录、未做项与复跑命令；现行行为见 [AGENT](features/AGENT.md) |
 | [COMMENT_STYLE.md](dev/COMMENT_STYLE.md) | 注释规范：写“为什么/约束”、不写“做了什么”；文件头、行内、类注释、TODO/FIXME/NOTE、正反例 |
 | [TESTING.md](dev/TESTING.md) | 测试怎么跑：`tools/test.ps1` 14 个套件、`ctest --preset`、CI 分片、超时与环境变量、模块与夹具边界、新增用例约定、Agent 套件、未覆盖项；日常看效果用 `tools/dev-build.ps1` / `tools/dev-run.ps1` |

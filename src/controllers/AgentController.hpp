@@ -9,6 +9,8 @@
 #pragma once
 
 #include "agent/AgentArtifactStore.hpp"
+#include "agent/AgentAttachmentPolicy.hpp"
+#include "agent/AgentAttachmentStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
@@ -37,13 +39,16 @@
 #include "AgentProviderCatalog.hpp"
 #include "AgentViewTypes.hpp"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QPair>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
+#include <optional>
 
 class AgentMcpPage;
 class AgentLaunchHost;
@@ -131,7 +136,11 @@ public:
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }
-    void sendForTest(const QString &text) { onSend(text); }
+    void sendForTest(const QString &text) { onSend(text, {}); }
+    /// 测试专用：带附件发送（等价于输入框里摆了几份附件再点发送）。
+    void sendForTest(const QString &text, const QList<AgentView::PendingAttachment> &attachments) {
+        onSend(text, attachments);
+    }
     /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
     void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
     /// 测试专用：模拟一次崩溃处置（崩溃卡片转发 / 回合内发现崩溃）：新开一次处置、记下
@@ -248,6 +257,8 @@ private:
     void onSettingsTest();
     /// 「拉取模型列表」：拿当前填的地址与 key 走 `GET /models`，结果回填设置页的模型下拉。
     void onSettingsModelsRequested();
+    /// 设置页里选中的模型换了：去接口实测这个模型收不收图片，把结论写回「图片输入」下面那行说明。
+    void onSettingsImageProbeRequested();
     void onSettingsDeleteProfile();
     bool onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
@@ -266,7 +277,14 @@ private:
     void syncAutoSafeForPermissionMode();
     /// 把当前会话与锁定实例告诉复合引擎。
     void syncAutoSafeContext();
-    void onSend(const QString &text);
+    void onSend(const QString &text, const QList<AgentView::PendingAttachment> &attachments);
+    /// 图片能力已有结论（或不需要图片）之后接着发：预检、建会话、落盘、起回合。
+    void proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded, bool fromHud,
+                     const QStringList &attachSkills);
+    /// 这批附件里有没有图片、且图片输入是「自动」且还没结论 —— 那样发送前要先向接口实测一次。
+    bool needsImageProbe(const QList<EncodedAttachment> &encoded) const;
+    /// 实测没测出结论时的那张弹窗：附件留在输入框，说明原因与出路。
+    void showImageProbeBlocked(const QString &reason) const;
     void onStop();
     void onRetry(const QString &messageId);
     void onRename(const QString &sessionId, const QString &title);
@@ -316,6 +334,45 @@ private:
     void stopMcpServers();
     /// 把当前会话的系统提示与工具闸同步给 Loop（换会话、发消息前都走它）。
     void applySkillToLoop();
+    /// 待发附件 → 编码结果（图片重编码、文本脱敏）。
+    QList<EncodedAttachment> encodePending(const QList<AgentView::PendingAttachment> &attachments) const;
+    /// 附件预检拦住时的那张弹窗（#389）：列原因，不发请求、不清输入框与待发附件。
+    /// @param itemCount 这一轮编码出来的附件数：预检里有一条全局原因（数量 / 合计 / 配额 /
+    ///        模型能力）时整批都发不出去，弹窗里的个数按它算，不按原因条数算。
+    void showAttachmentsBlocked(const AgentAttachmentPolicy::Result &result, int itemCount) const;
+    /// 图片外发确认（云端首次 / 严格模式）；确认后由控制器把「不再提示」写进 profile。
+    bool confirmImageEgress(const AgentAttachmentPolicy::Result &result,
+                            const QList<EncodedAttachment> &items);
+    // ---------- 图片输入能力（#389）：只认接口给的结论 ----------
+    /// 结论缓存里的一条：`source` 记是怎么知道的（models / probe / rejected）。
+    struct ImageCapability {
+        std::optional<bool> supports;
+        QString source;
+    };
+    QString imageCapabilityKey(const QString &baseUrl, const QString &model,
+                               const QString &authMode) const;
+    /// 这个模型收不收图片：实测缓存优先，其次接口模型列表里它自己声明的；都没有给 `nullopt`。
+    std::optional<bool> knownImageSupport(const QString &baseUrl, const QString &model,
+                                         const QString &authMode) const;
+    void rememberImageSupport(const QString &key, std::optional<bool> supports,
+                              const QString &source);
+    /// 向接口实测这个模型收不收图片。`done` 只会被调一次；客户端没回音时由看门狗按「没测出来」收尾，
+    /// 发送流程不会因此挂住。
+    void requestImageProbe(const QString &baseUrl, const QString &model, const QString &authMode,
+                           const QString &apiKey, int timeoutSec,
+                           std::function<void(bool ok, bool supported, const QString &summary)> done);
+    /// 「图片输入」旁边那句判定说明：用户声明 > 实测 > 接口声明 > 内置清单的正面标注 > 发送前实测。
+    QString imageSupportNote(const QString &imageInput, const QString &providerId,
+                             const QString &baseUrl, const QString &model,
+                             const QString &authMode) const;
+    /// 把当前客户端上跟图片有关的那一个信号接上（换客户端时重新接）。
+    void wireClientSignals();
+    /// 消息 → 界面那一行（先走 inline 的 `viewMessage()`，再按存储补附件缩略图）。
+    AgentView::Message viewMessageOf(const Agent::Message &message);
+    QList<AgentView::Message> viewMessagesOf(const QList<Agent::Message> &messages);
+    /// 「添加图片」与拖入文件（#389）：失败只给一行提示，不弹窗。
+    void onAttachmentsPick();
+    void onAttachmentFiles(const QStringList &paths);
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;
     /**
@@ -365,6 +422,8 @@ private:
     OverlayHost *m_overlay = nullptr;
     AgentSessionStore m_store;
     AgentArtifactStore m_artifacts;
+    /// 用户显式附加的图片与文本（#389）。自带 root，与 artifacts 同层同习惯。
+    AgentAttachmentStore m_attachments;
     AgentFileTools m_files;
     AgentFileToolEngine *m_toolEngine = nullptr;
     AgentLauncherHost *m_launcherHost = nullptr;
@@ -392,6 +451,8 @@ private:
     QStringList m_pendingAttachSkills;
     /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
     bool m_pendingHudMessage = false;
+    /// 本轮已经为「附件读不到」提示过一次（解析 lambda 会对每条带附件的消息都跑）。
+    bool m_attachmentReadNotified = false;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;
@@ -417,6 +478,15 @@ private:
     AgentTaskLedger *m_taskLedger = nullptr;
     QPointer<AgentSettingsPage> m_settingsPage;
     QMetaObject::Connection m_modelsListConnection;  ///< 设置页列模型：只连最新一次请求
+    /// 图片输入结论的缓存：键 = 接口地址 | 模型 | 认证方式。
+    QHash<QString, ImageCapability> m_imageCapabilities;
+    /// 最近一次 `GET /models` 里各模型自己声明的图片输入能力：接口地址 → 模型 → 声明。
+    QHash<QString, QHash<QString, std::optional<bool>>> m_listedImageSupport;
+    /// 发送前的实测正在跑（期间再点发送直接忽略，免得发两遍）。
+    bool m_imageProbePending = false;
+    QMetaObject::Connection m_imageProbeConnection;
+    std::function<void(bool, bool, QString)> m_imageProbeDone;
+    QTimer *m_imageProbeWatchdog = nullptr;
     QTimer *m_saveTimer = nullptr;
     /// 流式增量的合并窗口（#240）：一次增量一行字，逐行重排正文与落盘会把界面线程占满。
     QTimer *m_streamTimer = nullptr;

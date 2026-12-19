@@ -321,7 +321,7 @@ function Invoke-OneRun {
         $script:current = $null
         Start-Sleep -Milliseconds 300
 
-        $appLog = Join-Path $GameDir 'logs/wtfml.log'
+        $appLog = Join-Path (Join-Path $Sandbox 'WTFML') 'logs/wtfml.log'
         $logCopy = $null
         if (Test-Path -LiteralPath $appLog) {
             $logCopy = Join-Path $ReportDir ("run-{0:D2}-wtfml.log" -f $Index)
@@ -397,7 +397,7 @@ function Invoke-OneRun {
     $script:current = $null
     Start-Sleep -Milliseconds 300
 
-    $appLog = Join-Path $GameDir 'logs/wtfml.log'
+    $appLog = Join-Path (Join-Path $Sandbox 'WTFML') 'logs/wtfml.log'
     $logCopy = $null
     if (Test-Path -LiteralPath $appLog) {
         $logCopy = Join-Path $ReportDir ("run-{0:D2}-wtfml.log" -f $Index)

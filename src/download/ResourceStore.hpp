@@ -269,7 +269,7 @@ public:
     /// 图，最多一周之后自己就过来了。
     static constexpr qint64 kIconRevalidateTtlMs = 7LL * 24 * 60 * 60 * 1000;
 
-    /// 凭据那份旁挂文件：`<数据目录>/cache/icons/<cacheId>.icon.meta`。
+    /// 凭据那份旁挂文件：`<当前游戏目录>/versions/.wtfml/cache/icons/<cacheId>.icon.meta`。
     /// 跟着 iconCachePath() 一起走 —— 同样地，cacheId 不是文件名安全的那一类时回空串。
     ///
     /// NOTE: 为什么另起一个文件而不是塞进 `.icon` 里：那个文件是**整段图片字节**，
@@ -294,7 +294,7 @@ public:
     static bool saveIconValidators(const QString &cacheId, const IconValidators &validators,
                                    const QString &url);
 
-    /// 某个图标的缓存路径：`<数据目录>/cache/icons/<cacheId>.icon`。
+    /// 某个图标的缓存路径：`<当前游戏目录>/versions/.wtfml/cache/icons/<cacheId>.icon`。
     /// cacheId 一律走 `Hit::iconCacheId()`（带来源前缀，见上面那段）。
     ///
     /// cacheId 不是文件名安全的那一类（含 `/`、`\`、`:`、`..` 之类）时回**空串** ——
@@ -419,7 +419,8 @@ signals:
 
 private:
     void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
-                          RequestBudget::ControlGet::Completion finished);
+                          RequestBudget::ControlGet::Completion finished,
+                          bool fallbackAttempt = false);
     void searchNext(const QString &requestKey, ResourceCatalog::Source source,
                     QList<QNetworkRequest> requests, ResourceCatalog::SearchResult result);
     /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在

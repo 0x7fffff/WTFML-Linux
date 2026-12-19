@@ -61,14 +61,14 @@ int main(int argc, char *argv[]) {
     // <这个 exe> -Xmx2048m -Djava.library.path=… -cp … net.minecraft.client.main.Main …
     //
     // AG 那一段要让 **MainWindow 自己那条启动路径**真的起来一个"游戏进程"（验的是
-    // 「启动中」那一态：黄方块 + 「<名字>启动中...」）。真 JVM 太贵，所以那一段把
+    // 「启动中」那一态：黄图标 + 「<名字>启动中...」）。真 JVM 太贵，所以那一段把
     // 这个 exe **复制**一份当假 java（旁边摆一个 release 文件，见那里的说明），
     // 于是这一支认的就是"启动器发出来的那串参数"的形状：
     // · argv[1] 以 `-` 开头（-Xmx / -Xms / -D… / -cp，java 命令行一定是这样；
     // 而这个工程自己的每一种模式名都不是——它们见下面那几段）；
     // · 里面有 `-version` → 那是探版本来问的，回一句就退（真 java 也这么干）；
     // · 否则**静静地睡着**：这正是"进程起来了、游戏还没出话"那个窗口，
-    // 也就是产品里黄方块亮着的那一段（睡四分钟，和 session-holder 同一个兜底）。
+    // 也就是产品里黄图标亮着的那一段（睡四分钟，和 session-holder 同一个兜底）。
     //
     // NOTE: 一定要成对收尾 —— 这里的进程是**这个 exe 的副本**，活着的时候锁住的是沙盒里
     // 那个副本文件（见 AG 段末尾"停掉之后才删假 java"）。
@@ -185,6 +185,7 @@ int main(int argc, char *argv[]) {
     }
 
     QApplication app(argc, argv);
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     Q_INIT_RESOURCE(icons);
 
     // 动效全关。这个工程量的是界面本身长什么样，不是它在动的时候长什么样；
@@ -302,6 +303,7 @@ int main(int argc, char *argv[]) {
     QTemporaryDir processSandbox(QCoreApplication::applicationDirPath() + QStringLiteral("/mw-check-XXXXXX"));
     if (!processSandbox.isValid()) return 2;
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral(".minecraft")));
+    app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
     // 集成验证会故意制造崩溃，但不会去点那张给人看的崩溃卡片。
     qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
@@ -2767,19 +2769,20 @@ int main(int argc, char *argv[]) {
         }
 
         if (progress != nullptr && status != nullptr) {
-            // "中间的进度条如果正在下载"——现在没在下载也没在启动 ⇒ 那根条藏着。
-            // 但那一**格**自己（和那句「暂无后台任务」）是亮的： 任务中心那一次
-            // 改的（原来整格藏起来）—— 它现在是"点一下展开任务中心"那颗按钮。
-            check(!progress->isVisible() && status->isVisible() &&
+            // 中间那一格没有活动任务时写占位话「任务中心」，那枚环留着当任务中心图标
+            // （停在 0，不进入不确定态）。
+            check(progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 && status->isVisible() &&
                       status->text() == MainWindowUI::taskSummaryNoTaskText(),
-                  "没有下载也没有启动时：那根条藏着、那一格写着占位话", status->text());
+                  "没有下载也没有启动时：环站着当图标、那一格写着「任务中心」", status->text());
             // 刷新（版本清单到达）不算"在下载"：它既不该把进度条放出来，也不该在那格写出别的话。
             QMetaObject::invokeMethod(
                 &window, "onVersionsFetched", Qt::DirectConnection,
                 Q_ARG(QStringList, QStringList({QStringLiteral("1.20.1")})));
             check(waitInstalledScan(), "后台扫盘回来了");
             QApplication::processEvents();
-            check(!progress->isVisible() &&
+            check(progress->isVisible() && progress->minimum() == 0 &&
+                      progress->maximum() == 100 &&
                       status->text() == MainWindowUI::taskSummaryNoTaskText(),
                   "刷新版本清单之后那一格还是占位话（刷新≠下载）", status->text());
         }
@@ -2796,12 +2799,12 @@ int main(int argc, char *argv[]) {
                       runState->text() != MainWindowUI::runStateRunningCountText(2),
                   "（不会说成「%1 个进程运行中」）",
                   runState->text());
-            // 那颗方块这时候是**灰的**（★ 用户改的：「黄和绿不变，红色改有实例
-            // 报错，没有实例用灰色」），而且不是藏着的（四档都有一颗亮的方块）。
+            // 那枚运行图标这时候是**灰的**（★ 用户改的：「黄和绿不变，红色改有实例
+            // 报错，没有实例用灰色」），而且不是藏着的（四档都有一枚亮的图标）。
             // 判据是"量到的那张图的像素" —— 不是再调一次 runStateMarkColor()：那个函数
             // 是取色的规则，这里要验的是"MainWindow 真的按那个规则摆了图"。
             check(!runMark->pixmap().isNull(),
-                  "那颗状态点备好了图（格子收着，图照样按状态换）", QStringLiteral("%1x%2")
+                  "那枚运行图标备好了图（格子收着，图照样按状态换）", QStringLiteral("%1x%2")
                                                        .arg(runMark->pixmap().width())
                                                        .arg(runMark->pixmap().height()));
             const QPalette markPalette = runStateMarkPalette(&window);
@@ -2816,7 +2819,7 @@ int main(int argc, char *argv[]) {
                                       MainWindowUI::RunStateMark::Running, markPalette) &&
                       gotColor != MainWindowUI::runStateMarkColor(
                                       MainWindowUI::RunStateMark::Error, markPalette),
-                  "没实例在跑 → 方块画的是**灰**那一档（既不是绿的，也不是「有实例异常退出」那个红）",
+                  "没实例在跑 → 运行图标画的是**灰**那一档（既不是绿的，也不是「有实例异常退出」那个红）",
                   QStringLiteral("量到 %1，灰该是 %2、绿是 %3、红是 %4")
                       .arg(gotColor.name())
                       .arg(wantGrey.name())
@@ -2848,9 +2851,7 @@ int main(int argc, char *argv[]) {
     // 设置页「Java 版本」那一格从下拉框换成了「Java 管理…」这颗按钮
     // （用户点名的改法）。**选哪个 Java** 那件事搬进了那一页，所以这一层能读的东西
     // 只剩"那颗按钮在不在"和"说明文字说的是哪一档"。那一页自己由 T26 那一节验。
-    QPushButton *javaManageButton =
-        byObjectName<QPushButton>(&window, MainWindowUI::javaManageButtonName());
-    QLabel *javaLabel = window.findChild<QLabel *>(MainWindowUI::javaPathLabelName());
+    QComboBox *javaVersionCombo = window.findChild<QComboBox *>(MainWindowUI::javaVersionComboName());
     QCheckBox *javaWarn =
         byObjectName<QCheckBox>(&window, MainWindowUI::javaWarnMismatchCheckName());
     QComboBox *memoryMode =
@@ -2868,8 +2869,8 @@ int main(int argc, char *argv[]) {
     // 「全局额外参数」失焦即存：信号源就是失焦那个过滤器。
     SettingsParts::CommitOnFocusOut *applyJvm = window.ui()->getExtraJvmArgsCommit();
     // 「启动选项」那一组（AE 节用）
-    QCheckBox *showLogCheck =
-        byObjectName<QCheckBox>(&window, MainWindowUI::showGameLogCheckName());
+    QComboBox *logModeCombo =
+        byObjectName<QComboBox>(&window, MainWindowUI::gameLogWindowModeComboName());
     QComboBox *priorityCombo =
         byObjectName<QComboBox>(&window, MainWindowUI::processPriorityComboName());
     QSpinBox *windowWidthSpin =
@@ -2885,13 +2886,13 @@ int main(int argc, char *argv[]) {
     // "它不在"。启动页「窗口大小 · 恢复默认」那颗按钮也在这一组里找。
     QPushButton *gameWindowSizeReset =
         byObjectName<QPushButton>(&window, MainWindowUI::gameWindowSizeResetButtonName());
-    const bool settingsWired = javaManageButton != nullptr && javaLabel != nullptr &&
+    const bool settingsWired = javaVersionCombo != nullptr &&
                                javaWarn != nullptr &&
                                memoryMode != nullptr && memoryHint != nullptr &&
                                maxSpin != nullptr && maxSlider != nullptr &&
                                behaviourCombo != nullptr && sourceCombo != nullptr &&
                                jvmEdit != nullptr && applyJvm != nullptr &&
-                               showLogCheck != nullptr && priorityCombo != nullptr &&
+                               logModeCombo != nullptr && priorityCombo != nullptr &&
                                windowWidthSpin != nullptr && windowHeightSpin != nullptr &&
                                windowModeCombo != nullptr && windowSizeTimes != nullptr &&
                                gameWindowSizeReset != nullptr;
@@ -2921,7 +2922,7 @@ int main(int argc, char *argv[]) {
     // GlobalJavaSettings / LauncherSettings），而不是写死 4096 这类字面量：写死只能
     // 证明"我抄对了数字"，拿对照实例才能证明"界面显示的就是盘上存的那个值"。
     check(settingsWired, "设置页那二十个控件都能按 objectName 找回来");
-    if (const int result = MwJavaPreferencesChecks(settingsWired, window, javaManageButton, javaLabel, javaWarn, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, maxSlider); result != 0) return result;
+    if (const int result = MwJavaPreferencesChecks(settingsWired, window, javaVersionCombo, javaWarn, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, maxSlider); result != 0) return result;
 
     header("M. 在设置页改东西：立刻落盘、立刻生效");
     if (const int result = MwMemoryPreferencesChecks(settingsWired, kDecorated, window, installed, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, applyJvm, maxSlider); result != 0) return result;
@@ -3084,7 +3085,7 @@ int main(int argc, char *argv[]) {
     header("T. 实例分组：树怎么画、组头、跟着游戏文件夹走");
     if (const int result = MwInstanceGroupsChecks(root, versionsDir); result != 0) return result;
 
-    header("T37. 实例页的搜索与筛选：搜什么 / 四颗 chip / 清空恢复原样");
+    header("T37. 实例页的搜索与筛选：搜什么 / 三颗 chip / 清空恢复原样");
     if (const int result = MwInstanceFiltersChecks(); result != 0) return result;
 
     header("T39. 服务端那一半：模式切换的接线 + 建服务端真的落了盘");
@@ -3099,7 +3100,7 @@ int main(int argc, char *argv[]) {
     header("U. 每实例设置：实例覆盖写在实例里，不渗到全局");
     if (const int result = MwOverridePersistenceChecks(root, settingsDir, versionsDir, maxSpin, maxSlider); result != 0) return result;
 
-    header("AG. 左下角那颗状态方块：走产品那条启动路，黄的那一态真的亮起来");
+    header("AG. 左下角那枚运行图标：走产品那条启动路，黄的那一态真的亮起来");
     if (const int result = MwRunStateLifecycleChecks(root, versionsDir); result != 0) return result;
 
     header("Y. 下载页「模组加载器」那组钮的接线");
@@ -3250,16 +3251,16 @@ int main(int argc, char *argv[]) {
                       .arg(acAccountButton->minimumWidth())
                       .arg(acAccountButton->maximumWidth()));
             // 两行真正的判据是"**留给字的**宽度一样"，不是"两行封的是同一个数"——
-            // 第一行那格是 136（方块在布局里另占一格，不吃这个上限），
-            // 第二行那格的上限要 136 + 方块段（它的缩进是 contentsMargins，从上限里扣）。
-            // 照原样封同一个数，第二行能写的只有 120 px，右边比第一行短 16 px。
+            // 第一行那格是 128（运行图标在布局里另占一格，不吃这个上限），
+            // 第二行那格的上限要 128 + 图标段（它的缩进是 contentsMargins，从上限里扣）。
+            // 照原样封同一个数，第二行能写的只有 94 px，右边比第一行短 34 px。
             check(acRun->maximumWidth() == MainWindowUI::bottomBarRunStateTextWidth() &&
                       acRunDetail->maximumWidth() ==
                           MainWindowUI::bottomBarRunStateTextWidth() +
                               MainWindowUI::bottomBarRunStateMarkWidth() &&
                       acRunDetail->maximumWidth() - acRunDetail->contentsMargins().left() ==
                           acRun->maximumWidth(),
-                  "AC1 两行**留给字的**宽度封的是同一个数（第二行那格多一个缩进段）",
+                  "AC1 两行**留给字的**宽度封的是同一个数（第二行那格多一个图标缩进段）",
                   QStringLiteral("max=%1/%2 · 留给字 %3/%4")
                       .arg(acRun->maximumWidth())
                       .arg(acRunDetail->maximumWidth())
@@ -3376,7 +3377,7 @@ int main(int argc, char *argv[]) {
         }
     }
     header("AE. 设置页「启动选项」三项：接线 + 改一下立刻落盘 + 日志窗那条路");
-    if (const int result = MwGameLogLifecycleChecks(settingsWired, window, showLogCheck, priorityCombo, windowWidthSpin, windowHeightSpin, windowModeCombo, windowSizeTimes); result != 0) return result;
+    if (const int result = MwGameLogLifecycleChecks(settingsWired, window, logModeCombo, priorityCombo, windowWidthSpin, windowHeightSpin, windowModeCombo, windowSizeTimes); result != 0) return result;
 
     header("O. 恢复现场");
     {
@@ -3462,7 +3463,7 @@ int main(int argc, char *argv[]) {
         QSettings().sync();
     }
 
-    header("AJ. 启动前那两条提醒：十秒内重复启动 / 同一实例已经在跑（都要拦得住、放得行）");
+    header("AJ. 启动互斥与启动前两条提醒：任务完成前不许再启动 / 同一实例已在跑时确认（都要拦得住、放得行）");
     runLaunchGuardTests();
 
     // NOTE: 排在**最后**：这一节要造一个 MainWindow，而它会顺手改当前身份（见里面对

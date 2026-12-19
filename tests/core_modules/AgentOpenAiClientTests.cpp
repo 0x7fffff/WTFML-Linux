@@ -739,8 +739,134 @@ void runAgentOpenAiClientTests() {
                   limitsOf(QStringLiteral("context-over")) + QStringLiteral(" / ") +
                   limitsOf(QStringLiteral("output-over-max")));
     }
+    // #389 模型列表要列全：别的形状（`models` 数组、顶层数组）、别的上限字段（`context_length`）、
+    // 接口自己声明的「收不收图片」与显示名，都要读得出来。
+    prepareResponse("200 OK", "application/json",
+        R"({"models":[{"id":"m-a","name":"Model A","context_length":131072,"max_output_tokens":8192,)"
+        R"("architecture":{"modality":"text+image->text","input_modalities":["text","image"]}},)"
+        R"({"id":"m-b","input_modalities":["text"],"capabilities":{"vision":false}},)"
+        R"({"id":"m-c","supports_vision":true},)"
+        R"({"id":"m-d"},{"id":"m-a"}]})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-shapes"), QString());
+        const auto infoOf = [&models](const QString &id) {
+            for (const Agent::ModelInfo &model : models) {
+                if (model.id == id) return model;
+            }
+            return Agent::ModelInfo{};
+        };
+        const Agent::ModelInfo a = infoOf(QStringLiteral("m-a"));
+        const Agent::ModelInfo b = infoOf(QStringLiteral("m-b"));
+        const Agent::ModelInfo c = infoOf(QStringLiteral("m-c"));
+        const Agent::ModelInfo d = infoOf(QStringLiteral("m-d"));
+        check(ok && models.size() == 4 && a.name == QStringLiteral("Model A") &&
+                  a.contextWindow == 131072 && a.maxOutput == 8192,
+              "#389 列模型：`models` 数组、`context_length` 与显示名都读得出来", summary);
+        check(a.supportsImages == std::optional<bool>(true) &&
+                  b.supportsImages == std::optional<bool>(false) &&
+                  c.supportsImages == std::optional<bool>(true) &&
+                  !d.supportsImages.has_value(),
+              "#389 列模型：接口声明的收不收图片逐条带出，没声明的不猜",
+              QStringLiteral("a=%1 b=%2 c=%3 d=%4")
+                  .arg(a.supportsImages.has_value() ? QString::number(int(a.supportsImages.value())) : QStringLiteral("-"),
+                       b.supportsImages.has_value() ? QString::number(int(b.supportsImages.value())) : QStringLiteral("-"),
+                       c.supportsImages.has_value() ? QString::number(int(c.supportsImages.value())) : QStringLiteral("-"),
+                       d.supportsImages.has_value() ? QString::number(int(d.supportsImages.value())) : QStringLiteral("-")));
+    }
+    // #389 分页的网关：跟 `links.next` 把页翻完，只在翻完之后才发一次结果。
+    queuedResponses.append(httpResponse("200 OK", "application/json",
+        R"({"data":[{"id":"page-1"}],"links":{"next":"/v1/models?page=2"}})"));
+    queuedResponses.append(httpResponse("200 OK", "application/json",
+        R"({"data":[{"id":"page-2"}],"links":{"next":null}})"));
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-paged"), QString());
+        check(ok && listedIds(models) == QStringList{QStringLiteral("page-1"), QStringLiteral("page-2")},
+              "#389 列模型：分页的列表翻完再报，条数不丢", summary + QStringLiteral(" / ") + listedIds(models).join(QLatin1Char(',')));
+        check(requestBody.startsWith("GET /v1/models?page=2 HTTP/1.1"),
+              "#389 列模型：下一页按服务端给的相对链接请求", QString::fromLatin1(requestBody.left(40)));
+    }
+    // 跨主机的下一页链接不跟：只认同一个 scheme + host + port。
+    prepareResponse("200 OK", "application/json",
+        R"({"data":[{"id":"only-page"}],"links":{"next":"https://evil.example.com/v1/models?page=2"}})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-foreign-next"), QString());
+        check(ok && listedIds(models) == QStringList{QStringLiteral("only-page")} &&
+                  summary.contains(QStringLiteral("未能全部列出")),
+              "#389 列模型：下一页链接换了主机就不跟，并如实说没列全", summary);
+    }
+    queuedResponses.clear();
     QNetworkProxy::setApplicationProxy(previousProxy);
     check(records.isEmpty(), "#207 列模型 GET 不产生聊天用量记录");
+
+    // ---------------------------------------------------------------- #389 图片输入实测
+    // 发一条只带 2×2 像素图的最小请求：2xx = 收；4xx 且错误体明说不收图片 = 不收；其余一律「没测出来」。
+    const auto probe = [&](const QString &id, const QString &key) {
+        bool probedOk = false;
+        bool supported = false;
+        QString summary;
+        QMetaObject::Connection connection = QObject::connect(
+            &client, &AgentModelClient::imageSupportProbed, &loop,
+            [&](const QString &replyId, bool ok, bool value, const QString &text) {
+                if (replyId != id) return;
+                probedOk = ok;
+                supported = value;
+                summary = text;
+                loop.quit();
+            });
+        Agent::ModelRequest probeRequest;
+        probeRequest.requestId = id;
+        probeRequest.baseUrl = request.baseUrl + QStringLiteral("/v1/");
+        probeRequest.model = QStringLiteral("deepseek-flash");
+        probeRequest.apiKey = key;
+        probeRequest.authMode = QStringLiteral("bearer");
+        probeRequest.timeoutSec = 5;
+        requestBody.clear();
+        deadline.start(4000);
+        client.probeImageSupport(probeRequest);
+        loop.exec();
+        QObject::disconnect(connection);
+        return std::make_tuple(probedOk, supported, summary);
+    };
+    prepareResponse("200 OK", "application/json",
+        R"({"choices":[{"message":{"role":"assistant","content":"OK"}}]})");
+    {
+        [[maybe_unused]] const auto [ok, supported, summary] = probe(QStringLiteral("probe-ok"), QStringLiteral("sk-probe"));
+        const QJsonObject sent = payload(requestBody);
+        const QJsonArray content = sent.value(QStringLiteral("messages")).toArray().at(0).toObject()
+                                       .value(QStringLiteral("content")).toArray();
+        check(ok && supported && sent.value(QStringLiteral("stream")).toBool() == false &&
+                  content.size() == 2 &&
+                  content.at(1).toObject().value(QStringLiteral("image_url")).toObject()
+                          .value(QStringLiteral("url")).toString().startsWith(QStringLiteral("data:image/png;base64,")),
+              "#389 图片实测：接口收下图片就算支持，请求里确实带了一张图", summary);
+        check(requestBody.startsWith("POST /v1/chat/completions HTTP/1.1") &&
+                  requestBody.contains("Authorization: Bearer sk-probe"),
+              "#389 图片实测：走 chat/completions 并带认证头", QString::fromLatin1(requestBody.left(40)));
+    }
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"The model deepseek-v4-pro does not support image inputs."}})");
+    {
+        [[maybe_unused]] const auto [ok, supported, summary] = probe(QStringLiteral("probe-refused"), QString());
+        check(ok && !supported && summary.contains(QStringLiteral("does not support image inputs")),
+              "#389 图片实测：4xx 且明说不收图片 = 不支持", summary);
+    }
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"Invalid parameter: 'max_tokens' is not supported."}})");
+    {
+        [[maybe_unused]] const auto [ok, supported, summary] = probe(QStringLiteral("probe-unrelated"), QString());
+        check(!ok, "#389 图片实测：与图片无关的 4xx 不算「不支持」，按没测出来处理", summary);
+    }
+    prepareResponse("401 Unauthorized", "application/json", R"({"error":{"message":"bad key"}})");
+    {
+        [[maybe_unused]] const auto [ok, supported, summary] = probe(QStringLiteral("probe-401"), QString());
+        check(!ok && summary.contains(QStringLiteral("401")), "#389 图片实测：401 按没测出来并写明原因", summary);
+    }
+    prepareResponse("429 Too Many Requests", "application/json", R"({"error":{"message":"slow down"}})");
+    {
+        [[maybe_unused]] const auto [ok, supported, summary] = probe(QStringLiteral("probe-429"), QString());
+        check(!ok && summary.contains(QStringLiteral("429")), "#389 图片实测：429 按没测出来并写明原因", summary);
+    }
+    check(records.isEmpty(), "#389 图片实测不产生聊天用量记录");
 
     // ---------------------------------------------------------------- #207 R16 客户端路径
     // 评审要求：纯函数之外还要覆盖客户端。开关关闭时日志里没有 prefix-diff；

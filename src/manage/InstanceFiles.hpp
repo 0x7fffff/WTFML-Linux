@@ -448,8 +448,8 @@ bool isUnfinishedNamedInstall(const QString &id);
 /// 实例改名之后，把"按目录名认人"的缓存格子搬到新名字底下
 /// （`<每个根>/<oldId>` → `<每个根>/<newId>`）。
 ///
-/// 为什么要有：配置备份（`cache/config-backups/<id>/…`）、资源包备份
-/// （`cache/resource-pack-backups/<id>`）这些格子的名字都由实例目录名派生。不改名之前
+/// 为什么要有：配置备份（`versions/.wtfml/cache/config-backups/<id>/…`）、资源包备份
+/// （`versions/.wtfml/cache/resource-pack-backups/<id>`）这些格子的名字都由实例目录名派生。不改名之前
 /// 一切正常，改名之后**新名字查不到那些备份、清理也够不着它们** —— 用户看到的是
 /// "改了个名，我的配置回退记录全没了"，而磁盘上其实还在，只是没人再按那个名字去找。
 ///

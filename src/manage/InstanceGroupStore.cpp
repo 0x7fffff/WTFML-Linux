@@ -1,6 +1,6 @@
 /**
  * @file InstanceGroupStore.cpp
- * @brief 实现实例分组读写（数据目录/wtfml.folders）。
+ * @brief 实现实例分组与收藏读写（<exe>/WTFML/wtfml.folders）。
  * @note 文件格式、键名和容错规则见 .hpp。
  */
 
@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -133,7 +134,7 @@ QString InstanceGroupStore::ungroupedMarker() {
 bool InstanceGroupStore::seedDefaultGroups(QString *errorOut) {
     ensureLoaded();
 
-    // 文件在 = 这一份 .minecraft 已经分过组了（哪怕里面一个组都没有 —— 用户把默认那六个
+    // 文件在 = 启动器已经分过组了（哪怕里面一个组都没有 —— 用户把默认那六个
     // 全删光了），一个字节都不写。理由见 .hpp 里那段 NOTE。
     if (QFile::exists(AppPaths::instanceGroupFilePath())) {
         return true;
@@ -160,17 +161,16 @@ bool InstanceGroupStore::isAssigned(const QString &instanceKey) const {
 }
 
 void InstanceGroupStore::ensureLoaded() const {
-    const QString dir = AppPaths::minecraftDir();
-    if (m_loadedFor == dir) {
+    const QString path = AppPaths::instanceGroupFilePath();
+    if (m_loadedFor == path) {
         return;
     }
     // 先认下"这一份我已经看过了"，后面无论哪条失败路径返回，都不会每调一次访问器
     // 就重读一遍盘（读不懂的文件尤其要防这个 —— 那是每次访问都失败一次的写法）。
-    m_loadedFor = dir;
+    m_loadedFor = path;
     m_root = QJsonObject();
     m_unreadableReason.clear();
 
-    const QString path = AppPaths::instanceGroupFilePath();
     QFile file(path);
     if (!file.exists()) {
         // 常态：还没分过组。不是异常，也别打日志。
@@ -553,7 +553,7 @@ bool InstanceGroupStore::pinInstance(const QString &instanceKey, QString *errorO
 
     const QString pinnedGroup = pinnedGroupId();
     if (pinnedGroup.isEmpty()) {
-        // 这一份 .minecraft 里没有置顶组 ⇒ 调用方本来就不该走到这儿（界面上那一格压根
+        // 当前分组账本里没有置顶组 ⇒ 调用方本来就不该走到这儿（界面上那一格压根
         // 没画）。不写盘、也不给一句"失败"—— 它没失败，只是这件事此刻没有去处
         // （和 setGroupExpanded() 那几条空操作同一条规矩：没发生的事不留痕迹）。
         return true;
@@ -853,8 +853,9 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     const QString path = AppPaths::instanceGroupFilePath();
     QString lockProblem;
     if (!WriteDirectoryGuard::acquire(path, &lockProblem)) return fail(lockProblem);
-    if (!QDir().mkpath(AppPaths::minecraftDir())) {
-        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(AppPaths::minecraftDir())));
+    const QString parent = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(parent)));
     }
 
     // QSaveFile：先写同目录的临时文件、commit() 时才改名覆盖。断电或崩溃只会留下

@@ -163,6 +163,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentRepairCases.cpp
     ${REPO_ROOT}/src/agent/AgentRepairCases.hpp
     ${REPO_ROOT}/assets/agent/agent.qrc
+    # 用户协议正文（两份 .txt）；`UserAgreement.cpp` 里的 Q_INIT_RESOURCE(legal) 负责静态库场景的初始化。
+    ${REPO_ROOT}/assets/legal/legal.qrc
     ${REPO_ROOT}/src/agent/AgentWinPath.cpp
     ${REPO_ROOT}/src/agent/AgentWinPath.hpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
@@ -186,6 +188,11 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
+    # #389：用户显式附加的图片与文本（存储、预检）。
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentStore.hpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.cpp
+    ${REPO_ROOT}/src/agent/AgentAttachmentPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.hpp
     ${REPO_ROOT}/src/agent/AgentInstanceLock.cpp
@@ -304,6 +311,9 @@ set(PROJECT_SOURCES
     # 一片 undefined reference。
     ${REPO_ROOT}/src/util/DownloadDiagnostics.cpp
     ${REPO_ROOT}/src/util/DownloadDiagnostics.hpp
+    # 「设置 → 关于 → 用户协议」的正文（运行时资源）。
+    ${REPO_ROOT}/src/util/UserAgreement.cpp
+    ${REPO_ROOT}/src/util/UserAgreement.hpp
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/launcher/LauncherManager.hpp
     ${REPO_ROOT}/src/launcher/LibraryRules.hpp

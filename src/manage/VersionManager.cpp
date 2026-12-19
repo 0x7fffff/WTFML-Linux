@@ -84,7 +84,13 @@
 using namespace VersionManagerInternals;
 
 QJsonObject VersionManager::downloadContinuation() const {
-    if (!m_ownBatchOpen || m_resourceDownload.running) return {};
+    if (!m_ownBatchOpen) return {};
+    if (m_resourceDownload.running) {
+        if (m_resourceDownload.continuation.isEmpty()) return {};
+        QJsonObject intent = m_resourceDownload.continuation;
+        intent.insert(QStringLiteral("root"), AppPaths::minecraftDir());
+        return intent;
+    }
     QJsonObject intent{{"root", AppPaths::minecraftDir()}};
     if (m_modpackInstall.active()) {
         intent.insert("kind", "modpack");
@@ -754,7 +760,7 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
 
     /// 这一发没成时那句话（**必须给出一条用户自己能走的路**：镜像是别人的服务）。
     const auto failureText = [hasKey](const HttpClient::Reply &reply) {
-        const QString hint = curseForgeKeyHint(hasKey);
+        const QString hint = ModpackImport::curseForgeKeyHint(hasKey);
         if (!reply.networkError.isEmpty()) {
             return tr("向 CurseForge 请求文件清单时连接失败：%1\n\n%2").arg(reply.networkError, hint);
         }
@@ -1274,7 +1280,8 @@ VersionIntegrity::Report VersionManager::checkInstanceIntegrity(const QString &v
 
 bool VersionManager::downloadResourceFiles(const QString &destinationDir,
                                            const QString &busyInstanceId, const QString &label,
-                                           const QList<ResourceFile> &files, bool preserveExisting) {
+                                           const QList<ResourceFile> &files, bool preserveExisting,
+                                           const QJsonObject &continuation) {
     // 下面这几道早退**必须在 beginBatch() 之前**（理由见 downloadVersion() 顶部那段 NOTE：
     // beginBatch() 与 endBatch() 之间提前 return，m_batchOpen 就永远是 true）。
     // 每一道都要发终态信号 —— 界面那边点一下就在等一个结果，不发就等于"点了没反应"。
@@ -1357,6 +1364,7 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     m_resourceDownload.running = true;
     m_resourceDownload.preserveExisting = preserveExisting;
     m_resourceDownload.label = label;
+    m_resourceDownload.continuation = continuation;
     m_resourceDownload.targetPaths = targetPaths;
     downloadManager->setAllowOverwrite(!preserveExisting);
 

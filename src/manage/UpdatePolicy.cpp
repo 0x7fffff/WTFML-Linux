@@ -158,7 +158,7 @@ QString storeKey(const QString &instanceDir, const QString &absolutePath) {
 }
 
 QString storePath() {
-    return AppPaths::minecraftDir() + QStringLiteral("/wtfml.updates");
+    return AppPaths::updatePolicyFilePath();
 }
 
 QString formatTag() { return QStringLiteral("wtfml-updates"); }

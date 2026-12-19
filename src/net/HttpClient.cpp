@@ -6,6 +6,7 @@
 #include "HttpClient.hpp"
 #include "RequestBudget.hpp"
 
+#include <QDateTime>
 #include <QEventLoop>
 #include <QElapsedTimer>
 #include <QPointer>
@@ -13,7 +14,34 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QThread>
 #include <QTimer>
+
+#include <algorithm>
+
+namespace {
+QByteArray headerValue(const QList<QPair<QByteArray, QByteArray>> &headers,
+                       const char *name) {
+    const QByteArray wanted(name);
+    for (const auto &header : headers) {
+        if (header.first.trimmed().compare(wanted, Qt::CaseInsensitive) == 0) {
+            return header.second.trimmed();
+        }
+    }
+    return QByteArray();
+}
+
+bool transientHttpReply(const HttpClient::Reply &reply) {
+    // 取消及传输超时停在当前尝试。HTTP 408/504 仍按服务端状态码处理。
+    if (reply.errorCode == QNetworkReply::OperationCanceledError ||
+        (reply.status < 400 && reply.errorCode == QNetworkReply::TimeoutError)) {
+        return false;
+    }
+    if (HttpClient::transientError(reply.errorCode, reply.status)) return true;
+    return reply.errorCode == QNetworkReply::SslHandshakeFailedError &&
+           HttpClient::sslHandshakeTransient(reply.networkError.toUtf8());
+}
+} // namespace
 
 HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
                                    const QByteArray &body, const QByteArray &contentType,
@@ -42,6 +70,10 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
         return result;
     }
     QNetworkRequest request{url};
+    // 凭据/API Key 只允许留在原源；跨源重定向由 Qt 直接拒绝，避免把 Authorization、
+    // x-api-key 和 POST 正文（密码、refresh_token、device_code）转发到另一台主机。
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
     if (!contentType.isEmpty()) {
         request.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromLatin1(contentType));
     }
@@ -120,12 +152,46 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     // 原始响应头。第三方认证（`X-Authlib-Injector-API-Location`）要按头做发现，
     // 而这里原本只有状态码和正文 —— 加这一行比在别处再写一套 GET 省一份超时与预算的重复。
     result.headers = reply->rawHeaderPairs();
+    result.errorCode = int(reply->error());
+    const bool incomplete = result.status >= 200 && result.status < 300 && !result.ok();
+    if (incomplete) result.raw.clear();
     if (format == ResponseFormat::Json) result.json = QJsonDocument::fromJson(result.raw).object();
-    // 拿到 HTTP 响应（哪怕 4xx/5xx）就不算网络错误，只看有没有状态码
-    if (result.status <= 0) {
+    // 保留 HTTP 失败响应的正文。成功状态也可能在正文收完前断开。
+    if (result.status <= 0 || incomplete) {
         result.networkError = reply->errorString();
     }
     reply->deleteLater();
+    return result;
+}
+
+HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const QUrl &url,
+                                          Verb verb, const QByteArray &body,
+                                          const QByteArray &contentType, const QByteArray &bearer,
+                                          int timeoutMs,
+                                          const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
+                                          int maxBodyBytes, ResponseFormat format,
+                                          int maxAttempts) {
+    Reply result;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const int attempts = qMax(1, maxAttempts);
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        const int remaining = timeoutMs > 0 ? timeoutMs - int(elapsed.elapsed()) : timeoutMs;
+        if (timeoutMs > 0 && remaining <= 0) {
+            if (result.networkError.isEmpty()) {
+                result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+            }
+            return result;
+        }
+        result = send(manager, url, verb, body, contentType, bearer, remaining, extraHeaders,
+                      maxBodyBytes, format);
+        if (result.ok() || attempt + 1 >= attempts) return result;
+        if (result.status == kStatusTooManyRequests || !transientHttpReply(result)) return result;
+        const int delay = retryDelayMs(attempt, headerValue(result.headers, "Retry-After"));
+        if (delay < 0) return result;
+        if (timeoutMs > 0 && timeoutMs - int(elapsed.elapsed()) <= delay + 100) return result;
+        QThread::msleep(static_cast<unsigned long>(delay));
+    }
     return result;
 }
 

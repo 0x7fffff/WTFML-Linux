@@ -106,9 +106,10 @@ inline bool acquire(const QString &root, QString *problem = nullptr) {
         if (problem) {
             *problem = lock->error() == QLockFile::LockFailedError
                 ? QCoreApplication::translate("DirectorySessionLock",
-                                              "此数据目录已被另一个启动器占用，请先关闭该窗口。\n%1\n\n"
-                                              "如确认没有其他启动器在运行（上次为崩溃或强制结束），"
-                                              "请删除此文件后重试：\n%2")
+                                              "此数据目录已被另一个启动器占用。\n%1\n\n"
+                                              "找不到启动器窗口时，请在任务栏右下角的系统托盘（含隐藏图标）"
+                                              "找到 WTFML，右键选择「打开完整界面」。\n\n"
+                                              "若确认启动器已退出，且上次因崩溃或强制结束留下了锁文件，可删除此文件后重试：\n%2")
                       .arg(QDir::toNativeSeparators(root), QDir::toNativeSeparators(lockPath))
                 : QCoreApplication::translate("DirectorySessionLock", "无法取得数据目录的安全锁，未继续操作。\n%1\n\n"
                                  "锁文件：%2")

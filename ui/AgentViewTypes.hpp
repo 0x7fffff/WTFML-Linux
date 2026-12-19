@@ -10,11 +10,33 @@
 #pragma once
 
 #include <QDateTime>
+#include <QImage>
+#include <QList>
 #include <QString>
+
+#include <optional>
 
 namespace AgentView {
 
 enum class MessageStatus { Complete, Streaming, Interrupted, Error, ToolPending, AwaitingApproval };
+
+/// 输入框里还没发的附件（#389）。`image` 与 `text` 只有一个有值。
+struct PendingAttachment {
+    QString name;
+    QImage image;
+    QString text;
+    /// 来自磁盘时才有：预检按它判凭据形态与数据目录内路径；落盘副本不留这个路径。
+    QString sourcePath;
+
+    bool isText() const { return !text.isEmpty() || image.isNull(); }
+};
+
+/// 消息气泡下的附件小卡。文本附件没有缩略图。
+struct AttachmentChip {
+    QString name;
+    QImage thumb;
+    QString detail;
+};
 
 struct Message {
     QString id;
@@ -25,6 +47,7 @@ struct Message {
     QString reasoning;
     MessageStatus status = MessageStatus::Complete;
     QString errorText;
+    QList<AttachmentChip> attachments;
 };
 
 struct SessionMeta {
@@ -69,13 +92,17 @@ struct InstanceOption {
     bool server = false;
 };
 
-/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的上限（0 = 没给）。
+/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的能力与上限（0 = 没给）。
 struct ModelInfo {
     QString id;
     /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。
     int contextWindow = 0;
     /// 单次输出上限（token）；0 = 服务端没给。
     int maxOutput = 0;
+    /// 服务端给的显示名；空 = 直接用 id。
+    QString name;
+    /// 服务端自己声明的「收不收图片」；`nullopt` = 没声明，发送前要去实测。
+    std::optional<bool> supportsImages;
 };
 
 /// 设置页收集的 provider 字段（非密）。密钥永远单独走 AgentSecretEdit。
@@ -101,6 +128,8 @@ struct ProviderDraft {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
+    /// 图片输入：auto / yes / no（#389）。
+    QString imageInput = QStringLiteral("auto");
 };
 
 /// Cancelled：用户在确认卡上点了「取消」，没执行、不算失败。

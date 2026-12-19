@@ -265,7 +265,7 @@ Plan plan(int armorMaterial, int part, int patternIndex, int trimMaterial, int p
 
     // 一句话把"从哪来"和"再要一枚拿什么换"说完 —— 这两样是用户看这页真正要查的。
     // 模板本身和那七颗钻石不必写：前者就是这一枚，后者谁都备得住。
-    result.notes.append(QCoreApplication::translate("ArmorTrim", "此%1来源：%2；复制需%3。")
+    result.notes.append(QCoreApplication::translate("ArmorTrim", "%1来自%2；复制需%3。")
                             .arg(templateName, pattern.source, pattern.duplicate));
     if (pattern.since != QStringLiteral("1.20")) {
         result.notes.append(QCoreApplication::translate("ArmorTrim", "%1自 Java 版 %2 起可用。")

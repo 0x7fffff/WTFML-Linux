@@ -80,9 +80,9 @@ void MainWindow::startQuickPlayNow(const QString &versionId, const QuickPlay::Ta
     // 用户回到实例设置页点了「加入世界」）。这一发不能排进 `m_pendingQuickPlay` ——
     // 正在走的那一趟在开头就把待办取走了，这里排上的会一直留到**下一次**用户自己点
     // 「启动」时才被消费：游戏莫名其妙地进了一个他早就忘了的世界。直接丢掉并说一句。
-    if (m_launchController->isStarting()) {
+    if (m_launchController->launchInProgress()) {
         InlineMessage::warning(m_ui->overlay(), tr("正在启动"),
-                               tr("启动流程正在进行中（校验凭据与运行时），请稍候。"));
+                               tr("启动任务正在进行中，请稍候。"));
         return;
     }
     QComboBox *combo = m_ui->getInstalledVersionCombo();
@@ -161,7 +161,7 @@ StartupDiagnosis::Inputs MainWindow::startupDiagnosisInputs(const QString &versi
     inputs.versionDir = AppPaths::versionDir(versionId);
     inputs.librariesDir = AppPaths::libraryDir();
     inputs.runtimeVersionJson = m_versionManager->runtimeVersionJson(versionId);
-    inputs.logPath = AppPaths::minecraftDir() + QStringLiteral("/logs/wtfml.log");
+    inputs.logPath = AppPaths::launcherLogPath();
     // 游戏以 `--gameDir versions/<id>` 启动，崩溃报告在实例目录里；数据根那一份是兜底。
     const QString instanceCrash = AppPaths::versionDir(versionId) + QStringLiteral("/crash-reports");
     inputs.crashDir = QFileInfo(instanceCrash).isDir() ? instanceCrash

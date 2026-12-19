@@ -10,7 +10,7 @@
 #include "InstanceSettingsDialog.hpp"
 #include "InputSizing.hpp"
 #include "ResourcePackPage.hpp"
-#include "WheelSafeComboBox.hpp"
+#include "JavaRuntimeCombo.hpp"
 
 #include "Animations.hpp"
 #include "AutoHeight.hpp"
@@ -51,7 +51,6 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
-#include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QToolButton>
@@ -93,19 +92,6 @@ constexpr int kAppendJvmArgsHeight = 76;
 
 using namespace InstanceSettingsDialogInternals;
 
-namespace {
-class JavaRuntimeChoiceDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-protected:
-    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
-        QStyledItemDelegate::initStyleOption(option, index);
-        option->text = index.data(Qt::UserRole).toString();
-    }
-};
-}
-
 /// 「启动」那一栏（Java 路径 / 内存 / 窗口 / 高级选项 / 两颗按钮）。
 void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const QStringList &appendJvmArgs,
                                              bool warnJavaMismatch,
@@ -127,16 +113,10 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
                                        tr("留空时使用全局 Java。"));
         row += 2;
         auto *choiceRow = choiceRowOf(javaPathField());
-        m_javaRuntimeCombo = new WheelSafeComboBox(cell);
+        m_javaRuntimeCombo = JavaRuntimeCombo::create(cell);
         m_javaRuntimeCombo->setObjectName(javaRuntimeComboName());
-        m_javaRuntimeCombo->setEditable(true);
-        m_javaRuntimeCombo->setInsertPolicy(QComboBox::NoInsert);
         m_javaRuntimeCombo->setAccessibleName(tr("选择本机 Java"));
         m_javaRuntimeCombo->setToolTip(tr("正在检测 Java…"));
-        m_javaRuntimeCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        m_javaRuntimeCombo->setItemDelegate(new JavaRuntimeChoiceDelegate(m_javaRuntimeCombo));
-        m_javaRuntimeCombo->view()->setTextElideMode(Qt::ElideMiddle);
-        InputSizing::longValue(m_javaRuntimeCombo, "java.exe 路径：深度不定");  // i18n-ignore
         m_javaPathEdit = m_javaRuntimeCombo->lineEdit();
         m_javaPathEdit->setObjectName(javaPathEditName());
         InputSizing::longValue(m_javaPathEdit, "java.exe 路径：深度不定");  // i18n-ignore
@@ -542,18 +522,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
 
 void InstanceSettingsDialog::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
     if (!m_javaRuntimeCombo) return;
-    const QString pathBeforeScan = m_javaPathEdit->text();
-    const QSignalBlocker block(m_javaRuntimeCombo);
-    m_javaRuntimeCombo->clear();
-    for (auto it = choices.cbegin(); it != choices.cend(); ++it) {
-        for (const QString &path : it.value()) {
-            const QString display = QDir::toNativeSeparators(path);
-            m_javaRuntimeCombo->addItem(path, QStringLiteral("Java %1 · %2").arg(it.key()).arg(display));
-            m_javaRuntimeCombo->setItemData(m_javaRuntimeCombo->count() - 1, display, Qt::ToolTipRole);
-        }
-    }
-    m_javaRuntimeCombo->setCurrentIndex(m_javaRuntimeCombo->findText(pathBeforeScan));
-    m_javaRuntimeCombo->setEditText(pathBeforeScan);
+    JavaRuntimeCombo::fill(m_javaRuntimeCombo, choices);
     m_javaRuntimeCombo->setToolTip(m_javaRuntimeCombo->count() > 0 ? tr("选择本机 Java") : tr("未检测到本机 Java"));
 }
 

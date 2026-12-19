@@ -25,7 +25,7 @@ QJsonObject serverUiEvidence(const QString &root, const ServerInstall::Request &
 QJsonObject serverWizardInstall(const QString &root, bool checkpoint, bool client, bool resumeOnly, const QString &java);
 int main(int argc, char **argv) {
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication app(argc, argv); app.setOrganizationName("WTFML-server-acceptance"); app.setApplicationName("isolated");
+    QApplication app(argc, argv); app.setProperty("wtfml.testLegacyLauncherPaths", true); app.setOrganizationName("WTFML-server-acceptance"); app.setApplicationName("isolated");
     QCommandLineParser parser; parser.addHelpOption();
     parser.addOptions({{"root", "New isolated root", "root"}, {"java", "Java executable", "java"},
         {"flavor", "vanilla/fabric/forge", "flavor"}, {"accept-eula", "Explicitly authorized test EULA acceptance"},

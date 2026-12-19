@@ -8,9 +8,13 @@
 #include <windows.h>   // 必须在 Qt 头之前
 #include <dwmapi.h>
 
+#include <QCoreApplication>
 #include <QGuiApplication>
+#include <QStringList>
 #include <QWidget>
 #include <QWindow>
+
+#include "WindowChrome.hpp"
 
 namespace {
 bool realPlatform() { return QGuiApplication::platformName() == QLatin1String("windows"); }
@@ -87,3 +91,70 @@ int chromeNativeMouseReachesWindow(QWidget *window, const QPoint &local) {
 int chromeHtCaption() { return HTCAPTION; }
 int chromeHtTop() { return HTTOP; }
 int chromeHtClient() { return HTCLIENT; }
+
+bool chromeNativeIconicMessagesGuarded(WindowChrome *chrome, QString *detail) {
+    if (!realPlatform() || chrome == nullptr) return false;
+    QWidget probe;
+    probe.setAttribute(Qt::WA_ShowWithoutActivating, true);
+    probe.setMinimumSize(900, 590);
+    probe.setGeometry(-20000, 200, 1100, 760);
+    probe.show();
+    QCoreApplication::processEvents();
+    probe.showMinimized();
+    QCoreApplication::processEvents();
+    const HWND hwnd = hwndOf(&probe);
+    if (hwnd == nullptr || !IsIconic(hwnd)) {
+        if (detail != nullptr) *detail = QStringLiteral("临时窗口没有进入最小化");
+        return false;
+    }
+
+    qintptr result = 0;
+    const auto send = [&](UINT message, WPARAM wParam, LPARAM lParam, MSG *out = nullptr) {
+        MSG msg{};
+        msg.hwnd = hwnd;
+        msg.message = message;
+        msg.wParam = wParam;
+        msg.lParam = lParam;
+        const bool handled = chrome->handleNativeEvent(&msg, &result);
+        if (out != nullptr) *out = msg;
+        return handled;
+    };
+
+    QStringList problems;
+    const bool moveConsumed = send(WM_MOVE, 0, MAKELPARAM(-32000, -32045));
+    const bool restoredConsumed = send(WM_SIZE, SIZE_RESTORED, MAKELPARAM(0, 45));
+    const bool minimizedPassed = !send(WM_SIZE, SIZE_MINIMIZED, MAKELPARAM(0, 45));
+    if (!moveConsumed) problems << QStringLiteral("WM_MOVE 未消费");
+    if (!restoredConsumed) problems << QStringLiteral("SIZE_RESTORED 未消费");
+    if (!minimizedPassed) problems << QStringLiteral("SIZE_MINIMIZED 被误吞");
+
+    RECT sentinel{-32000, -32000, -32000 + 1372, -32000 + 896};
+    MSG dpi{};
+    const bool dpiHandled = send(WM_DPICHANGED, MAKEWPARAM(96, 96), reinterpret_cast<LPARAM>(&sentinel), &dpi);
+    const RECT *rewritten = reinterpret_cast<const RECT *>(dpi.lParam);
+    const bool dpiSanitized = rewritten != nullptr && MonitorFromRect(rewritten, MONITOR_DEFAULTTONULL) != nullptr &&
+                              (rewritten->left != -32000 || rewritten->top != -32000) &&
+                              rewritten->right > rewritten->left && rewritten->bottom > rewritten->top;
+    if (dpiHandled) problems << QStringLiteral("WM_DPICHANGED 被误吞");
+    if (!dpiSanitized) problems << QStringLiteral("WM_DPICHANGED 建议矩形未夹回显示器");
+
+    RECT valid{100, 100, 1700, 1300};
+    MSG validMsg{};
+    validMsg.hwnd = hwnd;
+    validMsg.message = WM_DPICHANGED;
+    validMsg.wParam = MAKEWPARAM(96, 96);
+    validMsg.lParam = reinterpret_cast<LPARAM>(&valid);
+    chrome->handleNativeEvent(&validMsg, &result);
+    const RECT *kept = reinterpret_cast<const RECT *>(validMsg.lParam);
+    const bool validKept = kept != nullptr && kept->left == 100 && kept->top == 100 &&
+                           kept->right == 1700 && kept->bottom == 1300;
+    if (!validKept) problems << QStringLiteral("合法的 WM_DPICHANGED 建议矩形被改动");
+
+    if (detail != nullptr) {
+        *detail = problems.isEmpty()
+                      ? QStringLiteral("move=1 restored=1 minimized=0 dpi夹回=%1")
+                            .arg(dpiSanitized ? QStringLiteral("1") : QStringLiteral("0"))
+                      : problems.join(QStringLiteral("；"));
+    }
+    return problems.isEmpty();
+}

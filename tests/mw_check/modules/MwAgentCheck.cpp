@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
+#include "AgentComposer.hpp"
 #include "AgentMcpPage.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentPage.hpp"
@@ -24,6 +25,7 @@
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSettings.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -54,6 +56,7 @@
 #include <QDialog>
 #include <QComboBox>
 #include <QHostAddress>
+#include <QImage>
 #include <QTcpSocket>
 #include <QTcpServer>
 #include <QLabel>
@@ -196,6 +199,10 @@ public:
     }
     // 列模型只记下请求，回包由用例手动发（好测「只认最新一次请求」）。
     void listModels(const Agent::ModelRequest &request) override { listRequests.append(request); }
+    // 图片输入实测同理：只记请求，回包由用例手动发（好测「实测回来才决定发不发」）。
+    void probeImageSupport(const Agent::ModelRequest &request) override {
+        probeRequests.append(request);
+    }
 
     int starts = 0;
     int toolRounds = 0;
@@ -209,6 +216,7 @@ public:
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
     QList<Agent::ModelRequest> listRequests;
+    QList<Agent::ModelRequest> probeRequests;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 3000) {
@@ -3584,6 +3592,171 @@ int MwAgentChecks(QApplication &app) {
             }
             states.remove(id, nullptr);
         }
+    }
+
+    // ---------- #389：附件预检、落盘与删除 ----------
+    {
+        if (OverlayHost *open = currentOverlay()) open->closeOverlay();
+        controller->setStrictEgressForTest(false);
+        QImage sample(320, 240, QImage::Format_RGB32);
+        sample.fill(QColor(30, 140, 90));
+        AgentView::PendingAttachment image;
+        image.name = QStringLiteral("截图.png");
+        image.image = sample;
+
+        AgentProviderProfile blocked = profile;
+        blocked.imageInput = QStringLiteral("no");
+        controller->applyProfileForTest(blocked, secret);
+        page->composer()->setPlainText(QStringLiteral("带图的一句"));
+        const int blockedStarts = fake.starts;
+        PromptAnswerer blockedAnswerer({0});
+        blockedAnswerer.start();
+        controller->sendForTest(QStringLiteral("带图的一句"), {image});
+        blockedAnswerer.stop();
+        check(fake.starts == blockedStarts && blockedAnswerer.answered.size() == 1 &&
+                  blockedAnswerer.answered.constFirst().title == QStringLiteral("附件不能发送"),
+              "#389 附件：模型不支持图片时拦下并弹窗",
+              QString::number(blockedAnswerer.answered.size()));
+        check(page->composer()->toPlainText() == QStringLiteral("带图的一句"),
+              "#389 附件：拦下后输入框内容还在");
+
+        AgentProviderProfile allowed = profile;
+        allowed.imageInput = QStringLiteral("yes");
+        allowed.deployment = QStringLiteral("local");
+        allowed.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
+        controller->applyProfileForTest(allowed, secret);
+        const int allowStarts = fake.starts;
+        controller->sendForTest(QStringLiteral("看这张图"), {image});
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == allowStarts + 1,
+              "#389 附件：本地部署 + 声明支持时发出请求", QString::number(fake.starts));
+        {
+            const QJsonArray built = AgentProviderAdapters::buildMessages(
+                allowed, fake.lastRequest.messages, fake.lastRequest.systemPrompt);
+            QJsonObject userJson;
+            for (const QJsonValue &value : built) {
+                const QJsonObject object = value.toObject();
+                if (object.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                    userJson = object;
+                }
+            }
+            const QJsonArray content = userJson.value(QStringLiteral("content")).toArray();
+            check(content.size() == 2 &&
+                      content.at(0).toObject().value(QStringLiteral("type")) ==
+                          QLatin1String("text") &&
+                      content.at(1).toObject().value(QStringLiteral("image_url")).toObject()
+                              .value(QStringLiteral("url")).toString()
+                              .startsWith(QStringLiteral("data:image/")),
+                  "#389 附件：图片以 content-parts 发出");
+        }
+        const QString imageSession = controller->currentSessionId();
+        const QString attachmentDir = AgentPaths::attachmentDir(imageSession);
+        check(QDir(attachmentDir).entryList(QDir::Files).size() == 1,
+              "#389 附件：发送后落盘一份",
+              QDir(attachmentDir).entryList(QDir::Files).join(QLatin1Char(',')));
+
+        AgentView::PendingAttachment text;
+        text.name = QStringLiteral("pasted-text-1.txt");
+        text.text = QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('c'));
+        page->composer()->clear();
+        const int textStarts = fake.starts;
+        controller->sendForTest(QString(), {text});
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == textStarts + 1,
+              "#389 附件：只带附件也能发出", QString::number(fake.starts));
+        {
+            const QJsonArray built = AgentProviderAdapters::buildMessages(
+                allowed, fake.lastRequest.messages, fake.lastRequest.systemPrompt);
+            QJsonObject userJson;
+            for (const QJsonValue &value : built) {
+                const QJsonObject object = value.toObject();
+                if (object.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                    userJson = object;
+                }
+            }
+            const QJsonValue content = userJson.value(QStringLiteral("content"));
+            check(content.isString() &&
+                      content.toString().contains(QStringLiteral("[Attached file: pasted-text-1.txt")) &&
+                      content.toString().contains(QStringLiteral("ccc")),
+                  "#389 附件：只带文本附件时 content 仍是字符串");
+        }
+
+        check(controller->deleteSessionForTest(imageSession) && !QDir(attachmentDir).exists(),
+              "#389 附件：删会话后附件目录没了");
+
+        // 「自动」档：先向接口实测这个模型收不收图片，实测回来才决定发不发（#389）。
+        // 内置目录的标记不参与判定 —— deepseek-flash 就是被旧标记拦错的。
+        AgentProviderProfile automatic = profile;
+        automatic.imageInput = QStringLiteral("auto");
+        automatic.deployment = QStringLiteral("local");
+        automatic.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
+        controller->applyProfileForTest(automatic, secret);
+        const int autoStarts = fake.starts;
+        const int probesBefore = fake.probeRequests.size();
+        controller->sendForTest(QStringLiteral("自动判定的一句"), {image});
+        check(fake.starts == autoStarts && fake.probeRequests.size() == probesBefore + 1 &&
+                  fake.probeRequests.constLast().model == automatic.model,
+              "#389 附件：自动档先实测，不直接发也不直接拦",
+              QString::number(fake.probeRequests.size() - probesBefore));
+        {
+            PromptAnswerer refused({0});
+            refused.start();
+            emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, true, false,
+                                         QStringLiteral("该模型不收图片"));
+            refused.stop();
+            check(fake.starts == autoStarts && refused.answered.size() == 1 &&
+                      refused.answered.constFirst().title == QStringLiteral("附件不能发送"),
+                  "#389 附件：实测说不收图片就拦下并弹窗",
+                  QString::number(refused.answered.size()));
+        }
+        {
+            // 结论记下来了：同一个模型再发带图的消息不重复实测，直接按结论拦。
+            const int probesNow = fake.probeRequests.size();
+            PromptAnswerer again({0});
+            again.start();
+            controller->sendForTest(QStringLiteral("再来一次"), {image});
+            again.stop();
+            check(fake.probeRequests.size() == probesNow && fake.starts == autoStarts,
+                  "#389 附件：已有结论时不再重复实测",
+                  QString::number(fake.probeRequests.size() - probesNow));
+        }
+        {
+            // 换一个模型：重新实测；这次说支持 → 真发出去。
+            AgentProviderProfile supported = automatic;
+            supported.model = QStringLiteral("fake-model-vision");
+            controller->applyProfileForTest(supported, secret);
+            const int probesNow = fake.probeRequests.size();
+            controller->sendForTest(QStringLiteral("看这张图"), {image});
+            check(fake.probeRequests.size() == probesNow + 1 && fake.starts == autoStarts,
+                  "#389 附件：换模型后重新实测",
+                  QString::number(fake.probeRequests.size() - probesNow));
+            emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, true, true,
+                                         QString());
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                      fake.starts == autoStarts + 1,
+                  "#389 附件：实测说支持就发出去", QString::number(fake.starts - autoStarts));
+        }
+        {
+            // 实测没测出结论（认证失败 / 限流 / 网络）：拦下并写清原因，附件留在输入框。
+            AgentProviderProfile unknown = automatic;
+            unknown.model = QStringLiteral("fake-model-unknown");
+            controller->applyProfileForTest(unknown, secret);
+            const int probesNow = fake.probeRequests.size();
+            const int unknownStarts = fake.starts;
+            PromptAnswerer failed({0});
+            failed.start();
+            controller->sendForTest(QStringLiteral("没测出来的一句"), {image});
+            if (fake.probeRequests.size() == probesNow + 1) {
+                emit fake.imageSupportProbed(fake.probeRequests.constLast().requestId, false, false,
+                                             QStringLiteral("接口返回 401：密钥无效或无权访问。"));
+            }
+            failed.stop();
+            check(fake.starts == unknownStarts && failed.answered.size() == 1 &&
+                      failed.answered.constFirst().text.contains(QStringLiteral("401")),
+                  "#389 附件：实测没结论时拦下并写清原因",
+                  QString::number(failed.answered.size()));
+        }
+        controller->applyProfileForTest(profile, secret);
     }
 
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||

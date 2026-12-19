@@ -23,7 +23,7 @@
 
 namespace {
 
-/// 一个存档在 `<数据目录>/cache/world-backups` 底下占的**格子名**。
+/// 一个存档在 `<当前游戏目录>/versions/.wtfml/cache/world-backups` 底下占的**格子名**。
 ///
 /// 只用**存档目录名**（`QFileInfo(worldDir).fileName()`）不行：
 /// 两个实例各有一个叫 `world`（中文环境里更常见的是都叫「新的世界」）的存档就共用一个

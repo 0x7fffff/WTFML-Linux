@@ -289,18 +289,8 @@ inline QString pickChannelDetail(LoaderMeta::LoaderChannel channel, bool stable)
     return QObject::tr("未找到稳定版，已选择最新版本");
 }
 
-/// CurseForge 那台接口没成时给用户的那条**出路**。
-///
-/// 镜像是别人搭的一台服务：它限流、哪天停掉，都不是用户能修的，所以这句话必须点出
-/// 「填一份自己的 key 就改走官方」。**两处用户**（导入那条路的 resolveCurseForgeFiles、
-/// 导出那条路的 lookupCurseForgeFingerprints）—— 各写一份的话，改了一处另一处就变成
-/// 一句把用户引到死路上的话。
-inline QString curseForgeKeyHint(bool hasKey) {
-    if (hasKey) {
-        return QObject::tr("CurseForge API 密钥无效或已失效。请在下载设置中检查密钥。");
-    }
-    return QObject::tr("社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。");
-}
+/// CurseForge 那台接口没成时的那条出路已搬到 `ModpackImport::curseForgeKeyHint()`：
+/// 导入、导出、资源页和智能体查询共用同一句（以及同一份英文译文），不在这里另存一份。
 
 /// 实例 `mods/` 下的 jar **文件名**（不含路径）。首启资源预取认消费者只看这一层：
 /// 读 jar 里的 `mcmod.info` 要为一次检查解几百个包，不值得。

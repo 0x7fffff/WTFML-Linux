@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 
 #include "TaskProgressBar.hpp"
+#include "TaskVisuals.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -413,8 +414,10 @@ void ActivityPopover::rebuild() {
             auto *layout = new QHBoxLayout(row);
             layout->setContentsMargins(4, 4, 0, 4);
             layout->setSpacing(10);
-            const bool ok = item.state == State::Succeeded;
-            layout->addWidget(iconLabel(ok ? QStringLiteral("okc") : QStringLiteral("xc"), ok ? t.ok : t.danger, row));
+            const TaskVisuals::Glyph glyph = TaskVisuals::stateGlyph(item.state, palette());
+            auto *stateIcon = iconLabel(glyph.name, glyph.color, row);
+            stateIcon->setObjectName(partName(QStringLiteral("State"), item.key));
+            layout->addWidget(stateIcon);
             auto *col = new QVBoxLayout;
             col->setSpacing(0);
             col->addWidget(elidedTitle(item.title, row, textWidth));
