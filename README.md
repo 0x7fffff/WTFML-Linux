@@ -7,7 +7,7 @@
 <p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/0x7fffff/WTFML-Linux/releases"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
+  <a href="https://github.com/0x7fffff/WTFML-Pre/releases"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
 Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run it. If FUSE is unavailable, launch with `--appimage-extract-and-run`. This Linux port is based on [WTFML](https://github.com/Hyperlands/WTFML).

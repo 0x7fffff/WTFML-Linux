@@ -34,7 +34,7 @@ Windows 原生窗口探针和 DPAPI 测试在 Windows 上运行。Linux 的 UI �
 环境：Windows、PowerShell 7、CMake、MinGW 13.1 和 Qt 6.10.1 的 `bin` 在 `PATH` 里。新建构建目录时脚本会按本机 Qt 布局自己补编译器和 Qt 前缀（见 [BUILDING](BUILDING.md)「两台机器的 Qt 布局」）。在仓库根目录运行：
 
 ```powershell
-./tools/test.ps1 -BaseRef origin/dev               # 按改动选模块：比较 origin/dev...HEAD，并合并未提交/未跟踪文件（平时往 dev 提交用这条）
+./tools/test.ps1 -BaseRef origin/Linux             # 按改动选模块：比较 origin/Linux...HEAD，并合并未提交/未跟踪文件（平时往 Linux 提交用这条）
 ./tools/test.ps1 -Suite quick                      # 固定的快速专项（16 项）
 ./tools/test.ps1 -Suite full                       # 全部非 visual 测试（推 main 之前跑）
 ./tools/test.ps1 -Suite full -ListOnly             # 只列测试，不构建、不执行

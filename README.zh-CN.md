@@ -7,7 +7,7 @@
 <p align="center">优雅、易用、一站式的现代 Minecraft 启动器。</p>
 
 <p align="center">
-  <a href="https://github.com/0x7fffff/WTFML-Linux/releases"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
+  <a href="https://github.com/0x7fffff/WTFML-Pre/releases"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
 </p>
 
 Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。没有 FUSE 时，可加 `--appimage-extract-and-run` 启动。本项目基于 [WTFML](https://github.com/Hyperlands/WTFML) 进行 Linux 移植。

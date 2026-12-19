@@ -5,7 +5,7 @@ name: Discord
 # only the "## English" section of the bilingual release notes. See tools/discord_post.py.
 on:
   push:
-    branches: [dev]
+    branches: [Linux]
     paths: [".github/discord/**"]
   release:
     types: [published]

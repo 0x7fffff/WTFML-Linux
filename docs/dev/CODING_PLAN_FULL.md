@@ -5,7 +5,7 @@
 ## 0. 固定基线
 
 - [x] 确认 WSL Linux 工作树位于 `/home/wtfml/src/WTFML-Linux`，当前分支为 `codex/linux-port`，复制基准为 Windows `dev` 的 `7d337376`。
-- [x] 保留平台依赖注释和扫描索引。Linux 远端为 `0x7fffff/WTFML-Linux`，上游为 `Hyperlands/WTFML`。
+- [x] 保留平台依赖注释和扫描索引。Linux 远端为 `0x7fffff/WTFML-Pre`，上游为 `Hyperlands/WTFML`；远端 `main` 跟随上游 `main`，移植开发在 `Linux` 分支。
 - [x] 在 WSL Ubuntu 24.04 上以 GCC 13.3、Ninja、Qt 6.10.1 完成启用测试的 CMake 配置。单独编译 `ui/ShellOpenWith.cpp` 和 `src/util/FileAssociations.cpp` 均因无条件包含 `windows.h` 失败。
 - [x] 将复制时加的注释存为独立基线提交，并记录上游同步点。以后引入 Windows 修复时，保留 Linux 适配层和本地注释。
 

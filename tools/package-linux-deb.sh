@@ -92,7 +92,7 @@ Maintainer: WTFML Linux contributors
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Depends: $depends, hicolor-icon-theme, ca-certificates
 Recommends: xdg-utils, fonts-noto-cjk, gnome-keyring | kwalletmanager
-Homepage: https://github.com/0x7fffff/WTFML-Linux
+Homepage: https://github.com/0x7fffff/WTFML-Pre
 Description: WTFML Minecraft Launcher
  A desktop launcher for managing and playing Minecraft instances.
 CONTROL
