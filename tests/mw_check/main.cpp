@@ -2851,9 +2851,7 @@ int main(int argc, char *argv[]) {
     // 设置页「Java 版本」那一格从下拉框换成了「Java 管理…」这颗按钮
     // （用户点名的改法）。**选哪个 Java** 那件事搬进了那一页，所以这一层能读的东西
     // 只剩"那颗按钮在不在"和"说明文字说的是哪一档"。那一页自己由 T26 那一节验。
-    QPushButton *javaManageButton =
-        byObjectName<QPushButton>(&window, MainWindowUI::javaManageButtonName());
-    QLabel *javaLabel = window.findChild<QLabel *>(MainWindowUI::javaPathLabelName());
+    QComboBox *javaVersionCombo = window.findChild<QComboBox *>(MainWindowUI::javaVersionComboName());
     QCheckBox *javaWarn =
         byObjectName<QCheckBox>(&window, MainWindowUI::javaWarnMismatchCheckName());
     QComboBox *memoryMode =
@@ -2888,7 +2886,7 @@ int main(int argc, char *argv[]) {
     // "它不在"。启动页「窗口大小 · 恢复默认」那颗按钮也在这一组里找。
     QPushButton *gameWindowSizeReset =
         byObjectName<QPushButton>(&window, MainWindowUI::gameWindowSizeResetButtonName());
-    const bool settingsWired = javaManageButton != nullptr && javaLabel != nullptr &&
+    const bool settingsWired = javaVersionCombo != nullptr &&
                                javaWarn != nullptr &&
                                memoryMode != nullptr && memoryHint != nullptr &&
                                maxSpin != nullptr && maxSlider != nullptr &&
@@ -2924,7 +2922,7 @@ int main(int argc, char *argv[]) {
     // GlobalJavaSettings / LauncherSettings），而不是写死 4096 这类字面量：写死只能
     // 证明"我抄对了数字"，拿对照实例才能证明"界面显示的就是盘上存的那个值"。
     check(settingsWired, "设置页那二十个控件都能按 objectName 找回来");
-    if (const int result = MwJavaPreferencesChecks(settingsWired, window, javaManageButton, javaLabel, javaWarn, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, maxSlider); result != 0) return result;
+    if (const int result = MwJavaPreferencesChecks(settingsWired, window, javaVersionCombo, javaWarn, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, maxSlider); result != 0) return result;
 
     header("M. 在设置页改东西：立刻落盘、立刻生效");
     if (const int result = MwMemoryPreferencesChecks(settingsWired, kDecorated, window, installed, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, applyJvm, maxSlider); result != 0) return result;

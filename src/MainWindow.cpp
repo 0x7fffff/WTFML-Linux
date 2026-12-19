@@ -502,7 +502,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_themeSettingsController = new ThemeSettingsController(m_ui, m_settings, this, this);
     m_javaSettingsController = new JavaSettingsController(
         m_ui, m_javaSettings, m_javaRuntimeController, this,
-        JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }}, this);
+        JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }, {},
+                                     [this] { openJavaManage(); }},
+        this);
     // 「实例预设」那一页：页面、增删改、提取、计划、备份、落盘
     // 全在 PresetController 里；这儿只把"实例叫什么 / 在不在跑 / 日志往哪儿写"三样递过去，
     // 以及实例页第三档那个宿主（页面由 controller 自己塞进去）。

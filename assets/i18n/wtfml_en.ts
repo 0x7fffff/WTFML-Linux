@@ -17751,6 +17751,18 @@ An incompatible Java version may prevent launching. Switching to a compatible ve
         <translation>Automatic</translation>
     </message>
         <message>
+            <source>Java %1</source>
+            <translation>Java %1</translation>
+        </message>
+        <message>
+            <source>Java 管理…</source>
+            <translation>Manage Java…</translation>
+        </message>
+        <message>
+            <source>手动指定</source>
+            <translation>Manual</translation>
+        </message>
+        <message>
             <source>Java %1 运行时下载失败</source>
             <translation>Couldn't download Java %1 runtime</translation>
         </message>

@@ -142,8 +142,8 @@ class MicrosoftLoginPrompt;
 class ResourceDetailPage;
 /// 任务详情页（`ui/TaskDetailPage.hpp`）。
 class TaskDetailPage;
-// 「Java 管理」那一整页（设置页那颗按钮开出来的四个版本）。同上：只按指针持有，
-// 懒建（第一次点开才建），而且它**不长记性**（四行每次开页现灌）。
+// 「Java 管理」那一整页（设置页 Java 版本下拉框末尾的入口开出来的五个版本）。同上：
+// 只按指针持有，懒建（第一次点开才建），而且它**不长记性**（五行每次开页现灌）。
 class JavaManageDialog;
 class JavaRuntimeController;
 class ActivityCenterController;
@@ -1810,13 +1810,13 @@ private:
     /// 加这段延迟 —— 用户专门来「Java 管理」那一页看的时候不走这条，那边要的是当场的
     /// 真实结果（见 openJavaManage）。
     void refreshJavaList();
-    /// 刷新当前 Java 设定。手动模式显示指定路径。
+    /// 刷新设置页的 Java 版本下拉框；手动模式显示指定路径。
     void updateJavaPathLabel();
     /// 选项卡切换：底栏左下角要不要显示实例名、以及要不要扫 Java，都在这里收口。
     void onMainTabChanged();
-    /// 开「Java 管理」那一页（设置页「游戏」栏那颗按钮），打开后在后台重扫一遍盘。
+    /// 开「Java 管理」那一页（设置页 Java 版本下拉框末尾的入口），打开后在后台重扫一遍盘。
     void openJavaManage();
-    /// 把 m_localJavaVersions 里的四个主版本灌进那一页。
+    /// 把扫描到的主版本灌进管理页（兼容旧入口，当前由 JavaSettingsController 直接推送）。
     void pushJavaRowsToPage();
     /// 那一页发上来的三件事；实际扫描 / 下载由 JavaRuntimeController 在后台完成。
     void onJavaDetectRequested();

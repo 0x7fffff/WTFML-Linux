@@ -59,29 +59,6 @@ QWidget *MainWindowUI::setupSettingsTab() {
 
 namespace {
 
-/// 单击（按下与松开基本在同一点，拖选文字不算）标签 = 点一下那颗按钮。
-class LabelClickToButton : public QObject {
-public:
-    LabelClickToButton(QObject *parent, QAbstractButton *button) : QObject(parent), m_button(button) {}
-
-protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease) return false;
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() != Qt::LeftButton) return false;
-        if (event->type() == QEvent::MouseButtonPress) {
-            m_press = mouse->position().toPoint();
-        } else if (m_button != nullptr && (mouse->position().toPoint() - m_press).manhattanLength() <= 4) {
-            m_button->click();
-        }
-        return false;
-    }
-
-private:
-    QPointer<QAbstractButton> m_button;
-    QPoint m_press;
-};
-
 struct SettingsPanel {
     QScrollArea *scroll = nullptr;
     QWidget *form = nullptr;
@@ -321,23 +298,13 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
 
     // ---------- 运行时 ----------
     SettingsGroup *runtime = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行时"));
-    javaManageButton = textButton(QCoreApplication::translate("MainWindowSettingsPage", "Java 管理…"), form);
-    javaManageButton->setObjectName(javaManageButtonName());
-    runtime->setHeaderAction(javaManageButton);
-    javaPathLabel = new QLabel(form);
-    javaPathLabel->setObjectName(javaPathLabelName());
-    javaPathLabel->setWordWrap(true);
-    // 宽度只听这一行给的（#178）：没有空格的长路径不按整串宽撑开设置页。
-    javaPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    // 控件外观（淡底圆角，同输入框一族），点一下 = 点「Java 管理…」。路径仍可框选复制，
-    // 单击（没拖动）才算点：按下与松开在同一点。
-    javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    javaPathLabel->setProperty("wtfmlFieldLabel", true);
-    javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
-    javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
+    javaVersionCombo = new QComboBox(form);
+    javaVersionCombo->setObjectName(javaVersionComboName());
+    WheelGuard::install(javaVersionCombo);
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
-    // 要不要改用匹配的（开关在「启动前」分组）。
-    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaPathLabel, Placement::Wide, QString(),
+    // 要不要改用匹配的（开关在「启动前」分组）。下拉框末尾的「Java 管理…」还会打开管理页。
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaVersionCombo,
+           Placement::Column, QString(),
            QCoreApplication::translate("MainWindowSettingsPage", "自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。"));
 
     // ---------- 内存 ----------

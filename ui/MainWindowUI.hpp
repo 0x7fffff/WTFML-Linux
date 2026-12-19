@@ -2962,10 +2962,9 @@ public:
     /// 「关于」页里那两条链接。放进访问器是为了让验证工程能核对按钮指向哪儿。
     static QString aboutLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html"); }
     static QString aboutSourceUrl() { return QStringLiteral("https://github.com/Hyperlands/WTFML"); }
-    static QString javaManageButtonName() { return QStringLiteral("javaManageButton"); }
-    /// 「这一层现在用的是哪个 Java」。和那颗按钮**不是一回事**：按钮是"去哪儿改"，
-    /// 这一行是"现在是什么"（「自动：上次用的是 …」/「手动指定：…」）。
-    static QString javaPathLabelName() { return QStringLiteral("javaPathLabel"); }
+    /// 「Java 版本」下拉框。选项是「自动选择」、各个已找到的 Java 主版本，以及末尾的
+    /// 「Java 管理…」入口；主版本的选项值就是对应 java.exe 的路径。
+    static QString javaVersionComboName() { return QStringLiteral("javaVersionCombo"); }
     static QString javaWarnMismatchCheckName() { return QStringLiteral("javaWarnMismatchCheck"); }
     /// 「启动 → 启动前」里提醒实例指定的 Java 与游戏版本不匹配的开关。
     static QString javaWarnMismatchRowText() { return QCoreApplication::translate("MainWindowUI", "Java 版本不符时提醒"); }
@@ -3760,8 +3759,7 @@ public:
 
     // 设置页的控件。**只搭出来、只负责显隐**，值由 MainWindow 灌（它才知道
     // 那些设置存在哪、改了要不要落盘）。
-    QPushButton *getJavaManageButton() const { return javaManageButton; }
-    QLabel *getJavaPathLabel() const { return javaPathLabel; }
+    QComboBox *getJavaVersionCombo() const { return javaVersionCombo; }
     QCheckBox *getJavaWarnMismatchCheck() const { return javaWarnMismatchCheck; }
     QLabel *getMemoryHint() const { return memoryHint; }
     QSpinBox *getMemoryMaxSpin() const { return memoryMaxSpin; }
@@ -4144,9 +4142,7 @@ private:
     QHash<QString, QPushButton *> downloadFilterResetButtons;
     /// 整合包那一页那颗「导入整合包…」（见 downloadFilterImportModpackButtonName() 那段）。
     QPushButton *downloadImportModpackButton = nullptr;
-    /// 「Java 管理…」那颗按钮（见 javaManageButtonName()）。
-    QPushButton *javaManageButton = nullptr;
-    QLabel *javaPathLabel = nullptr;
+    QComboBox *javaVersionCombo = nullptr;
     QCheckBox *javaWarnMismatchCheck = nullptr;
     QLabel *memoryHint = nullptr;
     QSpinBox *memoryMaxSpin = nullptr;

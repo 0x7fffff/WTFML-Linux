@@ -198,8 +198,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         const QStringList settingNames = {
             // 「外观」那一组（「主页标题」那一格在 UI 问题 #3 里撤掉了）。
             MainWindowUI::accountSkinSettingsButtonName(),
-            MainWindowUI::javaManageButtonName(),      MainWindowUI::javaPathLabelName(),
-            MainWindowUI::javaWarnMismatchCheckName(),
+            MainWindowUI::javaVersionComboName(),      MainWindowUI::javaWarnMismatchCheckName(),
             MainWindowUI::memoryHintName(),
             MainWindowUI::memoryMaxSpinName(),         MainWindowUI::memoryMaxSliderName(),
             MainWindowUI::memoryModeComboName(),
@@ -524,10 +523,10 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               QString::number(ui.getExtraJvmArgsEdit() != nullptr
                                   ? ui.getExtraJvmArgsEdit()->height()
                                   : -1));
-        // 界面只搭壳：下拉框的条目和值由 MainWindow 灌（见 mw_check）
-        // NOTE: 起「Java 版本」那一格是颗按钮（`javaManageButton`）而不是
-        // 下拉框了，所以它不再出现在这一串"刚搭好时是空的"里。
-        check(ui.getLauncherBehaviourCombo()->count() == 0 &&
+        // 界面只搭壳：下拉框的条目和值由 MainWindow 灌（见 mw_check）。
+        check(ui.getJavaVersionCombo() != nullptr &&
+                  ui.getJavaVersionCombo()->count() == 0 &&
+                  ui.getLauncherBehaviourCombo()->count() == 0 &&
                   ui.getGarbageCollectorCombo() != nullptr &&
                   ui.getGarbageCollectorCombo()->count() == 0 &&
                   ui.getDownloadSourceCombo()->count() == 0 &&

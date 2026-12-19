@@ -138,26 +138,20 @@ void runJavaManageTests() {
         MainWindowUI *ui = w.ui();
         OverlayHost *overlay = ui != nullptr ? ui->overlay() : nullptr;
         QTabWidget *tabs = ui != nullptr ? ui->getTabWidget() : nullptr;
-        QPushButton *javaManage =
-            byObjectName<QPushButton>(&w, MainWindowUI::javaManageButtonName());
-        QLabel *javaLabel = byObjectName<QLabel>(&w, MainWindowUI::javaPathLabelName());
-        check(overlay != nullptr && tabs != nullptr && javaManage != nullptr &&
-                  javaLabel != nullptr,
-              "T26.1 覆盖层 / 选项卡 / 那颗按钮 / 设置页那行路径都在");
-        if (overlay == nullptr || tabs == nullptr || javaManage == nullptr ||
-            javaLabel == nullptr) {
+        QComboBox *javaCombo = byObjectName<QComboBox>(&w, MainWindowUI::javaVersionComboName());
+        check(overlay != nullptr && tabs != nullptr && javaCombo != nullptr,
+              "T26.1 覆盖层 / 选项卡 / Java 版本下拉框都在");
+        if (overlay == nullptr || tabs == nullptr || javaCombo == nullptr) {
             restoreSettings();
             return;
         }
-        // 那句「Java 管理…」是**设置页那一层**的字面量（ui/MainWindowUI.cpp），ui/ 那边
-        // 没有把它抽成函数，所以这儿照写一遍 —— 它断了就是"用户点名的那句话被人改了"，
-        // 正是这一条要拦住的。
-        check(javaManage->text() == QStringLiteral("Java 管理…"),
-              "T26.1 那颗按钮上写的就是用户点名的那五个字", javaManage->text());
-        // 「Java 版本」下拉框**不许**回来：留着它就有两处各自声称"这台机器用哪份
-        // Java"，而那两处迟早对不上（见 MainWindowUI.hpp 那段）。
-        check(w.findChild<QComboBox *>(QStringLiteral("javaVersionCombo")) == nullptr,
-              "T26.1 老的那个下拉框一个都不剩（按它原来的 objectName 找）");
+        check(w.findChild<QPushButton *>(QStringLiteral("javaManageButton")) == nullptr,
+              "T26.1 右上角重复的「Java 管理…」按钮已删除");
+        check(javaCombo->itemText(0) == QStringLiteral("自动选择"),
+              "T26.1 Java 版本下拉框第一项是「自动选择」", javaCombo->itemText(0));
+        const int manageIndex = javaCombo->findData(QStringLiteral("__manage__"));
+        check(manageIndex >= 0 && javaCombo->itemText(manageIndex) == QStringLiteral("Java 管理…"),
+              "T26.1 管理页入口移到了下拉框末尾");
 
         // 这一页是**整页**，而且开页是**非阻塞**的（`OverlayHost::showPage()`）：点完那颗
         // 按钮 `openJavaManage()` 就返回了。所以量它得自己把事件转起来 —— 下面排的是一发
@@ -416,10 +410,10 @@ void runJavaManageTests() {
                   "T26.6 「自动」那一行上的记号**摘掉了**（当前那一档只有一条）",
                   autoLabel == nullptr ? QString() : autoLabel->text());
             check(autoUse != nullptr && autoUse->isEnabled(), "T26.6 而它那颗「选用」又能点了");
-            check(javaLabel->text() == QStringLiteral("手动指定：%1").arg(java21),
-                  "★★ T26.6 设置页那行字跟着变成「手动指定：…」（这一页钉的是**全局**那一档，"
+            check(javaCombo->currentText() == QStringLiteral("Java 21"),
+                  "★★ T26.6 设置页下拉框跟着选中「Java 21」（这一页钉的是**全局**那一档，"
                   "不是某一个实例）",
-                  javaLabel->text());
+                  javaCombo->currentText());
 
             // ---------- 再点回「自动」 ----------
             if (autoUse != nullptr) {
@@ -439,12 +433,37 @@ void runJavaManageTests() {
                           .arg(reread.autoSelectJava() ? 1 : 0)
                           .arg(reread.javaPath()));
             }
-            check(javaLabel->text() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
-                  "T26.7 设置页的自动档只显示自动选择", javaLabel->text());
+            check(javaCombo->currentText() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                  "T26.7 设置页下拉框回到「自动选择」", javaCombo->currentText());
             check(autoLabel != nullptr &&
                       autoLabel->text() ==
                           JavaManageDialog::autoRowText() + JavaManageDialog::usedMarkText(),
                   "T26.7 「（当前）」记号回到「自动」那一条上");
+
+            // 直接从设置页下拉框选一个主版本，不经过管理页，也要写入同一组全局键。
+            {
+                const int java17Index = javaCombo->findText(QStringLiteral("Java 17"));
+                check(java17Index > 0, "T26.7b 下拉框列出了扫描到的 Java 17",
+                      QStringLiteral("项数=%1").arg(javaCombo->count()));
+                if (java17Index > 0) {
+                    javaCombo->setCurrentIndex(java17Index);
+                    QApplication::processEvents();
+                    GlobalJavaSettings picked;
+                    check(!picked.autoSelectJava() && picked.javaPath() == java17 &&
+                              javaCombo->currentText() == QStringLiteral("Java 17"),
+                          "T26.7b 下拉框选 Java 17 直接写入手动档和对应路径",
+                          QStringLiteral("AutoSelect=%1 path=%2 ui=%3")
+                              .arg(picked.autoSelectJava() ? 1 : 0)
+                              .arg(picked.javaPath(), javaCombo->currentText()));
+                    javaCombo->setCurrentIndex(0);
+                    QApplication::processEvents();
+                    GlobalJavaSettings back;
+                    check(back.autoSelectJava() &&
+                              javaCombo->currentText() ==
+                                  QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                          "T26.7b 下拉框选回自动选择，全局恢复自动档");
+                }
+            }
 
             // 同一主版本有两份运行时，登记、选用和移除应当相互独立。
             const QString externalRoot = root.path() + QStringLiteral("/tools/jdk-25");
@@ -473,7 +492,8 @@ void runJavaManageTests() {
                     return !dialog->isBusy() && GlobalJavaSettings::addedJavaPaths().contains(externalJava);
                 }, 60000);
                 check(added && GlobalJavaSettings().autoSelectJava() && GlobalJavaSettings().javaPath() == previous &&
-                          javaLabel->text() == QCoreApplication::translate("JavaSettingsController", "自动选择"),
+                          javaCombo->currentText() ==
+                              QCoreApplication::translate("JavaSettingsController", "自动选择"),
                       "T26.8 添加外部 Java 保留自动模式和原路径");
                 const auto action = [dialog](const QString &name, const QString &path) -> QPushButton * {
                     for (auto *button : dialog->findChildren<QPushButton *>(name)) {
@@ -577,7 +597,7 @@ void runJavaManageTests() {
             }
         });
         probe.start();
-        javaManage->click();  // 非阻塞：点完就回来了，这一页由覆盖层自己收
+        javaCombo->setCurrentIndex(javaCombo->findData(QStringLiteral("__manage__")));  // 非阻塞：选完就回来了，这一页由覆盖层自己收
         // 开页不再卡在嵌套循环里，所以在这里把事件转起来：等探针真看到那一页（它自己
         // 会量完并点返回箭头收页），再等这一层收干净。
         const bool sawPage = pumpUntil([&] { return probed; }, 5000);

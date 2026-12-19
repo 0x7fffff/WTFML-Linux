@@ -191,6 +191,7 @@ int UiWindowPreferencesChecks(QTabWidget * &tabs) {
             };
             // 一条 = 哪一栏 + 那个下拉框的 objectName。
             const QList<QPair<QString, QString>> combos = {
+                {QStringLiteral("launch"), MainWindowUI::javaVersionComboName()},
                 {QStringLiteral("launch"), MainWindowUI::processPriorityComboName()},
                 {QStringLiteral("launch"), MainWindowUI::gameWindowModeComboName()},
                 {QStringLiteral("launch"), MainWindowUI::launcherBehaviourComboName()},

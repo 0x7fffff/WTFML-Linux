@@ -869,10 +869,8 @@ void ConnectionsController::setup() {
                 }
             });
     // ---------- 设置页 ----------
-    // 「Java 版本」那一格现在是一颗按钮：点开「Java 管理」那一页去看/去装。
-    // 那一页自己只发信号（它不认识 Java），点哪一行、点哪颗按钮都在下面这几个槽里落地。
-    connect(m_owner->m_ui->getJavaManageButton(), &QPushButton::clicked, m_owner,
-            &MainWindow::openJavaManage);
+    // 设置页的 Java 版本下拉框由 JavaSettingsController 自己接线；管理页入口也由它
+    // 通过 Host 的 openManage 回调走 openJavaManage()。
     // 「实例预设」那一页 搬进了实例页的模式行（第三档），设置页里那颗门跟着撤了 ——
     // 接线在下面「模式切换」那一段（三颗 chip 同一个槽）。
     // 「实例指定的 Java 版本不符时提醒」这个总闸。管的是**启动时那个三岔口**
