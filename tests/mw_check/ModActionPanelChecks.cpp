@@ -377,19 +377,20 @@ int runModActionPanelChecks() {
         {
             QWidget bar;
             auto *layout = new QHBoxLayout(&bar);
-            QPushButton visible(&bar);
-            QPushButton hidden(&bar);
+            const QString label = QStringLiteral("启用");
+            QPushButton visible(label, &bar);
+            QPushButton hidden(QString(80, QLatin1Char('x')), &bar);
             InstanceFilesPage::markSelectionAction(&visible, InstanceFilesPage::SelectionIcon::Enable);
-            InstanceFilesPage::setSelectionActionLabel(&visible, QStringLiteral("启用"));
             InstanceFilesPage::markSelectionAction(&hidden, InstanceFilesPage::SelectionIcon::CopyTo);
-            InstanceFilesPage::setSelectionActionLabel(&hidden, QString(80, QLatin1Char('x')));
             layout->addWidget(&visible);
             layout->addWidget(&hidden);
             hidden.hide();
             bar.show();
             QApplication::processEvents();
-            const int needed = bar.sizeHint().width() + 4;
-            check(!InstanceFilesPage::fitSelectionLabels(&bar, needed),
+            const int available = bar.sizeHint().width() + 8;
+            visible.setText({});
+            hidden.setText({});
+            check(!InstanceFilesPage::fitSelectionLabels(&bar, available) && visible.text() == label,
                   "hidden batch actions do not raise the icon-to-label threshold");
         }
     }
