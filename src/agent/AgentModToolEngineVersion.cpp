@@ -220,6 +220,7 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                 out.summary = problem;
                 out.error.kind = Agent::ErrorKind::ToolError;
                 out.error.message = problem;
+                out.error.httpStatus = httpStatus;
                 if (httpStatus == 404) {
                     const QString platform = run.pending.source == QStringLiteral("curseforge")
                                                  ? QStringLiteral("CurseForge")
@@ -231,7 +232,9 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                     out.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
                 } else {
                     // 其余（5xx、超时、连不上）按网络错：可重试，不封口。
+                    out.error.retryable = true;
                     out.data.insert(QStringLiteral("errorCode"), QStringLiteral("network_error"));
+                    out.data.insert(QStringLiteral("retryable"), true);
                 }
             } else {
                 if (problem.isEmpty() && !run.pending.versionCacheKey.isEmpty() &&

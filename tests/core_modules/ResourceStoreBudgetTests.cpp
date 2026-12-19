@@ -82,6 +82,8 @@ public:
         return found;
     }
     QByteArray lastPostBody() const { return m_postBodies.isEmpty() ? QByteArray() : m_postBodies.last(); }
+    void failNext(const QByteArray &path, int count = 1) { m_closeOnce[path] = count; }
+    void setNotFound(const QByteArray &path) { m_notFound = path; }
     void clear() {
         m_requestLines.clear();
         m_postBodies.clear();
@@ -122,7 +124,14 @@ private:
 
         int status = 200;
         QByteArray payload = QByteArrayLiteral("{}");
-        if (path == "/v1/mods/search") {
+        if (m_closeOnce.value(path) > 0) {
+            m_closeOnce[path] -= 1;
+            socket->abort();
+            return;
+        }
+        if (!m_notFound.isEmpty() && path == m_notFound) {
+            status = 404;
+        } else if (path == "/v1/mods/search") {
             payload = searchBody;
         } else if (path == "/v1/mods") {
             payload = projectsBody;
@@ -143,6 +152,8 @@ private:
     QTcpServer m_server;
     QList<QByteArray> m_requestLines;
     QList<QByteArray> m_postBodies;
+    QHash<QByteArray, int> m_closeOnce;
+    QByteArray m_notFound;
 };
 
 } // namespace
@@ -358,6 +369,73 @@ void runResourceStoreBudgetTests() {
               QStringLiteral("发=%1 租约=%2")
                   .arg(api.matching("/v1/mods/search").size())
                   .arg(RequestBudget::snapshot().control));
+    }
+
+    // ---- ZI6 瞬时断连（Connection closed）在整项截止内重试，404 不重试 ------
+    {
+        api.clear();
+        const QByteArray versionsPath = QByteArrayLiteral("/v1/mods/1380105/files");
+        api.failNext(versionsPath);
+        const QString key = ResourceCatalog::versionsRequestKey(
+            QStringLiteral("1380105"), QStringLiteral("1.20.1"), QStringLiteral("1"),
+            ResourceCatalog::Source::CurseForge);
+        bool got = false;
+        QString problem;
+        QList<ResourceCatalog::VersionEntry> versions;
+        const QMetaObject::Connection finishedConnection =
+            QObject::connect(&store, &ResourceStore::versionsFinished, &store,
+                             [&](const QString &finished,
+                                 const QList<ResourceCatalog::VersionEntry> &answer,
+                                 const QString &why, int) {
+                                 if (finished != key) return;
+                                 got = true;
+                                 versions = answer;
+                                 problem = why;
+                             });
+        store.fetchVersions(key, QStringLiteral("1380105"),
+                            ResourceCatalog::Source::CurseForge, QStringLiteral("1.20.1"),
+                            QStringLiteral("1"));
+        const bool completed = pumpUntil([&] { return got; }, 3000);
+        check(completed && problem.isEmpty() && versions.size() == 1 &&
+                  api.matching(versionsPath).size() == 2,
+              "ZI6 版本列表首连被对端关闭后自动重试，第二次成功",
+              QStringLiteral("completed=%1 problem=%2 requests=%3")
+                  .arg(completed)
+                  .arg(problem)
+                  .arg(api.matching(versionsPath).size()));
+        QObject::disconnect(finishedConnection);
+    }
+    {
+        api.clear();
+        const QByteArray missingPath = QByteArrayLiteral("/v1/mods/999999/files");
+        api.setNotFound(missingPath);
+        const QString key = ResourceCatalog::versionsRequestKey(
+            QStringLiteral("999999"), QStringLiteral("1.20.1"), QStringLiteral("1"),
+            ResourceCatalog::Source::CurseForge);
+        bool got = false;
+        QString problem;
+        const QMetaObject::Connection finishedConnection =
+            QObject::connect(&store, &ResourceStore::versionsFinished, &store,
+                             [&](const QString &finished,
+                                 const QList<ResourceCatalog::VersionEntry> &,
+                                 const QString &why, int) {
+                                 if (finished != key) return;
+                                 got = true;
+                                 problem = why;
+                             });
+        store.fetchVersions(key, QStringLiteral("999999"),
+                            ResourceCatalog::Source::CurseForge, QStringLiteral("1.20.1"),
+                            QStringLiteral("1"));
+        const bool completed = pumpUntil([&] { return got; }, 2000);
+        check(completed && !problem.isEmpty() && problem.contains(QStringLiteral("404")) &&
+                  api.matching(missingPath).size() == 1,
+              "ZI6b 404 不重试，仍回原错误",
+              QStringLiteral("completed=%1 requests=%2 problem=%3")
+                  .arg(completed)
+                  .arg(api.matching(missingPath).size())
+                  .arg(problem));
+        QObject::disconnect(finishedConnection);
+        api.setNotFound(QByteArray());
     }
 
     {

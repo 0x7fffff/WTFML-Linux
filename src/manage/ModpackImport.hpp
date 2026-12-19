@@ -476,6 +476,11 @@ QHash<int, int> parseCurseForgeClassIds(const QByteArray &json, QString *problem
  */
 QString curseForgeApiBase(const QString &apiKey, const QString &override = QString());
 
+/// CurseForge 接口失败时给用户的那条出路：填了 key 就查 key，没填就指向设置里的
+/// CurseForge API 密钥（默认走的是社区镜像，它限流/停机/断连都不是用户能修的）。
+/// 文案上下文保持 QObject，和 VersionManager、ResourceStore、智能体这边同一句。
+QString curseForgeKeyHint(bool hasKey);
+
 // ---- `dependencies` 里那几个键 ----
 //
 // 键名只有这一份：判断"这是个加载器包还是纯原版包"、映射到 VersionManager::LoaderKind、

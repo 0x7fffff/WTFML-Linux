@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -39,6 +40,9 @@ namespace {
 /// 一个 295 个模组的整合包 = 3 发，而不是 295 发（295 发会直接撞上限流，
 /// 见 .hpp 里 fetchLatestVersions 那段）。
 constexpr int kLatestChunk = 100;
+
+/// 元数据请求遇到瞬时断连/5xx 时最多发几次（共用一个 15 秒整项截止）。
+constexpr int kMetadataAttempts = 3;
 
 /// CurseForge 那条路要额外带的头：`x-api-key`（**只有用户自己填了 key 才有**）。
 ///
@@ -146,6 +150,24 @@ int statusOf(QNetworkReply *reply) {
 /// 状态码在 2xx（真的拿到了东西，而不是"拿到了一个错误页"）。
 bool okStatus(int status) { return status >= 200 && status < 300; }
 
+void logRequestFailure(const QUrl &url, QNetworkReply *reply, const QString &jobError) {
+    if (reply != nullptr && okStatus(statusOf(reply)) && reply->error() == QNetworkReply::NoError) {
+        return;
+    }
+    const QUrl safe = url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment);
+    const int status = reply != nullptr ? statusOf(reply) : 0;
+    const int errorCode = reply != nullptr ? int(reply->error()) : 0;
+    const QString error = reply != nullptr
+                              ? DownloadRetryPolicy::displayError(reply->error(), reply->errorString())
+                              : jobError;
+    qWarning().noquote()
+        << QStringLiteral("resource request failed: url=%1 http=%2 errorCode=%3 error=%4")
+               .arg(QString::fromUtf8(safe.toEncoded()))
+               .arg(status)
+               .arg(errorCode)
+               .arg(error);
+}
+
 /// 没拿到回复（排队到点 / 被掐 / 管理器先没）时那句原因。
 ///
 /// 收场和"连都没连上"（状态码 0）一样，只是原因那句来自 `ControlGet`（它写的是
@@ -218,6 +240,7 @@ void ResourceStore::fetchLatestVersions(const QString &requestKey, const QString
     run.pending = bodies.size();
     const quint64 generation = run.generation;
     const QString url = ResourceCatalog::versionFilesUpdateUrl(m_modrinthApiBaseOverride);
+    const QUrl requestUrl(url);
     m_latestRuns.insert(requestKey, run);
 
     for (const QByteArray &body : bodies) {
@@ -226,13 +249,15 @@ void ResourceStore::fetchLatestVersions(const QString &requestKey, const QString
         auto *job = RequestBudget::ControlGet::startPost(
             this, m_net, resourceRequest(url, {}, QByteArrayLiteral("application/json")), body,
             HttpClient::kDefaultTimeoutMs,
-            [this, requestKey, generation](QNetworkReply *reply, const QString &jobError) {
+            [this, requestKey, generation, requestUrl](QNetworkReply *reply,
+                                                       const QString &jobError) {
                 auto it = m_latestRuns.find(requestKey);
                 // 这一把钥匙上还是不是我这一批（**代号**）。被换掉的那一批的作业是**删掉的**，
                 // 根本不会回调；这一句防的是"同一把钥匙上又开了一批"那一格。
                 if (it == m_latestRuns.end() || it->generation != generation) {
                     return;
                 }
+                logRequestFailure(requestUrl, reply, jobError);
                 const QString what = QCoreApplication::translate("ResourceStore", "读取版本列表");
                 QHash<QString, ResourceCatalog::VersionEntry> part;
                 bool ok = false;
@@ -271,7 +296,7 @@ void ResourceStore::fetchLatestVersions(const QString &requestKey, const QString
                 LatestRun finished = std::move(*it);
                 m_latestRuns.erase(it);
                 emit latestVersionsFinished(requestKey, finished.merged, finished.problem);
-            });
+            }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
         m_latestRuns[requestKey].replies.append(job);
     }
 }
@@ -309,10 +334,9 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
     if (source == ResourceCatalog::Source::CurseForge &&
-        (status == 401 || status == 403 || (!hasKey && status == 429))) {
-        hint = !hasKey
-                   ? QCoreApplication::translate("ResourceStore", "\n\n公共接口连接受限。可在设置页「下载」中配置个人 CurseForge API Key。")
-                   : QCoreApplication::translate("ResourceStore", "\n\nCurseForge API Key 无效或已过期，请重新配置。");
+        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429)) ||
+         (hasKey && (status == 401 || status == 403)))) {
+        hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(hasKey);
     }
 
     if (status > 0 && !okStatus(status) &&
@@ -336,19 +360,23 @@ void ResourceStore::cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::So
 }
 
 void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRequest &request,
-                                     RequestBudget::ControlGet::Completion finished) {
+                                     RequestBudget::ControlGet::Completion finished,
+                                     bool fallbackAttempt) {
     QUrl fallback;
     const QUrl url = request.url();
-    if (m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
+    if (!fallbackAttempt && m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
         url.host() == QLatin1String("api.modrinth.com") && url.path().startsWith(QLatin1String("/v2/"))) {
         fallback = url;
         fallback.setHost(QStringLiteral("mod.mcimirror.top"));
         fallback.setPath(QStringLiteral("/modrinth") + url.path(QUrl::FullyEncoded), QUrl::StrictMode);
     }
+    // Modrinth 本来就有 MCIM 备用入口：官方那条只试一次就切，备用那条也不重试，
+    // 保持“切换一次”的旧行为；CurseForge 默认已在镜像上、没有第二发可退，才用重试。
+    const int attempts = (!fallback.isEmpty() || fallbackAttempt) ? 1 : kMetadataAttempts;
     auto *job = RequestBudget::ControlGet::start(
         this, m_net, request, HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, fallback, finished = std::move(finished)](QNetworkReply *reply,
-                                                                   const QString &jobError) mutable {
+        [this, requestKey, url, fallback, finished = std::move(finished)](QNetworkReply *reply,
+                                                                         const QString &jobError) mutable {
             m_replies.remove(requestKey);
             const int status = reply ? statusOf(reply) : 0;
             if (!fallback.isEmpty() && reply &&
@@ -356,11 +384,13 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
                  DownloadRetryPolicy::transient(reply->error(), status) ||
                  reply->property(RequestBudget::kDeadlineExpiredProperty).toBool())) {
                 startResourceGet(requestKey, resourceRequest(fallback.toString(QUrl::FullyEncoded)),
-                                 std::move(finished));
+                                 std::move(finished), true);
                 return;
             }
+            logRequestFailure(url, reply, jobError);
             finished(reply, jobError);
-        });
+        },
+        RequestBudget::kDefaultBodyLimit, attempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -478,12 +508,14 @@ void ResourceStore::fetchModrinthFiles(const QString &requestKey, const QStringL
     while (base.endsWith(QLatin1Char('/'))) base.chop(1);
     const auto body = QJsonDocument(QJsonObject{{QStringLiteral("algorithm"), QStringLiteral("sha1")},
         {QStringLiteral("hashes"), QJsonArray::fromStringList(requested.values())}}).toJson(QJsonDocument::Compact);
+    const QString url = base + QStringLiteral("/version_files");
+    const QUrl requestUrl(url);
     auto *job = RequestBudget::ControlGet::startPost(this, m_net,
-        resourceRequest(base + QStringLiteral("/version_files"), {},
-                        QByteArrayLiteral("application/json")),
+        resourceRequest(url, {}, QByteArrayLiteral("application/json")),
         body, HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, requested](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, requested, requestUrl](QNetworkReply *reply, const QString &jobError) {
         m_replies.remove(requestKey);
+        logRequestFailure(requestUrl, reply, jobError);
         if (reply == nullptr) {
             emit modrinthFilesFinished(requestKey, {}, {}, unansweredText(QCoreApplication::translate("ResourceStore", "识别已安装模组"), jobError));
             return;
@@ -525,7 +557,7 @@ void ResourceStore::fetchModrinthFiles(const QString &requestKey, const QStringL
             versions.insert(sha, parsed.first());
         }
         emit modrinthFilesFinished(requestKey, projects, versions, problem);
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -534,13 +566,15 @@ void ResourceStore::fetchModrinthVersion(const QString &requestKey, const QStrin
     QString base = m_modrinthApiBaseOverride.isEmpty()
         ? QStringLiteral("https://api.modrinth.com/v2") : m_modrinthApiBaseOverride;
     while (base.endsWith(QLatin1Char('/'))) base.chop(1);
+    const QString url = base + QStringLiteral("/version/")
+                        + QString::fromLatin1(QUrl::toPercentEncoding(versionId));
+    const QUrl requestUrl(url);
     auto *job = RequestBudget::ControlGet::start(
-        this, m_net,
-        resourceRequest(base + QStringLiteral("/version/")
-                        + QString::fromLatin1(QUrl::toPercentEncoding(versionId))),
+        this, m_net, resourceRequest(url),
         HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, versionId](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, versionId, requestUrl](QNetworkReply *reply, const QString &jobError) {
         m_replies.remove(requestKey);
+        logRequestFailure(requestUrl, reply, jobError);
         if (reply == nullptr) {
             emit modrinthVersionFinished(requestKey, {}, {},
                 unansweredText(QCoreApplication::translate("ResourceStore", "读取精确前置版本"), jobError));
@@ -562,7 +596,7 @@ void ResourceStore::fetchModrinthVersion(const QString &requestKey, const QStrin
             return;
         }
         emit modrinthVersionFinished(requestKey, project, parsed.first(), {});
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -574,13 +608,16 @@ void ResourceStore::fetchCurseForgeVersion(const QString &requestKey, const QStr
         return;
     }
     delete m_replies.take(requestKey);
-    auto request = resourceRequest(curseForgeApiBase() + QStringLiteral("/mods/files"), apiKeyHeaders(m_curseForgeApiKey));
+    const QString url = curseForgeApiBase() + QStringLiteral("/mods/files");
+    const QUrl requestUrl(url);
+    auto request = resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     auto *job = RequestBudget::ControlGet::startPost(this, m_net, request,
         QJsonDocument(QJsonObject{{"fileIds", QJsonArray{QJsonValue(id)}}}).toJson(QJsonDocument::Compact),
         HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, fileId](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, fileId, requestUrl](QNetworkReply *reply, const QString &jobError) {
         m_replies.remove(requestKey);
+        logRequestFailure(requestUrl, reply, jobError);
         if (reply == nullptr) {
             emit curseForgeVersionFinished(requestKey, {}, {},
                 unansweredText(QCoreApplication::translate("ResourceStore", "读取精确前置文件"), jobError));
@@ -601,7 +638,7 @@ void ResourceStore::fetchCurseForgeVersion(const QString &requestKey, const QStr
             return;
         }
         emit curseForgeVersionFinished(requestKey, QString::number(project), parsed.first(), {});
-    });
+    }, RequestBudget::kDefaultBodyLimit, kMetadataAttempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -746,11 +783,16 @@ void ResourceStore::fetchProjects(const QString &requestKey, const QStringList &
     const QList<QPair<QByteArray, QByteArray>> headers =
         isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                      : QList<QPair<QByteArray, QByteArray>>();
+    const QString url =
+        isCurseForge ? curseForgeApiBase() + QStringLiteral("/mods")
+                     : ResourceCatalog::projectsRequestUrl(projectIds, m_modrinthApiBaseOverride);
+    const QUrl requestUrl(url);
 
     // 两条路一个收尾：两家回来的东西形状不同，但"怎么失败、什么时候摘钥匙"是一样的。
     const RequestBudget::ControlGet::Completion completion =
-        [this, requestKey, source](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, source, requestUrl](QNetworkReply *reply, const QString &jobError) {
         m_replies.remove(requestKey);
+        logRequestFailure(requestUrl, reply, jobError);
         const QString what = QCoreApplication::translate("ResourceStore", "读取资源信息");
 
         if (reply == nullptr) {
@@ -810,17 +852,16 @@ void ResourceStore::fetchProjects(const QString &requestKey, const QStringList &
         // resourceRequest 那段），而 400 在界面上长得和"这个项目没了"一样。
         job = RequestBudget::ControlGet::startPost(
             this, m_net,
-            resourceRequest(curseForgeApiBase() + QStringLiteral("/mods"), headers,
-                            QByteArrayLiteral("application/json")),
-            body, HttpClient::kDefaultTimeoutMs, completion);
+            resourceRequest(url, headers, QByteArrayLiteral("application/json")),
+            body, HttpClient::kDefaultTimeoutMs, completion, RequestBudget::kDefaultBodyLimit,
+            kMetadataAttempts);
     } else {
         // 根地址走**同一个 override**（见 search() 那段）：不加这一格的话，详情页那一行
         // 前置的名字在验证工程里会打到真接口上 —— 而它回来得慢、回什么都看不出来。
         job = RequestBudget::ControlGet::start(
-            this, m_net,
-            resourceRequest(ResourceCatalog::projectsRequestUrl(projectIds, m_modrinthApiBaseOverride),
-                            headers),
-            HttpClient::kDefaultTimeoutMs, completion);
+            this, m_net, resourceRequest(url, headers),
+            HttpClient::kDefaultTimeoutMs, completion, RequestBudget::kDefaultBodyLimit,
+            kMetadataAttempts);
     }
     m_replies.insert(requestKey, job);
 }

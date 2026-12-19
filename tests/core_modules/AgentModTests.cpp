@@ -17,6 +17,7 @@
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "controllers/AgentModPlatform.hpp"
+#include "net/HttpClient.hpp"
 #include "operations/ModDeclarations.hpp"
 #include "operations/ModVersionDeclaration.hpp"
 
@@ -33,6 +34,8 @@
 #include <QJsonDocument>
 #include <QHostAddress>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -1113,14 +1116,22 @@ version="1.0.0"
               "双平台解析：本机假接口起来了");
         QList<QByteArray> requestLines;
         bool sawApiKey = false;
-        const QByteArray body = QByteArrayLiteral(
-            "{\"data\":[{\"id\":12345,\"displayName\":\"7.2.9\","
+        int singleFileStatus = 0;
+        bool failAll = false;
+        bool dropAll = false;
+        bool dropping = false;
+        bool dropClockStarted = false;
+        QElapsedTimer dropClock;
+        const QByteArray entry = QByteArrayLiteral(
+            "{\"id\":12345,\"displayName\":\"7.2.9\","
             "\"fileName\":\"etf-7.2.9.jar\",\"fileLength\":123,\"releaseType\":1,"
             "\"fileDate\":\"2026-01-01T00:00:00Z\","
             "\"downloadUrl\":\"https://media.forgecdn.net/files/etf.jar\","
             "\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
             "\"hashes\":[{\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"algo\":1}],"
-            "\"dependencies\":[{\"modId\":456,\"relationType\":3}]}]}");
+            "\"dependencies\":[{\"modId\":456,\"relationType\":3}]}");
+        const QByteArray listBody = QByteArrayLiteral("{\"data\":[") + entry + "]}";
+        const QByteArray singleBody = QByteArrayLiteral("{\"data\":") + entry + "}";
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             while (auto *socket = server.nextPendingConnection()) {
                 QObject::connect(socket, &QTcpSocket::disconnected, socket,
@@ -1134,17 +1145,69 @@ version="1.0.0"
                     if (end < 0) return;
                     socket->setProperty("answered", true);
                     const QByteArray head = input.left(end);
-                    requestLines.append(head.split('\n').value(0).trimmed());
+                    const QByteArray line = head.split('\n').value(0).trimmed();
+                    requestLines.append(line);
                     sawApiKey = sawApiKey || head.toLower().contains("x-api-key: test-key");
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                                  "Content-Length: " + QByteArray::number(body.size()) +
-                                  "\r\nConnection: close\r\n\r\n" + body);
+                    if (dropAll) {
+                        socket->abort();
+                        return;
+                    }
+                    if (dropping) {
+                        if (!dropClockStarted) {
+                            dropClock.start();
+                            dropClockStarted = true;
+                        }
+                        if (dropClock.elapsed() < 300) {
+                            socket->abort();
+                            return;
+                        }
+                    }
+                    const QByteArray target = line.split(' ').value(1);
+                    int status = 200;
+                    QByteArray reply = QByteArrayLiteral("{\"error\":\"missing\"}");
+                    if (!failAll && target.contains("/mods/1380105/files/12345")) {
+                        if (singleFileStatus > 0) {
+                            status = singleFileStatus;
+                        } else {
+                            reply = singleBody;
+                        }
+                    } else if (!failAll && target.contains("/mods/1380105/files")) {
+                        reply = listBody;
+                    } else {
+                        status = 404;
+                    }
+                    socket->write("HTTP/1.1 " + QByteArray::number(status) +
+                                  (status == 200 ? " OK" : " Error") +
+                                  "\r\nContent-Type: application/json\r\nContent-Length: " +
+                                  QByteArray::number(reply.size()) +
+                                  "\r\nConnection: close\r\n\r\n" + reply);
                     socket->disconnectFromHost();
                 });
             }
         });
         const QString base =
             QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        const QString listUrl =
+            base + QStringLiteral("/mods/1380105/files?gameVersion=1.20.1&modLoaderType=4");
+
+        // 断连错误码与重试：对端持续关闭连接时拿到 RemoteHostClosedError；
+        // 300ms 窗口内拒绝后恢复，验证发送层自己等 500ms 后再试成功。
+        {
+            QNetworkAccessManager direct;
+            dropAll = true;
+            requestLines.clear();
+            const HttpClient::Reply closed = HttpClient::send(
+                &direct, QUrl(listUrl), HttpClient::Verb::Get, {}, {}, {}, 5000);
+            dropAll = false;
+            check(!closed.ok() && closed.status == 0 &&
+                      closed.errorCode == int(QNetworkReply::RemoteHostClosedError),
+                  "双平台解析：Connection closed 保留 Qt 错误码",
+                  QStringLiteral("status=%1 errorCode=%2 error=%3")
+                      .arg(closed.status)
+                      .arg(closed.errorCode)
+                      .arg(closed.networkError));
+        }
+
         AgentModPlatform::VersionQuery versionQuery;
         versionQuery.projectId = QStringLiteral("1380105");
         versionQuery.gameVersion = QStringLiteral("1.20.1");
@@ -1153,23 +1216,35 @@ version="1.0.0"
         versionQuery.apiBase = base;
         versionQuery.apiKey = QStringLiteral("test-key");
         versionQuery.limit = 10;
+        dropping = true;
+        dropClockStarted = false;
+        requestLines.clear();
+        sawApiKey = false;
+        QElapsedTimer retryClock;
+        retryClock.start();
         const AgentModPlatform::VersionListResult listed =
             AgentModPlatform::listVersions(versionQuery);
+        dropping = false;
+        const qint64 retryElapsed = retryClock.elapsed();
         check(listed.problem.isEmpty() && listed.source == QStringLiteral("curseforge") &&
                   listed.versions.size() == 1 &&
                   listed.versions.constFirst().versionNumber == QStringLiteral("7.2.9"),
               "双平台解析：CurseForge 版本列表按 source 解析",
               listed.problem);
-        bool pathOk = false;
+        bool pathOk = requestLines.size() >= 2 && retryElapsed >= 350;
         for (const QByteArray &line : requestLines) {
-            if (line.contains("/mods/1380105/files") &&
-                line.contains("gameVersion=1.20.1") && line.contains("modLoaderType=4")) {
-                pathOk = true;
+            if (!line.contains("/mods/1380105/files") ||
+                !line.contains("gameVersion=1.20.1") || !line.contains("modLoaderType=4")) {
+                pathOk = false;
             }
         }
         check(pathOk && sawApiKey,
-              "双平台解析：CurseForge 请求走对路径、加载器参数与 x-api-key",
-              QString::fromLatin1(requestLines.isEmpty() ? QByteArray() : requestLines.last()));
+              "双平台解析：断连后发送层退避重试成功，请求路径、加载器参数与 x-api-key 保持",
+              QStringLiteral("requests=%1 elapsed=%2ms last=%3")
+                  .arg(requestLines.size())
+                  .arg(retryElapsed)
+                  .arg(QString::fromLatin1(requestLines.isEmpty() ? QByteArray()
+                                                                  : requestLines.last())));
 
         AgentModPlatform::TargetQuery targetQuery;
         targetQuery.projectId = QStringLiteral("1380105");
@@ -1180,6 +1255,8 @@ version="1.0.0"
         targetQuery.source = QStringLiteral("curseforge");
         targetQuery.apiBase = base;
         targetQuery.apiKey = QStringLiteral("test-key");
+        requestLines.clear();
+        sawApiKey = false;
         const AgentModPlatform::TargetResult target =
             AgentModPlatform::resolveTarget(targetQuery);
         check(target.problem.isEmpty() &&
@@ -1187,9 +1264,50 @@ version="1.0.0"
                   target.target.fileName == QStringLiteral("etf-7.2.9.jar") &&
                   target.target.sha1.size() == 40 &&
                   target.target.url.contains(QStringLiteral("media.forgecdn.net")) &&
-                  target.target.requiredProjectIds == QStringList{QStringLiteral("456")},
-              "双平台解析：CurseForge 解析下载目标、来源与必需前置",
+                  target.target.requiredProjectIds == QStringList{QStringLiteral("456")} &&
+                  requestLines.size() == 1 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345") &&
+                  sawApiKey,
+              "双平台解析：指定 versionId 走单文件接口，不再拉整张版本列表",
               target.problem);
+
+        // 单文件接口 404 时退回版本列表；404 不算瞬时错误，不会重试 404 本身。
+        singleFileStatus = 404;
+        requestLines.clear();
+        const AgentModPlatform::TargetResult fallback =
+            AgentModPlatform::resolveTarget(targetQuery);
+        singleFileStatus = 0;
+        check(fallback.problem.isEmpty() && fallback.target.fileName == QStringLiteral("etf-7.2.9.jar") &&
+                  requestLines.size() == 2 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345") &&
+                  requestLines.constLast().contains("/mods/1380105/files?gameVersion=1.20.1"),
+              "双平台解析：单文件接口 404 退回完整版本列表",
+              fallback.problem);
+
+        // 429 不是"接口没实现"，不退回完整版本列表（否则等于绕过限流再打一发）。
+        singleFileStatus = 429;
+        requestLines.clear();
+        const AgentModPlatform::TargetResult throttled =
+            AgentModPlatform::resolveTarget(targetQuery);
+        singleFileStatus = 0;
+        check(!throttled.problem.isEmpty() &&
+                  throttled.problem.contains(QStringLiteral("429")) &&
+                  requestLines.size() == 1 &&
+                  requestLines.constFirst().contains("/mods/1380105/files/12345"),
+              "双平台解析：单文件接口 429 不退回版本列表",
+              throttled.problem);
+
+        failAll = true;
+        requestLines.clear();
+        AgentModPlatform::VersionQuery missingQuery = versionQuery;
+        missingQuery.projectId = QStringLiteral("999999");
+        const AgentModPlatform::VersionListResult missing =
+            AgentModPlatform::listVersions(missingQuery);
+        failAll = false;
+        check(!missing.problem.isEmpty() && missing.httpStatus == 404 &&
+                  requestLines.size() == 1,
+              "双平台解析：HTTP 404 不重试，保持原错误",
+              missing.problem);
     }
 
     // ---------------------------------------------------------------- 工具：假宿主
@@ -2339,6 +2457,19 @@ version="1.0.0"
                   collector.result.data.value(QStringLiteral("errorCode")) ==
                       QLatin1String("invalid_arguments"),
               "模组工具：平台 404 提示更正项目参数", collector.result.summary);
+        modHost.versionListStatus = 503;
+        modHost.versionListProblem = QStringLiteral("HTTP 503");
+        collector.done = false;
+        const auto unavailableApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("unavailable-project")}}));
+        engine.resolveApproval(approvalIdOf(unavailableApproval), true);
+        check(waitFor(collector) &&
+                  collector.result.data.value(QStringLiteral("errorCode")) ==
+                      QLatin1String("network_error") &&
+                  collector.result.data.value(QStringLiteral("retryable")).toBool() &&
+                  collector.result.error.retryable,
+              "模组工具：平台 5xx 失败标为可重试", collector.result.summary);
         modHost.versionListStatus = 200;
         modHost.versionListProblem.clear();
 
@@ -2567,8 +2698,10 @@ version="1.0.0"
                     {QStringLiteral("workspaceId"), workspace.id}}));
     engine.resolveApproval(approvalIdOf(result), true);
     check(waitFor(collector), "模组工具：前置缺失时在时限内交付失败");
-    check(collector.result.status == AgentToolResult::Status::Error,
-          "模组工具：前置缺失整批失败", collector.result.summary);
+    check(collector.result.status == AgentToolResult::Status::Error &&
+              collector.result.error.retryable &&
+              collector.result.data.value(QStringLiteral("retryable")).toBool(),
+          "模组工具：前置缺失整批失败并标可重试", collector.result.summary);
     check(!QFileInfo::exists(workspace.rootPath + QStringLiteral("/versions/") +
                              workspace.versionId +
                              QStringLiteral("/mods/fixedmod-1.2.1.jar")),

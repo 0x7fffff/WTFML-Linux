@@ -16,13 +16,20 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QJsonObject>
 #include <QList>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPair>
 #include <QString>
 #include <QUrl>
+#include <QtGlobal>
+
+#include <algorithm>
 
 class QNetworkAccessManager;
+class QNetworkReply;
 
 class HttpClient {
 public:
@@ -42,6 +49,9 @@ public:
         QList<QPair<QByteArray, QByteArray>> headers;
         QString networkError;
         bool bodyTooLarge = false;
+        /// Qt 的 `QNetworkReply::NetworkError` 数值（0 = NoError）。诊断只认这个数，
+        /// 不靠被本地化的错误字符串猜是哪一类断连。
+        int errorCode = 0;
         bool ok() const { return status >= 200 && status < 300; }
     };
 
@@ -96,4 +106,69 @@ public:
                       const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
                       int maxBodyBytes = kDefaultMaxBodyBytes,
                       ResponseFormat format = ResponseFormat::Json);
+
+    /// 对瞬时网络失败自动重试的 `send()`：`timeoutMs` 是**整趟**的预算（含排队、
+    /// 每次尝试和退避等待），不会把 15 秒乘成 45 秒。最多 `maxAttempts` 次；
+    /// 4xx、证书失败、超限和取消不重试，429 也不自动重试（限流窗口要等下一次用户动作）。
+    static Reply sendRetrying(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
+                              const QByteArray &body = QByteArray(),
+                              const QByteArray &contentType = QByteArray(),
+                              const QByteArray &bearer = QByteArray(),
+                              int timeoutMs = kDefaultTimeoutMs,
+                              const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
+                              int maxBodyBytes = kDefaultMaxBodyBytes,
+                              ResponseFormat format = ResponseFormat::Json,
+                              int maxAttempts = 3);
+
+    /// HTTP 重试判据的唯一出处（下载重试与限流退避共用）。定义放在头文件里，
+    /// 只链 `DownloadRetryPolicy.hpp` 的验证目标（network_diag / 下载类测试）不必链 HttpClient.cpp。
+    static bool transientError(int errorCode, int status) {
+        if (status >= 400) {
+            return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 ||
+                   status == 504;
+        }
+        const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
+        return error == QNetworkReply::TimeoutError ||
+               error == QNetworkReply::TemporaryNetworkFailureError ||
+               error == QNetworkReply::RemoteHostClosedError ||
+               error == QNetworkReply::ConnectionRefusedError ||
+               error == QNetworkReply::HostNotFoundError ||
+               error == QNetworkReply::NetworkSessionFailedError ||
+               error == QNetworkReply::ProxyConnectionClosedError ||
+               error == QNetworkReply::ProxyTimeoutError ||
+               error == QNetworkReply::ProtocolFailure;
+    }
+    static bool sslHandshakeTransient(const QByteArray &errorString) {
+        const QByteArray text = errorString.toLower();
+        for (const char *hint : {"wrong version number", "unexpected eof", "unexpected message",
+                                 "connection reset", "connection closed"}) {
+            if (text.contains(hint)) return true;
+        }
+        return false;
+    }
+    static bool transientReply(const QNetworkReply *reply) {
+        if (reply == nullptr) return false;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (transientError(int(reply->error()), status)) return true;
+        return reply->error() == QNetworkReply::SslHandshakeFailedError &&
+               sslHandshakeTransient(reply->errorString().toUtf8());
+    }
+    static int retryDelayMs(int attempts, const QByteArray &retryAfter) {
+        if (attempts >= 3) return -1;
+        bool ok = false;
+        const auto seconds = retryAfter.trimmed().toLongLong(&ok);
+        if (ok && seconds >= 0) {
+            return int(std::clamp<qint64>(std::min<qint64>(seconds, 60) * 1000, 500, 60000));
+        }
+        const auto date = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
+        if (date.isValid()) {
+            return int(std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(date), 500, 60000));
+        }
+        return 500 * (1 << attempts);
+    }
+    static int throttleDelayMs(int attempts, const QByteArray &retryAfter) {
+        if (attempts >= 3) return -1;
+        if (!retryAfter.trimmed().isEmpty()) return retryDelayMs(attempts, retryAfter);
+        return int(std::min<qint64>(8000, 2000LL << std::min(attempts, 2)));
+    }
 };

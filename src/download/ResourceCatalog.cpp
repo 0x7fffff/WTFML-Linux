@@ -1771,6 +1771,12 @@ QString versionsUrl(const QString &projectId, const QString &gameVersion,
     return url;
 }
 
+QString curseForgeFileUrl(const QString &projectId, const QString &fileId,
+                          const QString &apiBase) {
+    return curseForgeApiRoot(apiBase) + QStringLiteral("/mods/") + enc(projectId) +
+           QStringLiteral("/files/") + enc(fileId);
+}
+
 QString versionFilesUpdateUrl(const QString &apiBase) {
     // 根地址和「批量问项目」那一条（`projectsRequestUrl()`）逐字同一个规矩：验证工程那个
     // 口子优先，否则官方那一份（唯一出处仍是 `apiRoot()`）。
@@ -1972,12 +1978,8 @@ QList<VersionEntry> parseCurseForgeVersions(const QByteArray &json) {
     return parseCurseForgeDocument(document);
 }
 
-static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document) {
+static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
     QList<VersionEntry> out;
-    if (!document.isObject()) {
-        return out;
-    }
-    const QJsonArray array = document.object().value(QStringLiteral("data")).toArray();
     out.reserve(array.size());
     for (const QJsonValue &item : array) {
         const QJsonObject object = item.toObject();
@@ -2067,7 +2069,28 @@ static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document
         out.append(entry);
     }
 
-    return versionsNewestFirst(out);
+    return out;
+}
+
+static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document) {
+    if (!document.isObject()) {
+        return QList<VersionEntry>();
+    }
+    return versionsNewestFirst(
+        parseCurseForgeEntries(document.object().value(QStringLiteral("data")).toArray()));
+}
+
+QList<VersionEntry> parseCurseForgeFile(const QByteArray &json) {
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        return QList<VersionEntry>();
+    }
+    const QJsonValue data = document.object().value(QStringLiteral("data"));
+    if (!data.isObject()) {
+        return QList<VersionEntry>();
+    }
+    return parseCurseForgeEntries(QJsonArray{data.toObject()});
 }
 
 // ---------- 前置模组（这一轮只留接口）----------
